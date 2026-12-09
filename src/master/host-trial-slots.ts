@@ -1,0 +1,189 @@
+// Concern: host trial-slot accounting — whole merge trials and shards placed on build machines, counted against each host's share.
+import { mkdirSync, openSync, closeSync } from 'node:fs';
+import { join } from 'node:path';
+import { runChild } from '../child-runner.js';
+import { trialHotCelsius } from '../merge-writer/trial-load.js';
+import { machineName } from '../model/machine-load.js';
+import { flockCommand } from '../flock.js';
+import { heavyJobLimit, machineSlots, readHeavyDrain, readJson, readMachines, readyHosts, scaledMachines, writeJsonAtomic } from './verification-budget.js';
+import {
+  envPollMs, heldSlots, liveWaiters, makeOwner, queueDirectory, readOwner, reclaimStaleSlots, running, sleep, slotPath, tryTake,
+  type HeldSlot, type SlotOwner,
+} from './verification-slots.js';
+
+/** GY-4176: slot numbers from here up to `hostSlot` are whole merge trials placed on build machines. */
+export const hostTrialSlot = 2000;
+/** Slot numbers from here up are shards placed on hosts (GY-3528): each counts against its host's share, never this machine's. */
+export const hostSlot = 3000;
+const countHostSlots = (directory: string, host: string, min: number, max = Infinity) =>
+  heldSlots(directory).filter(entry => entry.slot >= min && entry.slot < max && entry.owner?.host === host).length;
+/** GY-4176: the whole merge trials every install on this machine has placed on `host` now. */
+export const trialsOnHost = (directory: string, host: string) => countHostSlots(directory, host, hostTrialSlot, hostSlot);
+/** The shards every install on this machine has placed on `host` now. */
+export const shardsOnHost = (directory: string, host: string) => countHostSlots(directory, host, hostSlot);
+
+/** A reservation may wait between host steps for five minutes; running steps keep it. */
+const idleHostSlotMs = 5 * 60_000;
+type HostActivity = { ownerAt: string; label: string; active: number; lastHostAt: string; reclaimed?: true };
+const activityFile = (path: string) => join(path, 'activity.json');
+export const readHostActivity = (path: string, owner: SlotOwner) => {
+  const activity = readJson<HostActivity>(activityFile(path));
+  return activity && activity.ownerAt === owner.at && activity.label === owner.label ? activity : null;
+};
+// Both reclamation and step admission change the same reservation, including across detached runners.
+async function withHostAccounting<T>(directory: string, body: () => Promise<T>): Promise<T> {
+  mkdirSync(directory, { recursive: true });
+  const fd = openSync(join(directory, 'host-accounting.lock'), 'a+');
+  try {
+    await runChild(...flockCommand(30), { extraFds: [fd] });
+    return await body();
+  } finally { closeSync(fd); }
+}
+export async function reclaimIdleHostSlots(directory: string, now = Date.now()): Promise<void> {
+  if (!heldSlots(directory).some(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot)) return;
+  await withHostAccounting(directory, async () => {
+    for (const entry of heldSlots(directory)) {
+      if (entry.slot < hostTrialSlot || entry.slot >= hostSlot || !entry.owner) continue;
+      const path = slotPath(directory, entry.slot), activity = readHostActivity(path, entry.owner);
+      if (activity?.active || !(now - Date.parse(activity?.lastHostAt ?? entry.owner.at) >= idleHostSlotMs)) continue;
+      // Stop counting the reservation; its live owner still closes its own lock directory.
+      // A concurrent release/replacement cannot reclaim the replacement's capacity.
+      try { writeJsonAtomic(activityFile(path), { ownerAt: entry.owner.at, label: entry.owner.label, active: 0, lastHostAt: activity?.lastHostAt ?? entry.owner.at, reclaimed: true }, false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
+  });
+}
+
+/** The real host-step boundary: a reclaimed trial retakes capacity before it sends work. */
+export function hostTrialSteps(directory: string | undefined, label: string, host: string | undefined, project?: string, signal?: AbortSignal, onStep?: (step: string) => void, retake?: () => Promise<void>) {
+  const retaken: HeldSlot[] = [];
+  let retaking: Promise<void> | null = null;
+  const managed = !!directory && !!host && heldSlots(directory, true).some(entry => entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? ''));
+  const matching = () => directory && host ? heldSlots(directory).find(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? '')) : undefined;
+  const setStep = (step: string) => {
+    if (!directory || !managed) return;
+    const entry = matching();
+    if (entry?.owner) {
+      try { writeJsonAtomic(join(slotPath(directory, entry.slot), 'step.json'), { ownerAt: entry.owner.at, label, step, stepSince: new Date().toISOString() }, false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } // reclaimed between the read and write
+    }
+  };
+  return {
+    setStep,
+    async run<T>(target: string, step: string, body: () => Promise<T>): Promise<T> {
+      if (!directory || !managed || target !== host) return body();
+      let path: string | undefined, ownerAt: string | undefined, waited = false;
+      while (!path) {
+        signal?.throwIfAborted();
+        await reclaimIdleHostSlots(directory);
+        if (!matching() && retake) await (retaking ??= retake().finally(() => { retaking = null; }));
+        path = await withHostAccounting(directory, async () => {
+          let entry = matching();
+          if (!entry) {
+            if (retake) return undefined;
+            const candidate = readyTrialHosts(directory).find(candidate => candidate.name === host && candidate.freeSlots > 0);
+            if (!candidate) return undefined;
+            const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host, project, step }), hostTrialSlot, () => trialsOnHost(directory, host!) <= candidate.slots);
+            if (!held) return undefined;
+            retaken.push(held);
+            entry = { slot: held.slot, owner: readOwner(held.path) };
+          }
+          ownerAt = entry.owner?.at;
+          const path = slotPath(directory, entry.slot), activity = entry.owner ? readHostActivity(path, entry.owner) : null;
+          writeJsonAtomic(activityFile(path), { ownerAt, label, active: (activity?.active ?? 0) + 1, lastHostAt: new Date().toISOString() }, false);
+          setStep(step);
+          return path;
+        });
+        if (!path) { if (!waited) { waited = true; onStep?.(`waiting for a host heavy-job slot on ${machineName(target)}`); } await sleep(envPollMs() ?? 1000); }
+      }
+      if (waited) onStep?.(step);
+      try { return await body(); }
+      finally {
+        await withHostAccounting(directory, async () => {
+          const owner = readOwner(path!);
+          if (!owner || owner.at !== ownerAt || owner.label !== label) return; // cancellation may already have returned this slot
+          const activity = readHostActivity(path!, owner);
+          if (activity) writeJsonAtomic(activityFile(path!), { ownerAt, label, active: activity.active - 1, lastHostAt: new Date().toISOString() }, false);
+        });
+      }
+    },
+    close() { for (const held of retaken) held.release(); },
+  };
+}
+
+/**
+ * GY-4176 / GY-4536: ready, cool build machines with free cores and their heavy-job trial slots.
+ * Only whole trials spend a host's trial slots; shards yield to whole trials (hostShardRoom).
+ * GY-4947: while this machine's load is at or over its cores, a host also gets a slot per six cores it reads free.
+ */
+export function readyTrialHosts(directory: string): { name: string; slots: number; freeSlots: number; freeCores: number }[] {
+  const machines = scaledMachines(directory);
+  if (!machines) return [];
+  const local = machines[0]!, leadFull = !!local.cores && local.busy !== null && local.busy >= local.cores;
+  return readyHosts(machines).flatMap(machine => {
+    if (machine.celsius !== null && machine.celsius >= (machine.limit ?? trialHotCelsius)) return [];
+    const freeCores = Math.max(0, machine.cores - (machine.busy ?? 0)), slots = machineSlots(machine.cores) + (leadFull ? machineSlots(freeCores) : 0);
+    if (slots <= 0 || freeCores <= 0) return [];
+    return [{ name: machine.name, slots, freeSlots: Math.max(0, slots - trialsOnHost(directory, machine.name)), freeCores }];
+  });
+}
+/** GY-4176: the sum of heavy-job trial slots across ready, cool build machines. */
+export const remoteTrialSlots = (directory: string) => readyTrialHosts(directory).reduce((sum, host) => sum + host.slots, 0);
+/** GY-4176: total merge-trial slots across this machine and all ready, cool build machines. */
+export const totalTrialBudget = (directory: string) => heavyJobLimit(directory) + remoteTrialSlots(directory);
+/** GY-4176: take one heavy-job slot on a ready, cool build machine with room (most free slots, then most free cores); returns null when none has room. */
+export async function tryTakeHostTrialSlot(directory: string, label: string, project?: string, step?: string): Promise<(HeldSlot & { host: string }) | null> {
+  await reclaimIdleHostSlots(directory);
+  await reclaimStaleSlots(directory, entry => entry.slot >= hostTrialSlot);
+  for (const candidate of readyTrialHosts(directory).filter(host => host.freeSlots > 0).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
+    const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host: candidate.name, project, step }), hostTrialSlot, () => trialsOnHost(directory, candidate.name) <= candidate.slots);
+    if (held) return { ...held, host: candidate.name };
+  }
+  return null;
+}
+/** GY-5147 / GY-5187: while this machine's one-minute load is at or over its cores, take a ready, cool test machine's free trial slot; otherwise null. */
+export async function tryTakeOffloadHostTrialSlot(directory: string, label: string, project?: string, step?: string): Promise<(HeldSlot & { host: string }) | null> {
+  const local = readMachines(directory)?.[0];
+  return local?.cores && local.busy !== null && local.busy >= local.cores
+    ? tryTakeHostTrialSlot(directory, label, project, step).catch(() => null)
+    : null;
+}
+/**
+ * GY-5517: one try at a heavy-job slot that never waits (the dispatcher retries next cycle): one on this machine
+ * while it has room and no job queues ahead, else, with `host`, a ready build machine's free slot.
+ */
+export async function tryTakeHeavySlot(directory: string, label: string, options: { project?: string; step?: string; host?: boolean } = {}): Promise<HeldSlot | null> {
+  mkdirSync(queueDirectory(directory), { recursive: true });
+  if (readHeavyDrain(directory)) return null;
+  const limit = heavyJobLimit(directory), clear = async () => !(await liveWaiters(directory, false)).length;
+  const local = await clear() ? await tryTake(directory, limit, makeOwner(label, { project: options.project, step: options.step }), 0,
+    async () => (await running(directory)).length <= limit && await clear()) : null;
+  const remote = local || !options.host ? null : await tryTakeHostTrialSlot(directory, label, options.project, options.step);
+  // A build machine's slot counts while active, never reclaimed as idle between host steps: the serve runs until release.
+  if (remote) writeJsonAtomic(activityFile(remote.path), { ownerAt: readOwner(remote.path)?.at, label, active: 1, lastHostAt: new Date().toISOString() }, false);
+  return local ?? remote;
+}
+/** GY-3706: the shards `host` accepts at once — while busy cores plus placed shards and whole trials stay under cores less two. */
+export function hostShardRoom(directory: string, host: string): number {
+  const machines = scaledMachines(directory);
+  if (!machines) return Infinity;
+  const reading = readyHosts(machines).find(machine => machine.name === host);
+  if (!reading || (reading.busy !== null && reading.busy > reading.cores)) return 0;
+  const free = Math.max(0, Math.ceil(reading.cores - 2 - (reading.busy ?? 0) - trialsOnHost(directory, host) * 6));
+  if (!reading.share) return free;
+  const borrowable = Math.max(0, reading.share.shardsTotal - reading.share.shardsOthers);
+  return Math.min(reading.share.shardsTotal, Math.max(reading.share.shards, Math.min(borrowable, free)));
+}
+/** GY-3528: a slot on `host`'s share for one shard placed there, or null when its share is spent (never waits). */
+export async function takeHostSlot(directory: string, host: string, label: string, project?: string): Promise<HeldSlot | null> {
+  const share = hostShardRoom(directory, host);
+  if (share === Infinity) return { slot: -1, path: '', release: () => {} };
+  // Dead holders are reclaimed only when they would refuse the shard: each lock check is a process.
+  const within = async (bound: number) => {
+    if (shardsOnHost(directory, host) <= bound) return true;
+    await reclaimStaleSlots(directory, entry => entry.slot >= hostSlot);
+    return shardsOnHost(directory, host) <= bound;
+  };
+  if (!await within(share - 1)) return null;
+  return tryTake(directory, 1000, makeOwner(label, { host, project }), hostSlot, () => within(share));
+}
