@@ -21,6 +21,8 @@ import { watchInstantExit } from './launch-failover.js';
 import { type SessionClosure, closureHandle, herdrSessionListing } from './session-sweep.js';
 import { type PostMergeOutcome, unknownParent, postFollowUpItem } from './post-merge.js';
 export interface DispatchEffects {
+  /** GY-5574: the Lead machine's 1-minute load and core count, the reading worker dispatch gates on; recorded once a minute for the flow numbers. */
+  leadLoad?: () => { load: number; cores: number };
   inventory?: () => Promise<SessionInventory>;
   /** The work snapshot, read within `timeoutMs`: the tick's own read bound, which grows while ticks fail (GY-1373). */
   snapshot: (timeoutMs?: number) => Promise<{ work: Work[]; now: string }>;

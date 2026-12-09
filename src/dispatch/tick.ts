@@ -23,6 +23,7 @@ import { liveSessions } from '../model/registry.js';
 import { launchedSessionHandle, type SessionClosure, sessionHandleKey, reconcileSessionLiveness, releaseNotLiveReviews, reportClosure, sweepRegistrySessions } from './session-sweep.js';
 import { postMergeWaitReason, reviewedAfterMerge, postMergeRequest, filePostMergeFollowUps } from './post-merge.js';
 import type { DispatchEffects } from './effects.js';
+import { recordLeadLoad } from '../flow-numbers.js';
 
 /**
  * The launch side of automatic dispatch at submit (model/dispatch.ts): reconciles session liveness
@@ -53,6 +54,7 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
   const observedAt = snapshot.now;
   const clock = Number.isFinite(Date.parse(observedAt)) ? Date.parse(observedAt) : now();
   const tick: DispatchTick = { at: new Date(clock).toISOString(), launched: [], refused: [], waiting: [], skipped: 0, closed: [], closeFailures: [] };
+  if (effects.leadLoad) cursor.leadLoad = recordLeadLoad(cursor.leadLoad, effects.leadLoad(), clock);
   const hostSignals: string[] = []; liftHostCauses(cursor, hostCausesClearedAt(hostCausesClearPath(config)));
   const inventoryRead = await effects.inventory?.();
   const herdr = inventoryRead ? (inventoryRead.available ? sessionAgents(inventoryRead) : null) : await effects.agents();
