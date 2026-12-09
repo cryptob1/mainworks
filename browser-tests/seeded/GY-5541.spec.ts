@@ -3,10 +3,10 @@ import { NOW } from '../ui-board';
 import { ownerBar, liveFigures } from '../status-pill';
 import { openSignedIn } from '../signed-in';
 
-// GY-5541 AC-1: at 1280 and 1440 px the top bar shows the whole repository name, 'cryptob1/graphyard', on every page,
+// GY-5541 AC-1: at 1280 and 1440 px the top bar shows the whole repository name, 'cryptob1/mainworks', on every page,
 // beside the live status pill with its real-sized figures; the name gives way only when the bar has no free space left,
 // which a phone's 390 px checks: the bar keeps the name on one line and nothing overflows sideways.
-const repository = 'cryptob1/graphyard';
+const repository = 'cryptob1/mainworks';
 const pages = ['#overview', '#work', '#lead', '#goals', '#map', '#features', '#tests', '#releases', '#settings'];
 
 async function nameShows(page: Page, where: string) {
