@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkAccountLive, accountCheckIntervalMs, fleetRoleHealth, nextLiveCheck, selectFleetSession, type FleetProbe } from '../src/fleet.js';
 import { parseProbeFailure } from '../src/model/account-quota.js';
-import { parseResetTime } from '../src/model/capacity.js';
+import { parseResetTime, providerLimit } from '../src/model/capacity.js';
 import { detectRuntimeExhaustion } from '../src/master/runtime-prompt.js';
 import { proposedRuntimes } from '../src/model/registry.js';
 import { registryDocFixture, memoryRegistry } from './helpers/registry-fixture.js';
@@ -77,6 +77,8 @@ test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED enve
   // A wait reads the same compact or spaced, and a word that merely starts like a unit is no wait.
   assert.equal(parseResetTime('Resets in 101h 10m 44s.', checkedAt), resetsAt);
   assert.equal(parseResetTime('Your plan renews in 3months.', checkedAt), null);
+  // The headless run's error parser, the probe's sibling, reads the same compact wait.
+  assert.equal(providerLimit('Error: 429: Quota exceeded. Resets in 2h30m.', checkedAt)?.resetsAt, new Date(checkedAt + (2 * 3_600 + 30 * 60) * 1_000).toISOString());
   // The status is a notice in agy's envelope alone: a session's own prose about it is still work.
   for (const prose of ['RESOURCE_EXHAUSTED is now read as a limit notice; the probe parser and its tests are updated.', 'Done: handled the RESOURCE_EXHAUSTED (code 429) envelope in the probe parser.'])
     assert.equal(detectRuntimeExhaustion(`● Update(src/model/account-quota.ts)\n  ⎿ ${prose}\n`, 'agy', checkedAt), null, prose);
@@ -126,4 +128,23 @@ test('unit:agy-quota-notice-holds-until-reset — an AGY_ERROR that is not a lim
   assert.equal(quota.resetsAt, null, 'a broken account is held to no reset');
   assert.equal(quota.reason, sentence, 'the reason is what agy said');
   assert.equal(nextLiveCheck(quota), checkedAt + accountCheckIntervalMs, 'a broken account is asked again within the 30-minute interval');
+});
+
+test('unit:agy-quota-notice-holds-until-reset — a limit notice that names no reset is held for the check interval, and an envelope with no sentence is read as before', async () => {
+  process.env[hostAccountsVariable] = await temporaryDirectory('agy-unnamed-host-accounts');
+  const homes = [await agyHome(), await agyHome()];
+  const registry = registryDocFixture({ runtimes: [agyRuntime()], models: [{ name: 'agy-default', id: 'gemini-3-pro' }],
+    accounts: homes.map((home, index) => ({ name: `agy-${index}`, runtime: 'agy', model: 'agy-default', credential: { host, home } })),
+    roles: [{ name: 'worker', accounts: ['agy-0', 'agy-1'], concurrency: 1 }], reason: 'GY-5450 fixture', at: new Date(checkedAt - 60_000).toISOString() });
+  const live = (index: number, envelope: string) => checkAccountLive(registry.accounts[index]!, registry.runtimes[0]!, { now: () => checkedAt, smoke: async () => ({ ok: false, error: envelope }) }, 'gemini-3-pro');
+  // A spent account whose notice states no wait is a limit still: held for the check interval, its reset unknown.
+  const unnamed = await live(0, 'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits.","status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":false}');
+  assert.equal(unnamed.state, 'exhausted', `a limit with no stated reset is never a broken account: ${JSON.stringify(unnamed)}`);
+  assert.equal(unnamed.resetsAt, new Date(checkedAt + accountCheckIntervalMs).toISOString(), 'held for the check interval');
+  assert.equal(unnamed.session, 'guessed');
+  // An envelope carrying no sentence is read as it was before: the label, and a broken account.
+  assert.deepEqual(parseProbeFailure('AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":false}', checkedAt), { reason: 'AGY_ERROR', resetsAt: null, apiError: null });
+  const silent = await live(1, 'AGY_ERROR: {"status":"INTERNAL","error_code":500,"retryable":true}');
+  assert.equal(silent.state, 'broken', `an envelope with no sentence is a broken account: ${JSON.stringify(silent)}`);
+  assert.equal(silent.reason, 'AGY_ERROR');
 });
