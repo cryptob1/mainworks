@@ -48,7 +48,8 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
     ...Object.entries(environments.unknown),
     ...(run.build === 'fail' && run.failingCase ? [['build', run.failingCase]] : []),
     ...Object.entries(caseDetails(run.e2e ?? [])),
-    ...(testDetail ? run.tests.failed.slice(0, 1).map(file => [`test:${file}`, testDetail]) : []),
+    // GY-5550: every failing file keeps its own assertion; a later browser spec's error is otherwise cut from the shared tail.
+    ...run.tests.failed.flatMap((file, index) => { const detail = index === 0 ? testDetail : run.assertions?.[file]; return detail ? [[`test:${file}`, detail]] : []; }),
   ]);
   const logTail = (run.logTail ?? '').split('\n').filter(line => line.trim()).slice(-outputLines);
   const outputs = { ...caseOutputs(run.e2e ?? []), ...Object.fromEntries(failed.filter(check => !check.startsWith('e2e:') && logTail.length).map(check => [check, logTail])) };
