@@ -667,8 +667,10 @@ test('e2e:ui-overview — GY-5456: on the realistic seed GET /api/flow answers i
     quick(aged);
     expect([aged.body.asOf, aged.body.ageSeconds >= 60], 'a read a minute on serves the stored report with its age').toEqual([report.asOf, true]);
     await lock.query('ROLLBACK');
-    const next = await measuredFlow(plane.url, plane.ownerToken);
-    expect(next.asOf, 'the next computation replaces the report').not.toBe(report.asOf);
+    let next = await read();
+    for (let wait = 0; next.body.asOf === report.asOf && wait < 100; wait++) { quick(next); await new Promise(resolve => setTimeout(resolve, 100)); next = await read(); }
+    quick(next);
+    expect(next.body.asOf, 'the next computation replaces the report').not.toBe(report.asOf);
   } finally {
     await lock?.end().catch(() => {});
     process.chdir(originalCwd);

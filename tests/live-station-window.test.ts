@@ -45,7 +45,8 @@ useTestStore('live-station-window', { repository, credentials: [{ ...admin, toke
 after(() => restoreEnv?.());
 
 const call = (token: string, path: string, body?: unknown) => apiOk(url, token, path, { body, signal: AbortSignal.timeout(30_000) });
-const masterApi = (path: string) => call(coordinatorToken, path);
+// GY-5456: the first flow read starts the computation and does not wait for it; this one has its report.
+const masterApi = (path: string) => path === 'flow' ? measuredFlow(url, coordinatorToken) : call(coordinatorToken, path);
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 async function seedMerged(title: string, mergeSha: string, mergedMinutesAgo: number) {

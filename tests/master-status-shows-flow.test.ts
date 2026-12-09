@@ -8,7 +8,7 @@ import { forgetFlow } from '../src/server/flow.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import type { Principal } from '../src/model.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 
 // GY-3699: master status reads the flow numbers from GET /api/flow with the master's coordinator
 // credential; a failed flow read names its reason and the rest of the report still answers.
@@ -21,7 +21,8 @@ useTestStore('master-status-shows-flow', { repository: 'owner/game', credentials
 
 const call = (token: string, path: string, body?: unknown) => apiOk(url, token, path, { body, signal: AbortSignal.timeout(30_000) });
 // The master's own read: its coordinator credential and the 30 s timeout every status read uses (src/cli/master/session.ts).
-const masterApi = (path: string) => call(coordinatorToken, path);
+// GY-5456: the first flow read starts the computation and does not wait for it; this one has its report.
+const masterApi = (path: string) => path === 'flow' ? measuredFlow(url, coordinatorToken) : call(coordinatorToken, path);
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 async function mergedItem() {
