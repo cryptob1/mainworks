@@ -214,8 +214,10 @@ export function sessionsOutsideLease(home: string): number[] {
       if (!kind) continue;
       const words = readFileSync(`/proc/${entry}/environ`, 'utf8').split('\0'), value = (name: string) => words.find(word => word.startsWith(`${name}=`))?.slice(name.length + 1);
       const variable = runtimeAdapter(kind)!.home!.variable, named = value(variable);
-      // A session borrowing through the lease reads the in-memory copy the login home lent it, never the home itself.
-      if (named?.includes('/mainworks-login-')) continue;
+      // A session borrowing through the lease reads the in-memory copy the login home lent it, never the home itself:
+      // that copy is the mkdtemp folder withBorrowedLogin makes, `mainworks-login-` and six characters. GY-5587: a home
+      // under a folder that merely starts with the prefix (a test's mainworks-login-lend-*) is a home, not a lent copy.
+      if (named && /\/mainworks-login-[A-Za-z0-9]{6}(?:\/|$)/.test(named)) continue;
       // A session names the home it reads, or reads its runtime's default under its own user. GY-5296: that default may
       // be a link to the home (~/.claude linked to a fleet account), so the folder it reads is compared, not its name.
       const fallback = runtimeDefaultHome(kind), userHome = value('HOME');
