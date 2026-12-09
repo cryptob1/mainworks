@@ -325,7 +325,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
           const line = (await latest.boundingBox())!;
           expect(line.x + line.width, `latest decision ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
           expect(line.y + line.height, `latest decision sits above the composer at ${viewport.width} px`).toBeLessThanOrEqual(composer.y + 1);
-          // The composer is read again: on a phone the feed sits at its least height, so the composer rises once the plan review leaves it.
+          // The composer is read again: it has moved since the plan review left the space above the feed.
           const moved = (await page.locator('#lead-message').boundingBox())!;
           expect((await summary.boundingBox())!.y, `plan review moves below the composer at ${viewport.width} px`).toBeGreaterThanOrEqual(moved.y + moved.height - 1);
           await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review below the composer at ${viewport.width} px`);
