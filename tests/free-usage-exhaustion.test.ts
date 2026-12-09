@@ -205,6 +205,7 @@ test('e2e:free-usage-exhaustion — a worker account that prints 429 FreeUsageLi
   assert.equal(held.eligible, false, 'the free-tier account is held');
   assert.equal(held.quota, 'exhausted');
   assert.equal(held.resetUnknown, false, 'the free-usage wording holds 6 hours (GY-5571)');
+  assert.ok(Math.abs(Date.parse(held.resetsAt!) - Date.now() - 6 * 3_600_000) < 60_000, `held 6 hours: ${held.resetsAt}`);
   assert.match(held.evidence ?? '', /FreeUsageLimitError.*; resets /);
   assert.doesNotMatch(renderToStaticMarkup(createElement((await import('../web/pages/fleet.js')).AccountCard, { account: held })), /Resets: unknown/);
   const exhaustion = (await stored(items[0]!.id)).capacity?.exhaustions?.find(entry => entry.epoch === 1);
