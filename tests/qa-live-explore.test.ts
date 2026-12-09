@@ -155,7 +155,7 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     assert.match(filed!.description ?? '', /Loading work…/, 'naming what stayed on screen');
     assert.match(filed!.description ?? '', /screenshot goal-review-home-390\.png/, 'and the screenshot');
     assert.match(filed!.description ?? '', /Key: symptom stuck_loading\.$/);
-    assert.ok(filed!.criteria.some(ac => /Extend the shared page guard \(browser-tests\/pages-seeded-review\.spec\.ts\) or its realistic seed so a page that stays on a loading line fails before merge, or say in one line why it cannot be/.test(ac.text)), 'with the guard-extension criterion');
+    assert.ok(filed!.criteria.some(ac => /Extend the shared page guard \(add browser-tests\/seeded\/GY-N\.spec\.ts, named for this item\) or its realistic seed so a page that stays on a loading line fails before merge, or say in one line why it cannot be/.test(ac.text)), 'with the guard-extension criterion');
     assert.ok(results[0]!.filed.includes(filed!.key), "the walk filed it");
 
     // A deploy that changed no page owes no walk; past the hour, the coalesced deploy is walked once.
