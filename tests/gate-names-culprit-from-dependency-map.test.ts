@@ -82,6 +82,10 @@ test('unit:gate-names-culprit-from-dependency-map — a culprit no run showed, w
   assert.deepEqual(last.reverted, ['GY-4', 'GY-3'], 'the last web landing is tried alone and dropped; the culprit is reverted alone');
   assert.equal(last.outcome.outcome === 'reverted' && last.outcome.culprit, 'GY-3', 'the outcome names the culprit alone');
 
+  // A run fails at the first web landing, yet the culprit is a src/ change before it that never ran: still a guess.
+  const shown = await gate('e2e:page', { 2: ['src/a.ts'], 3: ['web/a.ts'], 4: ['web/b.ts'] }, 2, [], only('GY-2'));
+  assert.deepEqual(shown.reverted, ['GY-3', 'GY-2'], 'the web landing a run failed at is dropped; the earlier culprit is reverted alone');
+  assert.equal(shown.outcome.outcome === 'reverted' && shown.outcome.culprit, 'GY-2', 'the outcome names the culprit alone');
   // The map's landing is innocent: the culprit changed a fixture the map does not follow.
   const mapped = await gate('test:tests/widget.test.ts', { 2: ['docs/a.md'], 3: ['src/widget.ts'], 4: ['fixtures/seed.json'], 5: ['README.md'] }, 4, ['src/widget.ts'], only('GY-4'));
   assert.deepEqual(mapped.reverted, ['GY-3', 'GY-4'], 'the mapped landing is tried alone and dropped; the culprit is reverted alone');
