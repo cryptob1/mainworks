@@ -18,7 +18,6 @@ import { stateDirectory } from '../install/layout.js';
 import { mergeGateSchema } from '../model-boundary/delivery-policy.js';
 import { configFile, configPath } from '../model/repository-policy.js';
 import type { GateCheck } from '../model/delivery-policy.js';
-import { mainworksRepository, upstreamRepositoryVariable } from '../release.js';
 
 const dropOwned = async (directory: string) => { await rm(directory, { recursive: true, force: true }).catch(() => {}); await rm(tempOwnerMarker(directory), { force: true }).catch(() => {}); };
 
@@ -40,8 +39,6 @@ export const credentialTrialVariable = (name: string) =>
   || /(?:TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|ACCESS_KEY|CREDENTIAL)/i.test(name);
 /**
  * The trial child's environment: the isolated test one, with every credential and Mainworks control removed and git's global configuration off.
- * GY-5559: the one Mainworks value kept is the repository this code ships from, set to the host's own: a trial's checkout can have no
- * origin remote to read it from, and the code under trial names its own repository by it.
  */
 export function trialEnvironment(environment: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const kept = Object.fromEntries(Object.entries(isolatedTestEnvironment(environment)).filter(([name]) => !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_|LC_)`).test(name) && name !== 'LANG' && !credentialTrialVariable(name)));
@@ -49,7 +46,7 @@ export function trialEnvironment(environment: NodeJS.ProcessEnv = process.env): 
   // home intentionally cannot supply the host's mise trust/configuration to those shims.
   // The private image supplies C.UTF-8, not the service manager's host locales.
   // Normalize every inherited category before builds, tests and E2E start.
-  return { ...kept, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8', PATH: [dirname(process.execPath), kept.PATH].filter(Boolean).join(delimiter), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', [upstreamRepositoryVariable]: mainworksRepository };
+  return { ...kept, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8', PATH: [dirname(process.execPath), kept.PATH].filter(Boolean).join(delimiter), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
 }
 
 /**
