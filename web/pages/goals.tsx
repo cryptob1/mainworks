@@ -9,7 +9,7 @@ import type { FlowReport } from '../../src/server/flow';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, verifiedLive, type ReleaseView } from '../../src/model/release';
-import { goalAnchor, goalItems, goalReviewLine, goalReviewOn, reviewCoversItems, reviewMatchesOutcome, type GoalReview } from '../../src/model/goal-review';
+import { goalAnchor, goalItems, goalReviewLine, goalReviewOn } from '../../src/model/goal-review';
 import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { Agent } from '../fun';
@@ -71,9 +71,11 @@ const namedChecks = 3;
  * The outcome check of a goal whose target names no flow number. While an item stating the target as
  * one of its criteria is still open, that criterion decides: failing when a trusted check of it failed
  * on the current head, else pending. Every other goal is read by its items' delivery (`deliveryCheck`),
- * and reads Met only from a passing goal review taken against that same outcome text (GY-5427).
+ * so Met means the same for each: every item is live and each post-deploy check passed. Verified live is
+ * the separate delivery fact. GY-5427: and Met only once a passing goal review ran after the outcome last
+ * changed (`line`, the goal's review line, reads Delivered); else Failing on its shortfalls, or Not yet reviewed.
  */
-export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView, review?: GoalReview | null): string {
+export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView, line: string | null): string {
   const wanted = target?.trim().toLowerCase();
   const carrying = wanted ? items.filter(w => w.criteria.some(ac => ac.text.trim().toLowerCase() === wanted)) : [];
   if (carrying.some(w => w.stage !== 'done')) {
@@ -81,16 +83,18 @@ export function outcomeCheck(items: Work[], target: string | null, release: Rele
       w.evidence?.findLast(e => e.proof === proof && e.trusted && e.sha === w.candidate?.sha)?.result === 'fail')));
     return failing ? 'Failing' : 'Pending';
   }
-  return deliveryCheck(items, release, target, review);
+  const delivery = deliveryCheck(items, release);
+  if (delivery !== 'Met' || line === 'Delivered') return delivery;
+  return line?.endsWith('found') ? 'Failing' : 'Not yet reviewed';
 }
 
 /**
- * GY-5220, GY-5427: a goal is read by its items' delivery and its goal review: once every item is live
- * and each post-deploy check passed, it reads Met only from a passing goal review taken against that
- * same outcome text (else Not yet reviewed, or Failing when that review found shortfalls). Otherwise it
- * shows how many items are live and which checks are failing or pending.
+ * GY-5220: a goal is read by its items' delivery: Met once every item is live and each post-deploy check
+ * passed, else how many items are live and which checks are failing or pending. The newest trusted record
+ * of a check on its item decides; a declared check with none stands pending. Not measured only while the
+ * goal has no item.
  */
-export function deliveryCheck(items: Work[], release: ReleaseView, target: string | null = null, review?: GoalReview | null): string {
+export function deliveryCheck(items: Work[], release: ReleaseView): string {
   if (!items.length) return 'Not measured';
   const live = items.filter(w => verifiedLive(w, release.environment, release)).length;
   const owed = new Map<string, 'Failing' | 'Pending'>();
@@ -99,13 +103,7 @@ export function deliveryCheck(items: Work[], release: ReleaseView, target: strin
     if (newest && evidenceProves(proof, newest)) continue;
     if (owed.get(proof) !== 'Failing') owed.set(proof, newest ? 'Failing' : 'Pending');
   }
-  if (live === items.length && !owed.size) {
-    // As the Goals list reads it (src/model/goal-review.ts, standsFor): a review that walked each item and, where the goal records an outcome, judged that same text.
-    if (!review || !reviewCoversItems(review, items) || (!!target?.trim() && !reviewMatchesOutcome(review, target))) return 'Not yet reviewed';
-    if (review.state === 'delivered') return 'Met';
-    if (review.state === 'shortfalls') return 'Failing';
-    return 'Not yet reviewed';
-  }
+  if (live === items.length && !owed.size) return 'Met';
   const named = (state: 'Failing' | 'Pending') => {
     const checks = [...owed].filter(([, how]) => how === state).map(([proof]) => proof.slice(postDeployProofPrefix.length));
     return checks.length ? `${state}: ${checks.slice(0, namedChecks).join(', ')}${checks.length > namedChecks ? ` + ${checks.length - namedChecks} more` : ''}` : null;
@@ -149,17 +147,16 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   const [target, setTarget] = useState<string | null>(null);
   const [seam, setSeam] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  // GY-5427: the anchor is read once the goal's done items are in, so Target is the goal's own outcome, not an open item's why.
   const ready = done !== null;
   useEffect(() => {
     if (!ready || !first) return;
     let active = true;
-    setTarget(first.why?.trim() || null);
-    setSeam(first.goalSeam?.trim() || null);
     void api(`work/${encodeURIComponent(first.key)}`).then((item: Work) => {
       if (active) { setTarget(item.why?.trim() || null); setSeam(item.goalSeam?.trim() || null); }
     }, () => {});
     return () => { active = false; };
-  }, [ready, first?.key, first?.revision, first?.updatedAt, api]);
+  }, [ready, first?.key, first?.whyAt, api]);
   // GY-5177: the flow numbers, for a target that names one of them.
   const [flow, setFlow] = useState<FlowReport | null>(null);
   useEffect(() => {
@@ -167,9 +164,8 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     void api('flow').then((value: FlowReport) => { if (active) setFlow(value); }, () => {});
     return () => { active = false; };
   }, [api]);
-  const reviewed = goalReviewOn(work, goal);
-  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release, reviewed?.goalReview);
-  const line = goalReviewLine(work, goal, release, target);
+  const line = goalReviewLine(work, goal, release), reviewed = goalReviewOn(work, goal);
+  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release, line);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';
   const ordered = [...open, ...items.filter(w => w.stage === 'done').sort((a, b) => merged(b).localeCompare(merged(a)))].slice(0, panelCap);
@@ -247,25 +243,8 @@ function GoalReviewPanel({ dashboard, carrier, line }: { dashboard: Dashboard; c
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const review = carrier.goalReview;
   const found = review?.shortfalls.length ?? 0;
-  // GY-5427: a review that does not count for the goal's outcome — one taken against an outcome edited since, or
-  // one stored before reviews recorded the outcome they judged. The Outcome check already says Not yet reviewed; the
-  // card says which it is, and that review's findings and screenshots fold into Details.
-  if (line === 'Not yet reviewed') {
-    const earlier = !!review?.outcome;
-    return <section className="panel goal-review" aria-label="Goal review">
-      <h2>Goal review</h2>
-      <p data-fact="goal-review">{earlier ? 'Its last review judged an earlier outcome' : 'Its last review did not record which outcome it judged · it reviews again'}</p>
-      {review && (review.shortfalls.length > 0 || review.screenshots.length > 0) && <MoreDetails summary={earlier ? 'Review of the earlier outcome' : 'Review before outcomes were recorded'}>
-        {review.outcome && <p className="muted">{review.outcome}</p>}
-        {review.shortfalls.length > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => <li key={`${index}:${shortfall.text}`}>{shortfall.text}</li>)}</ul>}
-        {review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={carrier} name={name} token={token} label="Earlier goal review screenshot"/>)}</div>}
-      </MoreDetails>}
-    </section>;
-  }
-  return <section className="panel goal-review" aria-label="Goal review">
-    <h2>Goal review</h2>
-    <p data-fact="goal-review">{line === 'Goal review could not run' ? 'Goal review could not run · it runs again within the hour' : line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>
-    {review?.state === 'could-not-run' && review.reason && <MoreDetails summary="Why it could not run"><p className="mono">{review.reason}</p></MoreDetails>}
+  const earlier = line === 'Not yet reviewed';
+  const findings = <>
     {review && found > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => { const filed = shortfall.key ? work.find(w => w.key === shortfall.key) : undefined;
       return <li key={`${index}:${shortfall.text}`}>
         <span>{shortfall.text}</span>
@@ -273,5 +252,12 @@ function GoalReviewPanel({ dashboard, carrier, line }: { dashboard: Dashboard; c
         <small className="muted">Seen in {shortfall.screenshot}</small>
       </li>; })}</ul>}
     {review && review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={carrier} name={name} token={token} label="Goal review screenshot"/>)}</div>}
+  </>;
+  // GY-5427: a review of an earlier outcome stands for none; its findings fold into Details.
+  return <section className="panel goal-review" aria-label="Goal review">
+    <h2>Goal review</h2>
+    <p data-fact="goal-review">{line === 'Goal review could not run' ? 'Goal review could not run · it runs again within the hour' : earlier ? 'Its last review judged an earlier outcome' : line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>
+    {review?.state === 'could-not-run' && review.reason && <MoreDetails summary="Why it could not run"><p className="mono">{review.reason}</p></MoreDetails>}
+    {earlier ? (found > 0 || !!review?.screenshots.length) && <MoreDetails summary="Review of the earlier outcome">{findings}</MoreDetails> : findings}
   </section>;
 }

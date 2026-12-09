@@ -13,7 +13,7 @@ import { judgeClosedQuestion } from '../closed-question.js';
 import { closeWork } from '../close.js';
 import { productScreenshotBodyLimit, readProductScreenshot, recordProductReviewByHand, recordReviewLaunch, recordReviewVerdict, renewReviewRequest } from '../review-verdict.js';
 import { readTrialScreenshot } from '../trial-screenshots.js';
-import { goalReviewBodyLimit, goalReviewBoard, recordGoalReview } from '../goal-review.js';
+import { goalReviewBodyLimit, recordGoalReview } from '../goal-review.js';
 import { mergeRecordInput, recordMergeEvent } from '../merge-record.js';
 import { save } from '../../store.js';
 import { workIdByRef } from '../../store/locked-read.js';
@@ -152,8 +152,6 @@ export const workRoutes = defineRoutes('work', [
       return recordGoalReview(context.services, context.actor, decodeURIComponent(id), await parseJson(context, goalReviewBodyLimit), context.idempotencyKey());
     },
   },
-  // GY-5427: every done item of each goal that carries a review, for the loop, whose own read holds the day's deliveries alone.
-  { method: 'GET', path: /^\/api\/goal-reviews\/board$/, async handle(context) { return goalReviewBoard(context.services, context.actor); } },
   // A real-world check (GY-2986): the loop asks for it on Needs you and a person answers it with a note and any photo.
   {
     method: 'POST', path: /^\/api\/work\/([^/]+)\/(human-proof-request|human-proof)$/,

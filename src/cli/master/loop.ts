@@ -102,8 +102,6 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
         const [moving, status] = await Promise.all([masterApi('not-moving', masterToken).catch(() => null), masterApi('status', masterToken).catch(() => null)]);
         return moving || status ? { ...moving, bottleneck: status?.bottleneck ?? null } : null;
       },
-      // GY-5427: the board of reviewed goals, which the cycle's own open-only read lacks.
-      goalReviewBoard: async () => (await masterApi('goal-reviews/board', masterToken)).work ?? [],
       pendingRepairs: async () => (await masterApi('lead/repairs?state=pending', masterToken)).repairs ?? [],
       // GY-4070: the merge writer's GitHub API calls are counted on this loop's cursor.
       github: { state } }),

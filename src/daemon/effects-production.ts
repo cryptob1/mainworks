@@ -98,8 +98,6 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
   messages?: DaemonEffects['masterMessages'];
   /** GY-4000: the control plane's flow read carrying not-moving open items. */
   flow?: DaemonEffects['flow'];
-  /** GY-5427: the board of reviewed goals (`GET goal-reviews/board`). */
-  goalReviewBoard?: DaemonEffects['goalReviewBoard'];
   /** GY-4152: pending Lead host repairs queued on the control plane. */
   pendingRepairs?: () => Promise<import('../model/lead-repair.js').QueuedLeadRepair[]>;
   /** GY-4070: the loop's cursor, on which the merge writer's reads count the GitHub API calls they make. */
@@ -355,7 +353,6 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     }),
     masterMessages: deps.messages,
     flow: deps.flow,
-    goalReviewBoard: deps.goalReviewBoard,
     reportCapacity: (work, event) => mutate(`work/${work.id}/capacity`, event, randomUUID()),
     masterSession: {
       ...masterSessionEffects(root, current, run),

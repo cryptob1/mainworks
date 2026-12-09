@@ -768,9 +768,9 @@ test('e2e:pages-seeded-review — GY-5331/GY-5389: the Map renders no OverviewBr
   }
 });
 
-// GY-5427 AC-2: a goal whose review predates its current outcome, or names no outcome at all, never says 'Met' on its page.
+// GY-5427 AC-2: a goal whose review predates its current outcome never says 'Met' on its page; one reviewed after its outcome stays delivered.
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-  test(`e2e:pages-seeded-review — GY-5427: a goal whose review predates its outcome, or names none, does not say Met at ${viewport.width} px`, async ({ page }) => {
+  test(`e2e:pages-seeded-review — GY-5427: a goal whose review predates its outcome does not say Met at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(120_000);
     await page.clock.setFixedTime(new Date(NOW));
     await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -778,6 +778,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const goal = 'Statuses tell the truth';
     const currentOutcome = 'Goal velocity and statuses on every page tell the truth';
     const template = realDeliveredWork()[0];
+    // Filed three hours ago, reviewed two hours ago, its outcome revised an hour ago: the review judged an earlier outcome.
     const anchor = {
       ...template,
       id: '00000000-0000-4000-9500-000000000001',
@@ -786,6 +787,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       goal,
       why: currentOutcome,
       stage: 'done',
+      createdAt: iso(-3 * 60 * minute),
+      whyAt: iso(-60 * minute),
       updatedAt: iso(-10 * minute),
       releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: iso(-30 * minute), interval: { from: iso(-2 * 60 * minute), to: iso(0) } }],
       goalReview: {
@@ -793,18 +796,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         state: 'delivered',
         at: iso(-2 * 60 * minute),
         items: ['GY-9501'],
-        outcome: 'Queued → Test merge shows per-item trial status',
         screenshots: ['goal-review-goals-1280.png'],
         shortfalls: [{ text: 'The Queued column hides each item\'s Test merge trial behind a fold', screenshot: 'goal-review-goals-1280.png' }],
       },
     };
-    // A sibling whose standing review names no outcome, as every review stored before reviews recorded the outcome it judged.
-    const unrecordedGoal = 'Quiet releases', unrecordedOutcome = 'A release that fails says so on the Releases page.';
-    const unrecorded = {
-      ...anchor, id: '00000000-0000-4000-9500-000000000002', key: 'GY-9502', title: unrecordedGoal, goal: unrecordedGoal, why: unrecordedOutcome,
-      goalReview: { goal: unrecordedGoal, state: 'delivered', at: iso(-2 * 60 * minute), items: ['GY-9502'], screenshots: [], shortfalls: [] },
+    // A sibling reviewed after its outcome was filed, as a review stored before this change was: it still counts.
+    const reviewedGoal = 'Quiet releases', reviewedOutcome = 'A release that fails says so on the Releases page.';
+    const reviewed = {
+      ...anchor, id: '00000000-0000-4000-9500-000000000002', key: 'GY-9502', title: reviewedGoal, goal: reviewedGoal, why: reviewedOutcome, whyAt: undefined,
+      goalReview: { goal: reviewedGoal, state: 'delivered', at: iso(-2 * 60 * minute), items: ['GY-9502'], screenshots: [], shortfalls: [] },
     };
-    const all = [...boardWork(), anchor, unrecorded];
+    const all = [...boardWork(), anchor, reviewed];
     const counts = dashboardCounts(all, NOW, new Date(NOW).setHours(0, 0, 0, 0));
     await openSignedIn(page, {
       board: true,
@@ -818,16 +820,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
           return route.fulfill({ json: { work, counts, now: iso(0), cursor: iso(0), jobs: [], view: view ?? 'dashboard' } });
         }
         if (path === 'work/GY-9501') return route.fulfill({ json: anchor });
-        if (path === 'work/GY-9502') return route.fulfill({ json: unrecorded });
+        if (path === 'work/GY-9502') return route.fulfill({ json: reviewed });
         if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: readFileSync('docs/design/factory-ui/parity-goals.png') });
         return fallback();
       },
     });
     const row = page.locator(`.goal-row[data-goal="${goal}"]`);
     await expect(row).toBeVisible({ timeout: 15_000 });
-    // The Goals list agrees with the page: the goal is open, not under Delivered.
+    // The Goals list agrees with the page: the goal is open, not under Delivered; its sibling is delivered.
     await expect(page.getByRole('region', { name: 'Open goals', exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toBeVisible();
     await expect(page.getByRole('region', { name: 'Delivered goals', exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Delivered goals', exact: true }).locator(`.goal-row[data-goal="${reviewedGoal}"]`)).toBeVisible();
     await row.click();
     await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
     const facts = page.getByRole('region', { name: 'Goal', exact: true });
@@ -841,21 +844,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(review.getByText('Test merge trial behind a fold')).toBeHidden();
     await review.getByText('Review of the earlier outcome').click();
     await expect(review.getByText('Test merge trial behind a fold')).toBeVisible();
-    await expect(review.getByRole('img', { name: /Earlier goal review screenshot/ })).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `stale-review goal page never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
-
-    // Its sibling, whose review names no outcome: open as well, and its page says why without claiming the outcome changed.
-    await page.getByRole('button', { name: '← All goals' }).click();
-    await expect(page.getByRole('region', { name: 'Open goals', exact: true }).locator(`.goal-row[data-goal="${unrecordedGoal}"]`)).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Delivered goals', exact: true }).locator(`.goal-row[data-goal="${unrecordedGoal}"]`)).toHaveCount(0);
-    await page.locator(`.goal-row[data-goal="${unrecordedGoal}"]`).click();
-    await expect(page.locator('main.main h1')).toHaveText(unrecordedGoal, { timeout: 15_000 });
-    await expect(facts).toContainText(unrecordedOutcome);
-    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
-    await expect(facts.locator('[data-fact="outcome"]')).not.toHaveText('Met');
-    await expect(page.locator('[data-fact="goal-review"]')).toHaveText('Its last review did not record which outcome it judged · it reviews again');
-    await expect(page.getByText('earlier outcome')).toHaveCount(0);
-    await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `unrecorded-review goal page never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+    await expect(review.getByRole('img', { name: /Goal review screenshot/ })).toBeVisible();
+    await noSideScroll(page, `the stale-review goal page at ${viewport.width}`);
   });
 }

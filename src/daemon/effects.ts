@@ -209,8 +209,6 @@ export interface DaemonEffects {
   servingCommit?: () => string | null;
   /** GY-5104: one goal review of a goal a deploy just made live (src/goal-review.ts), run beside the cycle. */
   goalReview?: (input: import('../goal-review.js').GoalReviewInput) => Promise<unknown>;
-  /** GY-5427: every done item of each goal that carries a review (`GET goal-reviews/board`), which the cycle's own read, open items and the day's deliveries, lacks; absent, such a goal is read only as far as that read holds it. */
-  goalReviewBoard?: () => Promise<Work[]>;
   /** GY-5267: one read-only QA walk of the live dashboard after deploys that changed web/ (src/qa-walk.ts), run beside the cycle. */
   qaWalk?: (input: import('../qa-walk.js').QaWalkInput) => Promise<{ defects: unknown[]; filed: string[]; noted: string[]; refused: string[] }>;
   /** GY-4917: the served commit when it is `sha` or descends from it, else null, for a hold until a commit is deployed. */

@@ -19,7 +19,7 @@ export interface GoalReviewPorts {
   createWork: (body: Record<string, unknown>, requestId: string) => Promise<{ key: string }>;
   /** GY-5420: the commit the running dashboard serves now. */
   served: () => Promise<string | null> | string | null;
-  /** POSTs `work/:id/goal-review` as the loop's coordinator; a start's answer names the outcome the server recorded (GY-5427). */
+  /** POSTs `work/:id/goal-review` as the loop's coordinator. */
   record: (anchor: Work, body: Record<string, unknown>, requestId: string) => Promise<unknown>;
   /** GY-5461: POSTs `work/:id/request` as the loop's coordinator: the line a repeated finding adds to the open item it repeats. */
   note: (item: Pick<Work, 'id' | 'key'>, text: string, requestId: string) => Promise<unknown>;
@@ -29,15 +29,11 @@ const firstLine = (error: unknown) => (error instanceof Error ? error.message : 
 
 export async function runGoalReview(input: GoalReviewInput, ports: GoalReviewPorts, now = () => new Date()): Promise<Pick<GoalReview, 'state' | 'shortfalls' | 'screenshots' | 'reason'>> {
   const { goal, anchor, items, open } = input, run = now().toISOString(), keys = items.map(item => item.key);
-  // GY-5427: the outcome judged is the one the review's start recorded — the goal's own, read by the server from every item
-  // delivered (src/server/goal-review.ts) — since the anchor the loop's own read held may be a later item. Its own anchor's stands in.
-  const own = anchor.why?.trim() || anchor.description?.trim() || null;
-  const post = (body: Record<string, unknown>, step: string, outcome: string | null) => ports.record(anchor, { goal, items: keys, ...(outcome ? { outcome } : {}), ...body }, `goal-review:${anchor.key}:${run}:${step}`);
-  const started = await post({ state: 'running' }, 'running', own) as { outcome?: string | null } | null | undefined;
-  const outcome = started?.outcome?.trim() || own;
-  const record = (body: Record<string, unknown>, step: string) => post(body, step, outcome);
+  const record = (body: Record<string, unknown>, step: string) => ports.record(anchor, { goal, items: keys, ...body }, `goal-review:${anchor.key}:${run}:${step}`);
+  await record({ state: 'running' }, 'running');
   let verdict: Pick<GoalReview, 'state' | 'shortfalls' | 'screenshots'>;
   try {
+    const outcome = anchor.why?.trim() || anchor.description?.trim() || null;
     const pages = goalPages(goal, outcome, items), servedAt = await ports.served();
     let shots = await ports.capture({ goal, pages });
     if (!shots.length) throw new Error('no page of the running dashboard was captured');
