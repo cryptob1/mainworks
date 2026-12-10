@@ -127,7 +127,7 @@ test.describe('e2e:pages-seeded-review — GY-5617: the Tests page lists 50 case
       expect(new URL(page.url()).hash, 'the link keeps the page on its own address').not.toBe(`#case-${far}`);
       await page.getByRole('button', { name: `Case: ${far} ×`, exact: true }).click();
       await expect(rows).toHaveCount(50);
-      await expect(page.getByRole('button', { name: `All ${ledgerCases}`, exact: true }), 'the filter that hid the case is lifted').toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: `All ${list.cases.length + list.manual.length}`, exact: true }), 'the filter that hid the case is lifted').toHaveAttribute('aria-pressed', 'true');
 
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${width} px never scrolls sideways`).toBeLessThanOrEqual(0);
       await expect(main, `the Tests page is left on no loading line at ${width} px`).not.toHaveText(loadingLine);
