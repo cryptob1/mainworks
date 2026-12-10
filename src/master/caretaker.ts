@@ -112,7 +112,7 @@ async function startCaretakerProbeServer(
       const account = registry.accounts.find(entry => entry.name === name && entry.credential.host === config.hostId);
       const runtime = registry.runtimes.find(entry => entry.name === account?.runtime);
       if (!account || !runtime) return send(404, { error: `${name} is not a registry account on ${config.hostId}; caretaker registry lists this host's accounts` });
-      const quota = await probeRegistryAccount(registry, account, runtime, { smoke: deps.smoke });
+      const quota = await probeRegistryAccount(registry, account, runtime, { smoke: deps.smoke, loginHome: config.loginHome, hostId: config.hostId, registryLoginHome: registry.loginHome });
       const line = quota.state === 'available'
         ? `${name} passed its live check`
         : `${name} ${quota.loggedIn === false ? 'is not logged in' : `is ${quota.state}`}: ${quota.reason ?? 'no reason given'}`;

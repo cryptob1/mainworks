@@ -354,6 +354,9 @@ export const piModelArgs = (modelId: string) => {
 /** The adapter for `kind`, or undefined for a kind Mainworks knows nothing of. */
 /** The remedy for a session stuck on its runtime's first-run screen, or null when the screen is not one. */
 export const runtimeAdapter = (kind: string | null | undefined): RuntimeAdapter | undefined => kind ? adapters.get(kind) : undefined;
+/** The variable that carries an account home: the runtime contract's own, else the kind's known one (GY-180, GY-5656). */
+export const homeVariableFor = (kind: string, contract?: { homeVariable?: string | null } | null): string | null =>
+  contract?.homeVariable ?? runtimeAdapter(kind)?.home?.variable ?? null;
 /** Every adapter. */
 export const runtimeAdapters = (): RuntimeAdapter[] => [...adapters.values()];
 /**
