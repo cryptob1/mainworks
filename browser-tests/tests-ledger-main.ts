@@ -6,9 +6,10 @@ import { listen } from '../tests/helpers/http-server.js';
 import { createHash } from 'node:crypto';
 
 // GY-5366: a control plane over the test ledger a live install builds up: 600 repository cases, each
-// with its last 20 batch-gate runs, every run carrying the last 20 lines of each Playwright step's
-// output as the e2e runner records them (src/e2e/runner.ts). Written through the same calls the
-// run routes make, so /api/tests serves this ledger exactly as it serves a live one.
+// with its last 20 runs, every run carrying the last 20 lines of each Playwright step's output as
+// the e2e runner records them (src/e2e/runner.ts). Every fifth run is a served release's, the rest
+// the batch gate's (GY-5617), so each case has a Served cell in the matrix. Written through the same
+// calls the run routes make, so /api/tests serves this ledger exactly as it serves a live one.
 const [database] = process.argv.slice(2);
 const cases = 600, runs = 20;
 const store = new Store(database!); await store.init();
@@ -24,7 +25,7 @@ for (let run = 0; run < runs; run++) {
     const failed = (index + run) % 17 === 0;
     const steps = Array.from({ length: 1 + index % 3 }, (_, step) => ({ index: step, name: `run browser-tests/${id}.spec.ts part ${step + 1}`, kind: 'command' as const,
       outcome: failed && step === 0 ? 'fail' as const : 'pass' as const, output: Array.from({ length: 20 }, (_, n) => line(id, n + step * 20)) }));
-    return recordCaseRun(store, gate, id, { revision: 1, runId: `gate-${run}-${id}`, baseUrl: 'http://127.0.0.1:4400', sha: sha(`${run}`), environment: 'batch-gate', durationMs: 42_000, outcome: failed ? 'fail' : 'pass',
+    return recordCaseRun(store, gate, id, { revision: 1, runId: `gate-${run}-${id}`, baseUrl: 'http://127.0.0.1:4400', sha: sha(`${run}`), environment: run % 5 === 0 ? 'production' : 'batch-gate', durationMs: 42_000, outcome: failed ? 'fail' : 'pass',
       executed: steps.length, failingStep: failed ? { index: 0, name: steps[0]!.name, reason: 'expected the page to read its items' } : null, steps }, undefined, 'owner/project');
   }));
 }
