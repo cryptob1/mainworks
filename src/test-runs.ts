@@ -105,7 +105,7 @@ const linkRows = (items: IndexRow[], proof: (proof: string) => boolean): LinkRow
 type IndexRow = { id: string; key: string; stage: string | null; criteria: IndexedCriteria };
 
 /** The items whose criteria name case `id`, each with its title and the criteria in their own words: what an opened case shows (GY-5617). */
-export async function caseLinks(db: Queryable, id: string): Promise<ProofLink[]> {
+async function caseLinks(db: Queryable, id: string): Promise<ProofLink[]> {
   const items = (await db.query(`SELECT id::text AS id, key, stage, criteria FROM work_index WHERE criteria IS NOT NULL AND criteria->'criteria' @> $1::jsonb ORDER BY number`, [JSON.stringify([{ proofs: [`e2e:${id}`] }])])).rows as IndexRow[];
   return linksOf(linkRows(items, proof => proof === `e2e:${id}`));
 }
