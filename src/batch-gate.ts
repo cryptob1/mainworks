@@ -30,7 +30,8 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
-import { gatedCases, rerunKey, stepKey } from './model/gate-steps.js';
+import { maskSecrets } from './redaction.js';
+import { gatedCases, rerunKey, stepKey, type CaseFailure, type CaseVerdict } from './model/gate-steps.js';
 import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
@@ -88,7 +89,12 @@ interface GateLastOutcome {
   outcome: 'verified' | 'reverted' | 'timeout' | 'retry' | 'held' | 'error';
   reason: string | null;
   finishedAt: string;
-  cases?: Record<string, 'pass' | 'fail'>;
+  cases?: Record<string, CaseVerdict>;
+}
+/** GY-5600: the detail a failing case carries, from its runner's failure with credentials masked. */
+function caseFailure(failure: CheckFailure): CaseFailure {
+  const reason = failure.step?.reason ?? failure.detail;
+  return { step: failure.step ? { index: failure.step.index, name: maskSecrets(failure.step.name) } : null, reason: reason ? maskSecrets(reason) : null, output: failure.output.slice(-20).map(maskSecrets) };
 }
 interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
@@ -96,8 +102,8 @@ interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; r
 export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string; filedKey?: string }
 /** A check's failing step and the tail of its output, as one run reported them. */
-/** `steps` (GY-5608): an e2e case's failing steps with the test files each runs. */
-export interface CheckFailure { detail: string | null; output: string[]; steps?: { index: number; name: string; files: string[] }[] }
+/** `step` (GY-5600): the e2e case's failing step as its runner named it; `steps` (GY-5608): its failing steps with the test files each runs. */
+export interface CheckFailure { detail: string | null; output: string[]; step?: { index: number; name: string; reason: string }; steps?: { index: number; name: string; files: string[] }[] }
 /** A check's failing step and output as one text. */
 export const failureLines = (failure: CheckFailure | undefined) => [failure?.detail ?? '', ...failure?.output ?? []].join('\n');
 /** How a gate filing shows a failure, a few KB at most, so its Builder sees exactly what failed. */
@@ -114,6 +120,8 @@ export interface GateRecord {
   inFlight: {
     tip: string; startedAt: string; files?: string[]; checks?: string[]; results?: Record<string, string[]>;
     step?: string; progress?: string; waitedMs?: number; seenAt?: string;
+    /** GY-5600: each case's last failure in this flight — batch run, re-run or bisect probe — by case id. */
+    failures?: Record<string, CaseFailure>;
     run?: { commit: string; input: string; directory: string }; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
@@ -127,8 +135,8 @@ export interface GateRecord {
   reverts?: { item: string; at: string }[];
   /** GY-5284: the culprit whose revert was running when the run timed out, by its merge sha and the check it failed; the next run on a tip that still holds that merge and still gates that check starts with the revert, and a reverted, held or verified outcome ends it. */
   culprit?: { sha: string; check: string };
-  /** GY-5592: the steps a run that settled no verdict finished past `verified` (its last tip `tip`), keyed as `inFlight.results` keys them. GY-5607: the next check past that same verified commit, on any tip, reads each case's result on each commit before running it; a reverted, held or verified outcome ends it. */
-  kept?: { tip: string; verified: string; results: Record<string, string[]> };
+  /** GY-5592: the steps a run that settled no verdict finished past `verified` (its last tip `tip`), keyed as `inFlight.results` keys them. GY-5607: the next check past that same verified commit, on any tip, reads each case's result on each commit before running it; a reverted, held or verified outcome ends it. GY-5600: `failures` keeps the failing-step detail of each case that failed beside them, so a check that reuses a result still names the step. */
+  kept?: { tip: string; verified: string; results: Record<string, string[]>; failures?: Record<string, CaseFailure> };
   catalogMs: number | null;
   verifiedRuns?: { ms: number; at: string }[];
   /** GY-5661: each release check that verified, reverted or held, oldest first, with the items a revert named; red-main minutes are read from it. */
@@ -337,7 +345,7 @@ export function gateOutcomeReason(outcome: GateOutcome): string | null {
 const stepLabel = (detail: string | null | undefined) => /^(step \d+ .+?)(?:: |$)/.exec(detail ?? '')?.[1] ?? null;
 /** GY-5592: the steps a run that settled no verdict finished past `verified`, for the next check past it (GY-5607: on any tip); null when it finished none. */
 const keptSteps = (flight: GateRecord['inFlight'], verified: string | null): NonNullable<GateRecord['kept']> | null =>
-  flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results } : null;
+  flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results, ...(flight.failures ? { failures: flight.failures } : {}) } : null;
 
 /** Runs one gate from the last verified commit to main's tip (or adopts an in-flight batch), updating `record` in place. */
 export async function runGate(ports: GatePorts, record: GateRecord): Promise<GateOutcome> {
@@ -394,7 +402,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const kept = !adopted && record.kept?.verified === verified ? record.kept : null;
   const finished: Record<string, string[]> = { ...(adopted?.results ?? kept?.results ?? {}) };
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };
-  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };
+  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, ...(kept?.failures ? { failures: kept.failures } : {}), ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };
   if (adopted?.seenAt) patchFlight({ seenAt: at(), waitedMs: (adopted.waitedMs ?? 0) + Math.max(0, ports.now() - Date.parse(adopted.seenAt)) });
   await ports.checkpoint?.();
   const step = async (label: string) => { patchFlight({ step: label.slice(0, 200) }); await ports.checkpoint?.(); };
@@ -443,6 +451,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         else if (testsAt !== null && ports.now() - testsAt > fileBound) { resolve([...runChecks]); stop.abort(new Error(`a test file ran past the ${minutes(trialFileTimeoutMs)}-minute per-file timeout`)); }
       }, 1000); })]);
       tick();
+      const caseFails = failed.filter(check => check.startsWith('e2e:') && ports.seen?.failures?.[`${commit} ${check}`]);
+      if (caseFails.length) patchFlight({ failures: { ...record.inFlight!.failures, ...Object.fromEntries(caseFails.map(check => [check.slice(4), caseFailure(ports.seen!.failures![`${commit} ${check}`]!)])) } });
       for (const file of ports.seen?.flaked ?? []) noteFlake(file);
       ports.seen?.flaked.clear();
       if (ports.now() > deadline()) throw new GateTimeout();
@@ -768,7 +778,7 @@ export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: bo
   return {
     smoke: { on: gateSmoke?.enabled !== false, ...(gateSmoke ? { by: gateSmoke.by, at: gateSmoke.at, ...(gateSmoke.history?.length ? { history: gateSmoke.history } : {}) } : {}) },
     verified: record.verified ? short(record.verified) : null, verifiedAt: record.verifiedAt,
-    inFlight: gateInFlightSummary(record.inFlight),
+    inFlight: record.inFlight ? { ...gateInFlightSummary(record.inFlight)!, cases: gatedCases(record.inFlight) ?? {} } : null,
     lastOutcome: record.lastOutcome ? { ...record.lastOutcome, tip: record.lastOutcome.tip ? short(record.lastOutcome.tip) : null } : null,
     held: record.held, revertRate: `${rate.reverted}/${rate.merges}`, diagnosticsAt: record.diagnosticsAt, diagnostics: record.diagnosticsRun ?? null, catalogMs: record.catalogMs,
     previewCases: Object.values(record.previewCases ?? {}).map(run => ({ ...run, commit: short(run.commit) })),

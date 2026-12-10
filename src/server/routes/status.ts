@@ -1,3 +1,4 @@
+import { serveRecordVersion } from '../../serve-app.js';
 import { deliveryStatus } from '../../model/delivery-status.js';
 import { readBranchDeploys } from '../../deploy-commands.js';
 import { shippedCounts } from '../../model/board.js';
@@ -262,7 +263,7 @@ export const statusRoutes = defineRoutes('status', [
       // A scoped operator agent or a reporter sees only its own items, so its facts are its own read.
       const { value: facts, at } = actor.role === 'operator-agent' || actor.role === 'reporter' || statusRefreshOff()
         ? { value: await statusFacts(services, actor, operatorVisible), at: now }
-        : await refreshed(services.engine, () => statusFacts(services, refreshActor, items => items), now);
+        : await refreshed(services.engine, () => statusFacts(services, refreshActor, items => items), now, () => serveRecordVersion(servingCheckout(services.engine).servingRoot));
       const fleet = !['admin', 'coordinator', 'reader', 'slice-lead'].includes(actor.role) ? null
         : host ? await services.agentRegistry.snapshot(host) : facts.fleet;
       return statusAnswer(services, actor, { ...facts, fleet }, at, now);
