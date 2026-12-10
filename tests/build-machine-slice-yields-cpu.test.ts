@@ -5,16 +5,18 @@ import { join } from 'node:path';
 import { fakeHosts } from './helpers/fake-hosts.js';
 
 const proof = 'integration:build-machine-slice-yields-cpu';
+/** The fixture host's 32 GiB of RAM: GY-5613's memory caps sit at 70% and 85% of it. */
+const dropinText = `[Slice]\nCPUWeight=20\nMemoryHigh=${Math.floor(32 * 2 ** 30 * 70 / 100)}\nMemoryMax=${Math.floor(32 * 2 ** 30 * 85 / 100)}\n`;
 
 test(`${proof} — preparation persists the build user's slice weight, repairs its removal, and fails if systemd refuses it`, async () => {
   const hosts = await fakeHosts('build-slice', [{ name: 'box' }]);
   const dropin = join(hosts.host('box'), 'etc/systemd/system/user-1001.slice.d/50-mainworks-compute.conf');
-  assert.equal(await readFile(dropin, 'utf8'), '[Slice]\nCPUWeight=20\n');
+  assert.equal(await readFile(dropin, 'utf8'), dropinText);
   assert.match(await readFile(join(hosts.host('box'), 'log'), 'utf8'), /systemctl daemon-reload/);
   assert.match(await readFile(join(hosts.host('box'), 'log'), 'utf8'), /systemctl set-property --runtime user-1001.slice CPUWeight=20/);
   await rm(dropin);
   await hosts.prepare('box');
-  assert.equal(await readFile(dropin, 'utf8'), '[Slice]\nCPUWeight=20\n');
+  assert.equal(await readFile(dropin, 'utf8'), dropinText);
   await writeFile(join(hosts.host('box'), 'systemctl-refuse'), 'systemd refused write');
   await assert.rejects(hosts.prepare('box'), /systemd refused write/);
 });

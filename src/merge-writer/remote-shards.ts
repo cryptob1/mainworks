@@ -361,12 +361,13 @@ export function remoteShardSummary(runs: readonly RemoteShardRun[], probes?: rea
     latest: latest ? { run: latest.label ?? 'merge trial', shards: latest.shards, remote: latest.remote, ...(latest.lead ? { lead: `The Lead machine ran ${latest.lead} shard${latest.lead === 1 ? '' : 's'}: no build machine was ready` } : {}) } : { run: 'none', shards: 0, remote: 0 } };
 }
 
-export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 'away' | 'update' | 'updateError' | 'older' | 'perInstallPool' | 'memoryCapped' | 'e2eLocal' | 'migrated' | 'login' | 'sliceCpuWeight' | 'local'>[], listed?: ReadonlySet<string>) => {
+export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 'away' | 'update' | 'updateError' | 'older' | 'perInstallPool' | 'memoryCapped' | 'e2eLocal' | 'migrated' | 'login' | 'sliceCpuWeight' | 'sliceMemoryCapped' | 'local'>[], listed?: ReadonlySet<string>) => {
   const first = new Map<string, (typeof probes)[number]>();
   for (const probe of probes) if (!probe.local && !first.has(machineName(probe.host))) first.set(machineName(probe.host), probe);
   return [...first].flatMap(([key, probe]) => {
     const isListed = listed?.has(key) ?? false, subject = `host ${probe.host}`, add = hostAddCommand(probe.host, probe.login);
-    if (!probe.away && typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20) return [{ subject, text: `${key}: build work lacks the low CPU slice weight; run ${add} --prepare`, next: `Run ${add} --prepare` }];
+    const slice = probe.away ? '' : [typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20 ? 'the low CPU slice weight' : '', probe.sliceMemoryCapped === false ? 'the slice memory cap' : ''].filter(Boolean).join(' and ');
+    if (slice) return [{ subject, text: `${key}: build work lacks ${slice}; run ${add} --prepare`, next: `Run ${add} --prepare` }];
     const notes = (prefix = '') => [probe.perInstallPool ? `${prefix}per-install trial-slots pool` : '', probe.memoryCapped ? 'still memory-capped' : ''].filter(Boolean).join(', ');
     if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its mainworks-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
     if (!probe.away && probe.updateError) return [{ subject, text: `${probe.host} keeps taking shards${notes('with the old ') ? ` (${notes('with the old ')})` : ''} but did not take this release's helper: ${probe.updateError}`, next: isMissingSignersUpdateError(probe.updateError) ? `Run mainworks host add ${hostLoginTarget(probe.host, probe.login)} once (sudo asked once)` : isListed ? `Fix the helper update error on ${key}; the loop retries hourly` : `Run ${add}` }];
