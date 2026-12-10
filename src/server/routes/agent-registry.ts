@@ -44,6 +44,8 @@ export const agentRegistryRoutes = defineRoutes('agent-registry', [
       return context.services.agentRegistry.mutate(context.actor, 'login-home.set', { loginHome, reason }, context.idempotencyKey());
     },
   },
+  // GY-5611: the loop puts a stopgap's field back once its item is live.
+  { method: 'POST', path: '/api/agent-registry/stopgaps/restore', handle: async context => context.services.agentRegistry.mutate(context.actor, 'stopgap.restore', await parseJson(context), context.idempotencyKey()) },
   {
     method: 'POST', path: /^\/api\/agent-registry\/sessions\/([0-9a-f-]{36})\/end$/,
     handle: async (context, [id]) => context.services.agentRegistry.endSession(context.actor, id, await parseJson(context), context.idempotencyKey()),
