@@ -2,7 +2,7 @@ import { record } from '../../store/mutations.js';
 import { wakeJob } from '../../store.js';
 import { activeLease } from '../../model.js';
 import { submittedBranchMoved } from '../../model/assignment.js';
-import { endAttempt } from '../../pipeline-speed.js';
+import { endAttempt, stopLaunchRefusals } from '../../pipeline-speed.js';
 import type { Ctx } from './types.js';
 import { endedBySubmission } from '../leases.js';
 
@@ -21,4 +21,5 @@ export async function run(c: Ctx) {
   // GY-5028: the ending always names a cause: the failure, else the stated cause, else releasedWithoutCause.
   endAttempt(work, data.epoch, 'released', now, data.failure?.message ?? data.cause ?? releasedWithoutCause);
   work.lease = null;
+  stopLaunchRefusals(work, now);
 }
