@@ -159,6 +159,23 @@ function App() {
     });
     return () => controller.abort();
   }, [token, signingIn, opened]);
+  // GY-5657: a tokenless first read that failed (the control plane starting after a deploy, or the network)
+  // has nothing else reading /api/status, so the page could never open; read it here, retrying until it answers.
+  useEffect(() => {
+    if (token || !awaitingStatus) return;
+    const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined, active = true;
+    const read = async () => {
+      try {
+        const response = await fetch('/api/status', { headers: { 'X-Mainworks-View': 'dashboard' }, signal: controller.signal });
+        if (await endedSession(response)) { forget(); setError(SESSION_ENDED); return; }
+        if (response.status === 401) { setAwaitingStatus(false); setSigningIn(true); return; }
+        if (!response.ok) throw new Error(RECONNECTING);
+        setStatus(await response.json());
+      } catch { if (active) timer = setTimeout(read, 5000); }
+    };
+    void read();
+    return () => { active = false; controller.abort(); clearTimeout(timer); };
+  }, [token, awaitingStatus]);
   // The sign-in page verifies the token first (web/pages/login.tsx); polling starts once the page is open.
   const live = opened;
   useEffect(() => {

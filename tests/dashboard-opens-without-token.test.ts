@@ -81,6 +81,26 @@ test('e2e:dashboard-opens-without-token — a tokenless local dashboard opens at
       await context.close();
     }
 
+    // AC-1: a first read that fails (the control plane starting after a deploy, or the network) still opens the
+    // Work page once the server answers, without a reload and without token wording.
+    for (const failure of ['503', 'network'] as const) {
+      const retried = await watchedPage(browser);
+      let snapshotReads = 0;
+      await retried.page.route('**/api/work-snapshot', async route => {
+        if (snapshotReads++ > 0) return route.continue();
+        if (failure === '503') return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'The control plane is starting' }) });
+        await route.abort('failed');
+      });
+      try {
+        await retried.page.goto(`${plane.url}/#work`);
+        await retried.page.locator('header.main-top-bar').waitFor({ state: 'visible', timeout: 5_000 });
+        await retried.page.locator('table.work-table tbody [data-row]').first().waitFor({ state: 'visible', timeout: 20_000 });
+        assert.ok(snapshotReads > 1, `the first read (${failure}) failed and was read again`);
+        assert.deepEqual(await retried.page.evaluate(() => (window as any).__tokenCheckText), [], 'no token-check wording while it recovers');
+        assert.doesNotMatch(await retried.page.locator('body').innerText(), tokenWording, 'no token wording while it recovers');
+      } finally { await retried.context.close(); }
+    }
+
     // AC-2: requireBrowserToken leaves a tokenless browser on the form.
     const restoreRequire = patchEnv({ MAINWORKS_REQUIRE_BROWSER_TOKEN: 'true' });
     try {
