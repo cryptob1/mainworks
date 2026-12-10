@@ -182,7 +182,7 @@ test('unit:registry-propose-names-master-role — a proposal over a host with th
   patchEnv({ XDG_DATA_HOME: join(home, '.local/share') }, t);
   const preview = await registryCommand({ hostId: HOST }, ['propose', '--directory', directory],
     { read: async () => emptyRegistry(), write: async () => { throw new Error('a preview stores nothing'); } },
-    { home, executables: () => false }) as any;
+    proposeOptions(home)) as any;
   const roles = Object.fromEntries(preview.proposal.roles.map((role: any) => [role.name, role]));
   assert.deepEqual(Object.keys(roles), ['worker', 'reviewer', 'producer', 'master', 'caretaker'], 'the proposal names the master role alongside the worker, reviewer and producer roles');
   const named = ['claude-a', 'claude-b', 'claude-c'];
@@ -203,7 +203,7 @@ test('unit:registry-propose-dedupes-symlinked-homes — a login home that is a s
   patchEnv({ XDG_DATA_HOME: join(home, '.local/share') }, t);
   const preview = await registryCommand({ hostId: HOST }, ['propose', '--directory', directory],
       { read: async () => emptyRegistry(), write: async () => { throw new Error('a preview stores nothing'); } },
-      { home, executables: () => false }) as any;
+      proposeOptions(home)) as any;
     const names = preview.proposal.accounts.map((account: any) => account.name);
     assert.deepEqual(names, ['claude-a', 'opencode-a'], 'one account per login, named after the real directory');
     for (const role of preview.proposal.roles) {
