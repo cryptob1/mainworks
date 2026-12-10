@@ -11,10 +11,15 @@
 //   node scripts/goal-review-pages.mjs --url URL --token-file FILE (--goal NAME | --explore) --pages goals,map [--viewports 1280x800,390x844] --out DIR
 //
 // Prints one JSON object: {"shots": ["goal-review-goals-1280.png", …], "notes": {"goal-review-map-390.png": "scrolls 40 px sideways"}, "refused": ["POST /api/…"], "defects": [{route, symptom, detail, screenshot}]}
+//
+// GY-5651: the loading line a page is read on is scripts/page-loading-line.mjs's: a line of the page's own, never a sentence
+// that quotes one. The Caretaker list reports the line a browser was stuck on, and read from the whole body's text it left every
+// page whose list the walk opened filed as stuck.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
+import { shownLoadingLine } from './page-loading-line.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const { launchBrowser } = await import(pathToFileURL(join(root, 'scripts/demo-server.mjs')).href);
@@ -27,16 +32,15 @@ if (!url || !(goal || explore) || !arg('--token-file')) { console.error('usage: 
 const token = (await readFile(arg('--token-file'), 'utf8')).trim();
 await mkdir(out, { recursive: true });
 
-const loadingLine = /(?:Verifying|Reading|Loading|Reconnecting)[^\n]*…/;
 /** Waits until the page is past sign-in and has read what it shows (no line still verifying, reading, loading or reconnecting), then lets what it fetched settle. */
 const settle = async (tab, timeout = 20_000, passes = 4) => {
   for (let pass = 0; pass < passes; pass++) {
-    await tab.waitForFunction(source => document.body.innerText.trim() && !new RegExp(source).test(document.body.innerText), loadingLine.source, { timeout }).catch(() => {});
+    await tab.waitForFunction(shownLoadingLine, true, { timeout, polling: 250 }).catch(() => {});
     await tab.waitForTimeout(500);
   }
 };
 /** The loading line still showing once the page had its wait, or null. */
-const stuckLine = async tab => loadingLine.exec(await tab.evaluate(() => document.body.innerText))?.[0] ?? null;
+const stuckLine = tab => tab.evaluate(shownLoadingLine);
 /** Opens every shortened list on the Goals page, so a goal past its list's fifth row can be opened. */
 const expandLists = async tab => {
   for (let more = tab.getByRole('button', { name: /^Show \d+ more$/ }); await more.count() > 0; more = tab.getByRole('button', { name: /^Show \d+ more$/ })) await more.first().click();
