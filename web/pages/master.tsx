@@ -12,7 +12,7 @@ import { MoreDetails, PageHeader } from '../components/page-layout';
 import ProductPage from './product';
 import { SreActionList } from '../components/sre-actions';
 import type { SreActionsView } from '../../src/server/routes/sre-actions';
-import { leadLoadText, type LeadLoad } from '../../src/flow-numbers';
+import { leadLoadText, reactiveSplitText, type LeadLoad } from '../../src/flow-numbers';
 import { flowReport } from '../flow';
 import { deliveredEntries, queuedLines, readQueue, shownHistory, writeQueue, type QueuedMessage } from '../lead-queue';
 import { goalOrder, leadFeed, ledgerKinds, typedWords, type FeedDecision, type FeedRepair, type LeadEntry, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
@@ -149,6 +149,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [heldFromApi, setHeldFromApi] = useState<HeldRow[]>([]);
   const [sre, setSre] = useState<SreActionsView | null>(null);
   const [load, setLoad] = useState<{ '6h'?: LeadLoad | null; '24h'?: LeadLoad | null } | null>(null);
+  // GY-5596: the fixes merged in 6 and 24 hours, by source; a window with none is left out.
+  const [fixes, setFixes] = useState<string[]>([]);
   const [tab, setTab] = useState<MasterTab>(() => masterTabFromHash(typeof location === 'undefined' ? '' : location.hash));
   const [draft, setDraft] = useState('');
   const [boxNote, setBoxNote] = useState('');
@@ -169,7 +171,10 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const read = () => {
     refreshTyped();
     // GY-5574: the Lead machine's load against its cores over 6 and 24 hours, from the flow numbers. GY-5585: a report without a window reads as none (the page never faults on it).
-    void flowReport(api).then(flow => setLoad({ '6h': flow['6h']?.leadLoad, '24h': flow['24h']?.leadLoad }), () => {});
+    void flowReport(api).then(flow => {
+      setLoad({ '6h': flow['6h']?.leadLoad, '24h': flow['24h']?.leadLoad });
+      setFixes((['6h', '24h'] as const).flatMap(window => reactiveSplitText(flow[window]) ?? []));
+    }, () => {});
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
     void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => { setLedger(Array.isArray(body) ? body : []); setLedgerLoaded(true); }, () => {});
     void api('sre-actions').then(body => setSre(Array.isArray(body?.actions) ? body : null), () => {});
@@ -447,6 +452,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         {(load?.['6h'] || load?.['24h']) && <p className="lead-summary lead-load muted" data-lead-load>
           {`Lead machine load: ${(['6h', '24h'] as const).flatMap(window => leadLoadText(load[window]) ? [`${leadLoadText(load[window])} over ${window === '6h' ? 6 : 24} hours`] : []).join('; ')}.`}
         </p>}
+        {fixes.length > 0 && <p className="lead-summary muted" data-reactive-split>{`Fixes merged: ${fixes.join('; ')}.`}</p>}
         {/* GY-5170: the SRE's latest five actions as brief lines; History keeps the full lines with each reason. */}
         <SreActionList view={sre} now={now} brief/>
         {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails className="lead-summary" summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
