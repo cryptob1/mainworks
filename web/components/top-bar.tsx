@@ -45,7 +45,7 @@ type GoalPace = { day: Partial<Pick<FlowNumbers, 'goalMergesPerDay' | 'merges' |
 
 /**
  * GY-5426: the pill's headline is goal velocity — milestone merges a day over the flow's last 24 hours — and the share of the
- * day's merges that were fixes, never the raw merge count. It is the one place the app shows these two figures, worded short ('Milestones 3/day · 22% fixes')
+ * day's merges that were fixes, never the raw merge count. The Lead page's 'Fixes merged' line (GY-5596) adds the fixes' count by source; here both figures are worded short ('Milestones 3/day · 22% fixes')
  * so both fit the phone's row beside the whole fault status. A failed read keeps the last value with its age, which trims first. While the
  * first read is on its way there are no words: the pill shows the snapshot's figures in their place (MainTopBar).
  */
