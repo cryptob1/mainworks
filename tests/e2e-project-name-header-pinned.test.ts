@@ -136,10 +136,10 @@ test('unit:e2e-project-name-header-pinned — the case passes at 1280 and 390px 
 
     const file = 'e2e/cases/project-name-header.json';
     const definition = parseCase(file, await readFile(file, 'utf8'));
-    /** The case run whole against the plane: each browser step's output once it passed. */
+    /** The case run whole against the plane, from this checkout as the trial runs it from the head's: each browser step's output once it passed. */
     const run = async () => {
       let report: E2eReport | null = null;
-      await projectCaseSuite(root, token, { cases: [{ file, definition }], select: () => true, withholdSecrets: true,
+      await projectCaseSuite(process.cwd(), token, { cases: [{ file, definition }], select: () => true, withholdSecrets: true,
         artifactsDirectory: await temporaryDirectory('project-name-header-artifacts'), signal: AbortSignal.timeout(240_000), report: value => { report = value; } })
         .run(origin, null);
       const outcome = (report as E2eReport | null)?.cases.find(entry => entry.id === 'project-name-header');
