@@ -7,6 +7,7 @@ import { isClosed } from '../model/closure.js';
 import { goalName } from '../model/project-memory.js';
 import type { MasterSessionState } from './state.js';
 import type { MasterCause } from './master-stalled-delivery.js';
+import { isReactiveItem } from './stall-alarm.js';
 
 export const planReviewPrefix = 'plan-review:';
 const dayMs = 24 * 3_600_000;
@@ -37,9 +38,9 @@ export function planReviewCauses(work: readonly Work[], master: MasterSessionSta
       causes.push({ key: goalKey('goal-stalled', goal), digest: since.slice(0, 40), detail: `Milestone "${goal}" has ${open.length} open item(s) and none could move since ${since}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the milestone moves.` });
   }
   master.planStalls = stalls;
-  // GY-5381: yard repairs and host faults (a trial-host disk-floor cleanup) fix the host, not the plan; they stay out of the ratio.
-  const merged = live.filter(item => item.stage === 'done' && !item.yardRepair && !item.faultKey?.startsWith('host-cause:') && now - doneAt(item) < dayMs);
-  const reactive = merged.filter(item => item.type === 'bug');
+  // GY-5597: the same merges and reactive rule as the flow numbers' 24 hours, so the wake's share is the one `lead status` shows.
+  const merged = work.filter(item => { const at = Date.parse(item.delivery?.mergedAt ?? item.observation?.mergedAt ?? ''); return at > now - dayMs && at <= now; });
+  const reactive = merged.filter(isReactiveItem);
   if (merged.length && reactive.length / merged.length > reactiveShare)
     causes.push({ key: `${planReviewPrefix}reactive`, digest: 'episode', detail: `Reactive fixes are ${reactive.length} of ${merged.length} merges in the last 24 hours (${Math.round(100 * reactive.length / merged.length)}%, over 30%). Review the plan: find what keeps breaking and file its root fix ahead of new features.` });
   return causes;

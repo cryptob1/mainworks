@@ -10,7 +10,7 @@ import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { randomUUID } from 'node:crypto';
 import { loadCase, parseCase, type CaseFile } from '../e2e/case.js';
 import { projectCaseSuite } from '../release-project.js';
-import { defaultStepLanes, relayLane, summarizeStepEvidence, type CaseOutcome, type E2eReport } from '../e2e/runner.js';
+import { commandStepFiles, defaultStepLanes, relayLane, summarizeStepEvidence, type CaseOutcome, type E2eReport } from '../e2e/runner.js';
 import type { RunStepEvidence } from '../model/test-cases.js';
 import { confinedSession } from '../e2e/steps.js';
 import { composeProjectName } from '../compose-preview.js';
@@ -52,6 +52,8 @@ export interface TrialE2eCase {
   target?: string; durationMs?: number;
   /** GY-4732: the step that failed as the runner named it; `failingStep` is the sentence made of it. */
   failedStep?: { index: number; name: string; reason: string };
+  /** GY-5608: every failing step of the case's last attempt with the test files it runs, so the batch gate maps each to its culprit. */
+  failedSteps?: { index: number; name: string; files: string[] }[];
 }
 
 /** GY-3267: the most bytes of one kept screenshot (a small PNG) and the most cases whose screenshots one trial keeps. GY-4732: the most screenshots one recorded test run keeps. */
@@ -288,8 +290,12 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
           const failingStep = attempt?.failures
             ? attempt.failures.map(failed => [`step ${failed.index + 1} ${failed.name}: ${failed.reason}`, ...(outputOf(failed.index) ?? []).slice(-10)].join('\n')).join('\n')
             : step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one';
+          const definition = entry.caseFile.definition, failedSteps = (attempt?.failures ?? (step ? [step] : [])).map(failed => {
+            const ran = definition.steps[failed.index];
+            return { index: failed.index, name: failed.name, files: ran?.kind === 'command' ? commandStepFiles(ran) : [] };
+          });
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 1, target: served.origin, durationMs: outcome.durationMs,
-            failingStep, ...(step ? { failedStep: step } : {}),
+            failingStep, ...(step ? { failedStep: step } : {}), ...(failedSteps.length ? { failedSteps } : {}),
             ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         }
       }

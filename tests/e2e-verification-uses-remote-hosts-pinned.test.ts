@@ -153,3 +153,20 @@ test(`${proof} — a case the batch gate's run never started, then passed on its
   assert.equal((await runGate(ports, bootstrapGate('owner/project', '1'.repeat(40)))).outcome, 'verified', 'both cases pass their re-run');
   assert.deepEqual(filed, [`flake:${flaky}`], 'only the case that failed and then passed is filed as flaky');
 });
+
+// GY-5689: e2e:verification-uses-remote-hosts failed on 9d442be80c38 with KeyError: 'MAINWORKS_SHIM' in
+// tests/lead-adds-and-updates-hosts-without-owner.test.ts. Every shipped helper, before and after the rename, names its own
+// copy MAINWORKS_SHIM (src/host-shim-script.ts); GY-5025 respelled only the export line of the test's stand-in launchers as
+// the old prefix, so a pre-GY-3879 launcher exported a variable its own update code never read. A stand-in launcher exports
+// the variable its helper reads.
+test(`${proof} — every stand-in helper launcher and sshd names MAINWORKS_SHIM and MAINWORKS_SIGNERS, the names shipped helpers read`, async () => {
+  const { legacyPrefix } = await import('../bin/legacy-names.mjs');
+  const { readdir } = await import('node:fs/promises');
+  assert.match(hostShimScript, /export MAINWORKS_SHIM=/, 'the shipped helper names its own copy MAINWORKS_SHIM');
+  const offenders: string[] = [];
+  for (const name of (await readdir('tests')).filter(file => file.endsWith('.test.ts') && !file.startsWith('e2e-verification-uses-remote-hosts-pinned'))) {
+    const source = await readFile(join('tests', name), 'utf8');
+    if (/legacyPrefix\s*\}?\s*\+?\s*['"`]?_(SHIM|SIGNERS)\b/.test(source) || new RegExp(`${legacyPrefix}_(SHIM|SIGNERS)\\b`).test(source)) offenders.push(name);
+  }
+  assert.deepEqual(offenders, [], 'stand-ins name an old-prefix helper variable no shipped helper reads');
+});

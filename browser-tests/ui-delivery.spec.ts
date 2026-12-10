@@ -254,8 +254,8 @@ for (const role of ['admin', 'reader'] as const) {
       await releaseFixture(plane.url, repo.head);
       await apiOk(plane.url, operatorToken, 'scenarios', { body: { ...scenarioDefinition(await loadCase(repo.root, 'e2e/cases/delivery-check.json')), expectedRevision: 0 } });
       await plane.engine.execute({ id: 'operator', role: 'admin' }, 'create', null, { type: 'chore', title: 'Judge Delivery layout', criteria: [{ id: 'AC-1', text: 'Owner can read the release', proofs: ['manual:delivery-layout', 'check:delivery-judgement', 'e2e:delivery-check'] }], closedQuestions: [{ criterion: 'AC-1', proof: 'check:delivery-judgement', question: 'Is delivery readable?', criteria: ['yes', 'no'], pass: 'yes', state: [{ kind: 'criterion' }] }] }, randomUUID());
-      // More than a page: both passing and failed runs, with real step evidence.
-      for (let index = 0; index < 25; index++) await apiOk(plane.url, operatorToken, 'scenarios/delivery-check/runs', { body: {
+      // More than a page of 50: both passing and failed runs, with real step evidence.
+      for (let index = 0; index < 60; index++) await apiOk(plane.url, operatorToken, 'scenarios/delivery-check/runs', { body: {
         revision: 1, runId: `delivery-run-${index}`, baseUrl: plane.url, sha: repo.head, environment: 'local', durationMs: 10,
         outcome: index % 2 ? 'fail' : 'pass', executed: 1,
         failingStep: index % 2 ? { index: 0, name: 'Open Delivery', reason: 'Expected failed run' } : null,
@@ -302,7 +302,16 @@ for (const role of ['admin', 'reader'] as const) {
       await expect(page.getByText('Delivery response inspected').first()).toBeVisible();
       await expect(page.getByRole('img', { name: 'Screenshot delivery.png' })).toBeVisible();
       expect(await page.getByRole('img', { name: 'Screenshot delivery.png' }).evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      // GY-5617: History reads a page of 50 runs from the ledger when it opens; a page of older runs that cannot be read says so, and Show older runs reads it again.
+      await expect(page.locator('ul.run-history > li')).toHaveCount(50);
+      let refuse = true;
+      await page.route(url => url.pathname === '/api/tests/delivery-check/runs' && url.searchParams.has('before'), route => refuse ? route.fulfill({ status: 503, json: { error: 'The run ledger is restarting' } }) : route.fallback());
       await page.getByRole('button', { name: 'Show older runs' }).click();
+      await expect(page.locator('ul.run-history').locator('..').getByRole('alert')).toHaveText('Older runs could not be read (The run ledger is restarting). Show older runs tries again.');
+      refuse = false;
+      await page.getByRole('button', { name: 'Show older runs' }).click();
+      await expect(page.locator('ul.run-history > li')).toHaveCount(61);
+      await expect(page.locator('ul.run-history').locator('..').getByRole('alert')).toHaveCount(0);
       await openFold(page, 'Where tests run');
       await openFold(page, 'Lifecycle, waits and cleanup');
       await openFold(page, 'Manual and judged proofs');

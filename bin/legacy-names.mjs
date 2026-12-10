@@ -39,7 +39,7 @@ export async function prepareForwardHandover(root) {
     const { join, resolve, dirname } = await import('node:path');
     const { execFileSync } = await import('node:child_process');
     root = resolve(root);
-    if (!root.includes(`/.${legacyName}/cli-releases/`) && !existsSync(join(root, `.${legacyName}`, 'upgrade.json'))) return false;
+    if (![legacyName, 'mainworks'].some(name => root.includes(`/.${name}/cli-releases/`)) && !existsSync(join(root, `.${legacyName}`, 'upgrade.json'))) return false;
     const name = `bin/${legacyName}.mjs`;
     await writeFile(join(root, name), "#!/usr/bin/env node\nimport './mainworks.mjs';\n", { mode: 0o755 });
     const exclude = execFileSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], { encoding: 'utf8' }).trim();

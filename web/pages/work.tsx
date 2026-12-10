@@ -1,5 +1,5 @@
 import './work.css';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { relandHolds } from '../../src/model/board';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';
@@ -14,7 +14,7 @@ import { Agent, BuildLine } from '../fun';
 import Term from '../components/term';
 import { workState } from '../../src/model/work-state';
 import { goalName } from '../../src/model/project-memory';
-import { EmptyState } from '../components/page-layout';
+import { EmptyState, Paged } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
 import { plainDuration } from '../../src/pipeline-speed';
 import { flowStations, percent, reworkCauses } from '../../src/flow-numbers';
@@ -46,13 +46,6 @@ function Builder({ item, now }: { item: Work; now: number }) {
   if (!owner) return <>—</>;
   const named = item.lastAssignment?.owner === owner ? item.lastAssignment : undefined;
   return <>{named?.displayName ? <span className="agent" data-agent={owner} title={owner}>{named.displayName}</span> : <Agent id={owner}/>}{named?.runtime ? ` · ${named.runtime}` : ''}</>;
-}
-
-/** GY-3559: a long list shows 50 rows; each press of Show more adds 50. */
-const pageSize = 50;
-function Paged({ total, children }: { total: number; children(limit: number): ReactNode }) {
-  const [limit, setLimit] = useState(pageSize);
-  return <>{children(limit)}{total > limit && <button type="button" className="show-more" onClick={() => setLimit(limit + pageSize)}>Show {Math.min(pageSize, total - limit)} more</button>}</>;
 }
 
 function median(values: number[]): number | null {

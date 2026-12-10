@@ -4,6 +4,9 @@ import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { formatAge } from './model/duration.js';
 import type { GateRecord } from './batch-gate.js';
+import type { Work } from './model/work.js';
+import type { MergeLedgerState } from './model/merge-ledger.js';
+import { awaitsMerge, isBaseRepair, isGateRepair, isHotfix } from './model/merge-queue.js';
 
 export const timeoutHold = (held: GateRecord['held']): boolean => !!held && /timed out twice/.test(held.reason);
 
@@ -65,6 +68,19 @@ export function gateHoldAttention(record: Pick<GateRecord, 'held'> | null, now: 
   }];
 }
 
+/** GY-5610: two timed-out runs in a row: how many, the last one's longest step, and the upgrade that takes the gate's own fixes live; null otherwise. */
+export function gateTimeout(record: Pick<GateRecord, 'attempt'> | null): { times: number; text: string; step: string | null; next: string } | null {
+  const attempt = record?.attempt;
+  if (!attempt || attempt.timeouts < 2) return null;
+  const step = attempt.longest ? `${attempt.longest.step} (${Math.round(attempt.longest.ms / 60_000)} min)` : null;
+  return { times: attempt.timeouts, step, text: `The release check timed out ${attempt.timeouts} times in a row${step ? `; its longest step was ${step}` : ''}`,
+    next: 'The Lead takes the release check\'s own fixes live with mainworks upgrade' };
+}
+
+/** GY-5610: two timed-out runs in a row are one master status attention line. */
+export const gateTimeoutAttention = (record: Pick<GateRecord, 'attempt'> | null) => { const timedOut = gateTimeout(record);
+  return timedOut ? [{ subject: 'the release check', text: timedOut.text, next: `${timedOut.next}; this clears once a run passes` }] : []; };
+
 /** Diagnostics that last completed over 30 hours ago are one master status attention line. */
 export function diagnosticsAttention(record: Pick<GateRecord, 'diagnosticsAt' | 'diagnosticsRun'> | null, now: number): { subject: string; text: string; next: string }[] {
   if (!record?.diagnosticsAt || now - Date.parse(record.diagnosticsAt) <= 30 * 60 * 60_000) return [];
@@ -74,4 +90,24 @@ export function diagnosticsAttention(record: Pick<GateRecord, 'diagnosticsAt' | 
     text: `Daily diagnostics last completed ${formatAge(record.diagnosticsAt, now)} ago${run ? `; the last run ${formatAge(run.at, now)} ago ${run.outcome}${run.reason ? `: ${run.reason}` : ''}` : ''}`,
     next: 'The loop retries each cycle: fix what the last run names',
   }];
+}
+
+/** GY-5632: what main's release check last failed (its failing cases, else `release check held`) while it has not verified main since; null on a verified main. */
+export function mainRed(record: Pick<GateRecord, 'lastOutcome'> | null): string | null {
+  const last = record?.lastOutcome;
+  if (!last || last.outcome === 'verified') return null;
+  const failing = Object.entries(last.cases ?? {}).filter(([, result]) => result === 'fail').map(([id]) => id);
+  return failing.length ? failing.join(', ') : last.outcome === 'held' ? 'release check held' : null;
+}
+
+/** GY-5632: stop the line — while main is red only priority-0 heads, hotfixes and repairs land; every other approved head waits for main to verify. */
+export const waitsForGreenMain = (item: Pick<Work, 'priority' | 'title' | 'criteria'>) => item.priority !== 0 && !isHotfix(item) && !isGateRepair(item) && !isBaseRepair(item);
+
+/** GY-5632: the one line lead status and the Overview show while approved heads wait for a red main, or null. */
+export function mergesPaused(record: Pick<GateRecord, 'lastOutcome'> | null, work: readonly Work[]): { red: string; count: number; since: string; line: string } | null {
+  const red = mainRed(record);
+  if (!red) return null;
+  const ledger: Record<string, MergeLedgerState> = Object.fromEntries(work.flatMap(item => item.mergeLedger ? [[item.key, item.mergeLedger] as const] : []));
+  const count = work.filter(item => waitsForGreenMain(item) && awaitsMerge(item, ledger)).length;
+  return count ? { red, count, since: record!.lastOutcome!.finishedAt, line: `Merges paused: main red (${red}); ${count} approved heads wait` } : null;
 }

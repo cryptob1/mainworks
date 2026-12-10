@@ -21,18 +21,21 @@ const settledInPageSql = settledSummariesSql.replace(settledScan, 'FROM work_ind
  * A page of the work snapshot, read in the database: the page's numbers are chosen first from the
  * numbers alone (and, for a scoped reader, its visible work), then only those documents (or settled
  * summaries, for the bounded view) are read, so a page costs the same however large the ledger
- * grows. `full` pages whole documents; `bounded` pages the default view (open items whole,
- * settled deliveries summarized).
+ * grows. `full` pages whole documents; `bounded` pages the summaries (open items whole, settled
+ * deliveries summarized); `open` pages the view with no view asked for: the open items whole.
  */
-export async function snapshotPage(pool: pg.Pool, view: 'bounded' | 'full', page: SnapshotPage): Promise<{ work: Work[]; now: string; jobs: IntegrationJob[]; hasMore: boolean; nextCursor?: number }> {
+export async function snapshotPage(pool: pg.Pool, view: 'open' | 'bounded' | 'full', page: SnapshotPage): Promise<{ work: Work[]; now: string; jobs: IntegrationJob[]; hasMore: boolean; nextCursor?: number }> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const after = page.cursor ?? 0;
     // A scoped reader's keys are matched on the index, so choosing its page detoasts no document.
-    const numbers = (await client.query('SELECT w.number FROM work_items w LEFT JOIN work_index i ON i.id = w.id WHERE w.number > $1 AND ($3::text[] IS NULL OR w.id::text = ANY($3) OR i.key = ANY($3)) ORDER BY w.number LIMIT $2', [after, page.pageSize + 1, page.visible ?? null])).rows.map(row => Number(row.number));
+    const visible = '($3::text[] IS NULL OR w.id::text = ANY($3) OR i.key = ANY($3))';
+    const numbers = (await client.query(view === 'open'
+      ? `SELECT w.number FROM work_items w JOIN work_index i ON i.id = w.id WHERE w.number > $1 AND i.stage <> 'done' AND ${visible} ORDER BY w.number LIMIT $2`
+      : `SELECT w.number FROM work_items w LEFT JOIN work_index i ON i.id = w.id WHERE w.number > $1 AND ${visible} ORDER BY w.number LIMIT $2`, [after, page.pageSize + 1, page.visible ?? null])).rows.map(row => Number(row.number));
     const hasMore = numbers.length > page.pageSize, selected = numbers.slice(0, page.pageSize), last = selected.at(-1) ?? after;
-    const rows = !selected.length ? [] : view === 'full'
+    const rows = !selected.length ? [] : view === 'full' || view === 'open'
       ? (await client.query('SELECT number, document FROM work_items WHERE number = ANY($1::bigint[])', [selected])).rows
       : [
         ...(await client.query(settledInPageSql, [selected])).rows,

@@ -20,7 +20,7 @@ import { humanAsk } from '../src/model/human-ask';
 import type { ArchitectureReply } from '../web/pages/map';
 import { DOUBLE_CLICK_MS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
-import { openLivePlane, signInWithLink } from './signed-in';
+import { holdStatus, openLivePlane, signInWithLink } from './signed-in';
 import { building, clickBuilding, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectMapClearOfBottomBars, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
@@ -48,10 +48,16 @@ async function open3D(page: Page, url: string, served: string) {
     await clickTimerDelayed(page.context(), DOUBLE_CLICK_MS);
     console.log('map-3d-mainworks: click timers delayed via MAP_3D_CLICK_TIMER_DELAYED');
   }
+  // Proof seam (GY-5631): under MAP_3D_STATUS_HELD every read of /api/status waits at a gate until the 3D scene is on the page.
+  const held = process.env.MAP_3D_STATUS_HELD ? await holdStatus(page) : null;
   await signInWithLink(page, url, 'map');
   await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
   await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(served), { timeout: VERIFY_TIMEOUT_MS });
   await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: VERIFY_TIMEOUT_MS });
+  if (held) {
+    console.log(`map-3d-mainworks: the 3D scene came with ${held.held} status read(s) held via MAP_3D_STATUS_HELD`);
+    held.release();
+  }
 }
 
 test('e2e:map-3d-mainworks — on this repository\'s served revision every component is one building in its district, sized by lines, shaped by role, links as roads, and labels never overlap', async ({ page, context }) => {

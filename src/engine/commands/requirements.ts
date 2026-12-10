@@ -5,7 +5,7 @@ import type { Principal, Work } from '../../model.js';
 import { resolveScenario } from '../../scenarios.js';
 import { e2eProofRefusal, unboundedScopeRefusal } from '../../model/user-facing.js';
 import { physicalCheckRefusal } from '../../model/human-proof.js';
-import { endLapsedAttempt, recordIntervention } from '../../pipeline-speed.js';
+import { clearLaunchRefusal, endLapsedAttempt, recordIntervention } from '../../pipeline-speed.js';
 import type { Ctx } from './types.js';
 import type { Engine } from '../../engine.js';
 import { assertHumanOwner, declareBootstrap, refuseRenewedDeferral, resolveDependencies } from './shared.js';
@@ -67,6 +67,7 @@ async function reviseRequirements(engine: Engine, db: PoolClient, actor: Princip
   if (data.landsAlone !== undefined) work.landsAlone = data.landsAlone;
   work.dependencies = dependencies; work.exclusiveResources = data.exclusiveResources; work.producerProofs = data.producerProofs;
   work.scenarioRequirements = pins; work.policyRevision++;
+  clearLaunchRefusal(work);
   refuseRenewedDeferral(work, all);
   work.proofGaps = unauthorizedProofs(engine.principals, [...proofs, ...(deploySmokeRequired(work.policy) ? [deploySmokeProof] : [])], work.producerProofs);
   // GY-2975: a revision rejudges the warning from the revised criteria; none, the field goes.

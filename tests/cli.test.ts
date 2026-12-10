@@ -270,7 +270,7 @@ test('macOS foreground Herdr supervision refuses before launch without durable c
  test('handoff pairs ownership with its work observation rather than a later status clock', async () => {
   const cwd=await temporaryDirectory('handoff');const requests:string[]=[];
   const { url, close } = await listen((req,res)=>{requests.push(req.url!);res.setHeader('Content-Type','application/json');res.end(JSON.stringify(req.url==='/api/status'?{actor:{id:'worker-a',role:'worker'},now:'2026-01-01T00:02:00Z'}:{now:'2026-01-01T00:00:00Z',work:[{id:'task',key:'GY-1',lease:{owner:'worker-a',epoch:7,expiresAt:'2026-01-01T00:01:00Z'},workspaces:[{epoch:7,host:'machine-a',path:cwd}]}]}))});
-  try{const result=await exec(process.execPath,[launcher,'handoff','GY-1'],{cwd,env:{...process.env,MAINWORKS_TOKEN:'fixture',MAINWORKS_HOST_ID:'machine-a',MAINWORKS_URL:url}});assert.match(JSON.parse(result.stdout).commands.join(' '),/watch/);assert.deepEqual(requests.sort(),['/api/status','/api/work-snapshot','/healthz']);/* GY-1960: the invocation first reads the release /healthz serves; the stub names none, so it proceeds */}
+  try{const result=await exec(process.execPath,[launcher,'handoff','GY-1'],{cwd,env:{...process.env,MAINWORKS_TOKEN:'fixture',MAINWORKS_HOST_ID:'machine-a',MAINWORKS_URL:url}});assert.match(JSON.parse(result.stdout).commands.join(' '),/watch/);assert.deepEqual(requests.sort(),['/api/status','/api/work-snapshot?view=bounded','/healthz']);/* GY-1960: the invocation first reads the release /healthz serves; the stub names none, so it proceeds */}
   finally{await close();}
  });
 

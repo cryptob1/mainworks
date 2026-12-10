@@ -413,11 +413,29 @@ export const heavyRunLabel = (mode: 'test' | 'browser' | 'typecheck', args: stri
 
 /**
  * `tsc --noEmit` under the caller's environment, marked as holding the slot this process took. The check
- * needs ~1.5 GB of heap; in a trial container Node's default heap stops at half its ~2.6 GB memory (GY-3627).
+ * outgrew a 2048 MB heap (GY-5622); in a trial container Node's default heap stops at half its ~2.6 GB memory (GY-3627).
+ * GY-5647: it fails once tsc's own "Memory used" line passes 80% of the cap, so growth shows on the change that causes it.
+ * GY-5655: tsc runs with --expose-gc, so it collects the heap before it measures. Without it the line samples heapUsed
+ * with whatever garbage is uncollected at the end, which moves from run to run and with the cap: the e2e case lowered the
+ * cap to about 10% above one reading and the next reading fell under 80% of it.
  */
 export async function typecheck(cwd = process.cwd(), args: string[] = []) {
-  const child = spawn(process.execPath, ['--max-old-space-size=2048', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '--noEmit', ...args], { cwd, stdio: 'inherit', env: { ...process.env, [heldVariable]: '1' } });
-  return await new Promise<number>(done => child.on('close', (status, signal) => done(status ?? (signal ? 1 : 0))));
+  const capMb = Number(process.env.TYPECHECK_HEAP_MB || 6144);
+  const child = spawn(process.execPath, [`--max-old-space-size=${capMb}`, '--expose-gc', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '--noEmit', '--diagnostics', ...args], { cwd, stdio: ['inherit', 'pipe', 'inherit'], env: { ...process.env, [heldVariable]: '1' } });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  const status = await new Promise<number>(done => child.on('close', (code, signal) => done(code ?? (signal ? 1 : 0))));
+  // tsc prints its errors, then the diagnostics block starting at "Files:"; only the errors are shown.
+  process.stdout.write(output.split(/^Files:/m)[0]);
+  const used = output.match(/^Memory used:\s+(\d+)K/m);
+  if (!used) return status;
+  const usedMb = Math.round(Number(used[1]) / 1024);
+  if (usedMb > capMb * 0.8) {
+    console.error(`Type check used ${usedMb} MB of its ${capMb} MB memory cap, over 80%. Raise TYPECHECK_HEAP_MB (default 6144 in tests/helpers/run-tests.ts).`);
+    return status || 1;
+  }
+  console.log(`Type check used ${usedMb} MB of its ${capMb} MB memory cap.`);
+  return status;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

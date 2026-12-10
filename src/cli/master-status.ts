@@ -1,6 +1,7 @@
 // Concern: `mainworks master status` — one page: the managed repository's served commit against its base tip (only what a deployment provider records; unconfigured when none does), each open item, the merge writer, live sessions and free worker profiles.
 import { leadSandboxLine } from '../master/launch.js';
 import type { pendingWorkerVerifications } from '../server/worker-verification-queue.js';
+import { settledDeliveries, type PlaneRead } from '../server/work-view.js';
 import { latestReleaseNote, releaseNotesPath } from '../release-notes.js';
 import { type MasterConfig } from '../master/profiles.js';
 import { inspectWorkerCredentials } from '../master/config.js';
@@ -34,7 +35,7 @@ import { baseFailureName } from '../merge-writer/base-failure-revert.js';
 import { leadRepairAttention } from '../daemon/lead-repair.js';
 import { servingReport, controlPlaneRecordPath, controlPlaneSummary, controlPlaneUpdateAttention, deployWatchStatus, readControlPlaneRecord } from '../deploy-watch.js';
 import { deployLines } from '../deploy-commands.js';
-import { codeSizeSummary, diagnosticsAttention, gateRecordPath, gateHoldAttention, gateSummary, readGateRecord } from '../batch-gate.js';
+import { codeSizeSummary, diagnosticsAttention, gateRecordPath, gateHoldAttention, gateSummary, gateTimeoutAttention, mergesPaused, readGateRecord } from '../batch-gate.js';
 import { readLoopBehind } from '../daemon/host-diagnostics.js';
 import { thisWeekReport } from '../project-memory.js';
 import { qaFigures } from '../model/qa-walk.js';
@@ -53,7 +54,7 @@ import { starvedShare } from '../daemon/supply-history.js';
 import { stoppedRoles, type StoppedRole } from '../master/stopped-roles.js';
 import { deliverySpeed, reviewTimes, type MergedItem, type SpeedEvent } from '../pipeline-speed.js';
 import type { FlowAnswer, FlowReport } from '../server/flow.js';
-import { type FleetView } from '../model/registry.js';
+import { type FleetView, type RegistryStopgap } from '../model/registry.js';
 import { observeApplications } from '../production-watch.js';
 import { appRelease } from '../app-url.js';
 import { applicationAttention, reworkAttention } from '../master/attention.js';
@@ -162,7 +163,7 @@ export const masterStatus = (root: string, master: MasterConfig, masterApi: (pat
     throw error;
   });
 
-export async function masterStatusReport(root: string, master: MasterConfig, masterApi: (path: string) => Promise<any>, run: ChildRun = defaultChildRun) {
+export async function masterStatusReport(root: string, master: MasterConfig, masterApi: PlaneRead, run: ChildRun = defaultChildRun) {
   const firstItemRead = firstItemLine(masterApi);
   // An unreachable control plane (GY-2966) is reported, not thrown: since when, the server's last exit and the free disk space, as the loop recorded them.
   let unreachable: string | null = null;
@@ -175,7 +176,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     notMoving: Array.isArray(body?.notMoving) ? body.notMoving as NotMovingItem[] : [],
     held: Array.isArray(body?.held) ? body.held as HeldItem[] : [],
   }), () => ({ notMoving: [] as NotMovingItem[], held: [] as HeldItem[] }));
-  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot') as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
+  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot', undefined, undefined, settledDeliveries) as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
     if (typeof error?.status === 'number') throw error;
     unreachable = error instanceof Error ? error.message : String(error);
     return { work: [] as Work[], now: new Date().toISOString(), workerVerifications: [] };
@@ -349,7 +350,9 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const cycleFailureAttention = cycleFailure ? [{ subject: 'the master loop', text: cycleFailure, next: 'mainworks lead restart (or fix the failing step; the incident clears on the next completed cycle)' }] : [];
   // GY-3383: the gate record once — a held batch gate is one attention line naming the hold and its reason.
   const gateRecord = readGateRecord(gateRecordPath(root));
-  const heldGateAttention = [...gateHoldAttention(gateRecord, now), ...diagnosticsAttention(gateRecord, now)];
+  // GY-5632: and, while approved heads wait for a red main to verify, the one line naming the failing case and how many wait.
+  const paused = mergesPaused(gateRecord, snapshot.work);
+  const heldGateAttention = [...paused ? [{ subject: 'the merge queue', text: paused.line, next: `Fix ${paused.red} on main; the waiting heads land once the release check verifies main` }] : [], ...gateHoldAttention(gateRecord, now), ...gateTimeoutAttention(gateRecord), ...diagnosticsAttention(gateRecord, now)];
   // GY-4833: one line when the loop runs a revision behind main, naming why.
   const loopBehind = (await readLoopBehind(root, master.baseBranch, state?.release?.commit ?? null, run)).line;
   const loopBehindAttention = loopBehind ? [{ subject: 'the loop', text: loopBehind, next: 'It catches up once main is verified and served; lead diagnose shows what each part runs' }] : [];
@@ -546,6 +549,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-3285: worker sessions running of the number the registry worker role allows (master workers N sets it).
     // GY-3499: what each account has left, one plain sentence each.
     accounts: accountAllowances(fleet, now),
+    // GY-5611: each registry cut the loop puts back once its item is live.
+    stopgaps: fleet?.stopgaps?.map(stopgapLine(fleet)) ?? [],
     workers: `${sessions.filter(session => session.kind === 'implementation').length}/${workersAllowed(master, workerFleet(fleet))}`,
     sessions,
     // GY-3405: the latest sessions that ran on an added host, running or ended: which item, where, and how it stands.
@@ -561,6 +566,11 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     freeWorkers: health.filter(entry => entry.healthy).map(entry => entry.profile.name),
   };
 }
+const setting = (value: unknown) => Array.isArray(value) ? value.join(', ') || 'no accounts' : String(value);
+/** GY-5611: one pending restore: what is cut, what comes back, and the item that ends it. */
+export const stopgapLine = (fleet: FleetView) => (stopgap: RegistryStopgap) => stopgap.field === 'enabled'
+  ? `${stopgap.name} is ${stopgap.previous ? 'disabled' : 'enabled'} until ${stopgap.untilLive} is live`
+  : `${stopgap.name} ${stopgap.field} is ${setting(fleet.roles.find(role => role.role === stopgap.name)?.[stopgap.field])} until ${stopgap.untilLive} is live, then ${setting(stopgap.previous)}`;
 /** GY-4302: every remaining owner ask in one plain line with the reason it needs a person. */
 export function ownerAskLines(input: {
   openHumanRequests: readonly { work: string; request: { kind: string; ask?: string | null; needed: string } }[];

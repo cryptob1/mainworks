@@ -31,14 +31,16 @@ export async function cliCheckout(commit: string, label: string) {
   return { root, git };
 }
 
-/** A revision at least `generationsBehind` schema generations behind `newer` (falling back to any older generation). */
+/** A first-parent revision at least `generationsBehind` schema generations behind `newer` (falling back to any older generation). */
 export function olderGenerationRevision(repo: string, newer: string, generationsBehind: number): { revision: string; schema: number } {
   const generation = (revision: string) => { try { return schemaAt(gitIn(repo, 'show', `${revision}:${lineage}`)); } catch { return null; } };
   const newest = generation(newer);
   if (newest === null) throw new Error(`${newer} has no ${lineage}`);
   const target = Math.max(1, newest - generationsBehind);
   let fallback: { revision: string; schema: number } | null = null;
-  for (const commit of gitIn(repo, 'log', '--format=%H', newer, '--', lineage).split('\n').filter(Boolean)) {
+  // Main's first-parent line, as installs ran it and as the rollback names a release (GY-5673): a merged
+  // branch's commits held schemas no release did, such as GY-5025's renamed generation 63.
+  for (const commit of gitIn(repo, 'log', '--first-parent', '--format=%H', newer, '--', lineage).split('\n').filter(Boolean)) {
     const parentSchema = generation(`${commit}^`);
     if (parentSchema === null || parentSchema >= newest) continue;
     const revision = gitIn(repo, 'rev-parse', `${commit}^`);

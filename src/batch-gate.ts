@@ -8,7 +8,8 @@
 // the verified commit and never excused as flaky). A revert that times out keeps its culprit: the next run
 // on a tip that still holds that merge starts with the revert (GY-5284). A run that settles no verdict keeps
 // the steps it finished: the next check on the same tip starts at its first unfinished step, and a case whose
-// probe already failed on the verified commit is known red at once, with no re-run (GY-5592). A loop restart adopts the in-flight batch as cut (GY-3135).
+// probe already failed on the verified commit is known red at once, with no re-run (GY-5592). The kept steps belong to the verified commit, not
+// the tip: a check on a newer tip reads every case the last one judged on each commit, so a bisect resumes where it timed out, and the failing case runs on newest main once a round (GY-5607). A loop restart adopts the in-flight batch as cut (GY-3135).
 // The verdict blocks only on the build and the core and bound cases (smoke among them); after each verified
 // commit a sweep runs its affected tests and the E2E catalog, and a daily run the full suite, as diagnostics that file items without blocking.
 import { createHash } from 'node:crypto';
@@ -30,11 +31,11 @@ import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
 import { maskSecrets } from './redaction.js';
-import { gateInFlightSummary, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
+import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
 
-export { codeSizeSummary, diagnosticsAttention, gateHoldAttention } from './batch-gate-status.js';
+export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeoutAttention, mainRed, mergesPaused, waitsForGreenMain } from './batch-gate-status.js';
 export { hostLoadFor, runDiagnostics, type DiagnosePort, type HostLoad } from './batch-gate-diagnostics.js';
 
 export const gateLimitMs = 45 * 60_000;
@@ -55,6 +56,17 @@ export const pushBounded = <T>(list: readonly T[] | undefined, items: readonly T
 const stepKey = (commit: string, checks: readonly string[]) => `${commit} ${[...checks].sort().join(' ')}`;
 /** A re-run of every check of the batch on its tip — a batch of build and smoke alone — keeps its own result beside the batch run's. */
 const rerunKey = (tip: string, run: readonly string[], batch: readonly string[]) => { const key = stepKey(tip, run); return key === stepKey(tip, batch) ? `${key} rerun` : key; };
+/** GY-5607: each of `checks`' result on `commit` from the last finished step that ran it there, with the steps read; null unless every check has one. */
+const judgedAt = (finished: Record<string, string[]>, commit: string, checks: readonly string[]) => {
+  const failed: string[] = [], from: string[] = [];
+  for (const check of checks) {
+    const key = Object.keys(finished).findLast(entry => { const [at, ...ran] = entry.split(' '); return at === commit && ran.includes(check); });
+    if (!key) return null;
+    from.push(key);
+    if (finished[key]!.includes(check)) failed.push(check);
+  }
+  return { failed, from };
+};
 const revertedShas = (record: Pick<GateRecord, 'merges'>) => new Set(record.merges.filter(merge => merge.reverted).map(merge => merge.sha));
 
 /** Whether the gate's last settled outcome on `tip` was an error naming no failing test (GY-4159). */
@@ -92,7 +104,8 @@ interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; r
 export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string; filedKey?: string }
 /** A check's failing step and the tail of its output, as one run reported them. */
-export interface CheckFailure { detail: string | null; output: string[]; step?: { index: number; name: string; reason: string } }
+/** `step` (GY-5600): the e2e case's failing step as its runner named it; `steps` (GY-5608): its failing steps with the test files each runs. */
+export interface CheckFailure { detail: string | null; output: string[]; step?: { index: number; name: string; reason: string }; steps?: { index: number; name: string; files: string[] }[] }
 /** A check's failing step and output as one text. */
 export const failureLines = (failure: CheckFailure | undefined) => [failure?.detail ?? '', ...failure?.output ?? []].join('\n');
 /** How a gate filing shows a failure, a few KB at most, so its Builder sees exactly what failed. */
@@ -114,7 +127,8 @@ export interface GateRecord {
     run?: { commit: string; input: string; directory: string }; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
-  attempt: { recuts: number; timeouts: number };
+  /** `timeouts` counts the timed-out runs since the last verified, reverted or held one; `longest` is the last timed-out run's longest step (GY-5610). */
+  attempt: { recuts: number; timeouts: number; longest?: { step: string; ms: number } };
   published?: string | null;
   releaseTagged?: string | null;
   held: { tip: string; reason: string; at: string } | null;
@@ -123,7 +137,7 @@ export interface GateRecord {
   reverts?: { item: string; at: string }[];
   /** GY-5284: the culprit whose revert was running when the run timed out, by its merge sha and the check it failed; the next run on a tip that still holds that merge and still gates that check starts with the revert, and a reverted, held or verified outcome ends it. */
   culprit?: { sha: string; check: string };
-  /** GY-5592: the steps a run that settled no verdict finished on `tip` past `verified`, keyed as `inFlight.results` keys them. The next check on that same tip reads each before running it and starts at the first unfinished step; a reverted, held or verified outcome ends it. */
+  /** GY-5592: the steps a run that settled no verdict finished past `verified` (its last tip `tip`), keyed as `inFlight.results` keys them. GY-5607: the next check past that same verified commit, on any tip, reads each case's result on each commit before running it; a reverted, held or verified outcome ends it. */
   kept?: { tip: string; verified: string; results: Record<string, string[]> };
   catalogMs: number | null;
   verifiedRuns?: { ms: number; at: string }[];
@@ -281,12 +295,12 @@ export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null,
   return { filed: { ...latest?.filed, ...mine.filed }, notes: [...new Set(kept)].slice(-filingNotesWindow) };
 }
 
-/** `resumed` (GY-5592): the finished steps of the previous run on this tip that this run read instead of running, named in its outcome. */
+/** `resumed` (GY-5592): the finished steps of the previous run past the same verified commit that this run read instead of running, named in its outcome. */
 interface Resumed { resumed?: string }
 export type GateOutcome =
   | ({ outcome: 'idle' } & Resumed)
   | ({ outcome: 'verified'; tip: string; checks: string[]; flakes: string[]; knownRed: string[]; knownFlaky?: { check: string; item: string }[]; smokeOff?: true } & Resumed)
-  | ({ outcome: 'reverted'; tip: string; check: string; culprit: string; revertSha: string; fallback?: string; knownRed?: string[] } & Resumed)
+  | ({ outcome: 'reverted'; tip: string; check: string; culprit: string; revertSha: string; fallback?: string; knownRed?: string[]; /** GY-5608: each failing step of the e2e case, its test files and its culprit candidate. */ steps?: string[] } & Resumed)
   | ({ outcome: 'timeout'; tip: string; boundMs: number } & Resumed)
   | ({ outcome: 'retry'; tip: string; reason: string } & Resumed)
   | ({ outcome: 'held'; tip: string; reason: string } & Resumed);
@@ -316,9 +330,9 @@ export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, rec
 }
 
 export function gateOutcomeReason(outcome: GateOutcome): string | null {
-  // GY-5592: a run that read the previous run's finished steps on this tip names them.
-  const reused = outcome.resumed ? `reused ${outcome.resumed} from the previous run on this tip` : null;
-  if (outcome.outcome === 'reverted') return `reverted ${outcome.culprit} for failing ${outcome.check}${outcome.fallback ? ` (${outcome.fallback})` : ''}${outcome.knownRed?.length ? `; ${outcome.knownRed.join(', ')} ${outcome.knownRed.length === 1 ? 'fails' : 'fail'} on the verified commit too` : ''}${reused ? `; ${reused}` : ''}`;
+  // GY-5592: a run that read the previous check's finished steps names them.
+  const reused = outcome.resumed ? `reused ${outcome.resumed} from the previous check` : null;
+  if (outcome.outcome === 'reverted') return `reverted ${outcome.culprit} for failing ${outcome.check}${outcome.steps?.length ? ` (${outcome.steps.join('; ')})` : ''}${outcome.fallback ? ` (${outcome.fallback})` : ''}${outcome.knownRed?.length ? `; ${outcome.knownRed.join(', ')} ${outcome.knownRed.length === 1 ? 'fails' : 'fail'} on the verified commit too` : ''}${reused ? `; ${reused}` : ''}`;
   if (outcome.outcome === 'timeout') return `past ${minutes(outcome.boundMs)} minutes${reused ? `; ${reused}` : ''}`;
   if (outcome.outcome === 'verified') return [outcome.knownFlaky?.length ? `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}` : null, outcome.smokeOff ? `${smokeProof} skipped by the owner setting (mainworks lead config gateSmoke=off)` : null, reused].filter(Boolean).join('; ') || null;
   return 'reason' in outcome ? [outcome.reason, reused].filter(Boolean).join('; ') : null;
@@ -332,7 +346,7 @@ export function gatedCases(flight: GateRecord['inFlight']): Record<string, CaseV
   return Object.fromEntries(flight!.checks!.filter(check => check.startsWith('e2e:')).map(check => [check.slice(4), failed.includes(check) ? flight!.failures?.[check.slice(4)] ?? 'fail' : 'pass']));
 }
 
-/** GY-5592: the steps a run that settled no verdict finished on its tip past `verified`, for the next check on that same tip; null when it finished none. */
+/** GY-5592: the steps a run that settled no verdict finished past `verified`, for the next check past it (GY-5607: on any tip); null when it finished none. */
 const keptSteps = (flight: GateRecord['inFlight'], verified: string | null): NonNullable<GateRecord['kept']> | null =>
   flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results } : null;
 
@@ -343,11 +357,11 @@ export async function runGate(ports: GatePorts, record: GateRecord): Promise<Gat
   // GY-5284: the culprit a timed-out revert kept ends with the outcome that acted on it (reverted, held or verified); a run that failed or waits to retry leaves it for the next.
   const settle = (tip: string | null, outcome: GateLastOutcome['outcome'], reason: string | null, cases = gatedCases(record.inFlight)) => {
     record.lastOutcome = { tip, outcome, reason, finishedAt: iso(ports.now()), ...(cases ? { cases } : {}) };
-    if (outcome === 'reverted' || outcome === 'held' || outcome === 'verified') { delete record.culprit; settled = true; }
+    if (outcome === 'reverted' || outcome === 'held' || outcome === 'verified') { delete record.culprit; settled = true; record.attempt = { recuts: record.attempt.recuts, timeouts: 0 }; }
   };
   try {
     const flight = await gateFlight(ports, record, () => { keepInFlight = true; }, reused);
-    // GY-5592: the outcome names the finished steps of the previous run on this tip that it read instead of running.
+    // GY-5592: the outcome names the finished steps of the previous check that it read instead of running.
     const outcome = reused.length ? { ...flight, resumed: reused.join(' and ') } as GateOutcome : flight;
     idle = outcome.outcome === 'idle';
     if (outcome.outcome !== 'idle') settle(outcome.tip, outcome.outcome, gateOutcomeReason(outcome));
@@ -355,7 +369,7 @@ export async function runGate(ports: GatePorts, record: GateRecord): Promise<Gat
   } catch (error) { settle(record.inFlight?.tip ?? null, 'error', errorText(error), null); keepInFlight = false; throw error; }
   finally {
     if (!keepInFlight) {
-      // GY-5592: a run that settled no verdict keeps the steps it finished on its tip for the next check on that tip, as a kept culprit is kept; a reverted, held or verified outcome ends them.
+      // GY-5592: a run that settled no verdict keeps the steps it finished for the next check past the same verified commit, as a kept culprit is kept; a reverted, held or verified outcome ends them.
       // A run that failed before it started leaves what the last one kept.
       if (settled) delete record.kept;
       else if (!idle && record.inFlight) { const steps = keptSteps(record.inFlight, record.verified); if (steps) record.kept = steps; else delete record.kept; }
@@ -384,8 +398,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   // GY-5284: a revert that timed out keeps its verdict — a run on a tip that still holds the culprit's merge starts with that revert.
   const timedOut = record.culprit;
   const named = timedOut && checks.includes(timedOut.check) && landings.some(landing => landing.sha === timedOut.sha && !!landing.item && !revertedShas(record).has(landing.sha)) ? timedOut : null;
-  // GY-5592: a run that settled no verdict on this same tip past the same verified commit keeps its finished steps; each is read before it runs.
-  const kept = !adopted && record.kept?.tip === tip && record.kept.verified === verified ? record.kept : null;
+  // GY-5592: a run that settled no verdict past the same verified commit keeps its finished steps; each is read before it runs.
+  // GY-5607: on a newer tip too, so a bisect a timeout cut short resumes instead of starting over; a new verified commit drops them.
+  const kept = !adopted && record.kept?.verified === verified ? record.kept : null;
   const finished: Record<string, string[]> = { ...(adopted?.results ?? kept?.results ?? {}) };
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };
   record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };
@@ -403,10 +418,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const stepless = (commit: string, failed: readonly string[]) => !!ports.seen?.steps && failed.includes(smokeProof) && stepAt(commit, smokeProof) === undefined;
   const run = async (commit: string, runChecks: readonly string[], perFile = false, batchRun = false) => {
     const key = batchRun || commit !== tip ? stepKey(commit, runChecks) : rerunKey(commit, runChecks, checks);
-    if (key in finished && (batchRun || !stepless(commit, finished[key]!))) {
-      // GY-5592: a step the previous run finished on this tip is named in the outcome.
-      if (kept && key in kept.results) { const name = batchRun ? 'the batch run' : commit === tip ? 'the re-run' : commit === verified ? 'the verified-commit probe' : 'bisect steps'; if (!reused.includes(name)) reused.push(name); }
-      return finished[key]!;
+    // GY-5607: off the tip, a commit whose every check some finished step already judged is not run again (the latest step judging a check decides it).
+    const hit = key in finished ? { failed: finished[key]!, from: [key] } : commit !== tip ? judgedAt(finished, commit, runChecks) : null;
+    if (hit && (batchRun || !stepless(commit, hit.failed))) {
+      // GY-5592: a step the previous check finished is named in the outcome.
+      if (kept && hit.from.some(from => from in kept.results)) { const name = batchRun ? 'the batch run' : commit === tip ? 'the re-run' : commit === verified ? 'the verified-commit probe' : 'bisect steps'; if (!reused.includes(name)) reused.push(name); }
+      return hit.failed;
     }
     const from = batchRun ? Date.parse(record.inFlight!.startedAt) : ports.now(), waitedBefore = batchRun ? 0 : waited();
     const deadline = () => from + bound + waited() - waitedBefore, left = deadline() - ports.now();
@@ -445,10 +462,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       return failed;
     } finally { clearInterval(timer); }
   };
+  // GY-5610: the run's longest step, named when it times out.
+  let longest: { step: string; ms: number } | null = null;
   const inStep = async <T>(label: string, action: () => Promise<T>) => {
-    const text = label.slice(0, 200);
+    const text = label.slice(0, 200), from = ports.now();
     await step(text);
-    const result = await action();
+    const result = await action().finally(() => { const ms = ports.now() - from; if (!longest || ms > longest.ms) longest = { step: text, ms }; });
     if (record.inFlight && (record.inFlight.step === text || record.inFlight.step?.startsWith(`${text}: `))) {
       patchFlight({ step: undefined, progress: undefined }); await ports.checkpoint?.();
     }
@@ -528,11 +547,13 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       at: at(), tip, items: landings.flatMap(landing => landing.item ? [landing.item.key] : []), failed: confirmed.filter(check => check.startsWith('test:')).map(check => check.slice(5)),
     }], 20);
     // GY-4337: a check that passes on newest main switches the gate there. GY-5429: one still failing there means the culprit is still in main, so the bisect goes on to revert it.
-    const checkedNewest = new Set<string>();
+    // GY-5607: the case runs on newest main once a round: re-running it after every halving step on each new landing spent the round's bound.
+    let checkedNewest = false;
     const checkNewestTip = async () => {
+      if (checkedNewest) return;
       const latest = (await ports.fetch()).toLowerCase();
-      if (latest === tip || latest === verified || visitedTips.has(latest) || checkedNewest.has(latest)) return;
-      checkedNewest.add(latest);
+      if (latest === tip || latest === verified || visitedTips.has(latest)) return;
+      checkedNewest = true;
       const stillFailing = await inStep(`re-checking ${confirmed.join(', ')} on newest main ${short(latest)}`, () => run(latest, confirmed));
       ports.log?.(`Batch gate on ${short(tip)}: ${stillFailing.length ? `${stillFailing.join(', ')} still failed on newest main ${short(latest)}; continuing bisect` : `${confirmed.join(', ')} passed on newest main ${short(latest)}; stopping bisect to verify ${short(latest)}`}`);
       if (!stillFailing.length) throw new SwitchTip(latest);
@@ -576,9 +597,13 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       // GY-5284: the kept culprit is reverted as the bisect named it; without one the bisect finds it here.
       let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, mapped: OwnedLanding | undefined;
       // GY-5583: a failing test whose dependency map links exactly one landing names it without a bisect; a failing e2e case bisects over the landings touching web/ or browser-tests/ while any are left.
+      const changed = new Map<string, Promise<string[]>>();
       const touching = async (match: (file: string) => boolean) => {
         const found = new Set<string>();
-        for (const landing of remaining) if ((await ports.files(landing.before, landing.sha)).some(match)) found.add(landing.sha);
+        for (const landing of remaining) {
+          if (!changed.has(landing.sha)) changed.set(landing.sha, ports.files(landing.before, landing.sha));
+          if ((await changed.get(landing.sha)!).some(match)) found.add(landing.sha);
+        }
         return found;
       };
       let web = new Set<string>();
@@ -589,6 +614,20 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         const linked = await touching(file => scope.has(file));
         if (linked.size === 1) mapped = remaining.find(landing => linked.has(landing.sha));
       } else if (!named && id) web = await touching(file => file.startsWith('web/') || file.startsWith('browser-tests/'));
+      // GY-5608: every failing step of an e2e case is reported; one that runs test files names as its culprit candidate the last landing changing
+      // them or a file they import, and the candidates are reverted together without a bisect. A case none of whose steps maps bisects as above.
+      const steps: string[] = [], stepped: OwnedLanding[] = [];
+      if (!named && id) for (const failedStep of ports.seen?.failures?.[`${tip} ${check}`]?.steps ?? []) {
+        const reach = new Set<string>();
+        if (ports.testScope) for (const file of failedStep.files) for (const reached of await ports.testScope(tip, file)) reach.add(reached);
+        const linked = reach.size ? await touching(file => reach.has(file)) : new Set<string>(), candidate = remaining.findLast(landing => linked.has(landing.sha));
+        steps.push(`step ${failedStep.index + 1} ${failedStep.name}${failedStep.files.length ? ` (${failedStep.files.join(', ')})` : ''}${candidate ? `: culprit ${candidate.item.key}` : ''}`);
+        if (candidate && !stepped.includes(candidate)) stepped.push(candidate);
+      }
+      if (steps.length) ports.log?.(`Batch gate on ${short(tip)}: ${check} failed at ${steps.join('; ')}`);
+      stepped.sort((a, b) => remaining.indexOf(a) - remaining.indexOf(b));
+      if (stepped.length) { mapped = stepped.at(-1); pendingReverts.push(...stepped.slice(0, -1)); }
+      let guessedWith = pendingReverts.length;
       // A landing named from the web/browser-tests landings alone, or by the map, is a guess: the landings left out never ran.
       let bisected = { prior: alreadyReverted as readonly OwnedLanding[], tipCommit: tip, testLast: false };
       const pick = async () => {
@@ -633,6 +672,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
           if (check !== smokeProof && !(await verifiedPasses(check))) return hold(`${short(tip)} fails ${check} on the verified commit too and its revert proved nothing`);
           // GY-5583: a guess whose own revert still fails the check is dropped, never kept to be reverted with the culprit found next;
           // when the bisect over every landing names it too, its failed trial stands and it stays pending.
+          // GY-5608: the other steps' candidates reverted with a guess are dropped with it.
+          if (guessed) pendingReverts.splice(0, guessedWith);
+          guessedWith = 0;
           const shown = guessed ? await bisect(remaining, bisected.prior, bisected.tipCommit, bisected.testLast) : culprit;
           guessed = false;
           if (shown !== culprit) {
@@ -657,7 +699,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         record.attempt = { ...record.attempt, recuts: record.attempt.recuts + 1 };
         // GY-5071: the revert verdict also names base breaks already filed for this batch.
         const reported = [...new Set([...(revertedOut.knownRed ?? []), ...knownRed])];
-        return { outcome: 'reverted', tip, check, culprit: revertedAll.map(entry => entry.item.key).join(', '), revertSha: revertedOut.revertSha, ...(fallback ? { fallback } : {}), ...(reported.length ? { knownRed: reported } : {}) };
+        return { outcome: 'reverted', tip, check, culprit: revertedAll.map(entry => entry.item.key).join(', '), revertSha: revertedOut.revertSha, ...(fallback ? { fallback } : {}), ...(reported.length ? { knownRed: reported } : {}), ...(steps.length ? { steps } : {}) };
       }
     }
     // Publish before the record names the commit verified: a mid-flight checkpoint writes the shared record, so readers never see a verified commit the ref does not yet carry.
@@ -684,7 +726,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     }
     if (error instanceof EnvironmentFault || (error instanceof TrialHeatError && error.files.length)) return { outcome: 'retry', tip, reason: error.message };
     if (!(error instanceof GateTimeout) && !(error instanceof TrialTimeoutError)) throw error;
-    record.attempt = { ...record.attempt, timeouts: record.attempt.timeouts + 1 };
+    record.attempt = { recuts: record.attempt.recuts, timeouts: record.attempt.timeouts + 1, ...(longest ? { longest } : {}) };
     // GY-5284: a timeout while reverting keeps that culprit for the next run; one anywhere else names none.
     if (reverting) record.culprit = reverting; else delete record.culprit;
     return { outcome: 'timeout', tip, boundMs: bound };
@@ -721,11 +763,12 @@ export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: bo
   };
 }
 
-/** The causes that wake the master: a held batch, and a revert rate above 1 in 5. */
-export function gateCauses(record: GateRecord | null): { key: string; detail: string }[] {
+/** The causes that wake the master: a held batch, a revert rate above 1 in 5, and two timed-out runs in a row, which wake once until a run passes (`subject`). */
+export function gateCauses(record: GateRecord | null): { key: string; detail: string; subject?: string }[] {
   if (!record) return [];
-  const rate = revertRate(record);
+  const rate = revertRate(record), timedOut = gateTimeout(record);
   return [
+    ...(timedOut ? [{ key: 'release-timeouts', detail: `${timedOut.text}. ${timedOut.next}`, subject: `release-timeouts:${record.verified}` }] : []),
     ...(record.held ? [{ key: 'batch-gate', detail: `Batch gate held: ${record.held.reason}` }] : []),
     ...(rate.rate > revertRateLimit ? [{ key: 'revert-rate', detail: `Revert rate ${rate.reverted}/${rate.merges} over the last ${revertRateWindow} merges is above 1 in 5` }] : []),
     ...(record.journeysRed ?? []).filter(red => red.commit === record.verified).map(red => ({ key: `journey:${red.check}`, detail: `Main journey ${red.check} fails on the verified commit ${short(red.commit)}, again on its rerun: decide whether to roll back` })),

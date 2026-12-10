@@ -99,9 +99,11 @@ export function parseProbeFailure(
       }
     }
   }
-  const finalReason = (reason || probeFallbackReason).slice(0, probeMaxLength).trim() || probeFallbackReason;
-  // The reset time is read only against the caller's clock; without one there is no reset.
-  const stated = now === null ? null : parseReset(finalReason, now) ?? (tail ? parseReset(tail, now) : null);
+  const fullReason = reason || probeFallbackReason;
+  const finalReason = fullReason.slice(0, probeMaxLength).trim() || probeFallbackReason;
+  // The reset time is read only against the caller's clock; without one there is no reset. GY-5656: read it from
+  // the whole notice, since a long provider sentence can push its "try again at <time>" past the reason shown.
+  const stated = now === null ? null : parseReset(fullReason, now) ?? (tail ? parseReset(tail, now) : null);
   const resetsAt = stated && Date.parse(stated) > now! ? stated : null;
   return { reason: finalReason, resetsAt, apiError };
 }
@@ -181,7 +183,9 @@ export function foldObservation(account: FleetAccount, observed: QuotaObservatio
   const fault = observed.since ? null : (held.fault ?? null);
   const changed = held.since !== observed.since || held.loggedIn !== observed.loggedIn || held.state !== state || moved || held.source !== 'probe' || identity !== (held.identity ?? null) || held.session !== observed.session || held.key !== observed.key || (held.fault ?? null) !== fault || (held.spend ?? null) !== (observed.spend ?? null);
   const { fault: _dropped, ...clean } = observed;
-  account.quota = { ...clean, state, ...state === observed.state ? {} : { resetsAt: null }, ...(fault ? { fault } : {}), identity, observedAt: context.at, observedBy: context.actor, source: 'probe' };
+  // GY-5606: the account's last 1302 hold outlives the passing check that frees it, so the next 1302 can be judged a repeat.
+  const lastRateLimit = clean.lastRateLimit ?? held.lastRateLimit;
+  account.quota = { ...clean, ...(lastRateLimit ? { lastRateLimit } : {}), state, ...state === observed.state ? {} : { resetsAt: null }, ...(fault ? { fault } : {}), identity, observedAt: context.at, observedBy: context.actor, source: 'probe' };
   return changed;
 }
 
