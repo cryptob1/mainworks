@@ -125,7 +125,7 @@ test('unit:gate-outcome-failing-step — each release check case that fails name
 
 test('unit:gate-outcome-failing-step — a run that times out keeps the failing-step detail of every case that had already failed before the timeout', { timeout: 120_000 }, async () => {
   const { record, ports, advance } = await world();
-  // The batch run fails red and blue in its own time; its re-run then runs past the bound.
+  // The batch run fails red and blue in its own time; red's own re-run then runs past the bound.
   const run = ports.run;
   let runs = 0;
   ports.run = async (...args) => { advance.ms = runs++ ? 3 * 60 * 60_000 : 0; return run(...args); };
@@ -137,7 +137,7 @@ test('unit:gate-outcome-failing-step — a run that times out keeps the failing-
 
 test('unit:gate-outcome-failing-step — the next check, which reuses the steps a timed-out run finished, still names the failing step of each case that failed before the timeout', { timeout: 120_000 }, async () => {
   const { record, ports, advance } = await world();
-  // The batch run and its re-run fail red and blue in their own time; the verified-commit probe then runs past the bound.
+  // The batch run fails red and blue and red's own re-run (GY-5699 re-runs each failing case alone, and ends the round once red repeats its step) fails again, each in its own time; the verified-commit probe then runs past the bound.
   const run = ports.run;
   let runs = 0;
   ports.run = async (...args) => { advance.ms = runs++ === 2 ? 3 * 60 * 60_000 : 0; return run(...args); };

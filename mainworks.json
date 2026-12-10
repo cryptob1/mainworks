@@ -82,7 +82,8 @@
   "gate": {
     "core": [
       "create-work-item",
-      "smoke"
+      "smoke",
+      "upgrade-from-live-release"
     ]
   },
   "product": {

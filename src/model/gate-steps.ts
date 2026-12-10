@@ -14,6 +14,7 @@ export const rerunKey = (tip: string, run: readonly string[], batch: readonly st
 export function gatedCases(flight: GateRecord['inFlight']): Record<string, CaseVerdict> | null {
   const first = flight?.checks && flight.results?.[stepKey(flight.tip, flight.checks)];
   if (!first) return flight?.failures && Object.keys(flight.failures).length ? { ...flight.failures } : null;
-  const failed = first.length ? flight!.results![rerunKey(flight!.tip, first, flight!.checks!)] ?? first : [];
-  return Object.fromEntries(flight!.checks!.filter(check => check.startsWith('e2e:')).map(check => [check.slice(4), failed.includes(check) ? flight!.failures?.[check.slice(4)] ?? 'fail' : 'pass']));
+  // GY-5699: each failing case re-runs alone.
+  const failed = (check: string) => first.includes(check) && (flight!.results![rerunKey(flight!.tip, [check], flight!.checks!)] ?? first).includes(check);
+  return Object.fromEntries(flight!.checks!.filter(check => check.startsWith('e2e:')).map(check => [check.slice(4), failed(check) ? flight!.failures?.[check.slice(4)] ?? 'fail' : 'pass']));
 }
