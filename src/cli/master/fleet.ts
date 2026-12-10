@@ -9,6 +9,7 @@ import { registeredReview } from '../../master/autonomy.js';
 import { workerProfileSchema } from '../../master/profiles.js';
 import { reviewCommand as launchReview } from '../../reviewer.js';
 import { writeHarnessPermissions } from '../../harness.js';
+import { settledDeliveries } from '../../server/work-view.js';
 import { reviewerCommand } from '../master-reviewer.js';
 import { registryCommand, workersCommand } from '../master-registry.js';
 import { unhandled, type MasterSession } from './session.js';
@@ -61,7 +62,7 @@ export async function fleetCommand(session: MasterSession): Promise<unknown> {
   if (id === 'reviewer') return reviewerCommand(root, master, args, print);
   // The fleet on this host against the CLI checkout's commit: the release a restart would load.
   if (id === 'review') {
-    const snapshot = await masterApi('work-snapshot');
+    const snapshot = await masterApi('work-snapshot', undefined, undefined, settledDeliveries);
     return print(await reviewCommand(root, args, snapshot, sessionAgents(headlessInventory())));
   }
   if (id === 'harness') {

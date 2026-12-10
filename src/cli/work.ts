@@ -30,7 +30,7 @@ export const workCommands = defineCommands([
       const [{ wholeDocument }, { inheritedObligations, proofAuthority }, { diagnose, fileConflicts, proofAuthorization, proofPreview }] = await Promise.all([
         import('../model/work-summary.js'), import('../model.js'), import('../coordination.js'),
       ]);
-      const snapshot = await api('work-snapshot'), listed = snapshot.work.find((w: any) => w.id === id || w.key === id);
+      const snapshot = await api('work-snapshot?view=bounded'), listed = snapshot.work.find((w: any) => w.id === id || w.key === id);
       if (!listed) throw new Error(`Unknown work item ${id}`);
       // A settled delivery is a summary in the snapshot (GY-422); its diagnosis reads the whole document.
       const item = await wholeDocument(listed, api);
@@ -48,20 +48,20 @@ export const workCommands = defineCommands([
     help: ['  obligations                  List every deferred bootstrap proof still owed and who inherits it'],
     run: async ({ api, print }) => {
       const { obligationLedger } = await import('../coordination.js');
-      return print(obligationLedger((await api('work-snapshot')).work));
+      return print(obligationLedger((await api('work-snapshot?view=bounded')).work));
     },
   },
   {
     name: 'list',
     help: ['  list | next                  List all work / claimable work'],
-    run: async ({ api, print }) => print((await api('work-snapshot')).work),
+    run: async ({ api, print }) => print((await api('work-snapshot?view=bounded')).work),
   },
   {
     name: 'next',
     help: [],
     async run({ api, print }) {
       const { resourceConflicts } = await import('../coordination.js');
-      const snapshot = await api('work-snapshot'); const items = snapshot.work;
+      const snapshot = await api('work-snapshot?view=bounded'); const items = snapshot.work;
       return print(items.filter((w: any) => w.stage !== 'done' && w.ready && !w.blocker && (!w.submission || w.reworkRequested) && (!w.lease || Date.parse(w.lease.expiresAt) <= Date.parse(snapshot.now)) && !resourceConflicts(w, items, Date.parse(snapshot.now)).length && w.dependencies.every((d: string) => items.some((x: any) => x.id === d && x.stage === 'done'))).sort((a: any, b: any) => a.priority - b.priority));
     },
   },
@@ -150,7 +150,7 @@ export const workCommands = defineCommands([
     help: ['  handoff GY-N                 Show assigned workspace and supervisor command'],
     async run(context) {
       const { id, api, print } = context;
-      const [snapshot, status] = await Promise.all([api('work-snapshot'), api('status')]);
+      const [snapshot, status] = await Promise.all([api('work-snapshot?view=bounded'), api('status')]);
       const work = snapshot.work.find((w: any) => w.id === id || w.key === id);
       if (!work) throw new Error(`Unknown work item ${id}`);
       const { handoff } = await import('../repository-setup.js');
