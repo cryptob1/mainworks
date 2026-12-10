@@ -12,7 +12,7 @@ import { defaultChildRun } from '../child-runner.js';
 import { sessionName } from '../session-name.js';
 import { launchPlan, assertNoApprovalOptOut, LaunchRefusedError, trustClaudeFolder, trustCodexFolder } from '../harness.js';
 import { hostInstallCheckouts } from '../install/units.js';
-import { type CapacityRole, quotaRoles } from '../model/capacity.js';
+import { limitSignalReset, type CapacityRole, quotaRoles, zaiRateLimitEnvelope, zaiRateLimitHold } from '../model/capacity.js';
 import type { FleetAccount, FleetRuntime, QuotaObservation } from '../model/registry.js';
 import { localLoginHome } from '../model/login-homes.js';
 import { planModelUnused } from '../runner/roles.js';
@@ -246,6 +246,12 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   // account is still checked live below.
   if (observed.resetsAt && Date.parse(observed.resetsAt) > now && observed.role !== 'master') {
     const since = new Date(now).toISOString(), reason = observed.reason.slice(0, 500);
+    // GY-5606: Z.AI's 1302 again within an hour of the account's last 1302 hold ending holds it 5 hours, not 15 minutes; another 1302 while such a hold stands changes nothing.
+    const rateLimited = zaiRateLimitEnvelope.test(reason);
+    const standing = rateLimited && zaiRateLimitHold(account.quota) && Date.parse(account.quota.resetsAt!) > now ? account.quota.resetsAt! : null;
+    if (standing) return { ...observed, available: false, at: since, reason, resetsAt: standing, until: standing };
+    const rateLimit = rateLimited ? { reason, resetsAt: limitSignalReset(reason, null, now, account.quota.lastRateLimit) ?? observed.resetsAt } : null;
+    const resetsAt = rateLimit?.resetsAt ?? observed.resetsAt;
     const marked: [FleetAccount, FleetRuntime][] = [[account, runtime]];
     const digest = await accountKeyDigest(account, runtime);
     if (digest) for (const other of document!.accounts) {
@@ -256,14 +262,14 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
     const model = document!.models.find(entry => entry.name === account.model)?.id ?? null;
     const quota = (entry: FleetAccount): QuotaObservation => planModelUnused(observed.reason, model)
       ? { loggedIn: true, state: 'broken', usage: entry.quota.usage, since, resetsAt: observed.resetsAt, reason: planModelUnusedReason(entry.name, model) }
-      : { loggedIn: true, state: 'exhausted', usage: entry.quota.usage, since, resetsAt: observed.resetsAt, reason, session: 'named' };
+      : { loggedIn: true, state: 'exhausted', usage: entry.quota.usage, since, resetsAt, reason, session: 'named', ...(rateLimit ? { lastRateLimit: rateLimit } : {}) };
     await registry.observe({ host: config.hostId, observations: marked.map(([entry]) => ({ account: entry.name, quota: quota(entry) })) });
     // Each is checked live again within the interval or at the reset; before that a passing check that names no model leaves the hold (fleet.ts checkAccountLive).
     for (const [entry, runtimeOf] of marked) {
       const home = localLoginHome(runtimeOf.launch.kind, entry.credential.home, homedir());
       if (home) recordHostAccountCheck(home, { key: entry.credential.key ?? null, at: since, nextCheck: new Date(nextLiveCheck(quota(entry))).toISOString(), quota: quota(entry) });
     }
-    return { ...observed, available: false, at: since, reason, resetsAt: observed.resetsAt, until: observed.resetsAt };
+    return { ...observed, available: false, at: since, reason, resetsAt, until: resetsAt };
   }
   const recentPass = account.quota.state === 'available' && account.quota.since && now - Date.parse(account.quota.since) < accountCheckIntervalMs;
   const model = document?.models.find(model => model.name === account.model)?.id;

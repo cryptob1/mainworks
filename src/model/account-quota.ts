@@ -181,7 +181,9 @@ export function foldObservation(account: FleetAccount, observed: QuotaObservatio
   const fault = observed.since ? null : (held.fault ?? null);
   const changed = held.since !== observed.since || held.loggedIn !== observed.loggedIn || held.state !== state || moved || held.source !== 'probe' || identity !== (held.identity ?? null) || held.session !== observed.session || held.key !== observed.key || (held.fault ?? null) !== fault || (held.spend ?? null) !== (observed.spend ?? null);
   const { fault: _dropped, ...clean } = observed;
-  account.quota = { ...clean, state, ...state === observed.state ? {} : { resetsAt: null }, ...(fault ? { fault } : {}), identity, observedAt: context.at, observedBy: context.actor, source: 'probe' };
+  // GY-5606: the account's last 1302 hold outlives the passing check that frees it, so the next 1302 can be judged a repeat.
+  const lastRateLimit = clean.lastRateLimit ?? held.lastRateLimit;
+  account.quota = { ...clean, ...(lastRateLimit ? { lastRateLimit } : {}), state, ...state === observed.state ? {} : { resetsAt: null }, ...(fault ? { fault } : {}), identity, observedAt: context.at, observedBy: context.actor, source: 'probe' };
   return changed;
 }
 

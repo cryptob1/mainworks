@@ -99,6 +99,8 @@ export const quotaObservationSchema = z.object({
   fault: text(300).nullable().optional(),
   /** GY-3497: the extra-usage line the provider's answer gave when spend is enabled (`extra usage on: $3.21 of $10.00 used`); shown, never changed. */
   spend: text(120).optional(),
+  /** GY-5606: the account's last Z.AI 1302 hold, written with that hold and kept past the passing check that frees the account, so a repeat can be judged. */
+  lastRateLimit: z.object({ reason: text(500), resetsAt: z.string().datetime() }).strict().optional(),
 }).strict();
 
 /** An account's login home: an absolute path on its host; absent or null, the runtime's own default login. */
