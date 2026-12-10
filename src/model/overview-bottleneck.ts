@@ -97,7 +97,7 @@ export const bottleneckLine = (bottleneck: Pick<Bottleneck, 'title' | 'at'>, now
   return Number.isFinite(at) ? `${bottleneck.title} · ${formatDuration(Math.max(0, now - at) / 60000)}` : bottleneck.title;
 };
 
-/** GY-5238: an away test machine (already away 5 minutes before it shows) wakes the Lead once per episode, at once and never again while it stands; GY-5557: a benched one once per episode, after 30 minutes. */
+/** GY-5238: an away test machine (already away 5 minutes before it shows) wakes the Lead once per episode, at once and never again while it stands; GY-5557: a benched one once per bench, after 30 minutes (GY-5601: keyed by host and bench end). */
 export const onceBottleneck = (bottleneck: Pick<Bottleneck, 'title'>) => bottleneck.title === incidentNames['machine-away'] || bottleneck.title === incidentNames['machine-benched'];
 
 /** The Lead's wake for a bottleneck that has stood 30 minutes: the banner's line, the item and the next action. Null before then. */

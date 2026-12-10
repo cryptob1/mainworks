@@ -6,12 +6,11 @@ import type { ChildRun } from '../src/child-runner.js';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { benchHost, readHostReadings } from '../src/hosts.js';
 import type { Principal, Work } from '../src/model.js';
-import { encodeLoopHosts, loopHostsHeader, loopPresenceHeader, loopRegistry } from '../src/model/loop-presence.js';
+import { encodeLoopHosts, loopHostsHeader, loopPresenceHeader } from '../src/model/loop-presence.js';
 import { overviewBottleneck, type Bottleneck } from '../src/model/overview-bottleneck.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { coordinationViewHeader } from '../src/server/work-view.js';
-import type { Engine } from '../src/engine.js';
 import { apiOk } from './helpers/api.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -32,8 +31,8 @@ const operator: Principal = { id: 'owner', role: 'admin', sessionKind: 'human' }
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
 const credentials = [operator, coordinator].map(principal => ({ ...principal, token: `bench-wake-once-${principal.id}-${'x'.repeat(32)}` }));
 const token = (principal: Principal) => credentials.find(entry => entry.id === principal.id)!.token;
-let url = '', engine: Engine;
-useTestStore('bench-wake-once-per-bench', { leaseSeconds: 300, repository: 'owner/bench-wake', credentials }, ctx => { url = ctx.url; engine = ctx.engine; });
+let url = '';
+useTestStore('bench-wake-once-per-bench', { leaseSeconds: 300, repository: 'owner/bench-wake', credentials }, ctx => { url = ctx.url; });
 const call = (as: Principal, path: string, body?: unknown, headers: Record<string, string> = {}) => apiOk(url, token(as), path, { method: body === undefined ? 'GET' : 'POST', body, headers });
 
 test('unit:bench-wake-once-per-bench — one bench wakes the Lead once while its probe time advances every cycle; a new bench on that host and a bench on another host wake once more; 0 affected never wakes', async () => {
@@ -55,15 +54,15 @@ test('unit:bench-wake-once-per-bench — one bench wakes the Lead once while its
         const items = await work({ [loopPresenceHeader]: '60', [loopHostsHeader]: encodeLoopHosts(state.hosts) });
         return { work: items, now: new Date(now).toISOString() };
       },
-      // The Overview's bottleneck from the hosts the control plane holds, aged by the loop's clock.
-      flow: async () => ({ ...await call(coordinator, 'not-moving'), bottleneck: overviewBottleneck({ hosts: loopRegistry(engine).hosts(new Date(now)) }, await work(), now) }),
+      // The Overview's bottleneck, computed from the status document the control plane serves as the loop reads it; aged by the loop's clock, where the status route uses the database's.
+      flow: async () => ({ ...await call(coordinator, 'not-moving'), bottleneck: overviewBottleneck(await call(coordinator, 'status'), await work(), now) }),
       herdr: () => ({ agents: [{ name: 'master', pane_id: 'pM', agent_status: 'idle' }], available: true }),
       dispatch: async () => { throw new Error('no worker launches in this test'); },
       masterSession: { wake: async (_target, text) => { if (fail) throw new Error('delivery unavailable'); wakes.push(text); }, launch: async () => { assert.fail('the master is already visible'); } },
     });
     const cycleAt = async (minutes: number) => { now = start + minutes * minute; mock.timers.setTime(now); await runCycle(config, state, effects, () => now); };
     const benchWakes = () => wakes.filter(text => text.includes('Test machine benched'));
-    const banner = async (): Promise<Bottleneck | null> => overviewBottleneck({ hosts: loopRegistry(engine).hosts(new Date(now)) }, await work(), now);
+    const banner = async (): Promise<Bottleneck | null> => overviewBottleneck(await call(coordinator, 'status'), await work(), now);
     const host = (name: string) => state.hosts.find(entry => entry.host === name)!;
 
     // The merge writer benches host-a for a silent shard. Its probe keeps answering, so its probe time moves every cycle.
