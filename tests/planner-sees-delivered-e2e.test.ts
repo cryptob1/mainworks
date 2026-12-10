@@ -2,9 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { plannerE2eWorld } from './helpers/planner-fixture.js';
 import { cycleUntil, worldLoop } from './helpers/pipeline-world.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { git } from './helpers/git-repo.js';
+
+const lines = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `export const ${prefix}${i} = ${i};\n`).join('');
 
 // GY-3845: on a running test install the planner prompt contains a recently delivered item's title.
-test('e2e:planner-sees-delivered — on a running test install the planner prompt contains a recently delivered item title', { timeout: 120_000 }, async () => {
+test('e2e:planner-sees-delivered — on a running test install the planner prompt contains a recently delivered item title and skips moved lines in its growing files', { timeout: 120_000 }, async () => {
   const p = await plannerE2eWorld('planner-sees-delivered', { openOnlySnapshot: true });
   try {
     // Deliver one real item through the running test install.
@@ -16,6 +21,16 @@ test('e2e:planner-sees-delivered — on a running test install the planner promp
     assert.equal(afterMerge.stage, 'done', 'submitted item was delivered on the running test install');
     assert.ok(afterMerge.delivery?.mergedAt, 'delivered item records mergedAt');
 
+    // GY-5604: the planner's root has a growth commit, then a commit that only moves 300 lines between src files.
+    const root = p.world.root;
+    git(root, 'init', '-q', '-b', 'main');
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src/grown.ts'), lines('g', 300));
+    git(root, 'add', 'src'); git(root, 'commit', '-qm', 'grow');
+    writeFileSync(join(root, 'src/grown.ts'), '');
+    writeFileSync(join(root, 'src/moved-into.ts'), lines('g', 300));
+    git(root, 'add', 'src'); git(root, 'commit', '-qm', 'move');
+
     await p.cycle();
 
     const { prompts } = p;
@@ -23,6 +38,8 @@ test('e2e:planner-sees-delivered — on a running test install the planner promp
     const prompt = prompts[0]!;
     assert.ok(prompt.includes(`${submitted.key}: ${deliveredTitle}`), 'planner prompt contains the recently delivered item key and title');
     assert.match(prompt, /delivered in the last (?:7|seven) days/i, 'planner prompt lists delivered items under their own heading');
+    assert.ok(prompt.includes('src/grown.ts (+300 lines)'), 'the growth commit counts toward the growing list');
+    assert.ok(!prompt.includes('src/moved-into.ts'), 'a commit that only moved lines adds nothing to the file it moved them into');
   } finally {
     await p.close();
   }
