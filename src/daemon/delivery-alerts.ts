@@ -62,7 +62,7 @@ export async function deliveryAlertStep(cycle: Cycle) {
   const gate = reads.gate ? readGateRecord(gateRecordPath(reads.gate.root)) : null;
   const outcome = gate?.lastOutcome;
   if (!gate || !outcome?.tip || (outcome.outcome !== 'reverted' && outcome.outcome !== 'held') || outcome.tip === sent.uatFailed) return;
-  const failed = Object.entries(outcome.cases ?? {}).filter(([, result]) => result === 'fail').map(([id]) => id);
+  const failed = Object.entries(outcome.cases ?? {}).filter(([, result]) => result !== 'pass').map(([id]) => id);
   sent.uatFailed = outcome.tip;
   await effects.persist(state);
   await send(uatFailedText(config.repository, outcome.tip, served ?? gate.verified, failed.length ? failed : [outcome.reason ?? 'unknown']));

@@ -102,6 +102,8 @@ test('e2e:pipeline-gate-known-red — through the loop the same way: a case alre
   await gate();
   record = readGateRecord(yard.file)!;
   assert.deepEqual(calls, [{ sha: revertTip, proofs: [smoke, journey] }], 'the next check ran its batch on the revert alone: journey was not re-run, probed or bisected');
-  assert.deepEqual([record.verified, record.lastOutcome?.outcome, record.lastOutcome?.cases, record.kept], [revertTip, 'verified', { journey: 'fail', smoke: 'pass' }, undefined], 'the batch verifies with journey known red');
+  // GY-5600: a failing case carries its failing step and output rather than a bare 'fail'; compare each case's verdict kind.
+  const verdicts = Object.fromEntries(Object.entries(record.lastOutcome?.cases ?? {}).map(([id, verdict]) => [id, verdict === 'pass' ? 'pass' : 'fail']));
+  assert.deepEqual([record.verified, record.lastOutcome?.outcome, verdicts, record.kept], [revertTip, 'verified', { journey: 'fail', smoke: 'pass' }, undefined], 'the batch verifies with journey known red');
   assert.equal(git(yard.origin, 'log', '-1', '--format=%s', 'main'), 'Revert "Merge GY-2: change"');
 });
