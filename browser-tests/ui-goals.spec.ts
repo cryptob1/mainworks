@@ -650,6 +650,13 @@ test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a 
     await expect.poll(() => standing(page), { message: 'the side menu starts at the top of the goal page' }).toMatchObject(atTop);
     expect(firstScreen(await standing(page)), 'every destination and the goal\'s title are on the first screen').toBe(true);
 
+    // GY-5618: the review's screenshots are thumbnails; shown full size, they make the page taller than two screens.
+    const review = page.getByRole('region', { name: 'Milestone review' });
+    await review.getByText('All screenshots', { exact: true }).click();
+    for (const thumb of await review.locator('.screenshot-thumb').all()) await thumb.click();
+    await expect(review.locator('.thumb.full')).toHaveCount(3);
+    await page.evaluate(() => window.scrollTo(0, 0));
+
     // Scrolled, the menu stays at the top of the screen with every destination on it.
     await page.evaluate(() => window.scrollTo(0, 600));
     const scrolled = await standing(page);
