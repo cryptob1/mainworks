@@ -92,14 +92,19 @@ const flowLines = (hours: number, flow: FlowNumbers | null, now: number, main?: 
     ]
   : [`${hours}-hour flow: unavailable.`, `Rework causes (${hours}h): unavailable.`];
 
-/** GY-4288: top five source files by net line growth from `git log --no-renames --numstat --format= -- src`. */
+/** GY-4288: top five source files by net line growth from `git log --no-renames --numstat --format=tformat:commit -- src`. GY-5604: a commit's rows count only when its net under src/ is positive, so lines it only moved grow nothing. */
 export function parseGrowingSourceFiles(numstat: string): GrowingSourceFile[] {
   const totals = new Map<string, number>();
-  for (const raw of numstat.split('\n')) {
-    const [addedRaw, deletedRaw, ...rest] = raw.split('\t');
-    const file = rest.join('\t').trim(), added = Number(addedRaw), deleted = Number(deletedRaw);
-    if (!file || !addedRaw || !deletedRaw || !Number.isFinite(added) || !Number.isFinite(deleted)) continue;
-    totals.set(file, (totals.get(file) ?? 0) + (added - deleted));
+  for (const commit of numstat.split(/^commit$/m)) {
+    const rows: [string, number][] = [];
+    for (const raw of commit.split('\n')) {
+      const [addedRaw, deletedRaw, ...rest] = raw.split('\t');
+      const file = rest.join('\t').trim(), added = Number(addedRaw), deleted = Number(deletedRaw);
+      if (!file || !addedRaw || !deletedRaw || !Number.isFinite(added) || !Number.isFinite(deleted)) continue;
+      rows.push([file, added - deleted]);
+    }
+    if (rows.reduce((net, [, lines]) => net + lines, 0) <= 0) continue;
+    for (const [file, lines] of rows) totals.set(file, (totals.get(file) ?? 0) + lines);
   }
   return [...totals.entries()].filter(([, netLines]) => netLines > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 5).map(([file, netLines]) => ({ file, netLines }));

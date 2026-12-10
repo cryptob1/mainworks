@@ -67,10 +67,10 @@ export function overlappingSweepDependencies(
   return deps;
 }
 
-async function growingSourceFilesInRepo(root: string, baseBranch = 'main'): Promise<GrowingSourceFile[]> {
+export async function growingSourceFilesInRepo(root: string, baseBranch = 'main'): Promise<GrowingSourceFile[]> {
   for (const ref of [`origin/${baseBranch}`, 'HEAD']) {
     try {
-      const out = await defaultChildRun('git', ['-C', root, 'log', ref, '--since=7.days', '--no-renames', '--numstat', '--format=', '--', 'src'], { timeoutMs: 10_000 });
+      const out = await defaultChildRun('git', ['-C', root, 'log', ref, '--since=7.days', '--no-renames', '--numstat', '--format=tformat:commit', '--', 'src'], { timeoutMs: 10_000 });
       return out ? parseGrowingSourceFiles(out) : [];
     } catch { /* try fallback ref */ }
   }
