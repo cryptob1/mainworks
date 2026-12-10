@@ -24,7 +24,8 @@ let store: Store, url: string;
 const call = (principal: Principal, path: string, body?: unknown) => api(url, token(principal), path, { body });
 const ok = (principal: Principal, path: string, body?: unknown) => apiOk(url, token(principal), path, { body });
 const reload = async (id: string) => (await store.list()).find(item => item.id === id)!;
-const snapshot = async (): Promise<Work[]> => (await ok(operator, 'work-snapshot')).work;
+// GY-5616: a delivered item's summary is read by naming the settled deliveries; the snapshot with no view holds the open items.
+const snapshot = async (): Promise<Work[]> => (await ok(operator, 'work-snapshot?view=bounded')).work;
 
 /** A delivered item as the control plane leaves one after its merge: create it, then settle the delivery directly. */
 async function delivered(title: string, why: string): Promise<Work> {

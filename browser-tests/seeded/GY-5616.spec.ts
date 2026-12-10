@@ -1,12 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
 import { seededPlane } from '../seeded-plane';
-import { signIn } from '../signed-in';
+import { FIXTURE_TOKEN, installApiFixture, signIn } from '../signed-in';
 import { serveXterm } from '../xterm';
 import { loadingLine } from './seed';
 import { deliverThroughLedger } from '../../tests/helpers/ledger-delivery';
 import { itemObservation } from '../../tests/helpers/observation-fixture';
 import type { Principal, Work } from '../../src/model';
+import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 
 /**
  * GY-5616 AC-2: every page an owner opens downloads under 2 MB of /api data on its first load and still shows its done
@@ -63,14 +64,12 @@ test.describe('e2e:pages-seeded-review — GY-5616: every page downloads under 2
       const body = new Promise<any>(done => { answer = done; });
       const read = { path: url.pathname + url.search, bytes: 0, body: () => body };
       reads.push(read);
-      recorded.add(response.body().then(buffer => { read.bytes = buffer.length; answer(JSON.parse(buffer.toString('utf8'))); }, () => answer(null)));
+      recorded.add(response.body().then((buffer: Buffer) => { read.bytes = buffer.length; answer(JSON.parse(buffer.toString('utf8'))); }, () => answer(null)));
     };
     page.on('response', onResponse);
-    await page.route('**/api/**', route => {
-      const url = new URL(route.request().url());
-      return route.continue({ url: `${plane.url}${url.pathname}${url.search}`, headers: { ...route.request().headers(), authorization: `Bearer ${plane.token}` } });
-    });
-    await signIn(page, `#${id}`, 'seeded');
+    // The signed-in fixture, with every read answered by the real plane under its owner's token.
+    await installApiFixture(page, { onRoute: (route, path, url) => plane.serve(route, path, url.search) });
+    await signIn(page, `#${id}`, FIXTURE_TOKEN);
     await expect(landmark(), `${id} shows`).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('main'), `${id} leaves no loading line`).not.toHaveText(loadingLine, { timeout: 30_000 });
     await page.waitForLoadState('networkidle', { timeout: 30_000 });
@@ -81,7 +80,7 @@ test.describe('e2e:pages-seeded-review — GY-5616: every page downloads under 2
 
   test('Overview, Work, Milestones, Map, Workers and Setup each download under 2 MB on first load and show their done work', async ({ page }) => {
     test.setTimeout(240_000);
-    const counts = (await api('work-snapshot')).counts;
+    const counts = (await api('work-snapshot')).counts as DashboardCounts;
     expect(delivered.stage).toBe('done');
     expect(delivered.sessions!.find(session => session.kind === 'implementation')?.state, 'the delivery ended its builder\'s session').toBe('finished');
     const pages: [string, () => ReturnType<Page['locator']>, (reads: Read[]) => Promise<void>][] = [
