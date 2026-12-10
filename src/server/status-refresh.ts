@@ -52,7 +52,7 @@ export async function refreshed<T>(key: object, compute: () => Promise<T>, now =
   };
   if (!job.running && !job.timer) run(job);
   const current = version();
-  if (job.last && job.last.version !== current) return job.last = { at: Date.now(), value: await compute(), version: current };
+  if (job.last && job.last.version !== current) { job.last = { at: Date.now(), value: await compute(), version: current }; return job.last; }
   if (!job.last || now - job.last.at > statusMaxAgeMs) await job.running;
   if (!job.last) throw job.error;
   return job.last;
