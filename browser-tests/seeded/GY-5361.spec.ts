@@ -40,8 +40,8 @@ test('e2e:pages-seeded-review — Work high-density desktop table, single toolba
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('.work-table [data-row]').first()).toBeVisible({ timeout: 15_000 });
 
-  // No redundant <h2>Tasks</h2> under <h1>Work</h1>.
-  await expect(page.locator('.work-table-panel h2')).toHaveCount(0);
+  // No redundant <h2>Tasks</h2> under <h1>Work</h1>; the card's heading names the filter shown (GY-5686).
+  await expect(page.locator('.work-table-panel h2')).toHaveText(['All tasks']);
 
   // Table header is visible on desktop.
   const thead = page.locator('.work-table thead');

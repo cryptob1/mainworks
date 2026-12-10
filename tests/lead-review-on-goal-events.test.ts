@@ -1,13 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loopEffects } from './helpers/loop-fixture.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { apiOk } from './helpers/api.js';
 import { coordinatorToken, cycleUntil, pipelineWorld, worldLoop } from './helpers/pipeline-world.js';
-import { emptyDaemonState, daemonStatePath, type DaemonState } from '../src/daemon/state.js';
+import { emptyDaemonState, writeDaemonState, type DaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import type { DaemonEffects } from '../src/daemon/effects.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
@@ -34,15 +33,17 @@ test('e2e:lead-review-on-goal-events — a goal done, a stalled goal and a react
       snapshot: async () => apiOk(world.url, coordinatorToken, 'work-snapshot', { headers: { [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '60' } }),
       agents: () => [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }],
       herdr: () => ({ agents: [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }], available: true }),
-      persist: async (next: DaemonState) => { await writeFile(daemonStatePath(config), JSON.stringify(next)); },
+      // GY-5694: the loop's own cursor writer. A cycle persists in the background without awaiting, and a plain
+      // writeFile per persist let a late one truncate the cursor `lead status` reads.
+      persist: (next: DaemonState) => writeDaemonState(config, next),
       masterSession: {
         wake: async (_target: string, text: string) => { wakes.push(text); },
         launch: async () => { throw new Error('the Lead is live; nothing launches'); },
       },
     } as unknown as DaemonEffects), clock);
     const count = (pattern: RegExp) => wakes.filter(text => pattern.test(text)).length;
+    // Reads the cursor the loop's last cycle persisted.
     const status = async () => {
-      await writeFile(daemonStatePath(config), JSON.stringify(state));
       const { root } = await gitRepo({ label: 'lead-review-status' });
       return masterStatusReport(root, config, path => apiOk(world.url, coordinatorToken, path),
         async (command, args) => isHerdrCommand(command) ? herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '' : `${world.base}\n`);
@@ -67,8 +68,9 @@ test('e2e:lead-review-on-goal-events — a goal done, a stalled goal and a react
     assert.match(report.lastReview?.cause ?? '', goalDone, 'lead status shows the goal-done review as the last');
     assert.ok(report.lastReview?.at, 'lead status shows when the review was');
 
-    // 2. Reactive fixes over 30% of the last day's merges wake the Lead once.
-    await deliver('Fix the broken deploy alert', 'site/alert.txt', { type: 'bug' });
+    // 2. Reactive fixes over 30% of the last day's merges wake the Lead once. GY-5597: the share counts a fault or a repair (a hotfix,
+    // priority 0, a base or gate repair), never a plain bug, so the spike is a hotfix.
+    await deliver('Hotfix: fix the broken deploy alert', 'site/alert.txt', { type: 'bug' });
     await lead(); await lead();
     assert.equal(count(reactive), 1, `one reactive-spike review: ${JSON.stringify(wakes)}`);
     assert.equal(count(goalDone), 1, 'the goal-done episode does not wake again');
