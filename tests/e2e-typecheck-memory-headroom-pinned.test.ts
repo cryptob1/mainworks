@@ -10,7 +10,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // printed and expects the second build to fail over 80% of it. tsc's "Memory used" line samples its heap at the end, garbage
 // not yet collected included, and a lowered cap leaves less of it there. On the batch gate the first reading carried enough
 // garbage to set the cap barely above the live heap, the second fell under 80% and the build passed; on its rerun it did not.
-// The seam decides that on every run instead of the collector's timing: it keeps 128 MB in the type check's heap until tsc
+// The seam decides that on every run instead of the collector's timing: it keeps 512 MB in the type check's heap until tsc
 // reads its memory on the first build, so that reading is the flaky run's, and the second build runs clean. The type check
 // now runs tsc with --expose-gc, and tsc collects before it reads.
 
@@ -32,7 +32,7 @@ test('unit:e2e-typecheck-memory-headroom-pinned — a usage the build reads over
   };
   const first = typecheck(undefined, true);
   assert.equal(first.status, 0, first.output);
-  assert.match(first.output, /the garbage seam released its 128 MB as the type check read its memory/, `the seam holds garbage in the type check's heap until it reads:\n${first.output}`);
+  assert.match(first.output, /the garbage seam released its 512 MB as the type check read its memory/, `the seam holds garbage in the type check's heap until it reads:\n${first.output}`);
   const usage = first.output.match(/Type check used (\d+) MB of its 6144 MB memory cap\./);
   assert.ok(usage, `the build names the type check's usage and its 6144 MB cap:\n${first.output}`);
 
