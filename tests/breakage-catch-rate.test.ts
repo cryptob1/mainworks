@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { bootstrapGate, gateRecordPath, readGateRecord, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
-import { backfillBreakages, breakageReport } from '../src/breakages.js';
+import { backfillBreakages, breakageReport, forgetInnocent, recordBreakage, type Breakage } from '../src/breakages.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { scopeOf } from '../src/merge-writer/base-failure-hold.js';
+import { gitRepo } from './helpers/git-repo.js';
 import { commandCase, cycleUntil, git, pipelineWorld, repository, worldLoop } from './helpers/pipeline-world.js';
 
 // GY-5662: every main breakage is recorded once with its culprit's head, the failing case and step, and judged by the
@@ -117,6 +120,32 @@ test('e2e:breakage-catch-rate — release-check reverts and merged Main red or h
       caught: [`${changed.key} broke e2e:lib-core at step 1 lib-core: caught, its test reaches src/lib.cjs`],
     });
   } finally { await world.close(); }
+});
+
+test('e2e:breakage-catch-rate — only a culprit\'s own unchanged change, landing again in a run that passes its case, shows its record mistaken', async () => {
+  const { root } = await gitRepo({ label: 'breakage-innocent', files: { 'src/lib.cjs': library } });
+  const run = async (args: string[]) => (await promisify(execFile)('git', ['-C', root, ...args])).stdout;
+  const ports = { git: run, files: async (from: string, to: string) => (await run(['diff', '--name-only', from, to])).split('\n').filter(Boolean) };
+  const commit = async (message: string, text: string) => { await writeFile(join(root, 'src/lib.cjs'), text); git(root, 'commit', '-qam', message); return (await run(['rev-parse', 'HEAD'])).trim(); };
+  const base = (await run(['rev-parse', 'HEAD'])).trim();
+  const broke = await commit('Change the library', 'module.exports = 2;\n'), undo = await commit('Revert the library', library);
+  const record: { breakages?: Breakage[]; verifiedAt: string | null } = { verifiedAt: null };
+  await recordBreakage(ports, record, { landing: { item: 'GY-1', sha: broke, before: base, head: broke }, check: 'e2e:lib-core', step: 'step 1 lib-core', tests: [], at: '2026-12-10T10:00:00Z', via: 'release check revert' });
+  const recorded = record.breakages!;
+  assert.equal(recorded.length, 1, 'the landing is recorded once');
+  // The very change lands again, from the same content.
+  const again = await commit('Land the change again', 'module.exports = 2;\n');
+  const relanded = [{ sha: again, before: undo, item: { key: 'GY-9', title: 'Re-land GY-1: Change the library' } }];
+  await forgetInnocent(ports, record, relanded, ['build', 'e2e:smoke']);
+  assert.deepEqual(record.breakages, recorded, 'a run that did not pass the failing case shows nothing');
+  await forgetInnocent(ports, record, relanded, ['build', 'e2e:lib-core']);
+  assert.deepEqual(record.breakages, [], 'the very change landed again and the run passed its case: the record was mistaken');
+  // A re-land that changed anything keeps the record, from the same content.
+  const undoAgain = await commit('Revert the library again', library);
+  const fixed = await commit('Land the change fixed', 'module.exports = 1; // fixed\n');
+  record.breakages = recorded;
+  await forgetInnocent(ports, record, [{ sha: fixed, before: undoAgain, item: { key: 'GY-10', title: 'Re-land GY-1: Change the library' } }], ['build', 'e2e:lib-core']);
+  assert.deepEqual(record.breakages, recorded, 'a re-land that changed anything keeps the record');
 });
 
 test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this repository\'s history, each with a verdict', { timeout: 280_000 }, async () => {

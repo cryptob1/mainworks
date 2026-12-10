@@ -712,12 +712,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     // Publish before the record names the commit verified: a mid-flight checkpoint writes the shared record, so readers never see a verified commit the ref does not yet carry.
     await noteFailure(record, 'verified-ref', async () => { await ports.publish?.(tip); record.published = tip; });
     const reverted = revertedShas(record);
-    // GY-5662: a culprit landing again with the very change the release check reverted is shown innocent once main verifies this commit, and its record goes;
-    // a merged 'Main red' or hotfix item records the culprit and case it names.
+    // GY-5662: a culprit landing again with the very change the release check reverted is shown innocent once a run passes its case, and its record goes
+    // (a case kept as known red or flaky passed nothing); a merged 'Main red' or hotfix item records the culprit and case it names.
     const git = ports.git;
     if (git) await noteFailure(record, 'breakages', async () => {
       const landed = landings.filter((landing): landing is OwnedLanding => !!landing.item && !reverted.has(landing.sha));
-      await forgetInnocent({ git }, record, landed);
+      await forgetInnocent({ git }, record, landed, checks.filter(check => !knownRed.includes(check) && !knownFlaky.some(entry => entry.check === check)));
       for (const landing of landed) await recordNamedBreakage({ ...ports, git }, record, landing.item, tip, at());
       await backfillBreakages({ ...ports, git }, record, tip);
     });

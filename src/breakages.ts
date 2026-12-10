@@ -85,17 +85,19 @@ export async function recordBreakage(ports: BreakagePorts, record: { breakages?:
 }
 
 /** Forgets each record whose culprit lands again in `landed` with the very change the release check reverted (under its own item or its
- * re-land): main verifying this commit shows that change never broke main, so the record was mistaken. A re-land that changed anything keeps its record. */
+ * re-land) and whose case is among `passed`, the checks this run passed: that shows the change never broke main, so the record was
+ * mistaken. A re-land that changed anything keeps its record. */
 export async function forgetInnocent(ports: Pick<BreakagePorts, 'git'>, record: { breakages?: Breakage[] },
-  landed: readonly (Pick<ServeLanding, 'sha' | 'before'> & { item: Pick<Work, 'key' | 'title'> })[]) {
+  landed: readonly (Pick<ServeLanding, 'sha' | 'before'> & { item: Pick<Work, 'key' | 'title'> })[], passed: readonly string[]) {
   // Each changed path with the blobs it left and arrived at, so the same change to the same content reads the same whatever else landed.
   const change = (landing: { before: string; sha: string }) => ports.git(['diff', '--raw', '--no-abbrev', landing.before, landing.sha]).catch(() => null);
   const innocent: Breakage[] = [];
   for (const entry of record.breakages ?? []) {
+    if (!passed.includes(entry.check)) continue;
     const reland = relandTitle({ key: entry.item });
     const again = landed.find(landing => landing.item.key === entry.item || landing.item.title === reland || landing.item.title?.startsWith(`${reland}:`));
     if (!again) continue;
-    const [was, is] = await Promise.all([change(entry), change(again)]);
+    const [was, is] = await Promise.all([change({ before: entry.before, sha: entry.mergeSha }), change(again)]);
     if (was !== null && was === is) innocent.push(entry);
   }
   if (innocent.length) record.breakages = record.breakages!.filter(entry => !innocent.includes(entry));
