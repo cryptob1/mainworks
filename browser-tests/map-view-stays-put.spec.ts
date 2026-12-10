@@ -4,6 +4,7 @@ import { servingFixture } from '../tests/helpers/architecture-serve';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, pointRepositoryRoot, storeRepository } from './map-world';
+import { noSideScroll } from './map-scene';
 
 // e2e:map-view-stays-put — GY-5700. With WebGL available and the 3D scene's code failing to load (answered 404 or the
 // connection dropped, by turns), the Map shows the view from above and never switches to 3D and back, the map's top edge
@@ -98,6 +99,12 @@ test('e2e:map-view-stays-put — the Map stays from above while its 3D code fail
     await expect(older.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
     await older.waitForTimeout(8_000);
     expect(asked.length - askedBefore, 'the gone code is asked for once').toBe(1);
+    // On a phone the line and its button fit, with no sideways scroll.
+    await older.setViewportSize({ width: 390, height: 844 });
+    const reload = await older.locator('[data-map-reload]').boundingBox();
+    expect(reload!.x + reload!.width, 'the reload button is on screen at 390 px').toBeLessThanOrEqual(390);
+    await noSideScroll(older, 'the Map at 390 px');
+    await older.setViewportSize({ width: 1280, height: 800 });
     gone = false;
     await older.locator('[data-map-reload]').click();
     await expect(older.locator('[data-map-canvas][data-view="3d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
