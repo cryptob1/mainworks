@@ -115,7 +115,8 @@ test('unit:zai-repeat-limit-long-hold — a 1302 holds a Z.AI account 15 minutes
   assert.equal(duringFirst.account.quota.since, iso(t0));
 
   // The hold ends; the one-word live request passes, and pi-b takes the next Builder again.
-  let clock = t0 + 15 * minute + 1_000;  const again = await select(clock, 'GY-5594');
+  let clock = t0 + 15 * minute + 1_000;
+  const again = await select(clock, 'GY-5594');
   assert.equal(again.account?.name, 'pi-b', 'a passing live check frees the account, first in the role\'s order');
   assert.ok(liveRequests.includes('pi-b'));
   const freed = await piB();
