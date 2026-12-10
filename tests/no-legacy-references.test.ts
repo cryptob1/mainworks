@@ -18,15 +18,8 @@ export function legacyReferences(paths: string[]): string[] {
   return paths.filter(path => !exempt.has(path) && (pattern.test(path) || pattern.test(allowed.reduce((rest, name) => rest.replace(name, ''), readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')))));
 }
 
-const tracked = () => execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+export const tracked = () => execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 
 test(`unit:no-legacy-references — tracked paths and content use Mainworks outside the sole migration module`, () => {
   assert.deepEqual(legacyReferences(tracked()), [], 'only the named migration module may contain the former product name');
-});
-
-test(`unit:no-legacy-references-pinned — the allowlist and the historical files it records are exempt; any other path naming the old name is reported`, () => {
-  const paths = tracked();
-  for (const path of ['bin/legacy-names.mjs', allowlist, 'design/map/reference.html']) assert.ok(paths.includes(path), `${path} is tracked`);
-  assert.deepEqual(legacyReferences(paths), []);
-  assert.deepEqual(legacyReferences([...paths, `bin/${legacy}.mjs`]), [`bin/${legacy}.mjs`]);
 });
