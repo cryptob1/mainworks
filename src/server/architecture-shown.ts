@@ -132,7 +132,7 @@ export async function architectureMap(services: Services, repository: string): P
   const key = JSON.stringify([now.serving?.commit, now.serving?.main, now.served, previous, stamp]);
   const entries = cached.get(services) ?? new Map<string, MapEntry>();
   cached.set(services, entries);
-  const hit = entries.get(repository.toLowerCase());
+  const hit = entries.get(repository);
   if (hit?.key === key) return hit;
   const shown = await shownKnowledge(services, repository, now);
   const { read, serving, served, target, ancestors, row, knowledge, progress, readError, nextRetryAt, emptyReason } = shown;
@@ -149,6 +149,6 @@ export async function architectureMap(services: Services, repository: string): P
     emptyReason,
   });
   const entry = { key, shown, body, etag: `"${createHash('sha1').update(body).digest('base64url')}"` };
-  entries.set(repository.toLowerCase(), entry);
+  entries.set(repository, entry);
   return entry;
 }
