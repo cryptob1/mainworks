@@ -48,7 +48,7 @@ test('unit:gate-resumes-bisect-across-tips — a new verified commit drops the k
   world.land();
   const fixed = await world.gate();
   assert.deepEqual([fixed.outcome.outcome, fixed.ran], ['verified', [`10 build ${check}`]], 'the fix on newer main passed its batch run and was verified');
-  assert.deepEqual([world.record().verified.slice(0, 3), world.record().kept], ['c10', undefined], 'the new verified commit dropped the kept steps');
+  assert.deepEqual([world.record().verified?.slice(0, 3), world.record().kept], ['c10', undefined], 'the new verified commit dropped the kept steps');
 
   world.land();
   const next = await world.gate();
