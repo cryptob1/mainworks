@@ -141,6 +141,25 @@ export async function tryTakeHostTrialSlot(directory: string, label: string, pro
   }
   return null;
 }
+/**
+ * GY-5712: one of `host`'s heavy-job slots for a busy Lead's e2e lane sent there: one per six cores, as the catalog deals its
+ * lanes, counted with the whole trials placed there, and held active until released. Null while the machine has none free.
+ */
+export async function takeHostLaneSlot(directory: string, host: string, label: string, project?: string): Promise<HeldSlot | null> {
+  const machines = scaledMachines(directory);
+  if (!machines) return { slot: -1, path: '', release: () => {} };
+  const machine = readyHosts(machines).find(entry => entry.name === host), slots = machine ? machineSlots(machine.cores) : 0;
+  if (!slots) return null;
+  await reclaimIdleHostSlots(directory);
+  await reclaimStaleSlots(directory, entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot);
+  return withHostAccounting(directory, async () => {
+    if (trialsOnHost(directory, host) >= slots) return null;
+    const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host, project, step: 'tests: e2e' }), hostTrialSlot, () => trialsOnHost(directory, host) <= slots);
+    const owner = held && readOwner(held.path);
+    if (owner) writeJsonAtomic(activityFile(held!.path), { ownerAt: owner.at, label, active: 1, lastHostAt: new Date().toISOString() }, false);
+    return held;
+  });
+}
 /** GY-5147 / GY-5187: while this machine's one-minute load is at or over its cores, take a ready, cool test machine's free trial slot; otherwise null. */
 export async function tryTakeOffloadHostTrialSlot(directory: string, label: string, project?: string, step?: string): Promise<(HeldSlot & { host: string }) | null> {
   const local = readMachines(directory)?.[0];
