@@ -401,7 +401,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
   const targetKeyExists = sourceKeyText !== null && (targetKeyText !== null || target.exists(targetKey));
   const signingKeyConflict = targetKeyExists && (targetKeyText === null || targetKeyText.trim() !== sourceKeyText!.trim());
 
-  const { work } = await api.read('work-snapshot') as { work: { key: string; lease?: { owner: string } | null }[] };
+  const { work } = await api.read('work-snapshot?view=bounded') as { work: { key: string; lease?: { owner: string } | null }[] };
   const state = await readDaemonState(root, config).catch(() => null);
   const workRefusals = [
     ...work.filter(i => i.lease).map(i => `${i.key} is leased to ${i.lease!.owner}`),

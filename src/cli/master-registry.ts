@@ -133,7 +133,7 @@ export async function registryCommand(master: Pick<MasterConfig, 'hostId'> & Par
     return api.write('agent-registry/models', { model, reason: values.reason });
   }
   if (collection === 'account') {
-    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { reason: { type: 'string' }, runtime: { type: 'string' }, model: { type: 'string' }, plan: { type: 'string' }, 'monthly-fee': { type: 'string' }, home: { type: 'string' }, host: { type: 'string' }, 'max-sessions': { type: 'string' }, disable: { type: 'boolean' }, enable: { type: 'boolean' }, note: { type: 'string' },
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { reason: { type: 'string' }, runtime: { type: 'string' }, model: { type: 'string' }, plan: { type: 'string' }, 'monthly-fee': { type: 'string' }, home: { type: 'string' }, host: { type: 'string' }, 'max-sessions': { type: 'string' }, disable: { type: 'boolean' }, enable: { type: 'boolean' }, note: { type: 'string' }, 'until-live': { type: 'string' },
       'key-file': { type: 'string' }, 'key-variable': { type: 'string' }, 'no-key': { type: 'boolean' } } });
     const usage = 'Use master registry account set NAME|@FILE --runtime R --model M [--home PATH] [--host HOST] --reason REASON';
     if (!positionals[0]) throw new Error(usage);
@@ -170,12 +170,12 @@ export async function registryCommand(master: Pick<MasterConfig, 'hostId'> & Par
     const account = { ...kept, name: positionals[0], ...(values.plan === 'none' ? { plan: undefined } : {}), ...defined({ runtime: values.runtime, model: values.model, plan, monthlyFee: number(values['monthly-fee'], '--monthly-fee'), note: values.note, maxSessions: number(values['max-sessions'], '--max-sessions'), enabled: values.disable ? false : values.enable ? true : undefined }),
       // The credential stays where the runtime put it: the registry holds only where that is.
       credential: { host: values.host ?? existing?.credential.host ?? master.hostId, home: values.home ?? existing?.credential.home ?? null, ...(key ? { key } : {}) } };
-    return api.write('agent-registry/accounts', { account, reason: values.reason });
+    return api.write('agent-registry/accounts', { account, reason: values.reason, ...defined({ untilLive: values['until-live'] }) });
   }
   const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { reason: { type: 'string' }, concurrency: { type: 'string' },
-    arg: { type: 'string', multiple: true }, tool: { type: 'string', multiple: true }, model: { type: 'string' }, 'clear-policy': { type: 'boolean' } } });
+    arg: { type: 'string', multiple: true }, tool: { type: 'string', multiple: true }, model: { type: 'string' }, 'clear-policy': { type: 'boolean' }, 'until-live': { type: 'string' } } });
   const [name, list] = positionals;
-  if (!(fleetRoles as readonly string[]).includes(name ?? '') || !values.reason) throw new Error(`Use master registry role set ${fleetRoles.join('|')} ACCOUNT[,ACCOUNT…] [--concurrency N] [--arg=A]… [--tool T]… [--model M] [--clear-policy] --reason REASON`);
+  if (!(fleetRoles as readonly string[]).includes(name ?? '') || !values.reason) throw new Error(`Use master registry role set ${fleetRoles.join('|')} ACCOUNT[,ACCOUNT…] [--concurrency N] [--arg=A]… [--tool T]… [--model M] [--clear-policy] [--until-live GY-N] --reason REASON`);
   const existing = current.roles.find(role => role.name === name);
   const accounts = list === undefined ? existing?.accounts : list.split(',').map(entry => entry.trim()).filter(Boolean);
   const concurrency = number(values.concurrency, '--concurrency') ?? existing?.concurrency;
@@ -185,7 +185,7 @@ export async function registryCommand(master: Pick<MasterConfig, 'hostId'> & Par
   const policy = { ...base, ...defined({ args: values.arg, tools: values.tool?.flatMap(entry => entry.split(',').map(tool => tool.trim()).filter(Boolean)), model: values.model === undefined ? undefined : values.model === 'none' ? null : values.model }) };
   if (name === 'worker') await smokeNewPiWorkers(master.hostId, current, accounts.filter(account => !existing?.accounts.includes(account)), options.smoke ?? (account => smokePiWorker(master, account)));
   const empty = !policy.args.length && !policy.tools.length && policy.model === null;
-  return api.write('agent-registry/roles', { role: { name, accounts, concurrency, ...(empty && !existing?.policy ? {} : { policy }) }, reason: values.reason });
+  return api.write('agent-registry/roles', { role: { name, accounts, concurrency, ...(empty && !existing?.policy ? {} : { policy }) }, reason: values.reason, ...defined({ untilLive: values['until-live'] }) });
 }
 
 /**

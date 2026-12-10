@@ -121,10 +121,16 @@ test('unit:snapshot-bounded — the work snapshot sends open items whole and set
   const whole = await read('work-snapshot?view=full&cursor=0&pageSize=1000');
   assert.ok(whole.bytes > 3_000_000, `the seeded history is heavy: the whole-document export is ${whole.bytes} bytes`);
 
-  const snapshot = await read('work-snapshot');
+  // GY-5616: a reader of the settled deliveries names the view; the snapshot with no view asked for is the open items alone, smaller still.
+  const openOnly = await read('work-snapshot');
+  assert.equal(openOnly.status, 200);
+  assert.equal(openOnly.body.view, 'open');
+  assert.equal(openOnly.body.work.length, OPEN, 'the snapshot with no view holds the open items alone');
+  assert.ok(openOnly.bytes < 1_000_000, `GET /api/work-snapshot is ${openOnly.bytes} bytes`);
+  const snapshot = await read('work-snapshot?view=bounded');
   assert.equal(snapshot.status, 200);
-  assert.ok(snapshot.bytes < 3_000_000, `GET /api/work-snapshot is ${snapshot.bytes} bytes`);
-  assert.ok(snapshot.ms < 3_000, `GET /api/work-snapshot took ${Math.round(snapshot.ms)}ms`);
+  assert.ok(snapshot.bytes < 3_000_000, `GET /api/work-snapshot?view=bounded is ${snapshot.bytes} bytes`);
+  assert.ok(snapshot.ms < 3_000, `GET /api/work-snapshot?view=bounded took ${Math.round(snapshot.ms)}ms`);
   const work = snapshot.body.work as Work[];
   assert.equal(work.length, SETTLED + OPEN, 'every item is in the snapshot');
   assert.equal(snapshot.body.view, 'bounded');

@@ -25,7 +25,7 @@ import { awaitsMerge } from '../model/merge-queue.js';
 import { heavyJobsDirectory, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
 import { earlyExitKey, launchObservationExit } from './worker-launch-health.js';
 import { cpuWaiting } from './cpu-pressure.js';
-import { clearedHolds } from './hold-release.js';
+import { clearedHolds, holdCleared } from './hold-release.js';
 import { plannerStep } from './planner.js';
 import { isReadyOrReleasedUnclaimed, isReleasedInFlight, recordSupplyReading } from './supply-history.js';
 import { accountNames, advanceFailureRuns, diagnosisSection, failureHeld, repeatingItems } from './repeated-failure.js';
@@ -89,7 +89,7 @@ async function dispatchScope(cycle: Cycle) {
   if (!writing.has(scope)) {
     writing.add(scope);
     let timer: NodeJS.Timeout | undefined;
-    const writes = dispatchWrites(cycle, allowed, identity)
+    const writes = dispatchWrites(cycle, allowed, identity, registry)
       .catch(error => cycle.log(`[mainworks-master] cycle ${state.cycle}: the dispatch step's control-plane writes failed and run again next cycle: ${message(error)}`))
       .finally(() => writing.delete(scope));
     try { await Promise.race([writes, new Promise(resolve => { timer = setTimeout(resolve, writeWaitMs); })]); }
@@ -324,8 +324,15 @@ async function tendMaster(cycle: Cycle, open: Work[], registry: Parameters<typeo
 const dispatchWriting = new WeakMap<DaemonState['actions'], Set<string>>();
 
 /** The dispatch step's control-plane writes: release cleared holds (GY-4917), fill the pipeline from backlog (GY-2991), apply reworks. */
-async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: string; role: 'operator-agent' } | undefined) {
+async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: string; role: 'operator-agent' } | undefined, registry: Awaited<ReturnType<typeof readRegistry>>) {
   const { config, state, effects, snapshot, clock } = cycle;
+  // GY-5611: put back each registry stopgap whose item is live, by the hold's own check.
+  if (effects.restoreStopgap && !config.forPerson) for (const stopgap of registry?.stopgaps ?? []) {
+    const key = `stopgap-restore:${stopgap.id}:${stopgap.at}`;
+    const live = await holdCleared({ kind: 'item', key: stopgap.untilLive }, snapshot.work, clock, effects.deployed)
+      .catch(async error => { if (!state.actions[key]) await note(cycle, key, 'config', stopgap.untilLive, 'failed', `Could not check whether ${stopgap.untilLive} is live to end the ${stopgap.name} stopgap: ${message(error)}`.slice(0, 1900)); return null; });
+    if (live) await tryNote(cycle, key, 'config', stopgap.untilLive, async () => { await effects.restoreStopgap!(stopgap, `Stopgap ended: ${live}`); return `Put ${stopgap.name} ${stopgap.field} back to ${JSON.stringify(stopgap.previous)}: ${live}`; }, `Could not put ${stopgap.name} ${stopgap.field} back`);
+  }
   // GY-4917: release each typed hold whose condition now holds.
   const holds = effects.release ? await clearedHolds(snapshot.work, clock, effects.deployed) : { cleared: [], failed: [] };
   // GY-5021: a check that cannot answer is noted once per item and revision; the hold stays.

@@ -276,7 +276,9 @@ function App() {
     return () => { active = false; };
   }, [work, linked, opened, api]);
   const [historical, setHistorical] = useState<Work[]>([]);
-  const historyRead = selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`;
+  // GY-5616: Workers lists the sessions of the last day, so it reads two days of done items by date, never the whole ledger (the hour keeps the read steady between renders).
+  const workersSince = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 - 2 * 86_400_000).toISOString();
+  const historyRead = selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? `&sessions=recent&after=${encodeURIComponent(workersSince)}` : ''}`;
   // GY-5348: Goals reads its list from the snapshot's per-goal counts and an opened goal's own items, never every done item.
   const needsHistory = Boolean(counts && (selected || palette || ['workers', 'releases', 'needs-you', 'lead'].includes(view)));
   const historyInFlight = useRef<string | null>(null);
@@ -304,7 +306,8 @@ function App() {
     historyInFlight.current = target;
     historyReread.current = false;
     const loadHistory = async () => {
-      if (loadSelected) {
+      // GY-5616: a read by date (after=) is one answer, however long the ledger grows; only the whole history is walked page by page.
+      if (loadSelected || target.includes('&after=')) {
         const result = await api(target);
         return result.work as Work[];
       }
