@@ -35,11 +35,11 @@ test(`${proof} — plannerPrompt includes 6 h and 24 h starved shares from flow 
 
   assert.equal(
     line(prompt, '6-hour flow: '),
-    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, trials 0, flaky 0 (—), reverts 0, starved 60%.',
+    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 60%; no merge went live in 6 hours; Lead load unmeasured.',
   );
   assert.equal(
     line(prompt, '24-hour flow: '),
-    '24-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, trials 0, flaky 0 (—), reverts 0, starved 25%.',
+    '24-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 25%; no merge went live in 24 hours; Lead load unmeasured.',
   );
   assert.equal(
     line(prompt, 'Rework causes (6h): '),
@@ -56,11 +56,11 @@ test(`${proof} — plannerPrompt includes 6 h and 24 h starved shares from flow 
   });
   assert.equal(
     line(zeroAndNull, '6-hour flow: '),
-    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, trials 0, flaky 0 (—), reverts 0, starved 0%.',
+    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 0%; no merge went live in 6 hours; Lead load unmeasured.',
   );
   assert.equal(
     line(zeroAndNull, '24-hour flow: '),
-    '24-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, trials 0, flaky 0 (—), reverts 0, starved —.',
+    '24-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved —; no merge went live in 24 hours; Lead load unmeasured.',
   );
 
   // Unavailable flows stay unchanged.
@@ -129,11 +129,11 @@ test(`${proof} — planner cycle passes 6 h and 24 h starved shares from supplyH
   assert.equal(starvedShare(f.state.supplyHistory, 24, base), 0.375);
   assert.equal(
     line(prompt, '6-hour flow: '),
-    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, trials 0, flaky 0 (—), reverts 0, starved 50%.',
+    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 50%; no merge went live in 6 hours; Lead load unmeasured.',
   );
   assert.equal(
     line(prompt, '24-hour flow: '),
-    '24-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, trials 0, flaky 0 (—), reverts 0, starved 38%.',
+    '24-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 38%; no merge went live in 24 hours; Lead load unmeasured.',
   );
 });
 
@@ -189,10 +189,10 @@ test(`${proof} — runPlanner reads persisted daemon supplyHistory when input om
   assert.equal(prompts.length, 1, 'runPlanner launched one headless session');
   assert.equal(
     line(prompts[0]!, '6-hour flow: '),
-    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, trials 0, flaky 0 (—), reverts 0, starved 75%.',
+    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 75%; no merge went live in 6 hours; Lead load unmeasured.',
   );
   assert.equal(
     line(prompts[0]!, '24-hour flow: '),
-    '24-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, trials 0, flaky 0 (—), reverts 0, starved 60%.',
+    '24-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 60%; no merge went live in 24 hours; Lead load unmeasured.',
   );
 });

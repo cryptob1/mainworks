@@ -65,6 +65,19 @@ export function gateHoldAttention(record: Pick<GateRecord, 'held'> | null, now: 
   }];
 }
 
+/** GY-5610: two timed-out runs in a row: how many, the last one's longest step, and the upgrade that takes the gate's own fixes live; null otherwise. */
+export function gateTimeout(record: Pick<GateRecord, 'attempt'> | null): { times: number; text: string; step: string | null; next: string } | null {
+  const attempt = record?.attempt;
+  if (!attempt || attempt.timeouts < 2) return null;
+  const step = attempt.longest ? `${attempt.longest.step} (${Math.round(attempt.longest.ms / 60_000)} min)` : null;
+  return { times: attempt.timeouts, step, text: `The release check timed out ${attempt.timeouts} times in a row${step ? `; its longest step was ${step}` : ''}`,
+    next: 'The Lead takes the release check\'s own fixes live with mainworks upgrade' };
+}
+
+/** GY-5610: two timed-out runs in a row are one master status attention line. */
+export const gateTimeoutAttention = (record: Pick<GateRecord, 'attempt'> | null) => { const timedOut = gateTimeout(record);
+  return timedOut ? [{ subject: 'the release check', text: timedOut.text, next: `${timedOut.next}; this clears once a run passes` }] : []; };
+
 /** Diagnostics that last completed over 30 hours ago are one master status attention line. */
 export function diagnosticsAttention(record: Pick<GateRecord, 'diagnosticsAt' | 'diagnosticsRun'> | null, now: number): { subject: string; text: string; next: string }[] {
   if (!record?.diagnosticsAt || now - Date.parse(record.diagnosticsAt) <= 30 * 60 * 60_000) return [];

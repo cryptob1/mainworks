@@ -91,11 +91,14 @@ if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ]; then
 fi
 ${hostHelperInstallLines(publicKey, shim, signer)}
 uid=$(id -u "$user")
-# Keep the build user's whole tree below the factory services, including rootless Docker.
+# Keep the build user's whole tree below the factory services, including rootless Docker; its memory
+# throttles at 70% of RAM and stops at 85%, so build load slows down instead of freezing the machine (GY-5613).
+mem=$(cat /proc/meminfo | sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p')
+high=$((mem * 1024 * 70 / 100)) max=$((mem * 1024 * 85 / 100))
 mkdir -p "/etc/systemd/system/user-$uid.slice.d"
-printf '[Slice]\\nCPUWeight=20\\n' > "/etc/systemd/system/user-$uid.slice.d/50-mainworks-compute.conf"
+printf '[Slice]\\nCPUWeight=20\\nMemoryHigh=%s\\nMemoryMax=%s\\n' "$high" "$max" > "/etc/systemd/system/user-$uid.slice.d/50-mainworks-compute.conf"
 systemctl daemon-reload
-systemctl set-property --runtime "user-$uid.slice" CPUWeight=20
+systemctl set-property --runtime "user-$uid.slice" CPUWeight=20 MemoryHigh="$high" MemoryMax="$max"
 # Rootless Docker for $user (GY-3419): the host's own extras when both tools are installed, else the
 # static rootless extras for the host's reported Docker version plus a static slirp4netns fetched
 # into $user's home, as $user — nothing is fetched when a copy is already there. The setup tool writes the
