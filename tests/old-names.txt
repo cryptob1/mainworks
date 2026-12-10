@@ -1,5 +1,7 @@
 # The sole compatibility migration module.
 path bin/legacy-names.mjs
+# GY-5602: the owner-approved Map reference, kept byte for byte from 7dadc5a3964a
+path design/map/reference.html
 # GY-5545: the repository's GitHub URL keeps its original name; package.json's homepage and the test pinning it say it
 https://github\.com/cryptob1/graphyard
 # GY-5542: a test points the legacy settings home at its own, as installs created before the rename still name it
