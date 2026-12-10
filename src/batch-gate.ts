@@ -9,7 +9,7 @@
 // on a tip that still holds that merge starts with the revert (GY-5284). A run that settles no verdict keeps
 // the steps it finished: the next check on the same tip starts at its first unfinished step, and a case whose
 // probe already failed on the verified commit is known red at once, with no re-run (GY-5592). The kept steps belong to the verified commit, not
-// the tip: a check on a newer tip reads every case the last one judged on each commit, so a bisect resumes where it timed out, and newest main is re-checked once a round (GY-5607). A loop restart adopts the in-flight batch as cut (GY-3135).
+// the tip: a check on a newer tip reads every case the last one judged on each commit, so a bisect resumes where it timed out, and the failing case runs on newest main once a round (GY-5607). A loop restart adopts the in-flight batch as cut (GY-3135).
 // The verdict blocks only on the build and the core and bound cases (smoke among them); after each verified
 // commit a sweep runs its affected tests and the E2E catalog, and a daily run the full suite, as diagnostics that file items without blocking.
 import { createHash } from 'node:crypto';
@@ -530,13 +530,13 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       at: at(), tip, items: landings.flatMap(landing => landing.item ? [landing.item.key] : []), failed: confirmed.filter(check => check.startsWith('test:')).map(check => check.slice(5)),
     }], 20);
     // GY-4337: a check that passes on newest main switches the gate there. GY-5429: one still failing there means the culprit is still in main, so the bisect goes on to revert it.
-    // GY-5607: once a round, before the bisect: re-checking after every halving step ran the case on each new landing and spent the round's bound.
+    // GY-5607: the case runs on newest main once a round: re-running it after every halving step on each new landing spent the round's bound.
     let checkedNewest = false;
     const checkNewestTip = async () => {
       if (checkedNewest) return;
-      checkedNewest = true;
       const latest = (await ports.fetch()).toLowerCase();
       if (latest === tip || latest === verified || visitedTips.has(latest)) return;
+      checkedNewest = true;
       const stillFailing = await inStep(`re-checking ${confirmed.join(', ')} on newest main ${short(latest)}`, () => run(latest, confirmed));
       ports.log?.(`Batch gate on ${short(tip)}: ${stillFailing.length ? `${stillFailing.join(', ')} still failed on newest main ${short(latest)}; continuing bisect` : `${confirmed.join(', ')} passed on newest main ${short(latest)}; stopping bisect to verify ${short(latest)}`}`);
       if (!stillFailing.length) throw new SwitchTip(latest);
@@ -572,6 +572,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
             : priorReverts.length && ports.without ? (await ports.without(landing.sha, priorReverts)) ?? landing.sha
             : landing.sha;
           if (await inStep(`bisecting ${check} over the batch's prefixes`, () => failsHere(commit))) hi = middle; else lo = middle + 1;
+          await checkNewestTip();
         }
         return candidates[lo] ?? null;
       };
