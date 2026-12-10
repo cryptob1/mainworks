@@ -136,11 +136,11 @@ test('unit:trial-serves-head-and-runs-bound-cases — a passing case makes the i
   assert.ok(entry, JSON.stringify(tests.body.cases));
   assert.equal(entry.latest.result, 'pass');
   assert.equal(entry.latest.sha, merged.mergeSha);
-  assert.equal(entry.latest.proof, 'e2e:home-shows-change');
   assert.ok(entry.runs >= 1);
   const history = await call('tests/home-shows-change/runs', operator);
   assert.equal(history.status, 200);
   assert.ok(history.body.runs.length >= 1);
+  assert.equal(history.body.runs[0].proof, 'e2e:home-shows-change', 'the runs read when the case is opened name the proof');
   assert.equal(history.body.runs[0].run.kind, 'producer', 'the trial is the trusted producer');
 });
 

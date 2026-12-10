@@ -58,7 +58,8 @@ test('unit:test-case-repository — a test case is stored with a stable id, titl
   const id = await defineCase();
   const work = await linkedItem(id);
   const entry = await summary(id);
-  assert.equal(entry.id, id); assert.equal(entry.title, `Booking ${id} sends an SMS`); assert.equal(entry.purpose, 'A confirmed booking texts the customer');
+  assert.equal(entry.id, id); assert.equal(entry.title, `Booking ${id} sends an SMS`);
+  assert.deepEqual((await history(id)).body, { purpose: 'A confirmed booking texts the customer', runs: [], next: null }, 'the list carries no run; what the case checks is read with its runs');
   assert.equal(entry.revision, 1); assert.equal(entry.changed.by, operator.id);
   assert.deepEqual(entry.links, [{ id: work.id, key: work.key, title: work.title, stage: work.stage, criteria: [{ id: 'AC-1', text: 'Bookings text the customer' }] }], 'the criterion that names e2e:ID links the case to its item');
   assert.equal(entry.latest, null); assert.equal(entry.runs, 0);
@@ -95,7 +96,7 @@ test('unit:test-case-repository — each trusted run records pass, fail or skipp
   await assert.rejects(store.pool.query('UPDATE scenario_runs SET document = document WHERE scenario=$1', [id]), /append-only/);
   await assert.rejects(store.pool.query('DELETE FROM scenario_runs WHERE scenario=$1', [id]), /append-only/);
   const entry = await summary(id);
-  assert.equal(entry.latest.result, 'skipped'); assert.equal(entry.runs, 3); assert.equal(entry.failures, 1); assert.equal(entry.lastFailure.seq, failed.seq);
+  assert.equal(entry.latest.result, 'skipped'); assert.equal(entry.runs, 3); assert.equal(entry.failures, 1); assert.deepEqual(entry.lastFailure, { at: failed.at, sha: failed.sha });
   assert.equal(entry.flaky, true); assert.match(entry.flakyReason, new RegExp(`passed and failed on commit ${head.slice(0, 8)}`));
   assert.equal(caseResult({ result: 'pass', executed: 0, skipped: 0 }), 'skipped', 'a run that executed nothing did not pass');
 });
@@ -129,7 +130,7 @@ test('unit:test-case-repository — revoked evidence stays in history as withdra
   const entry = await summary(id);
   assert.equal(entry.runs, 2); assert.equal(entry.latest, null, 'every run on this head was withdrawn');
   assert.equal(entry.failures, 0); assert.equal(entry.flaky, false);
-  assert.ok(entry.history.every((row: ScenarioRun) => row.withdrawn));
+  assert.ok((await history(id)).body.runs.every((row: ScenarioRun) => row.withdrawn), 'the runs a case opened reads stay, each marked withdrawn');
   const page = await history(id, '?limit=1');
   assert.equal(page.body.runs.length, 1); assert.equal(page.body.runs[0].result, 'fail');
   const next = await history(id, `?limit=1&before=${page.body.next}`);
