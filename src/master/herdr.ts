@@ -230,6 +230,9 @@ export async function herdrJson(args: string[], run: ChildRun = defaultChildRun)
   }
   return parsed.result ?? parsed;
 }
+/** GY-5625: Herdr refused a name because another pane already holds it — from the JSON answer or a non-zero exit's text. */
+export const herdrNameTaken = (error: unknown) => (error as { herdrCode?: unknown })?.herdrCode === 'agent_name_taken'
+  || /\bagent_name_taken\b/.test([(error as any)?.message, (error as any)?.stdout, (error as any)?.stderr].join('\n'));
 export async function herdrRun(args: string[], run: ChildRun = defaultChildRun) {
   await Promise.resolve().then(() => herdrCall(run, args)).catch(error => { throw formatHerdrError(args, error); });
 }
