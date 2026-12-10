@@ -42,12 +42,12 @@ async function plane(size: SeedSize) {
     assert.equal(response.status, 200, `${path}: ${text.slice(0, 300)}`);
     return { bytes: Buffer.byteLength(text), body: JSON.parse(text) as { work: Work[]; counts?: Record<string, number>; now: string } };
   };
-  return { read };
+  return { read, store };
 }
 
-/** The open items with what differs between two seeds left out: ids, keys and instants keep their length. */
+/** The open items with what differs between two seeds left out: item and action ids, keys (each action id derives from its item's key) and instants keep their length. */
 const sameItems = (work: Work[]) => JSON.stringify(work)
-  .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'id').replace(/gy-\d+/gi, 'key').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'instant');
+  .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'id').replace(/\b[0-9a-f]{32}\b/g, 'action').replace(/gy-\d+/gi, 'key').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'instant');
 const settledAt = (item: Work) => Date.parse(item.delivery?.mergedAt ?? item.closure?.at ?? item.updatedAt);
 
 test('unit:work-snapshot-open-only — on 2,000 done items and 15 open ones GET /api/work-snapshot with no view returns exactly the 15 open items under 1 MB, view=closed with after= keeps its window, and the 15 open items read the same over 20 done items', async () => {
@@ -56,9 +56,9 @@ test('unit:work-snapshot-open-only — on 2,000 done items and 15 open ones GET 
   assert.equal(first.body.work.length, 15, `the no-view read lists ${first.body.work.length} items, done ones among them`);
   assert.ok(first.body.work.every(item => item.stage !== 'done'), 'no done item is in the no-view read');
   assert.ok(first.bytes < 1_000_000, `the no-view read is ${first.bytes} bytes`);
-  // The fifteen are the seed's own open items, each its whole document: two ready, five being built, one blocked, seven in the backlog.
-  const byStage = first.body.work.reduce((totals: Record<string, number>, item) => ({ ...totals, [item.stage]: (totals[item.stage] ?? 0) + 1 }), {});
-  assert.deepEqual(byStage, { backlog: 7, ready: 2, build: 6 });
+  // They are exactly the store's open items, in the ledger's order, each its whole document: one blocked, five with a live builder session.
+  const open = (await large.store.pool.query(`SELECT i.key, i.stage FROM work_index i WHERE i.stage <> 'done' ORDER BY i.number`)).rows as { key: string; stage: string }[];
+  assert.deepEqual(first.body.work.map(item => [item.key, item.stage]), open.map(row => [row.key, row.stage]));
   assert.equal(first.body.work.filter(item => item.blocker).length, 1);
   assert.equal(first.body.work.filter(item => item.sessions?.some(session => session.state === 'running')).length, 5);
   assert.ok(first.body.work.every(item => item.id && item.title && item.description && item.createdAt), 'each open item is its whole document');

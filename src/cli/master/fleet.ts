@@ -61,7 +61,7 @@ export async function fleetCommand(session: MasterSession): Promise<unknown> {
   if (id === 'reviewer') return reviewerCommand(root, master, args, print);
   // The fleet on this host against the CLI checkout's commit: the release a restart would load.
   if (id === 'review') {
-    const snapshot = await masterApi('work-snapshot');
+    const snapshot = await masterApi('work-snapshot?view=bounded');
     return print(await reviewCommand(root, args, snapshot, sessionAgents(headlessInventory())));
   }
   if (id === 'harness') {

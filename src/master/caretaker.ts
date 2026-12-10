@@ -46,7 +46,7 @@ export async function executeCaretakerDispatch(
   let workId: string | null = null;
   let key = request.key;
   try {
-    const snapshot = await fleetRequest(config, 'work-snapshot');
+    const snapshot = await fleetRequest(config, 'work-snapshot?view=bounded');
     const work = snapshot.work.find((item: any) => item.id === request.key || item.key === request.key);
     if (!work) throw new Error(`unknown item ${request.key}`);
     workId = work.id;
@@ -233,7 +233,7 @@ async function fileCaretakerFault(root: string, config: MasterConfig, request: {
   /** The fault was not filed: `reason` is what the row and the result line say. */
   const notFiled = (reason: string, advice = '') => { filing.reason = reason.slice(0, 300); return { filing, line: `Mainworks fault not filed: ${filing.reason}${advice}` }; };
   if (config.upstream) {
-    const [snapshot, status] = await Promise.all([fleetRequest(config, 'work-snapshot'), fleetRequest(config, 'status')]);
+    const [snapshot, status] = await Promise.all([fleetRequest(config, 'work-snapshot?view=bounded'), fleetRequest(config, 'status')]);
     const redact = (text: string) => redactUpstreamFault(text, config, snapshot.work, status.hosts ?? []);
     try {
       const filed = await upstreamFiler(config.upstream)({ ...item, title: redact(item.title), description: redact(item.description) }, faultKey);

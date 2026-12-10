@@ -169,7 +169,7 @@ export async function runPlanner(
     const snap = needSnap
       ? await (deps.workSnapshot
           ? deps.workSnapshot().catch(() => null)
-          : fleetRequest(config, 'work-snapshot').then(body => body as { work?: Work[]; now?: string }, () => null))
+          : fleetRequest(config, 'work-snapshot?view=bounded').then(body => body as { work?: Work[]; now?: string }, () => null))
       : null;
     const snapNow = Date.parse(snap?.now ?? '') || Date.now();
     const deliveredTitles = input.deliveredTitles?.length

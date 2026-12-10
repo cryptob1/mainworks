@@ -175,7 +175,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     notMoving: Array.isArray(body?.notMoving) ? body.notMoving as NotMovingItem[] : [],
     held: Array.isArray(body?.held) ? body.held as HeldItem[] : [],
   }), () => ({ notMoving: [] as NotMovingItem[], held: [] as HeldItem[] }));
-  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot') as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
+  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot?view=bounded') as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
     if (typeof error?.status === 'number') throw error;
     unreachable = error instanceof Error ? error.message : String(error);
     return { work: [] as Work[], now: new Date().toISOString(), workerVerifications: [] };

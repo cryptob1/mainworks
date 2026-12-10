@@ -122,7 +122,7 @@ export async function operationsCommand(session: MasterSession, effects: Recover
   if (id === 'dispatch') {
     const { positionals } = parseArgs({ args, options: {}, allowPositionals: true });
     if (!positionals[0]) throw new Error('Use master dispatch GY-N PROFILE');
-    const snapshot = await masterApi('work-snapshot');
+    const snapshot = await masterApi('work-snapshot?view=bounded');
     const work = snapshot.work.find((item: any) => item.id === positionals[0] || item.key === positionals[0]);
     const profile = master.workers.find(item => item.name === positionals[1]);
     if (!work) throw new Error(`Unknown work item ${positionals[0]}`);

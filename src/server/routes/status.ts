@@ -250,13 +250,16 @@ export const statusRoutes = defineRoutes('status', [
   {
     method: 'GET', path: '/api/work-snapshot',
     async handle({ actor, req, url, services, operatorVisible }) {
-      // The default (GY-422) preserves CLI reads: open items whole, and each
-      // settled delivery as its summary (key, stage, delivery; store/summary-sql.ts), whose history
-      // `GET /api/work/:id` answers per item. The coordination view is the bounded read the master
-      // loop and dispatcher poll (work-view.ts). `view=full` carries every document whole, for an
-      // export. The dashboard opts into open board fields and counts; closed lists load separately.
+      // GY-5616: with no view asked for, the read is the open items whole, so its cost grows with the
+      // open work and never with the ledger's history (75 MB on a long-lived install, for a client
+      // that reads the board). Done items come through `view=closed`, by date (`after=`), or through
+      // the summaries a reader of every delivery names: `view=bounded` (GY-422), open items whole
+      // and each settled delivery as its summary (key, stage, delivery; store/summary-sql.ts), whose
+      // history `GET /api/work/:id` answers per item. The coordination view is the bounded read the
+      // master loop and dispatcher poll (work-view.ts). `view=full` carries every document whole,
+      // for an export. The dashboard opts into open board fields and counts; closed lists load separately.
       const requested = url.searchParams.get('view') ?? req.headers[coordinationViewHeader.toLowerCase()];
-      const view = z.enum(['bounded', 'full', 'coordination', 'dashboard', 'closed', 'details']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'bounded');
+      const view = z.enum(['open', 'bounded', 'full', 'coordination', 'dashboard', 'closed', 'details']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'open');
       // The loop's own read is its presence (GY-916): it merges while it lives, however long nothing is mergeable.
       const loopInterval = actor.role === 'coordinator' ? loopPresenceInterval(req.headers[loopPresenceHeader.toLowerCase()]) : null;
       if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), pinnedCli: loopCheckoutTrust(req.headers[loopPinnedCliHeader.toLowerCase()]), lastReview: loopLastReview(req.headers[loopLastReviewHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]), buildersWait: loopCheckoutTrust(req.headers[loopBuildersWaitHeader.toLowerCase()]) }, new Date());
@@ -309,10 +312,10 @@ export const statusRoutes = defineRoutes('status', [
         // A scoped operator agent's page is chosen from its own work, so the cursor and `hasMore`
         // disclose nothing of the items outside its scope.
         const visible = actor.role === 'operator-agent' && !actor.scope?.workItems.includes('*') ? actor.scope?.workItems ?? [] : undefined;
-        const page = scope(await snapshotPage(services.engine.store.pool, view as 'bounded' | 'full', { cursor, pageSize, visible }));
-        return view === 'bounded' ? { ...page, view } : page;
+        const page = scope(await snapshotPage(services.engine.store.pool, view as 'open' | 'bounded' | 'full', { cursor, pageSize, visible }));
+        return view === 'full' ? page : { ...page, view };
       }
-      if (view === 'bounded') return { ...scope(await boundedSnapshot(services.engine.store.pool, url.searchParams.get('since'))), view };
+      if (view === 'bounded' || view === 'open') return { ...scope(await boundedSnapshot(services.engine.store.pool, url.searchParams.get('since'), view === 'bounded')), view };
       // The coordination view is trimmed in the database (GY-185): the histories it bounds never
       // leave it whole, and what the SQL cut is added to what the view says it left out. The live
       // loop's own poll (GY-3341, the read that names its presence) reads it open-only: a cycle

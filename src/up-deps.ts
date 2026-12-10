@@ -129,7 +129,7 @@ export function upDependencies(root: string, cliPath: string, request: UpRequest
       const server = await serverUrl(), token = await readToken(operatorTokenFile);
       return server && token ? fileOnboardingWork({ server, token, commit, checks: await onboardingChecks(root), caseId: await onboardingFirstCase(root), host: hostname(), path: resolve(stateDirectory(root), 'onboarding'), requestId }) : null;
     },
-    work: async () => (await planeCall('work-snapshot'))?.work ?? null,
+    work: async () => (await planeCall('work-snapshot?view=bounded'))?.work ?? null,
     signIn: async (file, token) => { const url = await serverUrl(); return url ? mintSignIn(url, file, fetch, token) : null; },
     redeemClaim: redeemSignInClaim,
     tailnet: readTailnet, applyTailnet: applyTailnetCommand,

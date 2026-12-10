@@ -30,7 +30,7 @@ export async function derivedIntent(id: 'create' | 'requirements', args: string[
   if (!reason) throw new Error(`master ${id} needs a REASON; every agent decision is attributable`);
   const input = JSON.parse(await readFile(file, 'utf8'));
   if (id === 'create' && deps.forPerson && input.owner === undefined) input.owner = deps.forPerson;
-  const listed: Work | undefined = id === 'requirements' ? (await deps.coordinator('work-snapshot')).work.find((item: Work) => item.id === args[0] || item.key === args[0]) : undefined;
+  const listed: Work | undefined = id === 'requirements' ? (await deps.coordinator('work-snapshot?view=bounded')).work.find((item: Work) => item.id === args[0] || item.key === args[0]) : undefined;
   // A settled delivery is a summary in the snapshot (GY-422); its requirements are read whole.
   const work = listed && await wholeDocument(listed, deps.coordinator);
   if (id === 'requirements' && !work) throw new Error(`Unknown work item ${args[0]}`);

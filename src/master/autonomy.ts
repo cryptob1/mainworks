@@ -156,7 +156,7 @@ export async function runAutonomyCommand(root: string, config: MasterConfig, id:
   const operator = () => agentToken(root, config, 'operatorAgent');
   const snapshotItem = async (key: string | undefined) => {
     if (!key) throw new Error(`Use master ${id} GY-N …`);
-    const snapshot = await deps.coordinator('work-snapshot'), found = snapshot.work.find((work: Work) => work.id === key || work.key === key);
+    const snapshot = await deps.coordinator('work-snapshot?view=bounded'), found = snapshot.work.find((work: Work) => work.id === key || work.key === key);
     // A settled delivery is a summary in the snapshot (GY-422); intent reads its whole document.
     if (!found) throw new Error(`Unknown work item ${key}`); return wholeDocument(found, deps.coordinator);
   };
