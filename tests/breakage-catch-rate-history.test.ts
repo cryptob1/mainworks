@@ -15,7 +15,7 @@ import { scopeOf } from '../src/merge-writer/base-failure-hold.js';
 function repositoryGit(root: string) {
   const plain = async (args: string[]) => (await promisify(execFile)('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout;
   const batch = spawn('git', ['-C', root, 'cat-file', '--batch'], { stdio: ['pipe', 'pipe', 'ignore'] });
-  let held = Buffer.alloc(0), wake: (() => void) | undefined, turns = Promise.resolve();
+  let held = Buffer.alloc(0), wake: (() => void) | undefined, turns: Promise<unknown> = Promise.resolve();
   const wakeAll = () => wake?.();
   batch.stdout.on('data', (chunk: Buffer) => { held = Buffer.concat([held, chunk]); wakeAll(); });
   batch.stdout.on('end', wakeAll);
