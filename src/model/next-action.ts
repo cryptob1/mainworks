@@ -273,6 +273,8 @@ const refusalRules: { gate: string | null; match: RegExp; kind: NextActionKind }
   { gate: 'build', match: /^Worker has not submitted implementation for this attempt$/, kind: 'dispatch' },
   { gate: 'build', match: /^No workspace registered$/, kind: 'dispatch' },
   { gate: 'build', match: /^Pull request has not been independently observed$/, kind: 'resync' },
+  // GY-5609: a head with no passing Builder trial check goes back to a Builder, who runs check trial on it.
+  { gate: 'build', match: /^No passing Builder trial check on /, kind: 'request-rework' },
   // A mechanical proof that failed on the head returns it to its worker before review (GY-115).
   { gate: 'build', match: /the head returns to its worker before review$/, kind: 'request-rework' },
   // The same judgment passed on the commit the candidate would actually land on: the base has
