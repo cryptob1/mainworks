@@ -1,5 +1,5 @@
 // The status pill's activity figures as e2e:project-name-header checks them (e2e/cases/project-name-header.json). Each of the
-// case's two browser steps imports this, because a case step's command holds at most 1500 characters and both sit at that bound.
+// case's two browser steps imports this, because a case step's command holds at most 1500 characters and both sit near that bound.
 import { expect } from '@playwright/test';
 
 /**

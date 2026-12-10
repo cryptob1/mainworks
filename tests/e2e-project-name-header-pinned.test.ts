@@ -1,6 +1,6 @@
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -117,8 +117,8 @@ test('unit:e2e-project-name-header-pinned — the case opens Settings › Worker
 
 // GY-5687: since GY-5426 the pill leads with goal velocity once /api/flow has a report, and the activity figures sit in its
 // closed fold, so both steps failed on an install whose flow was measured: .activity-strip resolved 14 times, always hidden.
-// The case itself, run here the way the merge trial runs it: against a real control plane — first as a trial serves it, with no
-// report stored yet, then as an install that has been serving a ledger does, its report stored before the page loads.
+// The case itself, run here the way the merge trial runs it, against a real control plane: once while no report is stored yet,
+// then with the report stored before the page loads, as an install that has been serving a ledger serves it — the run that failed.
 // The case signs in to the served dashboard: a fresh checkout (a worker's private verification) has none built yet.
 before(() => { if (!existsSync('dist/index.html')) execFileSync(process.execPath, [join(dirname(createRequire(import.meta.url).resolve('vite/package.json')), 'bin', 'vite.js'), 'build', '--configLoader', 'runner'], { stdio: 'ignore' }); });
 
