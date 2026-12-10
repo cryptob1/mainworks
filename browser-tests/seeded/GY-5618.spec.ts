@@ -60,6 +60,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
     const review = page.getByRole('region', { name: 'Milestone review', exact: true });
 
+    // The summary line counts the same open/fixed split the rows show.
+    await expect(review.locator('[data-fact="goal-review"]')).toHaveText('3 shortfalls found · 1 open · 2 fixed');
+    await expect(review).not.toContainText('their items are open');
     // The open finding: one row with its item's state and key, its text and a thumbnail of its own screenshot.
     const open = review.locator('.goal-finding:visible');
     await expect(open).toHaveCount(1);

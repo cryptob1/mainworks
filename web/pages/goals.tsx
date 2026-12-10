@@ -310,7 +310,7 @@ export function GoalReviewPanel({ dashboard, carrier, line, stands }: { dashboar
   const rows = (review?.shortfalls ?? []).map((shortfall, index) => {
     const filed = shortfall.key ? work.find(w => w.key === shortfall.key) ?? read[shortfall.key] : undefined;
     const fixed = filed?.stage === 'done';
-    return { fixed, row: <li key={`${index}:${shortfall.text}`} className="goal-finding">
+    return { fixed, known: !!filed, row: <li key={`${index}:${shortfall.text}`} className="goal-finding">
       <ProductScreenshot key={`${review!.at}:${shortfall.screenshot}`} item={carrier} name={shortfall.screenshot} token={token} label="Milestone review screenshot" thumb/>
       <div>
         {shortfall.key && <button type="button" className="text-button" data-item={shortfall.key} disabled={!filed} onClick={() => filed && setSelected(filed.id)}>{filed ? `${fixed ? 'Fixed' : 'Open'} · ` : ''}{shortfall.key}</button>}
@@ -319,6 +319,8 @@ export function GoalReviewPanel({ dashboard, carrier, line, stands }: { dashboar
     </li> };
   });
   const open = rows.filter(r => !r.fixed), fixed = rows.filter(r => r.fixed);
+  // The line counts the same open/fixed split the rows show; a finding whose item has not loaded counts as neither.
+  const tally = [`${found} shortfall${found === 1 ? '' : 's'} found`, ...open.some(r => r.known) ? [`${open.filter(r => r.known).length} open`] : [], ...fixed.length ? [`${fixed.length} fixed`] : []].join(' · ');
   const findings = <>
     {open.length > 0 && <ul className="goal-shortfalls">{open.map(r => r.row)}</ul>}
     {fixed.length > 0 && <MoreDetails summary={`${fixed.length} fixed`}><ul className="goal-shortfalls">{fixed.map(r => r.row)}</ul></MoreDetails>}
@@ -327,7 +329,7 @@ export function GoalReviewPanel({ dashboard, carrier, line, stands }: { dashboar
   // GY-5427: a review of an earlier outcome stands for none; its findings fold into Details.
   return <section className="panel goal-review" aria-label="Milestone review">
     <h2>Milestone review</h2>
-    <p data-fact="goal-review">{line === 'Milestone review could not run' ? 'Milestone review could not run · it runs again within the hour' : earlier ? 'Its last review judged an earlier outcome' : unread ? 'Its last review named no reading taken since the last change went live' : line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>
+    <p data-fact="goal-review">{line === 'Milestone review could not run' ? 'Milestone review could not run · it runs again within the hour' : earlier ? 'Its last review judged an earlier outcome' : unread ? 'Its last review named no reading taken since the last change went live' : found && (!line || line.endsWith('found')) ? tally : line ?? 'Reviewed again once every item is live'}</p>
     {review?.state === 'could-not-run' && review.reason && <MoreDetails summary="Why it could not run"><p className="mono">{review.reason}</p></MoreDetails>}
     {earlier ? (found > 0 || !!review?.screenshots.length) && <MoreDetails summary="Review of the earlier outcome">{findings}</MoreDetails> : findings}
   </section>;

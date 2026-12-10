@@ -43,10 +43,17 @@ test('unit:goal-review-panel-compact — one row per open finding, fixed finding
   assert.doesNotMatch(html, /product-screenshots/);
   assert.equal((html.match(/class="product-screenshot thumb"/g) ?? []).length, (html.match(/data-screenshot=/g) ?? []).length);
   assert.ok(rest);
+  // The line counts the same split the rows show, never 'their items are open' over a '2 fixed'.
+  assert.match(html, /data-fact="goal-review">3 shortfalls found · 1 open · 2 fixed</);
+  // Every item done (the goal's line reads '… found'): the line still says how many are fixed.
+  const settled = work.map(w => w.key === 'GY-9602' ? { ...w, stage: 'done' } : w) as Work[];
+  const done = renderToStaticMarkup(createElement(GoalReviewPanel, { dashboard: { token: 't', work: settled, setSelected() {}, observedAt: 0, status: null } as any, carrier, line: '3 shortfalls found', stands: true }));
+  assert.match(done, /data-fact="goal-review">3 shortfalls found · 3 fixed</);
 });
 
 test('unit:goal-review-panel-compact — a finding whose item is not loaded yet names only its key, never a false state', () => {
   const html = renderToStaticMarkup(createElement(GoalReviewPanel, { dashboard: { token: 't', work: work.filter(w => w.key !== 'GY-9604'), setSelected() {}, api: async () => ({}), observedAt: 0, status: null } as any, carrier, line: null, stands: true }));
   assert.doesNotMatch(html, /(Open|Fixed) · GY-9604/);
   assert.match(html, /disabled="">GY-9604<\/button>/);
+  assert.match(html, /data-fact="goal-review">3 shortfalls found · 1 open · 1 fixed</);
 });
