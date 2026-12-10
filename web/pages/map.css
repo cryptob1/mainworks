@@ -10,6 +10,9 @@
 .map-switch button:disabled{opacity:.5;cursor:not-allowed}
 .map-page [data-map-pause][aria-pressed=true]{border-color:var(--map-accent);background:var(--map-accent);color:var(--map-on-accent)}
 .map-note{margin:0;font-size:var(--type-small)}
+/* GY-5700: the fallback note holds its height, two lines on a phone, so the scene below never moves while the 3D view loads or fails. */
+.map-fallback{min-height:1lh}
+@media (max-width:899px){.map-fallback{min-height:2lh}}
 .map-stage{position:relative;min-width:0;border-radius:var(--radius-lg);overflow:hidden;background:var(--map-sky)}
 /* GY-5568: on a wide screen the scene ends above the fold, however tall what stands above it is (the section's tabs, since GY-5393 made Features the Map's second tab):
    it takes the first screen left below where it starts (--scene-top, set by the page), less 12 px so its bottom edge stays in view, as the 3D view's does. */
