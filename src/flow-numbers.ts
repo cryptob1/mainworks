@@ -22,7 +22,7 @@ export interface FlowEvent { kind: string; at: string; stage?: string | null; re
 /** GY-5661: one release check on main that verified, reverted or held, as main-gate.json keeps it. */
 export interface ReleaseCheckOutcome { tip: string; outcome: string; at: string; items?: string[] }
 /** GY-5661: a span main was red: from the first release check that failed or held on a tip until a later tip passed (`to` null while it stands). */
-export interface RedSpell { from: string; to: string | null; minutes: number; tip: string; items: string[] }
+interface RedSpell { from: string; to: string | null; minutes: number; tip: string; items: string[] }
 /** GY-3849: one test file that failed a trial or release check then passed on its rerun, with its first failing assertion line when the run named one. */
 export interface FlakeEvent { file: string; at: string; assertion: string | null }
 export interface FlowItem {
@@ -99,7 +99,7 @@ export interface FlowNumbers {
 }
 
 /** GY-5661: main's red spells over the release checks, oldest first; one still standing runs to `now`. */
-export function redSpells(outcomes: readonly ReleaseCheckOutcome[], now: number): { from: number; to: number; open: boolean; tip: string; items: string[] }[] {
+function redSpells(outcomes: readonly ReleaseCheckOutcome[], now: number): { from: number; to: number; open: boolean; tip: string; items: string[] }[] {
   const spells: { from: number; to: number; open: boolean; tip: string; items: string[] }[] = [];
   let red: (typeof spells)[number] | null = null;
   for (const check of [...outcomes].sort((a, b) => ms(a.at) - ms(b.at))) {

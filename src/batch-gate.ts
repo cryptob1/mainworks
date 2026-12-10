@@ -92,7 +92,7 @@ interface GateLastOutcome {
   finishedAt: string;
   cases?: Record<string, 'pass' | 'fail'>;
 }
-export interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
+interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
 interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
 export interface CatalogShard { host: string; cases: number; ms?: number }

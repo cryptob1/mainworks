@@ -180,7 +180,7 @@ test('e2e:outcome-limits-alarm — each outcome number past its master-config li
   await tick(raised);
   const next = await fresh();
   assert.deepEqual(next.outcomes.map((reading: any) => [reading.name, reading.past]), [['mergeToLive', false], ['redMain', false], ['reverts', false], ['reactive', true]]);
-  assert.match((await leadStatus(raised)).outcomes, /^Last 24 h: Merge to live p90 \d+ min \(limit 600 min\) · Main red 50 min \(limit 60 min\) · Reverts per 1,000 merges 333 \(limit 400\) · Reactive 33% \(limit 30%, past\)$/);
+  assert.match((await leadStatus(raised)).outcomes ?? '', /^Last 24 h: Merge to live p90 \d+ min \(limit 600 min\) · Main red 50 min \(limit 60 min\) · Reverts per 1,000 merges 333 \(limit 400\) · Reactive 33% \(limit 30%, past\)$/);
   const second = loop(raised);
   await runCycle(second.config, state, second.effects, () => morning + 24 * hour);
   await runCycle(second.config, state, second.effects, () => morning + 26 * hour);

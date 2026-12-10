@@ -3,12 +3,12 @@
 import type { FlowNumbers } from './flow-numbers.js';
 
 /** The master config's run fields for the four limits, with their defaults. */
-export const outcomeLimitDefaults = { mergeToLiveLimitMinutes: 60, redMainLimitMinutes: 15, revertsLimitPer1000: 5, reactiveLimitPercent: 30 } as const;
+const outcomeLimitDefaults = { mergeToLiveLimitMinutes: 60, redMainLimitMinutes: 15, revertsLimitPer1000: 5, reactiveLimitPercent: 30 } as const;
 export type OutcomeLimits = { -readonly [field in keyof typeof outcomeLimitDefaults]: number };
 export const outcomeLimits = (run: Partial<Record<keyof OutcomeLimits, number | null>> = {}): OutcomeLimits =>
   Object.fromEntries(Object.entries(outcomeLimitDefaults).map(([field, value]) => [field, run[field as keyof OutcomeLimits] ?? value])) as OutcomeLimits;
 
-export type OutcomeName = 'mergeToLive' | 'redMain' | 'reverts' | 'reactive';
+type OutcomeName = 'mergeToLive' | 'redMain' | 'reverts' | 'reactive';
 export interface OutcomeReading { name: OutcomeName; label: string; value: number | null; limit: number; unit: string; past: boolean; worst: string[] }
 
 /** The four numbers of `flow` (the last 24 hours) beside `limits`; a number with nothing to measure is null and never past its limit. */

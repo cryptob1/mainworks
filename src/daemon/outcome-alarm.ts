@@ -4,7 +4,7 @@ import type { OutcomeReading } from '../outcome-limits.js';
 import type { MasterSessionState } from './state.js';
 import type { MasterCause } from './master-stalled-delivery.js';
 
-export const outcomeAlarmPrefix = 'outcome-limit:';
+const outcomeAlarmPrefix = 'outcome-limit:';
 const advice: Record<OutcomeReading['name'], string> = {
   mergeToLive: 'Find what holds merges back from going live and fix it.',
   redMain: 'Find what keeps main red and file its root fix ahead of new features.',
