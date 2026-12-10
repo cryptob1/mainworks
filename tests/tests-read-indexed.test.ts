@@ -156,14 +156,23 @@ test('integration:tests-read-indexed — over the realistic seed and a live-size
       const entry = byId.get(id), totals = ledgerTotals.get(id)!;
       assert.deepEqual([entry.runs, entry.failures], [totals.runs, totals.failures], `${id}: runs and failures as the ledger counts them`);
       assert.equal(entry.lastFailure?.at ?? null, ledgerLastFailure.get(id) ?? null, `${id}: the last failure as the ledger holds it`);
-      assert.deepEqual(entry.history.map((run: any) => run.at), ledgerWindow.get(id), `${id}: the newest runs, newest first`);
+      assert.equal(entry.history, undefined, `${id}: the list carries no run (GY-5617)`);
       assert.equal(entry.latest?.at ?? null, ledgerWindow.get(id)![0], `${id}: the latest run is the newest`);
       for (const place of ['trial', 'served']) assert.equal(entry.matrix[place]?.at ?? null, ledgerPlaced.get(`${id}:${place}`) ?? null, `${id}: its newest ${place} run as the ledger holds it`);
       assert.deepEqual(entry.links.map((link: any) => [link.id, link.key, link.title, link.stage, link.criteria]), (ledgerLinks.get(id) ?? []).map((row: any) => [row.id, row.key, row.title, row.stage, [{ id: row.criterion, text: row.text }]]), `${id}: no item's criterion names it`);
     }
     const revokedEntry = byId.get(revokedCase);
     assert.deepEqual([revokedEntry.runs, revokedEntry.failures, revokedEntry.latest, revokedEntry.lastFailure], [2, 0, null, null], 'a withdrawn failure is no failure and decides no result');
-    assert.ok(revokedEntry.history.every((run: any) => run.withdrawn), 'closed or not, the item\'s revoked records withdraw their runs');
+    const revokedRuns = (await api(served.url, ownerToken, `tests/${revokedCase}/runs`)).body.runs;
+    assert.deepEqual([revokedRuns.length, revokedRuns.every((run: any) => run.withdrawn)], [2, true], "closed or not, the item's revoked records withdraw its runs, which a case opened reads marked");
+
+    // ── A case opened: its runs page from its own read, the newest first, as the ledger holds them. ──
+    for (const id of [ids[0], ids[300], ids[599]]) {
+      const page = await api(served.url, ownerToken, `tests/${id}/runs?limit=${runsPerCase}`);
+      assert.equal(page.status, 200, JSON.stringify(page.body).slice(0, 300));
+      assert.deepEqual(page.body.runs.map((run: any) => run.at), ledgerWindow.get(id), `${id}: the newest runs, newest first`);
+      assert.equal(page.body.runs[0].result, byId.get(id).latest.result, `${id}: the newest run is the result the list shows`);
+    }
     assert.deepEqual(revokedEntry.links, [], 'a closed item links no case');
     assert.deepEqual(tests.body.manual, [{ proof: manualProof, link: { id: manual.id, key: manual.key, title: manual.title, stage: manual.stage, criteria: [{ id: 'AC-2', text: 'The live page leaves its loading line' }] }, record: { result: 'pass', producer: producer.id, at: manual.evidence.at(-1)!.at } }], 'the manual proof is judged on its record');
     assert.deepEqual([...judged.values()], tests.body.manual, 'the ledger holds exactly the judged proofs the read answers');

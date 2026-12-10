@@ -9,9 +9,9 @@ import { TestsView } from '../web/pages/tests.js';
 
 const noop = () => {};
 const at = '2026-11-01T00:00:00.000Z';
-const run = { seq: 7, result: 'pass', sha: 'a'.repeat(40), pr: 12, workKey: 'GY-1', run: { kind: 'e2e', id: 'run-1', url: null }, executed: 3, skipped: 0, producer: 'producer', at, environment: 'uat', scenarioRevision: 2, withdrawn: false };
-const entry = (links: number) => ({ id: 'fixture-static-home', title: 'The home page renders', purpose: null, testPath: 'e2e/cases/fixture-static-home.json', environment: null,
-  revision: 2, changed: { at, by: 'operator' }, latest: run, staleRevision: false, runs: 1, failures: 0, lastFailure: null, flaky: false, flakyReason: null, passRate: 1, history: [run],
+const run = { result: 'pass', sha: 'a'.repeat(40), pr: 12, environment: 'uat', at, scenarioRevision: 2 };
+const entry = (links: number) => ({ id: 'fixture-static-home', title: 'The home page renders', testPath: 'e2e/cases/fixture-static-home.json', environment: null,
+  revision: 2, changed: { at, by: 'operator' }, latest: run, staleRevision: false, runs: 1, failures: 0, lastFailure: null, flaky: false, flakyReason: null, passRate: 1, judged: 1,
   onMain: true, links: Array.from({ length: links }, (_, i) => ({ id: `w${i + 1}`, key: `GY-${i + 1}`, title: `Item ${i + 1}`, stage: 'done', criteria: [{ id: 'AC-1', text: 'The home page renders' }] })) });
 const render = (links: number) => renderToStaticMarkup(createElement(TestsView, { data: { window: 20, cases: [entry(links) as any] }, view: 'cases', error: '', loading: false, filter: 'all', setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
 const cells = (html: string) => html.split('<tbody>')[1].match(/<t[hd][ >][\s\S]*?<\/t[hd]>(?=<t[hd][ >]|<\/tr>)/g)!;

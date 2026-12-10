@@ -64,7 +64,7 @@ test('unit:batch-gate-records-case-runs — a gate run of a shipped case is reco
   assert.equal(tests.status, 200);
   const smoke = tests.body.cases.find((entry: { id: string }) => entry.id === 'smoke');
   assert.ok(smoke, 'the smoke case is on the Tests page');
-  const gateRuns = smoke.history.filter((run: { environment: string }) => run.environment === 'batch-gate');
+  const gateRuns = (await call(operator, 'tests/smoke/runs')).body.runs.filter((run: { environment: string }) => run.environment === 'batch-gate');
   assert.deepEqual(gateRuns.map((run: { result: string }) => run.result).sort(), ['fail', 'pass']);
   assert.ok(gateRuns.every((run: { sha: string }) => run.sha === commit));
 
