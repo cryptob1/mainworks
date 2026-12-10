@@ -4,7 +4,7 @@ import { onboardingBranch } from '../model/onboarding-work.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import type { DeployHistoryEntry, GitRead } from '../deploy-watch.js';
 import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow, type LeadLoadReading, type ReactiveSource } from '../flow-numbers.js';
-import { deriveNotMoving, isRepairItem, notMovingSubjects, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
+import { deriveNotMoving, isReactiveItem, notMovingSubjects, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
 import { isBaseRepair, isGateRepair, isHotfix } from '../model/merge-queue.js';
 import { goalReviewPrefix } from '../model/goal-review.js';
 
@@ -171,7 +171,7 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
       ? unproducedManualProofs(item as Work, full, atNow).length > 0 : false;
     return { key: item.key, title: item.title, stage: item.stage, stageEnteredAt: item.stageEnteredAt,
       ...(item.createdAt ? { createdAt: item.createdAt } : {}),
-      goal: item.goal ?? null, ...(item.faultKey || isRepairItem(item as Work) ? { reactive: true, source: reactiveSource(item as Work) } : { reactive: false }), chainStartedAt: chainStart(item),
+      goal: item.goal ?? null, ...(isReactiveItem(item as Work) ? { reactive: true, source: reactiveSource(item as Work) } : { reactive: false }), chainStartedAt: chainStart(item),
       mergedAt: item.delivery?.mergedAt ?? item.observation?.mergedAt ?? null,
       ...(deployed.has(item.id) ? { deployedAt: deployed.get(item.id) } : {}),
       ...(awaitingSignoff ? { awaitingSignoff: true } : {}),

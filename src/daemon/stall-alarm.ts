@@ -161,6 +161,9 @@ function lastBuilderStartAt(state: StallReadings['state'], work: readonly Work[]
 type WorkWithRounds = Work & { attemptCount?: number; reworkRounds?: number };
 const isOpenUnmerged = (item: Work) => item.stage !== 'done' && !isClosed(item) && !item.delivery?.mergedAt && !item.observation?.merged;
 export const isRepairItem = (item: Work) => item.priority === 0 || isBaseRepair(item) || isGateRepair(item) || isHotfix(item) || !!item.yardRepair;
+/** GY-5236: a fault or a repair: what the flow numbers and the plan review's reactive share count as reactive.
+ *  GY-5381: yard repairs and host faults fix the host, not the plan, so they are not reactive. */
+export const isReactiveItem = (item: Work) => !item.yardRepair && !item.faultKey?.startsWith('host-cause:') && (!!item.faultKey || isRepairItem(item));
 
 function attemptCountOf(item: WorkWithRounds): number {
   return Math.max(item.epoch ?? 0, item.pipeline?.attempts?.length ?? item.attemptCount ?? 0, item.reworkHistory?.length ?? 0);
