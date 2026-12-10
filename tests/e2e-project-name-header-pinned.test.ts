@@ -25,6 +25,7 @@ import type { Principal } from '../src/model.js';
 import { parseCase } from '../src/e2e/case.js';
 import { projectCaseSuite } from '../src/release-project.js';
 import type { E2eReport } from '../src/e2e/runner.js';
+import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 
 // GY-4093: since GY-3600 Work groups tasks by goal with a "No goal" fold instead of per-stage
 // details.group-backlog folds, so e2e:project-name-header timed out waiting for
@@ -130,6 +131,8 @@ test('unit:e2e-project-name-header-pinned — the case passes at 1280 and 390px 
     store = await withDatabase('project-name-header-case'); await store.init();
     const engine = new Engine(store, 120, 'fixture/shop');
     const { url: origin, close: stop } = await listen(server(engine, [{ ...operator, token }], {})); close = stop;
+    // The case's first step files an item whose criterion names the case, which a repository with no declared serve refuses (GY-2965).
+    setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
     const file = 'e2e/cases/project-name-header.json';
     const definition = parseCase(file, await readFile(file, 'utf8'));
@@ -141,9 +144,12 @@ test('unit:e2e-project-name-header-pinned — the case passes at 1280 and 390px 
         .run(origin, null);
       const outcome = (report as E2eReport | null)?.cases.find(entry => entry.id === 'project-name-header');
       assert.equal(outcome?.verdict, 'passed', JSON.stringify(outcome?.failingStep ?? outcome));
-      return outcome!.attemptResults!.at(-1)!.steps.filter(step => step.kind === 'command').map(step => step.output ?? []);
+      return (outcome!.attemptResults!.at(-1)?.steps ?? []).filter(step => step.kind === 'command').map(step => (step.output ?? []).join('\n'));
     };
-    await run();
+    // No report is stored yet: the page's own first read starts it, and a page that loads before it answers reads the figures from
+    // the pill. The next page loads with the report stored, the figures in the fold.
+    const [, phone] = await run();
+    assert.match(phone!, /activity figures read from the fold/, "once the page's first read started the report, the next page loads with the figures in the fold");
     // The report is stored before the page loads, as on an install that has been serving a ledger.
     for (let attempt = 0; ; attempt++) {
       const flow = await (await fetch(new URL('/api/flow', origin), { headers: { Authorization: `Bearer ${token}` } })).json() as { measured?: boolean; '24h'?: unknown; error?: string | null };
@@ -151,6 +157,6 @@ test('unit:e2e-project-name-header-pinned — the case passes at 1280 and 390px 
       assert.ok(attempt < 300, `the flow stayed unmeasured: ${JSON.stringify(flow)}`);
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    for (const output of await run()) assert.match(output.join('\n'), /activity figures read from the fold/, 'with the flow measured, the case reads the figures from the fold it opens');
+    for (const output of await run()) assert.match(output, /activity figures read from the fold/, 'with the flow measured, the case reads the figures from the fold it opens');
   } finally { restoreEnv(); await close?.(); if (store) await store.close(); }
 });
