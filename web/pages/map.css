@@ -39,7 +39,7 @@
 .map-tip small{color:#b9c7cd;font-size:11px}
 .map-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* The 2D view: the same town from above with SVG. */
-.map-flat{display:block;width:100%;height:100%;cursor:grab;touch-action:none;user-select:none}
+.map-flat{display:block;cursor:grab;touch-action:none;user-select:none}
 .map-ground{fill:var(--map-ground)}
 .map-road{stroke:var(--map-accent);stroke-opacity:.82;stroke-linecap:round}
 .map-road-inferred{stroke-dasharray:1.1 .9}
