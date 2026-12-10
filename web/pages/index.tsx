@@ -110,8 +110,10 @@ export const viewFor = (id: string) => views.find(view => view.id === (oldRouteR
  * GY-5423: the page opens on the first snapshot, before the first status answers. Overview, Work and Milestones read
  * true without it; every other page (and an opened item) states facts only the status knows, such as who is
  * signed in, what is live or which settings apply, so until it answers it shows its heading and 'Loading…'.
+ * GY-5631: the Map reads without it too: its base is the knowledge base's, and /api/status is the slow read on a
+ * loaded plane, so waiting for it held the 3D scene back past a test's own wait.
  */
-const readsWithoutStatus = new Set(['home', 'work', 'milestones']);
+const readsWithoutStatus = new Set(['home', 'work', 'milestones', 'map']);
 
 export function MainPage({ dashboard, item }: { dashboard: Dashboard; item: Work | undefined }) {
   if (!dashboard.status && (dashboard.selected || !readsWithoutStatus.has(viewFor(dashboard.view).id))) {
