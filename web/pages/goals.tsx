@@ -292,22 +292,29 @@ function ReferencePanel({ goal, reference, admin, now, api, onDecided }: { goal:
   </section>;
 }
 
-/** GY-5104: the goal review on the live install — its verdict, the screenshots it took and each shortfall with the item it filed; `carrier` is the item keeping it. */
-function GoalReviewPanel({ dashboard, carrier, line, stands }: { dashboard: Dashboard; carrier: Work; line: string | null; stands: boolean }) {
-  const { token, work, setSelected, observedAt, status } = dashboard;
-  const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
+/** GY-5104: the goal review on the live install — its verdict and each shortfall with the item it filed; `carrier` is the item keeping it. GY-5618: each finding is one compact row — its item's state, its text, a thumbnail of its own screenshot; fixed findings and every screenshot fold away. */
+export function GoalReviewPanel({ dashboard, carrier, line, stands }: { dashboard: Dashboard; carrier: Work; line: string | null; stands: boolean }) {
+  const { token, work, setSelected } = dashboard;
   const review = carrier.goalReview;
   const found = review?.shortfalls.length ?? 0;
   // GY-5427: a review of an earlier outcome; GY-5430: or one that named no reading taken since the last item went live.
   const earlier = line === 'Not yet reviewed' && !stands, unread = line === 'Not yet reviewed' && stands;
-  const findings = <>
-    {review && found > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => { const filed = shortfall.key ? work.find(w => w.key === shortfall.key) : undefined;
-      return <li key={`${index}:${shortfall.text}`}>
+  const rows = (review?.shortfalls ?? []).map((shortfall, index) => {
+    const filed = shortfall.key ? work.find(w => w.key === shortfall.key) : undefined;
+    const fixed = filed?.stage === 'done';
+    return { fixed, row: <li key={`${index}:${shortfall.text}`} className="goal-finding">
+      <ProductScreenshot key={`${review!.at}:${shortfall.screenshot}`} item={carrier} name={shortfall.screenshot} token={token} label="Milestone review screenshot" thumb/>
+      <div>
+        {shortfall.key && <button type="button" className="text-button" data-item={shortfall.key} disabled={!filed} onClick={() => filed && setSelected(filed.id)}>{fixed ? 'Fixed' : 'Open'} · {shortfall.key}</button>}
         <span>{shortfall.text}</span>
-        {filed ? <button type="button" className="text-button" data-item={filed.key} onClick={() => setSelected(filed.id)}>Its item: {plainStage(filed, now, releaseView(status), serveView(status))} ›</button> : null}
-        <small className="muted">Seen in {shortfall.screenshot}</small>
-      </li>; })}</ul>}
-    {review && review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={carrier} name={name} token={token} label="Milestone review screenshot"/>)}</div>}
+      </div>
+    </li> };
+  });
+  const open = rows.filter(r => !r.fixed), fixed = rows.filter(r => r.fixed);
+  const findings = <>
+    {open.length > 0 && <ul className="goal-shortfalls">{open.map(r => r.row)}</ul>}
+    {fixed.length > 0 && <MoreDetails summary={`${fixed.length} fixed`}><ul className="goal-shortfalls">{fixed.map(r => r.row)}</ul></MoreDetails>}
+    {review && review.screenshots.length > 0 && <MoreDetails summary="All screenshots"><div className="goal-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={carrier} name={name} token={token} label="Milestone review screenshot" thumb/>)}</div></MoreDetails>}
   </>;
   // GY-5427: a review of an earlier outcome stands for none; its findings fold into Details.
   return <section className="panel goal-review" aria-label="Milestone review">

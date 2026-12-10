@@ -120,9 +120,9 @@ function WorkerRunLog({ item, handle, token }: { item: Work; handle: SessionHand
   </details>;
 }
 /** One screenshot of the product review: a link to an image hosted elsewhere, or the uploaded image the control plane keeps, read with the session's token. Keyed by the review's head and time, so a fresh verdict reusing a name mounts afresh and reads its own image. */
-export function ProductScreenshot({ item, name, token, label = 'Product review screenshot' }: { item: Work; name: string; token: string; label?: string }) {
+export function ProductScreenshot({ item, name, token, label = 'Product review screenshot', thumb = false }: { item: Work; name: string; token: string; label?: string; thumb?: boolean }) {
   const linked = /^https?:\/\//i.test(name);
-  const [src, setSrc] = useState<string | null>(null), [failed, setFailed] = useState(false);
+  const [src, setSrc] = useState<string | null>(null), [failed, setFailed] = useState(false), [full, setFull] = useState(false);
   useEffect(() => {
     if (linked) return;
     let url: string | null = null, active = true;
@@ -131,9 +131,11 @@ export function ProductScreenshot({ item, name, token, label = 'Product review s
       .then(blob => { if (active) setSrc(url = URL.createObjectURL(blob)); }, () => { if (active) setFailed(true); });
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
   }, [item.id, name, token, linked]);
-  return <figure className="product-screenshot">
-    {linked ? <><a href={name} target="_blank" rel="noopener noreferrer">Open screenshot ↗</a><figcaption className="mono">{name}</figcaption></>
-      : src ? <><img className="artifact-preview" src={src} alt={`${label} ${name}`}/><figcaption className="mono">{name}</figcaption></>
+  // GY-5618: a thumbnail no wider than 160 px that shows full size on a click.
+  const image = src && <img className="artifact-preview" src={src} alt={`${label} ${name}`}/>;
+  return <figure className={thumb ? `product-screenshot thumb${full ? ' full' : ''}` : 'product-screenshot'} data-screenshot={name}>
+    {linked ? <><a href={name} target="_blank" rel="noopener noreferrer">Open screenshot ↗</a>{!thumb && <figcaption className="mono">{name}</figcaption>}</>
+      : image ? thumb ? <button type="button" className="screenshot-thumb" aria-expanded={full} onClick={() => setFull(!full)}>{image}</button> : <>{image}<figcaption className="mono">{name}</figcaption></>
       : <small className="muted">{failed ? `Screenshot ${name} is unavailable` : `Loading screenshot ${name}…`}</small>}
   </figure>;
 }

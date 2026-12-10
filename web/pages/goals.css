@@ -32,7 +32,10 @@
 /* GY-5104: the goal review — verdict, shortfalls with their items, the live screenshots. */
 .goal-heading{margin:var(--space-4) 0 var(--space-2);font-size:var(--type-small);color:var(--text-2);font-weight:600}
 .goal-review h2{margin:0 0 var(--space-2);font-size:16px}.goal-review p{margin:0 0 var(--space-3);overflow-wrap:anywhere}
-.goal-shortfalls{list-style:none;margin:0 0 var(--space-3);padding:0;display:grid;gap:var(--space-3)}.goal-shortfalls li{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}.goal-shortfalls .text-button{text-align:left}
-.goal-review .product-screenshots img{max-width:100%;height:auto}
-.goal-review figure{margin:0}
+.goal-shortfalls{list-style:none;margin:0 0 var(--space-3);padding:0;display:grid;gap:var(--space-2)}.goal-finding{display:flex;gap:var(--space-2);align-items:flex-start;min-width:0}.goal-finding>div{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}.goal-finding .full{flex-basis:100%}.goal-finding:has(.full){flex-wrap:wrap}.goal-shortfalls .text-button{text-align:left;padding:0}
+/* GY-5618: a screenshot is a thumbnail no wider than 160 px until clicked. */
+.goal-screenshots{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.goal-review figure{margin:0;min-width:0}.goal-review .thumb{flex:0 0 auto}.goal-review .screenshot-thumb{padding:0;border:0;background:none;cursor:zoom-in;display:block;max-width:100%}
+.goal-review .thumb img{display:block;width:160px;max-width:100%;height:auto;max-height:120px;object-fit:cover;object-position:top;padding:0}
+.goal-review .thumb.full{flex-basis:100%}.goal-review .thumb.full .screenshot-thumb{cursor:zoom-out}.goal-review .thumb.full img{width:auto;max-width:100%;max-height:none}
 .goal-seam h2{margin:0 0 var(--space-2);font-size:16px}.goal-seam ul{margin:0;padding-left:var(--space-4)}.goal-seam li{overflow-wrap:anywhere}
