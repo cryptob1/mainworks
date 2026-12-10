@@ -91,7 +91,7 @@ export interface FlowNumbers {
   starvedShare?: number | null;
   /** GY-5574: the Lead machine's median and peak 1-minute load beside its core count, from the dispatcher's readings in the window; null when none fall in it. */
   leadLoad?: LeadLoad | null;
-  /** GY-5661: minutes main was red inside the window, and its longest red spells there (at most three); null until a release check outcome is recorded. */
+  /** GY-5661: minutes main was red inside the window, and its longest red spells there (at most three); GY-5727: 0 when the release checks on record hold no red spell, including none recorded yet. */
   redMainMinutes?: number | null;
   redSpells?: RedSpell[];
   /** GY-5661: p90 minutes from merge to live over the window's merges, a merge not yet live counting until now; null when nothing ever went live. */
@@ -334,7 +334,8 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   }).length;
   const trials = events.filter(event => event.kind === 'merge.trial'), flaky = trials.filter(event => event.flaky).length;
   const reverts = events.filter(event => event.kind === 'merge.serve-revert' && event.reverted).length;
-  const red = releaseOutcomes ? redSpells(releaseOutcomes, now).map(spell => ({ ...spell, inside: Math.max(0, Math.min(spell.to, now) - Math.max(spell.from, from)) })).filter(spell => spell.inside > 0) : null;
+  // GY-5727: red-main minutes is read from the release checks on record; with none recorded the window holds no red spell and reads 0, never a dash.
+  const red = redSpells(releaseOutcomes ?? [], now).map(spell => ({ ...spell, inside: Math.max(0, Math.min(spell.to, now) - Math.max(spell.from, from)) })).filter(spell => spell.inside > 0);
   // GY-5661: each merge of the window until it went live, or until now while it waits; unmeasured where nothing ever went live.
   const deploysRecorded = items.some(item => Number.isFinite(ms(item.deployedAt)));
   const slowest = deploysRecorded ? merged.map(item => {
@@ -355,7 +356,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
     filingToLive, mergeToLive, smallFixToLive, notYetLive,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
     leadLoad: leadLoad(leadLoadReadings, hours, now),
-    redMainMinutes: red ? Math.round(red.reduce((sum, spell) => sum + spell.inside, 0) / 60_000) : null,
+    redMainMinutes: Math.round(red.reduce((sum, spell) => sum + spell.inside, 0) / 60_000),
     ...(red?.length ? { redSpells: [...red].sort((a, b) => b.inside - a.inside).slice(0, 3).map(spell => ({ from: new Date(spell.from).toISOString(), to: spell.open ? null : new Date(spell.to).toISOString(), minutes: Math.round(spell.inside / 60_000), tip: spell.tip, items: spell.items })) } : {}),
     mergeToLiveP90: spread(slowest.map(entry => entry.ms))?.p90 ?? null,
     worst,
