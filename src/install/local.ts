@@ -33,7 +33,7 @@ export interface LocalSupervisor {
   systemctl(args: string[]): Promise<string>;
   /** Without systemd: start COMMAND detached, its output appended to LOG; returns its pid. */
   detach(command: string[], log: string): Promise<number>;
-  /** Without systemd: stop the process the last apply started. */
+  /** Without systemd: stop the process the last apply started, and wait until it has exited. */
   kill(pid: number): Promise<void>;
 }
 
