@@ -47,12 +47,12 @@ const canvasState = (page: Page) => page.locator('[data-map-canvas]').evaluate(c
   roads: [...canvas.querySelectorAll('[data-road]')].map(road => ({ road: road.getAttribute('data-road'), links: road.getAttribute('data-links'), confidence: road.getAttribute('data-confidence'), kind: road.getAttribute('class') })).sort((a, b) => (a.road ?? '').localeCompare(b.road ?? '')),
 }));
 
-/** Minimum rendered font size in CSS pixels for every text element matching `selector` inside the SVG canvas. */
-/** Minimum rendered font size in CSS pixels for every text element matching `selector` inside the SVG canvas. */
+/** Minimum rendered font size in CSS pixels of the text each element matching `selector` draws inside the SVG canvas. */
 const minRenderedFontPx = (page: Page, selector: string) => page.locator('[data-map-canvas] svg').evaluate((svg, sel) => {
   const ctm = (svg as SVGSVGElement).getScreenCTM();
   const scale = ctm ? Math.min(Math.abs(ctm.a), Math.abs(ctm.d)) : 1;
-  const sizes = [...svg.querySelectorAll(sel)].filter(node => node.getBoundingClientRect().width > 0).map(node => parseFloat(getComputedStyle(node).fontSize) * scale);
+  const sizes = [...svg.querySelectorAll(sel)].flatMap(node => node.matches('text') ? [node] : [...node.querySelectorAll('text')])
+    .filter(node => node.getBoundingClientRect().width > 0).map(node => parseFloat(getComputedStyle(node).fontSize) * scale);
   return sizes.length ? Math.min(...sizes) : 0;
 }, selector);
 
