@@ -48,10 +48,25 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
   ] });
   await serveXterm(context); // the Lead page's xterm.js, served locally (GY-5527): after openLivePlane, so ahead of its catch-all route
   const call = <T>(token: string, path: string, body?: unknown) => apiOk(plane.url, token, path, { method: body === undefined ? 'GET' : 'POST', body }) as Promise<T>;
+  // GY-5705: the sign-in page verifies a link with its own /api/status read and gives that read the same 30 s it
+  // gives reaching the server (web/pages/login.tsx, VERIFY_TIMEOUT_MS). The plane answers a status read from its last
+  // computation unless that is over 10 s old (src/server/status-refresh.ts), so on a loaded host — the first compute
+  // after this checkout is mapped and served took 30-36 s in the trial host's report — the link's own read can run
+  // past that deadline and land nowhere. Read status here until one answer comes at once; the browser's verify then
+  // reads the plane's computed answer instead of racing the computation, and lands on the Map as the spec asserts.
+  const warmStatus = async () => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const at = Date.now();
+      await call(adminToken, 'status');
+      if (Date.now() - at < 1_000) return;
+    }
+    throw new Error('the plane never answered a status read at once');
+  };
   let restoreRoot = () => {};
   try {
     // Before anything is mapped or needs the owner: sign-in lands on the Map, with no floating OverviewBrief.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await warmStatus();
     await signInWithLink(page, plane.url, '');
     await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await expect(page.getByText('No map yet')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
@@ -94,6 +109,7 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
       await page.setViewportSize({ width, height });
       // A sign-in link that names no page, opened afresh, lands on the Map with no floating OverviewBrief.
       await page.goto('about:blank');
+      await warmStatus();
       await signInWithLink(page, plane.url, '');
       await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       await expect(page.locator('[data-map-canvas]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
@@ -124,6 +140,7 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
     await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await page.getByLabel('Account menu').click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await warmStatus();
     await signIn(page, null, adminToken);
     await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await expect(brief(page)).toHaveCount(0);
