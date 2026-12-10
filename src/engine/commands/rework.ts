@@ -1,6 +1,6 @@
 import { record } from '../../store/mutations.js';
 import { admin, releaseLeadHold, demand } from '../../model.js';
-import { recordRework } from '../../pipeline-speed.js';
+import { clearLaunchRefusal, recordRework } from '../../pipeline-speed.js';
 import type { Ctx, Prepare } from './types.js';
 import { preserveAssignment } from '../leases.js';
 import { checkoutRoot, gitRunnerFor, resolveLandingBranch } from '../../merge-writer/local-observation.js';
@@ -30,6 +30,7 @@ export async function run(c: Ctx) {
   if (actor.role !== 'operator-agent') admin(actor);
   demand(!work.observation?.merged, 'Merged work requires a follow-up task');
   work.reworkRequested = true;
+  clearLaunchRefusal(work);
   // The round's brief: the next worker's request carries this reason and the attempt ledger (master/rework-brief.ts).
   const at = now.toISOString();
   const binding = data.binding ?? null;

@@ -1,4 +1,4 @@
-import { caseLibrary, defineScenario, recordCaseRun, scenarios, testRunScreenshotBodyLimit, trackedCases } from '../../scenarios.js';
+import { caseLibrary, defineScenario, scenarioCount, recordCaseRun, scenarios, testRunScreenshotBodyLimit, trackedCases } from '../../scenarios.js';
 import { computeTestCoverage } from '../../test-coverage.js';
 import { runHistory } from '../../test-runs.js';
 import { caseDirectory, casesAt, scenarioDefinition } from '../../e2e/case.js';
@@ -65,6 +65,8 @@ function servedGate(repository: string | null | undefined) {
  */
 export const scenarioRoutes = defineRoutes('scenarios', [
   { method: 'GET', path: '/api/scenarios', handle: ({ services }) => scenarios(services.engine.store, services.repository) },
+  // GY-5660: the dashboard's every-minute probe reads the count, never the list.
+  { method: 'GET', path: '/api/scenarios/count', handle: ({ services }) => scenarioCount(services.engine.store, services.repository) },
   { method: 'GET', path: '/api/scenarios/library', handle: async ({ services }) => { const { commit, files } = await libraryCases(services.engine); return caseLibrary(services.engine.store, services.repository, commit, files); } },
   { method: 'POST', path: '/api/scenarios', handle: async context => defineScenario(context.services.engine.store, context.actor, await parseJson(context), context.idempotencyKey(), context.services.engine.operatorAuthorizer) },
   { method: 'POST', path: /^\/api\/scenarios\/([^/]+)\/runs$/, handle: async (context, [id]) => recordCaseRun(context.services.engine.store, context.actor, decodeURIComponent(id), await parseJson(context, testRunScreenshotBodyLimit), context.services.engine.operatorAuthorizer, context.services.repository, (sha, name) => runCase(context.services.engine, sha, name)) },
