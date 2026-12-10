@@ -199,5 +199,5 @@ test('unit:zai-repeat-limit-long-hold — a 1302 holds a Z.AI account 15 minutes
   const replaced = await piB();
   assert.equal(replaced.quota.resetsAt, weeklyReset);
   assert.deepEqual(replaced.quota.lastRateLimit, { reason: 'Rate limit reached for requests', resetsAt: iso(clock + 5 * hour) }, 'the last 1302 hold stays on record beneath it');
-  assert.equal(await statusLine(later), `pi-b: held 2 days, back ${back(weeklyReset, later)}`);
+  assert.equal(await statusLine(later), `pi-b: held 2 days, back ${back(later + 2 * 24 * hour, later)}`);
 });
