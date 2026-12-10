@@ -21,8 +21,10 @@ export interface Bottleneck {
   list: 'Awaiting release' | 'Held' | 'Queued' | 'Work';
   item: { id: string; key: string; title: string } | null;
   next: string;
-  /** GY-5503: a release that only waits or runs wakes the Lead once per this key (the tip under check), whatever the banner's wording; GY-5601: a benched test machine once per host and bench end, whatever its probe time. */
+  /** GY-5503: a release that only waits or runs wakes the Lead once per this key (the tip under check), whatever the banner's wording. */
   wakeKey?: string;
+  /** GY-5601: a test machine's incident: the machine, when its away episode began and, when benched, that bench's end. */
+  machine?: { host: string; episode: string; bench?: string };
 }
 
 /** The Lead is woken once a bottleneck has stood this long. */
@@ -85,10 +87,13 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   if (!incident) return null;
   const item = list.find(entry => entry.id === incident.action?.item), worker = live(item);
   const host = status.hosts?.find(host => host.away && !host.update && incident.broke.startsWith(`Test machine ${host.host} `));
-  // GY-5601: a bench is keyed by its end, never by `at` (the machine's away time or last probe), so one bench wakes once while it stands.
-  const benchKey = incident.kind === 'machine-benched' && host?.bench ? { wakeKey: `${incidentNames['machine-benched']}:${host.host}:${host.bench.until}` } : {};
-  return { title: incident.title ?? incidentNames[incident.kind], at: item?.stageEnteredAt ?? incident.at ?? (['machine-away', 'machine-benched'].includes(incident.kind) ? host?.since ?? host?.at ?? null : null),
-    owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke, ...benchKey };
+  const at = item?.stageEnteredAt ?? incident.at ?? (['machine-away', 'machine-benched'].includes(incident.kind) ? host?.since ?? host?.at ?? null : null);
+  // GY-5601: a machine's wake is keyed by its bench's end or by its away episode, never by `at`, which falls back to the probe time and so moves every cycle.
+  const machine = !host || !at ? {} : incident.kind === 'machine-benched' && host.bench
+    ? { machine: { host: host.host, episode: at, bench: host.bench.until } }
+    : incident.kind === 'machine-away' ? { machine: { host: host.host, episode: at } } : {};
+  return { title: incident.title ?? incidentNames[incident.kind], at,
+    owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke, ...machine };
 }
 
 /** The banner's line: what stands and for how long (omitting the age when no timestamp is known). */
@@ -97,13 +102,26 @@ export const bottleneckLine = (bottleneck: Pick<Bottleneck, 'title' | 'at'>, now
   return Number.isFinite(at) ? `${bottleneck.title} · ${formatDuration(Math.max(0, now - at) / 60000)}` : bottleneck.title;
 };
 
-/** GY-5238: an away test machine (already away 5 minutes before it shows) wakes the Lead once per episode, at once and never again while it stands; GY-5557: a benched one once per bench, after 30 minutes (GY-5601: keyed by host and bench end). */
+/** GY-5238: an away test machine (already away 5 minutes before it shows) wakes the Lead once per episode, at once and never again while it stands; GY-5557: a benched one once per bench, after 30 minutes. */
 export const onceBottleneck = (bottleneck: Pick<Bottleneck, 'title'>) => bottleneck.title === incidentNames['machine-away'] || bottleneck.title === incidentNames['machine-benched'];
 
 /** The Lead's wake for a bottleneck that has stood 30 minutes: the banner's line, the item and the next action. Null before then. */
 export function bottleneckWake(bottleneck: Bottleneck | null | undefined, now: number): string | null {
   if (!bottleneck?.at || (bottleneck.title !== incidentNames['machine-away'] && now - Date.parse(bottleneck.at) < bottleneckWakeMs)) return null;
-  // GY-5557: a bench returns on its own; with no work affected there is nothing for the Lead to do.
-  if (bottleneck.title === incidentNames['machine-benched'] && !bottleneck.count) return null;
+  // GY-5557, GY-5601: a benched machine returns on its own and an offline one is the Lead's to repair, but with no work affected there is nothing for the Lead to do.
+  if (onceBottleneck(bottleneck) && !bottleneck.count) return null;
   return `The Overview shows "${bottleneckLine(bottleneck, now)}"${bottleneck.item ? ` for ${bottleneck.item.key} (${bottleneck.item.title})` : ''}, ${bottleneck.count} affected. Next action: ${bottleneck.next}.`;
+}
+
+/**
+ * GY-5601: the subjects a test machine's incident keeps in the loop's memory: its away episode wakes once and each of its benches
+ * once; while a bench stands the episode stays remembered, so a machine that goes from offline to benched and back wakes for each
+ * once until it is back.
+ */
+export function machineWakeSubjects(bottleneck: Bottleneck, wake: string | null): { key: string; subject: string; detail: string; quiet?: true }[] | null {
+  const machine = bottleneck.machine;
+  if (!machine) return null;
+  const offline = { key: `bottleneck:offline:${machine.host}`, subject: machine.episode }, bench = { key: `bottleneck:bench:${machine.host}`, subject: machine.bench ?? '' };
+  if (bottleneck.title === incidentNames['machine-away']) return wake ? [{ ...offline, detail: wake }] : [];
+  return [...(wake ? [{ ...bench, detail: wake }] : []), { ...offline, detail: '', quiet: true as const }];
 }
