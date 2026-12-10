@@ -412,13 +412,11 @@ export const heavyRunLabel = (mode: 'test' | 'browser' | 'typecheck', args: stri
   mode === 'typecheck' || args.length && !strict ? null : `${mode === 'browser' ? 'npm run test:browser' : 'npm test'}${args.length ? ` ${args.join(' ')}` : ''}`;
 
 /**
- * `tsc --noEmit` under the caller's environment, marked as holding the slot this process took. In a trial
- * container Node's default heap stops at half its memory (GY-3627), so the check names its own: 4 GB, since
- * the tree's types need a little over 2 GB and the 2 GB it had ended `npm run build` with `Ineffective
- * mark-compacts near heap limit` on the build machine and in a session alike (GY-5617).
+ * `tsc --noEmit` under the caller's environment, marked as holding the slot this process took. The check
+ * outgrew a 2048 MB heap (GY-5622); in a trial container Node's default heap stops at half its ~2.6 GB memory (GY-3627).
  */
 export async function typecheck(cwd = process.cwd(), args: string[] = []) {
-  const child = spawn(process.execPath, ['--max-old-space-size=4096', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '--noEmit', ...args], { cwd, stdio: 'inherit', env: { ...process.env, [heldVariable]: '1' } });
+  const child = spawn(process.execPath, ['--max-old-space-size=6144', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '--noEmit', ...args], { cwd, stdio: 'inherit', env: { ...process.env, [heldVariable]: '1' } });
   return await new Promise<number>(done => child.on('close', (status, signal) => done(status ?? (signal ? 1 : 0))));
 }
 

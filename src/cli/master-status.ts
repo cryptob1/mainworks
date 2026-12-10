@@ -1,6 +1,7 @@
 // Concern: `mainworks master status` — one page: the managed repository's served commit against its base tip (only what a deployment provider records; unconfigured when none does), each open item, the merge writer, live sessions and free worker profiles.
 import { leadSandboxLine } from '../master/launch.js';
 import type { pendingWorkerVerifications } from '../server/worker-verification-queue.js';
+import { settledDeliveries, type PlaneRead } from '../server/work-view.js';
 import { latestReleaseNote, releaseNotesPath } from '../release-notes.js';
 import { type MasterConfig } from '../master/profiles.js';
 import { inspectWorkerCredentials } from '../master/config.js';
@@ -162,7 +163,7 @@ export const masterStatus = (root: string, master: MasterConfig, masterApi: (pat
     throw error;
   });
 
-export async function masterStatusReport(root: string, master: MasterConfig, masterApi: (path: string) => Promise<any>, run: ChildRun = defaultChildRun) {
+export async function masterStatusReport(root: string, master: MasterConfig, masterApi: PlaneRead, run: ChildRun = defaultChildRun) {
   const firstItemRead = firstItemLine(masterApi);
   // An unreachable control plane (GY-2966) is reported, not thrown: since when, the server's last exit and the free disk space, as the loop recorded them.
   let unreachable: string | null = null;
@@ -175,7 +176,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     notMoving: Array.isArray(body?.notMoving) ? body.notMoving as NotMovingItem[] : [],
     held: Array.isArray(body?.held) ? body.held as HeldItem[] : [],
   }), () => ({ notMoving: [] as NotMovingItem[], held: [] as HeldItem[] }));
-  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot') as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
+  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot', undefined, undefined, settledDeliveries) as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
     if (typeof error?.status === 'number') throw error;
     unreachable = error instanceof Error ? error.message : String(error);
     return { work: [] as Work[], now: new Date().toISOString(), workerVerifications: [] };

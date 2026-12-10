@@ -1,5 +1,6 @@
 import { gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { defaultChildRun } from '../child-runner.js';
+import { settledDeliveries } from '../server/work-view.js';
 // Concern: GY-3835, GY-4297 — one headless planner run on an empty board: gathers the brief, 6-hour and
 // 24-hour flow numbers, rework causes, 7-day growing source files (from origin/main) and daily
 // diagnostics, runs a headless session, and files at most three unreleased draft
@@ -169,7 +170,7 @@ export async function runPlanner(
     const snap = needSnap
       ? await (deps.workSnapshot
           ? deps.workSnapshot().catch(() => null)
-          : fleetRequest(config, 'work-snapshot').then(body => body as { work?: Work[]; now?: string }, () => null))
+          : fleetRequest(config, 'work-snapshot', { headers: settledDeliveries }).then(body => body as { work?: Work[]; now?: string }, () => null))
       : null;
     const snapNow = Date.parse(snap?.now ?? '') || Date.now();
     const deliveredTitles = input.deliveredTitles?.length
