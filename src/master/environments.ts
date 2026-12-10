@@ -29,7 +29,7 @@ import { providerIdentity } from './account-identity.js';
 import { getCachedPlanUsage, setCachedPlanUsage } from '../provider-usage.js';
 // The per-provider login and quota probes live in ./environment-quota.ts, reached through each runtime's adapter.
 import type { PlanReading } from './environment-quota.js';
-import { accountHomeEnvironment, openCodeConfig, runtimeAdapter, withModel, type AccountReading } from './runtimes.js';
+import { accountHomeEnvironment, homeVariableFor, openCodeConfig, runtimeAdapter, withModel, type AccountReading } from './runtimes.js';
 import { setting } from '../setting.js';
 import { stateDirectory } from '../install/layout.js';
 
@@ -227,7 +227,7 @@ export async function readEnvironmentLog(config: Pick<MasterConfig, 'credentialF
   catch { return { version: 1, environments: {}, skipped: [], selected: {}, exhausted: {} }; }
 }
 /** Report a runtime's exhaustion directly to the registry; failures remain errors for reconciliation to retry. */
-export async function recordObservedExhaustion(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'environments' | 'url' | 'hostId' | 'repository'>>, environment: string, observed: Omit<ObservedExhaustion, 'until'>, now = Date.now(),
+export async function recordObservedExhaustion(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'environments' | 'url' | 'hostId' | 'repository' | 'loginHome'>>, environment: string, observed: Omit<ObservedExhaustion, 'until'>, now = Date.now(),
   report?: { registry?: Pick<FleetClient, 'observe'> & Partial<Pick<FleetClient, 'document'>>; fetch?: typeof fetch; smoke?: FleetProbe['smoke'] }) {
   const registry = report?.registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }, report?.fetch ?? fetch) : null);
   if (!registry?.observe || !config.hostId) throw new Error('Reporting account exhaustion requires the control-plane registry');
@@ -278,7 +278,7 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   // must not skip that request — a pane that only quotes a limit still needs its own pass (GY-5091).
   const quota = observed.role === 'master' && recentPass
     ? (await observeAccount(account, runtime, { smoke: report?.smoke, now: () => now, quota: false, opencodeAuth: null, opencodeModels: null }, document!.accounts, model ?? undefined)).quota
-    : await checkAccountLive(account, runtime, { smoke: report?.smoke, now: () => now }, model);
+    : await checkAccountLive(account, runtime, { smoke: report?.smoke, now: () => now, loginHome: config.loginHome, hostId: config.hostId, registryLoginHome: document?.loginHome ?? null }, model);
   await registry.observe({ host: config.hostId, observations: [{ account: environment, quota }] });
   // GY-3561: a live check that can only guess a reset never erases the one the notice itself named —
   // the account's own event stays on the record while the hold's bound stays the recheck window.
@@ -444,7 +444,7 @@ export function accountLaunch(profile: { kind?: string; approvals: 'auto' | 'pro
   if (account) {
     // A runtime that names no home variable falls back to its kind's known one, and an account
     // whose home still cannot be applied is refused rather than started on the default login (GY-180).
-    const variable = contract?.homeVariable ?? (Object.hasOwn(environmentVariable, account.kind) ? environmentVariable[account.kind as EnvironmentKind] : null);
+    const variable = homeVariableFor(account.kind, contract);
     if (!variable && account.home) throw new LaunchRefusedError(account.kind, `${PRODUCT_NAME} refuses to launch account ${account.name}: its home ${account.home} cannot be applied because ${contract && 'fleet' in account ? `runtime ${account.fleet.runtime}` : 'its environment'} names no login-home variable and the ${account.kind} kind has none known, so the session would run on the default login instead of ${account.name}. Set the runtime's home variable with master registry runtime set NAME --home-variable VAR.`);
     if (variable && account.home) environment[variable] = account.home;
     // GY-3329: cursor-agent reads its sign-in from `$XDG_CONFIG_HOME/cursor/auth.json`, never from

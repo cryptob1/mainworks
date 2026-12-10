@@ -27,7 +27,7 @@ import { setting } from './setting.js';
 
 /** Executor-side agent registry client (GY-91): reads the registry, probes local logins, and asks the control plane to select a session. */
 export type FleetConfig = Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId' | 'run' | 'repository' | 'loginHome'>>;
-export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount, options?: { shell?: boolean }) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]>; /** GY-5186: the checkout a Muse account's live check is confined against, as its session will be; unset, the launcher's own; null, no confinement. */ coordinatorRoot?: string | null }
+export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount, options?: { shell?: boolean }) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-5656: the config and registry login home the Builder launch uses, so a live check borrows the same login. */ loginHome?: { url?: string; tokenFile?: string }; registryLoginHome?: { host: string; target?: string | null } | null; hostId?: string | null; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]>; /** GY-5186: the checkout a Muse account's live check is confined against, as its session will be; unset, the launcher's own; null, no confinement. */ coordinatorRoot?: string | null }
 interface RuntimeInventory { agents: { name?: string | null }[]; available: boolean }
 export interface FleetClient {
   document(): Promise<AgentRegistry>;
@@ -178,22 +178,28 @@ export const needsSmoke = (account: FleetAccount, runtime: FleetRuntime, now = D
 /** GY-5186: a runtime whose shell tool keeps a sandbox of its own (Muse) is checked with a shell command under the session confinement, before any session is chosen on it and after its shell failed (GY-5055). */
 const shellChecked = (kind: string) => runtimeAdapter(kind)?.ownShellSandbox === true;
 
+/** GY-5656: the Builder launch's login-home handover for `account`, or undefined when this host's lease is not active. */
+export function loginHomeHandover(sources: Pick<FleetProbe, 'loginHome' | 'registryLoginHome' | 'hostId'>, account: Pick<FleetAccount, 'name' | 'credential'>, runtime: Pick<FleetRuntime, 'launch'>, sessionId: string, holder: string, factory?: string): LoginHomeHandover | undefined {
+  const path = account.credential.home ?? runtimeDefaultHome(runtime.launch.kind);
+  if (!path) return undefined;
+  const host = sources.hostId ?? account.credential.host, registry = sources.registryLoginHome ?? null;
+  const isRemote = !!registry && account.credential.host === registry.host && account.credential.host !== host;
+  const lhHost = isRemote ? registry!.host : host;
+  const url = sources.loginHome?.url ?? (registry?.host === lhHost ? registry.target : null) ?? (!isRemote ? (setting('LOGIN_HOME_URL') ?? defaultLoginHomeUrl) : null);
+  const tokenFile = sources.loginHome?.tokenFile ?? setting('LOGIN_HOME_TOKEN_FILE') ?? defaultLoginHomeTokenFile();
+  const leaseActive = isRemote || Boolean(sources.loginHome?.url || sources.loginHome?.tokenFile || setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE')) || registry?.host === host || existsSync(tokenFile);
+  if (!url || !leaseActive) return undefined;
+  return { url, host: lhHost, account: account.name, home: path, tokenFile, sessionId, holder, ...(factory ? { factory } : {}), homeVariable: runtime.launch.homeVariable ?? null };
+}
+
 /**
  * GY-5435: the login-home handover a live account check must carry when this host's lease is active.
- * Without it, smokeRegistryAccount reads the real home and sessionsOutsideLease blocks every remote lend.
+ * GY-5656: it is the Builder launch's own handover, so the check reads the same borrowed login.
  */
-function liveCheckLoginHome(account: FleetAccount, runtime: FleetRuntime, home: string | null): LoginHomeHandover | undefined {
-  const path = account.credential.home ?? runtimeDefaultHome(runtime.launch.kind);
-  if (!path || !home) return undefined;
-  const url = setting('LOGIN_HOME_URL') ?? defaultLoginHomeUrl;
-  const tokenFile = setting('LOGIN_HOME_TOKEN_FILE') ?? defaultLoginHomeTokenFile();
-  // Same local-lease gate selectFleetSession uses: configured URL/token, or the token file the serve unit wrote.
-  if (!url || !(setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE') || existsSync(tokenFile))) return undefined;
-  return {
-    url, host: account.credential.host, account: account.name, home: path, tokenFile,
-    sessionId: `smoke-${process.pid}`, holder: account.credential.host,
-    homeVariable: runtime.launch.homeVariable ?? null,
-  };
+function liveCheckLoginHome(account: FleetAccount, runtime: FleetRuntime, home: string | null, probe: FleetProbe): LoginHomeHandover | undefined {
+  if (!home) return undefined;
+  const host = probe.hostId ?? account.credential.host;
+  return loginHomeHandover({ ...probe, hostId: host }, account, runtime, `smoke-${process.pid}`, host);
 }
 
 /** GY-3592: why an OpenCode account whose plan model never ran is broken. */
@@ -211,7 +217,9 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
       const { source: _source, observedAt: _at, observedBy: _by, ...held } = account.quota;
       return held;
     }
-    const loginHome = liveCheckLoginHome(account, runtime, home);
+    const loginHome = liveCheckLoginHome(account, runtime, home, probe);
+    // GY-5656: a codex home with no auth.json is signed out; its runtime's own 401 names no login command, so name the one to run.
+    const loginFile = runtime.launch.loginFile, loginPath = home && loginFile ? resolve(expandLoginHome(home, homedir()), loginFile) : null;
     const target: FleetLaunchAccount = { name: account.name, kind: runtime.launch.kind, home, key: account.credential.key,
       ...(loginHome ? { loginHome } : {}),
       fleet: { runtime: runtime.name, contract: runtime.launch, model: account.model, modelId: model, session: 'smoke', reason: 'live account check' } };
@@ -236,6 +244,14 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
       return quota;
     }
     const parsed = result.ok ? null : parseProbeFailure(result.error, now, (text, at) => runtimeResetTime(text, runtime.launch.kind, at));
+    // GY-5656: the smoke keeps only the first 160 characters of the provider's sentence in its error; the runtime's
+    // own output still carries the whole notice, so a reset beyond that cut (codex's long upgrade sentence) is read there.
+    if (parsed && !parsed.resetsAt && result.output) parsed.resetsAt = parseProbeFailure(result.output, now, (text, at) => runtimeResetTime(text, runtime.launch.kind, at)).resetsAt;
+    if (parsed && !loginHome && runtime.launch.kind === 'codex' && loginPath && !account.credential.key && !existsSync(loginPath)
+      && /\bmissing bearer\b|\b401 unauthorized\b|\bnot logged in\b|\bnot authenticated\b/i.test(parsed.reason)) {
+      const command = runtime.launch.login?.replaceAll('{home}', dirname(loginPath));
+      parsed.reason = `${account.name} is not logged in: ${loginPath} does not exist${command ? `; log in with: ${command}` : ''}`;
+    }
     // GY-3592: OpenCode answering on another model says the plan's model never ran, not that the plan is spent.
     const unused = !!parsed && planModelUnused(parsed.reason, model);
     // GY-5055: a shell-broken runtime stays so through any failure of its shell check, so the next check still asks for a shell command.
@@ -356,7 +372,7 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   if (!fleet.managed) throw new Error(`Role ${role} must be configured in the control-plane registry: ${fleet.reason}`);
   const host = config.hostId ?? 'unknown-host', { registry, client } = fleet;
   // Every enabled account on this host is observed, not only the role's own: any of them may serve a failover (GY-3092).
-  const observations = await observeLocalAccounts(registry, host, { ...probe, ceilingPercent: probe.ceilingPercent ?? config.run?.quotaCeilingPercent }, probe.only ? account => account.name === probe.only : undefined);
+  const observations = await observeLocalAccounts(registry, host, { ...probe, ceilingPercent: probe.ceilingPercent ?? config.run?.quotaCeilingPercent, loginHome: probe.loginHome ?? config.loginHome, registryLoginHome: probe.registryLoginHome ?? registry.loginHome, hostId: probe.hostId ?? host }, probe.only ? account => account.name === probe.only : undefined);
   const now = probe.now?.() ?? Date.now();
   // Live sessions on a login home count across every install on this host.
   const install = config.repository ?? config.url ?? host;
@@ -393,18 +409,12 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   // GY-5004: an account naming no home reads its runtime's one default login home, locally and remotely alike.
   const loginHomePath = chosen.account.credential.home ?? runtimeDefaultHome(chosen.runtime.launch.kind), home = localLoginHome(chosen.account, chosen.runtime);
   if (loginHomePath) {
-    const lhHost = isRemoteLoginHome ? registry.loginHome!.host : host;
-    const lhUrl = config.loginHome?.url
-      ?? (registry.loginHome?.host === lhHost ? registry.loginHome.target : null)
-      ?? (!isRemoteLoginHome ? (setting('LOGIN_HOME_URL') ?? defaultLoginHomeUrl) : null);
     const lhTokenFile = config.loginHome?.tokenFile ?? setting('LOGIN_HOME_TOKEN_FILE') ?? defaultLoginHomeTokenFile();
+    const lhUrl = config.loginHome?.url ?? (registry.loginHome?.host === chosen.account.credential.host ? registry.loginHome.target : null);
     const fail = async (reason: string, error = reason) => { await client.end(chosen.session!.id, reason).catch(() => {}); throw new LoginUnavailableError(error); };
     if (isRemoteLoginHome && !lhUrl) await fail(`login home ${registry.loginHome!.host} has no target URL configured`);
     if (isRemoteLoginHome && !existsSync(lhTokenFile)) await fail(`login home token file ${lhTokenFile} is missing`, `login home token file ${lhTokenFile} is missing; copy ~/.config/mainworks/login-home.token (mode 0600) from ${registry.loginHome!.host}`);
-    const localLeaseActive = !isRemoteLoginHome && (Boolean(config.loginHome?.url || config.loginHome?.tokenFile || setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE')) || registry.loginHome?.host === host || existsSync(lhTokenFile));
-    if (lhUrl && (isRemoteLoginHome || localLeaseActive)) {
-      loginHomeInfo = { url: lhUrl, host: lhHost, account: chosen.account.name, home: loginHomePath, tokenFile: lhTokenFile, sessionId: chosen.session.id, holder: host, factory: install, homeVariable: chosen.runtime.launch.homeVariable ?? null };
-    }
+    loginHomeInfo = loginHomeHandover({ hostId: host, loginHome: config.loginHome, registryLoginHome: registry.loginHome }, chosen.account, chosen.runtime, chosen.session.id, host, install);
   }
   // GY-3333: register this install's session beside the login home (local accounts only).
   const record = !isRemoteLoginHome && home
@@ -428,7 +438,7 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   // GY-4785: a fresh install reports its machine's logins too; the report is best effort, so a refusal never fails account health.
   if (!fleet.managed) { if (logins && host && fleet.client?.observe) await fleet.client.observe({ host, observations: [], logins }).catch(() => undefined); return null; }
   const definition = fleet.registry.roles.find(entry => entry.name === role)!;
-  const observations = await observeLocalAccounts(fleet.registry, host, probe, (account, runtime) =>
+  const observations = await observeLocalAccounts(fleet.registry, host, { ...probe, loginHome: probe.loginHome ?? config.loginHome, registryLoginHome: probe.registryLoginHome ?? fleet.registry.loginHome, hostId: probe.hostId ?? host }, (account, runtime) =>
     needsSmoke(account, runtime, now) || !!(localLoginHome(account, runtime) && hostAccountCheck(localLoginHome(account, runtime)!)));
   const install = config.repository ?? config.url ?? host ?? undefined;
   const loginHomeReachable = await probeRemoteLoginHome(fleet.registry, config, host, install, probe);

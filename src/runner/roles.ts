@@ -12,7 +12,7 @@ import { defaultPiModel, piRunner, piSmoke, runEnvironment, type SmokeResult } f
 import { headlessConfinementWrapper, launcherCoordinatorRoot, sessionConfinement } from '../master/launch.js';
 import { detectShellFailure } from '../master/runtime-prompt.js';
 import { bwrapOnPath, type CredentialMask } from '../master/confinement.js';
-import { acceptedFlags, accountHomeEnvironment, openCodeConfig, runtimeAdapter, withModel, zaiLimitSentence } from '../master/runtimes.js';
+import { acceptedFlags, accountHomeEnvironment, homeVariableFor, openCodeConfig, runtimeAdapter, withModel, zaiLimitSentence } from '../master/runtimes.js';
 import { confinedRuntimeArgs } from '../worker-sandbox.js';
 import type { FleetLaunchAccount } from '../fleet.js';
 import type { FleetAccount } from '../model/registry.js';
@@ -69,7 +69,9 @@ export function registryHeadlessLaunch(account: FleetLaunchAccount) {
   const args = [...withModel(account.kind, [...contract.args, ...(policy?.args ?? [])], contract, null), ...registryToolsArgs(account)];
   // GY-3329: a cursor account's home rides on XDG_CONFIG_HOME as well, the sign-in
   // cursor-agent reads under confinement living at `$XDG_CONFIG_HOME/cursor/auth.json`.
-  const environment: Record<string, string> = { ...contract.environment, ...(contract.homeVariable && account.home ? { [contract.homeVariable]: account.home } : {}), ...accountHomeEnvironment(account.kind, account.home) };
+  // GY-5656: the home variable is the Builder launch's own, including the kind's known one when the contract names none.
+  const homeVariable = homeVariableFor(account.kind, contract);
+  const environment: Record<string, string> = { ...contract.environment, ...(homeVariable && account.home ? { [homeVariable]: account.home } : {}), ...accountHomeEnvironment(account.kind, account.home) };
   // GY-3823: keep OpenCode's config model aligned with the account's registered model id, as accountLaunch does.
   if (account.kind === 'opencode' && modelId) environment.OPENCODE_CONFIG_CONTENT = openCodeConfig(environment.OPENCODE_CONFIG_CONTENT, modelId);
   return { command: contract.kind, model: modelId ?? defaultPiModel, args, environment };
@@ -318,7 +320,7 @@ export async function smokeRegistryAccount(account: FleetLaunchAccount, options:
       return { output, ok: answered && !failure, error: failure ? Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(combined)) : answered ? null : shellError ?? (nonce ? 'The shell check printed no output from a shell command' : 'The smoke request returned no answer'), ...shellDidNotStart(nonce, combined, answered, failure, true) };
     } catch (error) {
       const message = error instanceof ChildProcessError ? [error.stdout, error.stderr].filter(Boolean).join('\n') || error.message : String(error);
-      return { ok: false, error: Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(message)), ...shellDidNotStart(nonce, message, false, false, false) };
+      return { output: message, ok: false, error: Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(message)), ...shellDidNotStart(nonce, message, false, false, false) };
     } finally { if (scratch) rmSync(scratch.root, { recursive: true, force: true }); }
   }
   // GY-3788, GY-3806, GY-3829: give Pi a writable scratch environment, resolve its auth.json `!`

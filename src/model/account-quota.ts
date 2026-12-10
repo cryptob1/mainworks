@@ -99,9 +99,11 @@ export function parseProbeFailure(
       }
     }
   }
-  const finalReason = (reason || probeFallbackReason).slice(0, probeMaxLength).trim() || probeFallbackReason;
-  // The reset time is read only against the caller's clock; without one there is no reset.
-  const stated = now === null ? null : parseReset(finalReason, now) ?? (tail ? parseReset(tail, now) : null);
+  const fullReason = reason || probeFallbackReason;
+  const finalReason = fullReason.slice(0, probeMaxLength).trim() || probeFallbackReason;
+  // The reset time is read only against the caller's clock; without one there is no reset. GY-5656: read it from
+  // the whole notice, since a long provider sentence can push its "try again at <time>" past the reason shown.
+  const stated = now === null ? null : parseReset(fullReason, now) ?? (tail ? parseReset(tail, now) : null);
   const resetsAt = stated && Date.parse(stated) > now! ? stated : null;
   return { reason: finalReason, resetsAt, apiError };
 }
