@@ -12,6 +12,7 @@ import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detachedLaunch, processIdentity, readRunMeta, runAlive, runContainment, runEnvironment, runFiles, signalRun, type RunMeta } from '../runner/pi.js';
+import { sessionNice } from '../session-share.js';
 import { reclaimTrialCheckouts } from './trial-checkouts.js';
 import { setTrialAttempts, trialErrorDiagnostics, TrialCancelledError, TrialTimeoutError, TrialRunnerError, type TrialNoVerdict, type TrialStepReport } from './trial-log.js';
 import { trialCheckoutRoots } from './trial-environment.js';
@@ -145,7 +146,7 @@ export function launchTrialRun(input: { runsRoot: string; spec: TrialRunSpec; sp
     failure = `the detached trial run directory ${directory} could not be written: ${error instanceof Error ? error.message : String(error)}`;
     meta = { version: 1, id, command, pid: null, identity: null, containment: 'setsid', unit: null, startedAt: spec.startedAt, timeoutMs: spec.timeoutMs, exitGraceMs: 0 };
   }
-  const launch = detachedLaunch(directory, id, command, args, containment, [], selfBoundSeconds(spec.timeoutMs));
+  const launch = detachedLaunch(directory, id, command, args, containment, [], selfBoundSeconds(spec.timeoutMs), [], undefined, undefined, sessionNice);
   if (!failure) {
     try {
       const child = (input.spawn ?? spawn)(launch.file, launch.args, { env: runEnvironment(process.env, { ...heldJobEnvironment(), MAINWORKS_TRIAL_IMAGE: trialImage(), ...(setting('RESERVED_CPUS') ? { MAINWORKS_RESERVED_CPUS: setting('RESERVED_CPUS')! } : {}) }), stdio: ['ignore', 'ignore', 'ignore'], detached: true });

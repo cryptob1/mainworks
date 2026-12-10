@@ -189,7 +189,8 @@ export function detachedLaunch(directory: string, id: string, command: string, a
   if (confinement.length) args = confinedRuntimeArgs(command, args);
   const files = runFiles(directory), pending = `${files.exit}.tmp`;
   const confined = confinement.map(word => `${quoted(word)} `).join('');
-  const nicePrefix = nice ? `nice -n ${nice} ` : '';
+  // GY-5698: a launched session and every process under it take idle I/O as well as the CPU nice value.
+  const nicePrefix = nice ? `ionice -c 3 nice -n ${nice} ` : '';
   // A bound the run enforces on itself: a scratch run has no watcher once the process that
   // started it is gone, so nothing else would stop it. A watchdog beside Pi stops the run's whole
   // group (the shell leads it) at the bound, as a watcher would, and is stopped once Pi has exited.
@@ -264,7 +265,7 @@ export function piRunner(configured: PiRunnerOptions = {}): Runner {
         const confinement = configured.confine?.(options.cwd, environment) ?? [];
         const argv = [...(configured.commandArgs ?? []), ...piArgs(prompt, { model, extension: configured.extension, args: configured.args })];
         // A scratch run (triage, diagnosis) is no agent session: it bounds itself and takes no share.
-        const launch = scratch ? detachedLaunch(directory, id, command, argv, containment, confinement, (options.timeoutMs + grace) / 1000 + scratchBoundMarginSeconds)
+        const launch = scratch ? detachedLaunch(directory, id, command, argv, containment, confinement, (options.timeoutMs + grace) / 1000 + scratchBoundMarginSeconds, [], undefined, undefined, sessionNice)
           : sessionLaunch(directory, id, command, argv, containment, confinement);
         const confinedArgs = confinement.length ? confinedRuntimeArgs(command, argv) : argv;
         const innerCommand = confinement.length ? confinement[0]! : command;
