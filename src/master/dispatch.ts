@@ -61,6 +61,8 @@ import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 import { stateDirectory } from '../install/layout.js';
 import { loopAuthorEnvironment, sessionAuthorEnvironment, workerCommitterEnvironment } from '../check-in-author.js';
 import { plannedComponentsDigest, type KnowledgeComponent } from '../architecture/knowledge.js';
+import { touchedPages } from '../review-page-shots.js';
+import { selfCaptureCommand } from '../guide/complete.js';
 
 /** The launcher's own runner: the CLI as a child, and git. */
 export type WorkerCommand = (command: string, args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; stdio?: ('ignore' | 'pipe' | 'inherit')[] }) => string | Buffer | Promise<string | Buffer>;
@@ -499,9 +501,16 @@ export const destructivePromptGuidance = 'Never give rm or mv a glob or variable
 export const externalDirectoryPromptGuidance = 'Your launch already granted the repository tree, so an OpenCode external-directory prompt names a path outside it: Reject it and continue in your worktree. ';
 export const workerLeadSection = (work: Partial<Pick<Work, 'why' | 'simplest'>>) => work.why || work.simplest
   ? `Read why and simplest first and stay inside them. Why: ${work.why ?? 'not stated'} Simplest: ${work.simplest ?? 'not stated'} ` : '';
+/** GY-5598: a Builder whose planned or changed files include web/ sees its own pages before it submits. */
+function selfCaptureSection(files: readonly string[]) {
+  const pages = touchedPages(files);
+  if (!pages) return '';
+  const shots = pages.map(page => `after-${page}-1280.png and after-${page}-390.png`).join(', ');
+  return `Before complete, look at your own pages: in your worktree run ${selfCaptureCommand(pages)}, open ${shots} in $out and fix what looks wrong; if the capture fails to start, submit anyway and say so in the completion note (guide complete). `;
+}
 export function workerPrompt(
   config: Pick<MasterConfig, 'cliPath'> & Partial<Pick<MasterConfig, 'repository' | 'run'>> & { fastGates?: boolean; kind?: string },
-  work: Pick<Work, 'key' | 'title'> & Partial<Pick<Work, 'type' | 'why' | 'simplest' | 'goalSeam' | 'capacity' | 'humanRequests' | 'description' | 'criteria' | 'scenarioRequirements' | 'candidate' | 'submission' | 'pipeline' | 'lastAssignment' | 'policyRevision' | 'messages' | 'sourceRefs' | 'plannedFiles'>>,
+  work: Pick<Work, 'key' | 'title'> & Partial<Pick<Work, 'type' | 'why' | 'simplest' | 'goalSeam' | 'capacity' | 'humanRequests' | 'description' | 'criteria' | 'scenarioRequirements' | 'candidate' | 'submission' | 'pipeline' | 'lastAssignment' | 'policyRevision' | 'messages' | 'sourceRefs' | 'plannedFiles'>> & { observation?: Pick<NonNullable<Work['observation']>, 'files'> | null },
   profile: Pick<WorkerProfile, 'principal'>,
   epoch: number,
   dependencies?: Pick<SharedDependencies, 'shared'> | null,
@@ -531,6 +540,7 @@ export function workerPrompt(
     + (work.type === 'feature' || work.type === 'bug' ? standards.ux : '')
     // GY-5567: a Builder on a web/ change reads the page rules the product reviewer judges it by.
     + (work.plannedFiles?.some(file => file.startsWith('web/') || file.startsWith('browser-tests/')) ? standards.pages : '')
+    + selfCaptureSection([...(work.plannedFiles ?? []), ...(work.observation?.files ?? [])])
     + (config.kind === 'claude' ? destructivePromptGuidance : config.kind === 'opencode' ? externalDirectoryPromptGuidance : '')
     // GY-5106: a request carrying another agent's words (a Lead's note, a station's brief) names its own sender too, and what a sender quotes from outside stays data.
     + (work.messages?.some(message => !message.acknowledged) || rework ? `This request is from ${trustedSender('loop', config.repository)}. ${quotedTextIsData} ` : '')

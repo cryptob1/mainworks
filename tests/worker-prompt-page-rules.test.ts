@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { loadMasterConfig } from '../src/master/config.js';
 import { dispatchWork, workerPrompt } from '../src/master/dispatch.js';
 import { uxPageRules } from '../src/review-prompt.js';
+import { selfCaptureCommand } from '../src/guide/complete.js';
 import { clearRuns } from '../src/runner/registry.js';
 import { dispatchLauncher, dispatchTokens, dispatchWorkItem, dispatchWorkerProfile, setupDispatchMaster } from './helpers/dispatch-fixture.js';
 import { withEnv } from './helpers/env.js';
@@ -29,7 +30,7 @@ test('unit:worker-prompt-carries-page-rules-for-web-items — a web/ or browser-
   for (const files of [['web/pages/work.tsx'], ['src/a.ts', 'browser-tests/work.spec.ts']]) {
     const prompt = brief(files);
     assert.equal(prompt.split(uxPageRules).length - 1, 1, `${files.join(', ')}: the page rules once, verbatim`);
-    assert.equal(prompt.replace(uxPageRules, ''), plain, 'the page rules are the one addition');
+    assert.equal(prompt.replace(uxPageRules, '').replace(/Before complete, look at your own pages: .*?\(guide complete\)\. /, ''), plain, 'the page rules, and on web/ the self-capture line (GY-5598), are the only additions');
   }
   for (const files of [undefined, [], ['src/master/dispatch.ts', 'tests/web.test.ts', 'docs/web/guide.md']]) {
     assert.equal(brief(files), plain, `${JSON.stringify(files)}: no page rules`);
@@ -60,7 +61,9 @@ test('e2e:worker-prompt-page-rules — a Builder the loop dispatches on a web/ i
     };
     const web = await firstRequest('GY-5567', ['web/pages/work.tsx', 'src/api.ts']);
     assert.ok(web.includes(uxPageRules), `the web/ Builder's first request carries the page rules:\n${web}`);
+    assert.ok(web.includes(`Before complete, look at your own pages: in your worktree run ${selfCaptureCommand(['work'])}`), `the web/ Builder's first request has it capture its own page (GY-5598):\n${web}`);
     const src = await firstRequest('GY-5568', ['src/api.ts']);
     assert.equal(src.includes('Page rules:'), false, `the src/ Builder's first request carries none:\n${src}`);
+    assert.equal(src.includes('product-review-pages.mjs'), false, `the src/ Builder's first request has no capture line:\n${src}`);
   });
 });
