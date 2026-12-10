@@ -302,10 +302,16 @@ for (const role of ['admin', 'reader'] as const) {
       await expect(page.getByText('Delivery response inspected').first()).toBeVisible();
       await expect(page.getByRole('img', { name: 'Screenshot delivery.png' })).toBeVisible();
       expect(await page.getByRole('img', { name: 'Screenshot delivery.png' }).evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-      // GY-5617: History reads a page of 50 runs from the ledger when it opens, and Show older runs adds the rest.
+      // GY-5617: History reads a page of 50 runs from the ledger when it opens; a page of older runs that cannot be read says so, and Show older runs reads it again.
       await expect(page.locator('ul.run-history > li')).toHaveCount(50);
+      let refuse = true;
+      await page.route(url => url.pathname === '/api/tests/delivery-check/runs' && url.searchParams.has('before'), route => refuse ? route.fulfill({ status: 503, json: { error: 'The run ledger is restarting' } }) : route.fallback());
+      await page.getByRole('button', { name: 'Show older runs' }).click();
+      await expect(page.locator('ul.run-history').locator('..').getByRole('alert')).toHaveText('Older runs could not be read (The run ledger is restarting). Show older runs tries again.');
+      refuse = false;
       await page.getByRole('button', { name: 'Show older runs' }).click();
       await expect(page.locator('ul.run-history > li')).toHaveCount(61);
+      await expect(page.locator('ul.run-history').locator('..').getByRole('alert')).toHaveCount(0);
       await openFold(page, 'Where tests run');
       await openFold(page, 'Lifecycle, waits and cleanup');
       await openFold(page, 'Manual and judged proofs');
