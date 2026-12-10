@@ -107,7 +107,9 @@ export async function answerLaneRequest(directory: string, id: string, step: (co
   await rename(join(directory, `${id}.tmp`), join(directory, `${id}.out.json`));
 }
 export const serialStepsVariable = 'MAINWORKS_E2E_SERIAL';
-const orderedStep = (step: E2eStep) => step.kind !== 'command' || step.serial === true || step.slotBound === true || /\{\{/.test(step.run) || /\bTARGET_URL\b/.test(step.run);
+// GY-5715: a step running one of the head's scripts (a seed or serve-record script) works on this host's serve
+// through its .mainworks/e2e-serve-PORT.json, which a build machine's checkout lacks, so it keeps its order here.
+const orderedStep = (step: E2eStep) => step.kind !== 'command' || step.serial === true || step.slotBound === true || /\{\{/.test(step.run) || /\bTARGET_URL\b/.test(step.run) || /\bscripts\//.test(step.run);
 /** The test files a command step runs, as its command names them. */
 export const commandStepFiles = (step: Extract<E2eStep, { kind: 'command' }>) => [...step.run.matchAll(/(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g)].map(match => match[0]);
 /** GY-5471: a step that names anything under browser-tests/ (a spec file, or the directory a case runs whole), Playwright or Chromium, launches a browser. */
@@ -325,7 +327,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
   const closeOnCancel = () => { if (browser) (browser as E2eBrowser).close().catch(() => {}); };
   options.signal?.addEventListener('abort', closeOnCancel, { once: true });
   // GY-4951: hand independent command steps to runShardsOnHosts across this machine and any ready build machine;
-  // http/browser/agent steps, saved-variable or TARGET_URL steps, and serial/slotBound steps keep their order.
+  // http/browser/agent steps, saved-variable, TARGET_URL or head-script steps, and serial/slotBound steps keep their order.
   const lanes = options.lanes ?? defaultStepLanes(options.processRunner, options.hostEnvironment);
   const placed: PlacedHost<StepLane>[] = lanes.map(lane => ({
     name: lane.name, room: Math.max(1, lane.slots),
