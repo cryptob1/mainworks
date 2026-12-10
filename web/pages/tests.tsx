@@ -117,9 +117,20 @@ const LinkedWork = ({ links, openItem }: { links: Linked[]; openItem?: OpenItem 
     {rest.length > 0 && <details><summary>and {rest.length} more {rest.length === 1 ? 'item' : 'items'}</summary>{rest.map(link => <Link key={link.key} link={link} openItem={openItem}/>)}</details>}</>;
 };
 /** The items that need an opened case, each with its title and the criteria in their own words (GY-5617). */
-const CaseItems = ({ links, openItem }: { links: ProofLink[]; openItem: OpenItem }) => <details className="case-items"><summary>What needs it · {links.length} {links.length === 1 ? 'item' : 'items'}</summary>
+export const CaseItems = ({ links, openItem }: { links: ProofLink[]; openItem: OpenItem }) => <details className="case-items"><summary>What needs it · {links.length} {links.length === 1 ? 'item' : 'items'}</summary>
   <ul>{[...links].reverse().map(link => <li key={link.key}><a {...itemHref(link, openItem)}><span className="mono">{link.key}</span> {link.title}</a>
     {link.criteria.map(criterion => <small key={criterion.id} className="proof-criterion">{criterion.id}: {criterion.text}</small>)}</li>)}</ul></details>;
+/** What a manual proof's item asks, in its own words (GY-5617): its title and the criteria naming the proof, read from work/ID when the row is opened. */
+export const ProofWording = ({ link, work }: { link: Linked; work: { title: string; criteria: { id: string; text: string }[] } }) => <p className="proof-criterion">
+  {work.title}{work.criteria.filter(criterion => link.criteria.includes(criterion.id)).map(criterion => <small key={criterion.id} className="proof-criterion">{criterion.id}: {criterion.text}</small>)}</p>;
+function ProofItem({ link, api }: { link: Linked; api: Api }) {
+  const [work, setWork] = useState<{ title: string; criteria: { id: string; text: string }[] } | null>(null);
+  const [error, setError] = useState('');
+  const [opened, setOpened] = useState(false);
+  const read = async () => { try { setWork(await api(`work/${encodeURIComponent(link.id)}`)); setError(''); } catch (e) { setError((e as Error).message); } };
+  return <details onToggle={event => { if (event.currentTarget.open && !work) { setOpened(true); void read(); } }}><summary>What it asks</summary>
+    {work ? <ProofWording link={link} work={work}/> : error ? <p role="alert" className="amber">This item could not be read ({error}). Close and reopen to try again.</p> : opened ? <p role="status" className="muted">Loading…</p> : null}</details>;
+}
 const percent = (rate: number) => `${Math.round(rate * 100)}%`;
 
 /**
@@ -189,6 +200,7 @@ function RunHistory({ id, count, opened = false, api, token, openItem }: { id: s
   useEffect(() => { if (open && !page && !busy) void read(null); }, [open]);
   return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><a href={`#case-${id}`}>History</a> · {count} {count === 1 ? 'run' : 'runs'}</summary>
+    {page && !page.runs.length && <p className="muted">No run yet.</p>}
     {page?.purpose && <p className="muted">{page.purpose}</p>}
     {page?.links?.length ? <CaseItems links={page.links} openItem={openItem}/> : null}
     {page && page.runs.length > 0 && <ul className="run-history">{page.runs.map(run => <li key={run.seq}><RunLine run={run} token={token} api={api}/></li>)}</ul>}
@@ -235,7 +247,7 @@ function CaseRow({ entry, opened = false, api, token, openItem }: { entry: Liste
       {entry.onMain === false && !missingOnMain(entry) && <span className="case-pending"> Case file not written yet — item {stage}</span>}
       {entry.e2e && <><br/><small className="muted">E2E case · {entry.testPath} · targets {entry.e2e.target} · {entry.e2e.required ? <strong>required</strong> : 'optional, never blocks a release'}{entry.e2e.tags.length ? ` · ${entry.e2e.tags.join(', ')}` : ''}</small></>}
       {entry.flaky && <strong className="flaky-flag" title={entry.flakyReason ?? ''}> · flaky: {entry.flakyReason}</strong>}
-      {entry.runs > 0 && <RunHistory id={entry.id} count={entry.runs} opened={opened} api={api} token={token} openItem={openItem}/>}</th>
+      <RunHistory id={entry.id} count={entry.runs} opened={opened} api={api} token={token} openItem={openItem}/></th>
     <td><LinkedWork links={entry.links} openItem={openItem}/></td>
     <td>{entry.latest ? <><Result result={entry.latest.result}/><br/><small><Commit sha={entry.latest.sha}/><Pr pr={entry.latest.pr}/>{entry.latest.environment ? <> on {entry.latest.environment}</> : null} · {day(entry.latest.at)}</small>{entry.staleRevision && <><br/><small className="amber">measured v{entry.latest.scenarioRevision}; the case is now v{entry.revision}</small></>}</> : <Result result={entry.onMain === false ? 'not-written' : 'never'}/>}</td>
     <td>{entry.passRate === undefined || entry.passRate === null ? '—' : <>{percent(entry.passRate)} of {entry.judged} runs</>}</td>
@@ -250,9 +262,9 @@ const CaseTable = ({ cases, label, opened, api, token, openItem }: { cases: List
 const ProofState = ({ proof }: { proof: ListedProof }) => proof.record
   ? <><Result result={proof.record.result}/><br/><small>{proof.proof.startsWith('manual:') ? 'attested' : 'answered'} by {proof.record.producer} · {day(proof.record.at)}</small></>
   : <span className="case-result result-none">○ waiting{proof.proof.startsWith('manual:') ? ' for an attestation' : ' for an answer'}</span>;
-const ProofTable = ({ proofs, label, openItem }: { proofs: ListedProof[]; label: string; openItem: OpenItem }) =>
+const ProofTable = ({ proofs, label, openItem, api }: { proofs: ListedProof[]; label: string; openItem: OpenItem; api: Api }) =>
   <table className="sessions-table test-cases" aria-label={label}><thead><tr><th scope="col">Proof</th><th scope="col">Item and criterion</th><th scope="col">State</th></tr></thead>
-    <tbody>{proofs.map(proof => <tr key={`${proof.link.key} ${proof.proof}`} data-proof={proof.proof}><th scope="row"><span className="mono">{proof.proof}</span></th><td><Link link={proof.link} openItem={openItem}/></td><td><ProofState proof={proof}/></td></tr>)}</tbody></table>;
+    <tbody>{proofs.map(proof => <tr key={`${proof.link.key} ${proof.proof}`} data-proof={proof.proof}><th scope="row"><span className="mono">{proof.proof}</span></th><td><Link link={proof.link} openItem={openItem}/><ProofItem link={proof.link} api={api}/></td><td><ProofState proof={proof}/></td></tr>)}</tbody></table>;
 const folded = (count: number) => `${count} ${count === 1 ? 'proof' : 'proofs'} of items not built yet`;
 
 type TestsViewMode = 'matrix' | 'cases';
@@ -469,8 +481,8 @@ export function TestsView({ compact = false, data, error, loading, filter, setFi
       {unbuilt.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuilt.length)}</summary><Paged key={`${filter}:${item}:${activeFeature?.name ?? ''}`} total={unbuilt.length}>{limit => <CaseTable cases={unbuilt.slice(0, limit)} label="Test cases of items not built yet" api={api} token={token} openItem={openItem}/>}</Paged></details>}
       {!shown.length && <p className="muted">No test case matches this filter.</p>}
       {!compact && manual.length > 0 && <section className="panel" aria-label="Manual and judged proofs"><h2>Manual and judged proofs</h2>
-        {visibleProofs.length > 0 && <ProofTable proofs={visibleProofs} label="Manual and judged proofs" openItem={openItem}/>}
-        {unbuiltProofs.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuiltProofs.length)}</summary><ProofTable proofs={unbuiltProofs} label="Manual proofs of items not built yet" openItem={openItem}/></details>}
+        {visibleProofs.length > 0 && <ProofTable proofs={visibleProofs} label="Manual and judged proofs" openItem={openItem} api={api}/>}
+        {unbuiltProofs.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuiltProofs.length)}</summary><ProofTable proofs={unbuiltProofs} label="Manual proofs of items not built yet" openItem={openItem} api={api}/></details>}
         {!proofs.length && <p className="muted">No manual proof matches this filter.</p>}</section>}
     </>}
   </>;
@@ -481,6 +493,6 @@ export function TestsView({ compact = false, data, error, loading, filter, setFi
     {loading && !data && <p role="status">Loading tests…</p>}
     {compact ? <details className="delivery-row"><summary><strong>Latest test runs</strong><span>{data ? failing ? `${failing} failing` : `${total} proofs` : error ? 'Unavailable' : 'Loading'} · {latestAt ? ago(latestAt) : '—'}</span></summary>{content}</details> : content}
     {data?.environments?.length ? <WhereTestsRun compact={compact} environments={data.environments}/> : null}
-    {compact && <details className="delivery-row"><summary><strong>Manual and judged proofs</strong><span>{data ? `${manual.length} proofs` : error ? 'Unavailable' : 'Loading'} · —</span></summary>{manual.length ? <ProofTable proofs={manual} label="Manual and judged proofs" openItem={openItem}/> : <p>No proofs yet.</p>}</details>}
+    {compact && <details className="delivery-row"><summary><strong>Manual and judged proofs</strong><span>{data ? `${manual.length} proofs` : error ? 'Unavailable' : 'Loading'} · —</span></summary>{manual.length ? <ProofTable proofs={manual} label="Manual and judged proofs" openItem={openItem} api={api}/> : <p>No proofs yet.</p>}</details>}
   </section>;
 }

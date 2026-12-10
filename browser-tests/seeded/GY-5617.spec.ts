@@ -31,7 +31,7 @@ test.describe('e2e:pages-seeded-review — GY-5617: the Tests page lists 50 case
       const reads: { path: string; bytes: number }[] = [];
       page.on('requestfinished', request => { const path = new URL(request.url()).pathname; if (/^\/api\/tests(\/|$)/.test(path)) void request.sizes().then(sizes => reads.push({ path, bytes: sizes.responseBodySize })); });
       const listed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tests').then(response => response.json());
-      await openSignedIn(page, { board: true, hash: '#tests', onRoute: (route, path, url, fallback) => path.startsWith('tests') ? ledger.serve(route, path, url.search) : fallback() });
+      await openSignedIn(page, { board: true, hash: '#tests', onRoute: (route, path, url, fallback) => path.startsWith('tests') || path.startsWith('work/') ? ledger.serve(route, path, url.search) : fallback() });
       const list: { cases: { id: string; flaky: boolean; latest: { result: string } | null; links: string[] }[]; manual: unknown[] } = await listed;
       const main = page.getByRole('main');
       await expect(page.locator('summary').filter({ hasText: 'Latest test runs' }), `the Tests page shows at ${width} px`).toBeVisible({ timeout: 15_000 });
@@ -111,6 +111,15 @@ test.describe('e2e:pages-seeded-review — GY-5617: the Tests page lists 50 case
       await expect(revokedRow.locator('ul.run-history > li').nth(0)).toContainText('withdrawn');
       await expect(revokedRow.locator('ul.run-history > li').nth(1)).toContainText('withdrawn');
       await expect(revokedRow.locator('ul.run-history > li').nth(2)).not.toContainText('withdrawn');
+
+      // A manual proof's row names its item by key; opened, it reads the item and shows its title and the criterion in its own words.
+      const walk = listItem(ids, 0), proofRow = page.locator('tr[data-proof="manual:owner-walk/item-0-reads-its-page"]');
+      await page.locator('details.delivery-row > summary').filter({ hasText: 'Manual and judged proofs' }).click();
+      await expect(proofRow).toBeVisible();
+      await expect(proofRow).not.toContainText(walk.title);
+      await proofRow.locator('summary', { hasText: 'What it asks' }).click();
+      await expect(proofRow).toContainText(walk.title);
+      await expect(proofRow).toContainText(`AC-2: ${walk.criteria[1]!.text}`);
 
       // A matrix cell opens its case's runs from wherever the case sits: the list narrows to that case with History open, behind a chip that brings the list back.
       const far = order[120]!;

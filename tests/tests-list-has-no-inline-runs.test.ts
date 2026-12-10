@@ -123,13 +123,13 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
     const passing = (await api(served.url, token, `tests/${ids[2]}/runs`)).body as { runs: CaseRun[]; next: number | null };
     assert.deepEqual([passing.runs.length, passing.next, passing.runs[0]!.result], [runsPerCase, null, 'pass']);
 
-    // ── A case with no run opens on none, and an unknown case on none either; the page gives a case with no run no History fold. ──
+    // ── A case with no run opens on none, and an unknown case on none either; the page still opens a case with no run. ──
     await defineScenario(store, owner, { ...caseInput('never-run'), title: 'A case that never ran', purpose: 'It has not run yet.' }, 'gy-5617-define-never-run');
     assert.deepEqual([(await api(served.url, token, 'tests/never-run/runs')).body, (await api(served.url, token, 'tests/no-such-case/runs')).body],
       [{ purpose: 'It has not run yet.', links: [], runs: [], next: null }, { purpose: null, links: [], runs: [], next: null }], 'no runs, no item, and what the case checks only when it exists');
     const neverRow = /<tr data-case="never-run">([\s\S]*?)<\/tr>/.exec(page((await api(served.url, token, 'tests')).body, 'never'))?.[1] ?? assert.fail('the never-run case is listed under Never run');
     assert.match(neverRow, /○ never run/);
-    assert.doesNotMatch(neverRow, /History/, 'a case with no run has no History fold');
+    assert.match(neverRow, /History<\/a> · 0 runs/, 'a case with no run still opens, on what it checks and the items that need it');
 
     // ── A case with more runs than one page: the first 50, then the rest by `next`. ──
     for (let run = runsPerCase; run < runsPerCase + 40; run++) await recordCaseRun(store, gate, ids[0]!, { revision: 1, runId: `gate-${run}-${ids[0]}`, baseUrl: 'http://127.0.0.1:4400', sha: sha(String(run)), environment: 'batch-gate', durationMs: 42_000,
