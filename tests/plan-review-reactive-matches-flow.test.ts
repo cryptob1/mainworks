@@ -29,7 +29,7 @@ test('unit:plan-review-reactive-matches-flow — the wake counts flow-reactive m
   ];
   const flow = flow24h(work);
   assert.equal(flow.merges, 9);
-  assert.equal(flow.reactiveMerges, 4, 'the flow numbers mark the fault, the hotfix, the priority-0 repair and the yard repair reactive');
+  assert.equal(flow.reactiveMerges, 3, 'the flow numbers mark the fault, the hotfix and the priority-0 repair reactive, not the yard repair (GY-5381)');
   const share = Math.round(100 * flow.reactiveMerges! / flow.merges);
   assert.match(review(work)?.detail ?? '', new RegExp(`Reactive fixes are ${flow.reactiveMerges} of ${flow.merges} merges in the last 24 hours \\(${share}%, over 30%\\)`),
     'the wake reads the same count and share as the flow');
