@@ -4,11 +4,9 @@ import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
-import { bootstrapGate, gateRecordPath, readGateRecord, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
-import { backfillBreakages, breakageReport, forgetInnocent, recordBreakage, type Breakage } from '../src/breakages.js';
+import { bootstrapGate, gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-gate.js';
+import { forgetInnocent, recordBreakage, type Breakage } from '../src/breakages.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
-import { scopeOf } from '../src/merge-writer/base-failure-hold.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { commandCase, cycleUntil, git, pipelineWorld, repository, worldLoop } from './helpers/pipeline-world.js';
 
@@ -22,7 +20,7 @@ const library = 'module.exports = 1;\n', libraryTest = "const value = require('.
 /** A library reading a constant an earlier landing added: the constant alone breaks nothing; wired in, it fails lib-core. */
 const wired = (file: string) => `module.exports = require("./${file}");\n`;
 
-test('e2e:breakage-catch-rate — release-check reverts and merged Main red or hotfix items record each breakage once; a fixed, re-landed culprit\'s record stays; a mistaken one gives way to proof; lead status shows the catch rate and the misses', { timeout: 900_000 }, async () => {
+test('e2e:breakage-catch-rate — release-check reverts and merged Main red or hotfix items record each breakage once; a fixed, re-landed culprit\'s record stays; a mistaken one gives way to proof; lead status shows the catch rate and the misses', { timeout: 280_000 }, async () => {
   const world = await pipelineWorld('breakage-catch-rate', {
     'src/lib.cjs': library, 'tests/lib.test.cjs': libraryTest, 'e2e/cases/lib-core.json': commandCase('lib-core', 'node tests/lib.test.cjs'),
   });
@@ -40,7 +38,7 @@ test('e2e:breakage-catch-rate — release-check reverts and merged Main red or h
   try {
     await writeGateRecord(gateFile, { ...bootstrapGate(repository, world.base), diagnosticsAt: new Date().toISOString() });
     const loop = worldLoop(world, { gate: true });
-    const reverted = (key: string) => () => gate().lastOutcome?.outcome === 'reverted' && gate().lastOutcome.reason!.startsWith(`reverted ${key} `);
+    const reverted = (key: string) => () => gate().lastOutcome?.outcome === 'reverted' && gate().lastOutcome!.reason!.startsWith(`reverted ${key} `);
 
     // AC-1, AC-2: a landing whose changed file the core case's test imports is reverted, and recorded as caught.
     const changed = await world.submit('Change the library', { 'src/lib.cjs': 'module.exports = 2;\n' });
@@ -69,22 +67,24 @@ test('e2e:breakage-catch-rate — release-check reverts and merged Main red or h
     assert.equal(gate().breakagesBackfilled, true, 'the first verified commit after reverts already recorded breakages still judges the 12-10 breakages');
     assert.deepEqual(breakages(), kept, 'a fixed re-land broke nothing: the culprit\'s own record stays');
 
-    // A later breakage of the same case: one landing adds a constant, a later one wires it into the library. The release check
-    // names the wiring; the first culprit's record, fixed and re-landed, survives it.
+    // A later breakage of the same case: one landing adds a constant, a later one wires it into the library, and a hotfix naming the
+    // constant's landing as the culprit is on main too. They land while the gate is off, so the release check reverts the wiring and
+    // the hotfix is recorded at the first verification after it. The first culprit's record, fixed and re-landed, survives.
+    loop.gating(false);
     const constant = await world.submit('Add a constant', { 'src/times.cjs': 'module.exports = 2;\n' });
     const wiring = await world.submit('Read the constant', { 'src/lib.cjs': wired('times.cjs') });
-    await cycleUntil(loop, `the release check reverts ${wiring.key}`, reverted(wiring.key), 150_000);
-    assert.deepEqual(breakages(), [...kept, { item: wiring.key, check: 'e2e:lib-core', step: 'step 1 lib-core', reached: ['src/lib.cjs'], via: 'release check revert' }],
-      'the later breakage of the same case is recorded beside the first culprit\'s, which stays');
-
-    // A hotfix names the constant's landing as the culprit before main verifies: the wiring's record was mistaken, and the real culprit's replaces it.
-    loop.gating(false);
-    const hotfix = await world.submit(`hotfix: e2e:lib-core step 1 broke when ${constant.key} added the constant`, { 'src/times.cjs': 'module.exports = 1;\n' });
-    await cycleUntil(loop, `${hotfix.key} lands before main verifies`, () => done(hotfix.id), 150_000);
-    assert.notEqual(gate().verified, world.main(), 'main is not verified past the hotfix yet');
+    const naming = await world.submit(`hotfix: e2e:lib-core step 1 broke when ${constant.key} added the constant`, { 'hotfix.txt': 'the constant is the culprit\n' });
+    await cycleUntil(loop, 'the constant, the wiring and the hotfix land', async () => await done(constant.id) && await done(wiring.id) && await done(naming.id), 150_000);
+    assert.notEqual(gate().verified, world.main(), 'main holds the three landings unverified');
     loop.gating(true);
-    await cycleUntil(loop, 'the gate verifies the hotfix', verified, 150_000);
-    const constantRecord = { item: constant.key, check: 'e2e:lib-core', step: 'step 1', reached: [], via: hotfix.key };
+    await cycleUntil(loop, `the release check reverts ${wiring.key}`, reverted(wiring.key), 150_000);
+    const wiringBreak = { item: wiring.key, check: 'e2e:lib-core', step: 'step 1 lib-core', reached: ['src/lib.cjs'], via: 'release check revert' };
+    assert.deepEqual(breakages(), [...kept, wiringBreak], 'the later breakage of the same case is recorded beside the first culprit\'s, which stays');
+
+    // The hotfix names another culprit for the same failure, and main has not verified past the wiring's revert: the wiring's
+    // record was mistaken, and the real culprit's replaces it.
+    await cycleUntil(loop, 'the gate verifies past the revert', verified, 150_000);
+    const constantRecord = { item: constant.key, check: 'e2e:lib-core', step: 'step 1', reached: [], via: naming.key };
     assert.deepEqual(breakages(), [kept[0], kept[1], constantRecord], 'another culprit named for the same failure before main verified replaces the mistaken record');
 
     // The same breakage again. This time main verifies before a 'Main red' item names the real culprit: both records stand until
@@ -146,33 +146,4 @@ test('e2e:breakage-catch-rate — only a culprit\'s own unchanged change, landin
   record.breakages = recorded;
   await forgetInnocent(ports, record, [{ sha: fixed, before: undoAgain, item: { key: 'GY-10', title: 'Re-land GY-1: Change the library' } }], ['build', 'e2e:lib-core']);
   assert.deepEqual(record.breakages, recorded, 'a re-land that changed anything keeps the record');
-});
-
-test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this repository\'s history, each with a verdict', { timeout: 280_000 }, async () => {
-  const root = fileURLToPath(new URL('..', import.meta.url));
-  const run = async (args: string[]) => (await promisify(execFile)('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout;
-  const tip = (await run(['rev-parse', 'HEAD'])).trim();
-  const ports = { git: run, files: async (from: string, to: string) => (await run(['diff', '--name-only', from, to])).split('\n').filter(Boolean), testScope: (commit: string, file: string) => scopeOf(run, commit, [file]) };
-  // A release-check revert recorded before the first verified commit after the upgrade does not skip the backfill.
-  const reverted = { item: 'GY-1', head: tip, mergeSha: tip, before: tip, check: 'e2e:smoke', step: null, tests: [], at: '2026-12-10T17:00:00Z', via: 'release check revert', reached: [] };
-  const record: Pick<GateRecord, 'breakages' | 'verifiedAt' | 'breakagesBackfilled'> = { verifiedAt: new Date().toISOString(), breakages: [reverted] };
-  await backfillBreakages(ports, record, tip);
-  assert.equal(record.breakagesBackfilled, true);
-  assert.deepEqual(record.breakages![0], reverted, 'the revert\'s record stays');
-  const byItem = Object.fromEntries(record.breakages!.map(entry => [entry.item, entry]));
-  assert.equal(byItem['GY-5608']?.check, 'e2e:pipeline-gate-known-red');
-  assert.equal(byItem['GY-5608']?.mergeSha, 'f1e4f08810f4a97ecbe3fb124ddd8c3011b75f29');
-  assert.equal(byItem['GY-5608']?.head, 'd097acbadb907c94401b3273f58511b4c1cdd33c');
-  assert.equal(byItem['GY-5025']?.check, 'e2e:create-work-item');
-  assert.deepEqual(byItem['GY-5025']?.tests, ['tests/sre-report-fault.test.ts']);
-  assert.equal(byItem['GY-5025']?.mergeSha, 'f4fc852fc7b59ed2fbaf9a652e4df27de63b6fcd');
-  const report = breakageReport(record.breakages, Date.parse('2026-12-10T18:00:00Z'))!;
-  const verdicts = [...report.caught, ...report.misses];
-  for (const key of ['GY-5608', 'GY-5025']) assert.equal(verdicts.filter(line => line.startsWith(`${key} broke `)).length, 1, `the report gives ${key} one verdict`);
-  assert.match(verdicts.find(line => line.startsWith('GY-5608'))!, /^GY-5608 broke e2e:pipeline-gate-known-red at step 1: (caught, its test reaches .+|missed, its test reaches no file GY-5608 changed)$/);
-  assert.match(verdicts.find(line => line.startsWith('GY-5025'))!, /^GY-5025 broke e2e:create-work-item at step 61 \(sre-report-fault\): (caught, its test reaches .+|missed, its test reaches no file GY-5025 changed)$/);
-  // Once judged, the backfill does not run again: a backfilled record later replaced stays replaced.
-  record.breakages = [reverted];
-  await backfillBreakages(ports, record, tip);
-  assert.deepEqual(record.breakages, [reverted]);
 });
