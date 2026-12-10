@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { join } from 'node:path';
-import { bootstrapGate, gateSummary, runGate, type GatePorts } from '../src/batch-gate.js';
+import { bootstrapGate, gateSummary, mainRed, mergesPaused, runGate, type GatePorts } from '../src/batch-gate.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import { deliveryStatus } from '../src/model/delivery-status.js';
 import { runTrialE2eGroup } from '../src/merge-writer/e2e-trial.js';
@@ -12,6 +12,7 @@ import { commandApplication } from '../src/merge-writer/serve-head.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { observationFixture } from './helpers/observation-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
 import DeliveryPage from '../web/pages/delivery.js';
@@ -62,7 +63,7 @@ async function world() {
     revert: async () => ({ held: 'the revert trial could not run here' }),
     checkpoint: async () => { inFlight.push(gateSummary(record)?.inFlight); },
   };
-  return { record, ports, tip, advance, inFlight };
+  return { record, ports, tip, advance, inFlight, repoHead: repo.head };
 }
 
 const expected = {
@@ -82,7 +83,7 @@ function assertDetail(verdict: unknown, where: string) {
 }
 
 test('unit:gate-outcome-failing-step — a release check case that fails names its failing step, reason and last 20 lines in lead status and on the Releases page; passing cases stay a bare pass', { timeout: 120_000 }, async () => {
-  const { record, ports, tip, inFlight } = await world();
+  const { record, ports, tip, inFlight, repoHead } = await world();
   const outcome = await runGate(ports, record);
   assert.equal(outcome.outcome, 'held');
   const summary = gateSummary(record)!;
@@ -102,6 +103,12 @@ test('unit:gate-outcome-failing-step — a release check case that fails names i
   assert.match(page, /expected 200, received 500<\/pre>/, 'and its last output lines');
   assert.ok(!page.includes(secret), 'with the credential masked');
   assert.match(page, /green · Passed/);
+  // A failing case that carries its detail still reads red (GY-5632): the line stops for it as for a bare 'fail'.
+  const head = 'c'.repeat(40), observed = observationFixture({ sha: head, baseSha: repoHead }, { source: 'control-plane' });
+  const waiting = workFixture({ key: 'GY-2', title: 'Change two', submission: { epoch: 1, pr: observed.candidate.pr }, candidate: observed.candidate, observation: observed,
+    gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: true, reasons: [] }] });
+  assert.equal(mainRed(record), 'red', 'a case failing with its step detail names main red');
+  assert.equal(mergesPaused(record, [waiting])?.line, 'Merges paused: main red (red); 1 approved heads wait', 'so approved heads still wait for main to verify');
 });
 
 test('unit:gate-outcome-failing-step — a run that times out keeps the failing-step detail of every case that failed before the timeout', { timeout: 120_000 }, async () => {
@@ -114,4 +121,21 @@ test('unit:gate-outcome-failing-step — a run that times out keeps the failing-
   assert.equal(outcome.outcome, 'timeout');
   assert.equal(record.lastOutcome?.cases?.green, 'pass');
   assertDetail(gateSummary(record)!.lastOutcome?.cases?.red, 'a timed-out run');
+});
+
+test('unit:gate-outcome-failing-step — the next check, which reuses the steps a timed-out run finished, still names the failing step of each case that failed before the timeout', { timeout: 120_000 }, async () => {
+  const { record, ports, advance } = await world();
+  // The batch run and its re-run fail red in their own time; the verified-commit probe then runs past the bound.
+  const run = ports.run;
+  let runs = 0;
+  ports.run = async (...args) => { advance.ms = runs++ === 2 ? 3 * 60 * 60_000 : 0; return run(...args); };
+  assert.equal((await runGate(ports, record)).outcome, 'timeout');
+  assertDetail(record.kept?.failures?.red, 'the gate record the timeout leaves for the next check');
+  // The next check reads both finished steps instead of running red again, then settles a verdict.
+  advance.ms = 0;
+  const resumed = await runGate(ports, record);
+  assert.match(resumed.resumed ?? '', /the batch run and the re-run/, 'the next check reused the steps the timeout cut after');
+  assert.equal(record.lastOutcome?.outcome, 'held');
+  assert.equal(record.lastOutcome?.cases?.green, 'pass');
+  assertDetail(gateSummary(record)!.lastOutcome?.cases?.red, 'the check that resumed');
 });
