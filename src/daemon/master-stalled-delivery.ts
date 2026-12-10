@@ -95,7 +95,10 @@ export function masterCauses(work: readonly Work[], actions: DaemonState['action
   // GY-5123: the Overview's bottleneck wakes the Lead once it has stood 30 minutes, and again hourly while it stands; GY-5238, GY-5601: a test machine's away episode and each of its benches once, both kept while it is away.
   const wake = bottleneckWake(bottleneck, now);
   const machine = bottleneck ? machineWakeSubjects(bottleneck, wake) : null;
-  if (machine) for (const { key, subject: remembered, detail, quiet } of machine) causes.push({ ...cause(key, detail), digest: cause(key, remembered).digest, ...(quiet ? { quiet } : {}) });
+  if (machine) for (const { role, host, subject: remembered, detail, quiet } of machine) {
+    const key = subject(`machine-${role}`, host);
+    causes.push({ ...cause(key, detail), digest: cause(key, remembered).digest, ...(quiet ? { quiet } : {}) });
+  }
   // GY-5503: a release that only waits or runs wakes once per tip under check, not on each switch of the banner's wording.
   else if (wake) causes.push({ ...cause('bottleneck', wake), digest: cause('bottleneck', bottleneck!.wakeKey ?? `${bottleneck!.title}:${bottleneck!.item?.key ?? ''}:${bottleneck!.at}`).digest, ...(bottleneck!.wakeKey ? {} : { repeatMs: notMovingWakeRepeatMs }) });
   const heldKeys = new Set(open.filter(isHeldWithReason).map(item => item.key));

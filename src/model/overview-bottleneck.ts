@@ -113,15 +113,17 @@ export function bottleneckWake(bottleneck: Bottleneck | null | undefined, now: n
   return `The Overview shows "${bottleneckLine(bottleneck, now)}"${bottleneck.item ? ` for ${bottleneck.item.key} (${bottleneck.item.title})` : ''}, ${bottleneck.count} affected. Next action: ${bottleneck.next}.`;
 }
 
+export interface MachineWakeSubject { role: 'offline' | 'bench'; host: string; /** The machine's away episode, or its bench's end. */ subject: string; detail: string; quiet?: true }
 /**
- * GY-5601: the subjects a test machine's incident keeps in the loop's memory: its away episode wakes once and each of its benches
- * once; while a bench stands the episode stays remembered, so a machine that goes from offline to benched and back wakes for each
- * once until it is back.
+ * GY-5601: the wake subjects a test machine's incident keeps in the loop's memory, one per machine and state: its away episode wakes
+ * once and each of its benches once; while a bench stands the episode stays remembered, so a machine that goes offline, benched and
+ * offline again wakes for each once until it is back.
  */
-export function machineWakeSubjects(bottleneck: Bottleneck, wake: string | null): { key: string; subject: string; detail: string; quiet?: true }[] | null {
+export function machineWakeSubjects(bottleneck: Bottleneck, wake: string | null): MachineWakeSubject[] | null {
   const machine = bottleneck.machine;
   if (!machine) return null;
-  const offline = { key: `bottleneck:offline:${machine.host}`, subject: machine.episode }, bench = { key: `bottleneck:bench:${machine.host}`, subject: machine.bench ?? '' };
+  const offline: MachineWakeSubject = { role: 'offline', host: machine.host, subject: machine.episode, detail: '' };
+  const bench: MachineWakeSubject = { role: 'bench', host: machine.host, subject: machine.bench ?? '', detail: '' };
   if (bottleneck.title === incidentNames['machine-away']) return wake ? [{ ...offline, detail: wake }] : [];
-  return [...(wake ? [{ ...bench, detail: wake }] : []), { ...offline, detail: '', quiet: true as const }];
+  return [...(wake ? [{ ...bench, detail: wake }] : []), { ...offline, quiet: true }];
 }
