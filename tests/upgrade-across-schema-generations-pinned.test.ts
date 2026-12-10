@@ -7,8 +7,8 @@ import { localRecord, olderGenerationRevision, repositoryRoot } from './helpers/
 
 // GY-5673: the older database the upgrade tests build must be one an install ran: a commit on main's
 // first-parent line, the same one the rollback names. GY-5025's rename branch held generation 63 with
-// mainworks_schema while main at 63 still wrote graphyard_schema, so a backup of the branch's database
-// held a table the named release refuses.
+// mainworks_schema while main at 63 still wrote the pre-rename schema table, so a backup of the branch's
+// database held a table the named release refuses.
 test('unit:upgrade-across-schema-generations-pinned — the older generation the upgrade tests start from is on main\'s first-parent line and is the release the rollback names', () => {
   const newer = git(repositoryRoot, 'rev-parse', 'HEAD');
   const older = olderGenerationRevision(repositoryRoot, newer, 4);
