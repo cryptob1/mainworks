@@ -180,6 +180,11 @@ export async function scenarios(store: Store, repository: string | null | undefi
   await store.transaction(async db => { await ensureShippedScenarios(db, repository); }, { coordinationLock: false });
   return (await store.pool.query('SELECT document FROM scenarios ORDER BY id,revision DESC')).rows.map(r => r.document as Scenario);
 }
+/** GY-5660: how many test cases the registry holds, for the dashboard's probe of whether the Tests page has anything to show. */
+export async function scenarioCount(store: Store, repository: string | null | undefined = mainworksRepository): Promise<{ count: number }> {
+  await store.transaction(async db => { await ensureShippedScenarios(db, repository); }, { coordinationLock: false });
+  return { count: Number((await store.pool.query('SELECT count(DISTINCT id) AS count FROM scenarios')).rows[0].count) };
+}
 /**
  * An operator, or an operator agent holding `e2e:record` (GY-1614): the uat job records a candidate's
  * case runs with that narrow identity, since the candidate's own checkout runs the recording command

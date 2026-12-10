@@ -22,7 +22,7 @@ export async function probeFeatures(read: Read, admin: boolean, hasScenarios: bo
   const [releases, automation, scenarios] = await Promise.all([
     settle('delivery', value => (value?.environments?.length ?? 0) + (value?.releases?.length ?? 0) > 0),
     admin ? attempt('operator-agents') : Promise.resolve({ value: [], error: null }),
-    settle('scenarios', value => Array.isArray(value) && value.length > 0),
+    settle('scenarios/count', value => (value?.count ?? 0) > 0),
   ]);
   const agents = Array.isArray(automation.value) ? automation.value : null;
   return {
