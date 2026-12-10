@@ -1,0 +1,16 @@
+{
+  "id": "qa-walk-quoted-loading-line",
+  "title": "The QA walk files a disclosure that stays on a loading line and never one that only reports a stuck line",
+  "description": "The real browser script (scripts/goal-review-pages.mjs --explore) walks two static pages at 390x844 read-only: one whose only disclosure reports the line a browser was stuck on, as the Caretaker list does, and one with that disclosure and a disclosure of its own that stays on 'Loading work…'. The first files nothing. The second is filed once under stuck_loading, naming its own disclosure and never the reporting one, which the live walk blamed on Map, Tests and Lead for the line their list reported (GY-5651).",
+  "tags": ["qa-walk", "goal-review", "browser", "dashboard"],
+  "target": "any",
+  "required": false,
+  "steps": [
+    {
+      "kind": "command",
+      "name": "a disclosure that reports a stuck loading line is not filed; one that stays on a loading line is",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/qa-walk-quoted-loading-line.test.ts",
+      "timeoutSeconds": 120
+    }
+  ]
+}
