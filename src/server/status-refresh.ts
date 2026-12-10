@@ -28,28 +28,31 @@ export function tickFleet(store: { fleet(): Promise<Work[]>; commits: number }, 
   return work;
 }
 
-interface Refresher<T> { last?: { at: number; value: T }; error?: unknown; running?: Promise<void>; timer?: NodeJS.Timeout; readAt: number }
+interface Refresher<T> { last?: { at: number; value: T; version: string }; error?: unknown; running?: Promise<void>; timer?: NodeJS.Timeout; readAt: number }
 const refreshers = new WeakMap<object, Refresher<any>>();
 
 /**
  * GY-5660: one computation per KEY every 5 s while anyone reads, however many read. A read answers the
  * last result with when it was computed; only a read finding none, or one older than 10 s (the first
- * read after the refresher went idle), waits for the computation in flight.
+ * read after the refresher went idle), waits for the computation in flight. GY-5717: a read whose VERSION differs
+ * from the last result's (a serve record rewritten since) computes its own answer, so a record just written is read.
  */
-export async function refreshed<T>(key: object, compute: () => Promise<T>, now = Date.now()): Promise<{ value: T; at: number }> {
+export async function refreshed<T>(key: object, compute: () => Promise<T>, now = Date.now(), version: () => string = () => ''): Promise<{ value: T; at: number }> {
   let job = refreshers.get(key) as Refresher<T> | undefined;
   if (!job) refreshers.set(key, job = { readAt: now });
   job.readAt = now;
   const run = (own: Refresher<T>) => {
-    const started = Date.now();
+    const started = Date.now(), seen = version();
     own.timer = undefined;
-    own.running = compute().then(value => { own.last = { at: started, value }; own.error = undefined; }, error => { own.error = error; console.error(`status refresh failed: ${error instanceof Error ? error.message : String(error)}`); })
+    own.running = compute().then(value => { own.last = { at: started, value, version: seen }; own.error = undefined; }, error => { own.error = error; console.error(`status refresh failed: ${error instanceof Error ? error.message : String(error)}`); })
       .finally(() => {
         own.running = undefined;
         if (refreshers.get(key) === own && Date.now() - own.readAt < idleMs) (own.timer = setTimeout(() => run(own), Math.max(0, started + statusRefreshMs - Date.now()))).unref();
       });
   };
   if (!job.running && !job.timer) run(job);
+  const current = version();
+  if (job.last && job.last.version !== current) return job.last = { at: Date.now(), value: await compute(), version: current };
   if (!job.last || now - job.last.at > statusMaxAgeMs) await job.running;
   if (!job.last) throw job.error;
   return job.last;
