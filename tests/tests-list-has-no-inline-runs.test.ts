@@ -36,7 +36,7 @@ const failuresOf = (index: number) => Array.from({ length: runsPerCase }, (_, ru
 /** The newest run of `index` that failed, or null when none did. */
 const lastFailed = (index: number) => failuresOf(index) ? Array.from({ length: runsPerCase }, (_, run) => run).findLast(run => failed(index, run)) ?? null : null;
 const noop = () => {};
-const page = (data: unknown) => renderToStaticMarkup(createElement(TestsView, { data: data as any, view: 'cases', error: '', loading: false, filter: 'all', setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
+const page = (data: unknown, filter = 'all') => renderToStaticMarkup(createElement(TestsView, { data: data as any, view: 'cases', error: '', loading: false, filter, setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
 
 /** Every array under `value` that holds runs: a per-case runs array in the list. */
 function runArrays(value: unknown, path = '$'): string[] {
@@ -105,7 +105,7 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
     await defineScenario(store, owner, { ...caseInput('never-run'), title: 'A case that never ran', purpose: 'It has not run yet.' }, 'gy-5617-define-never-run');
     assert.deepEqual([(await api(served.url, token, 'tests/never-run/runs')).body, (await api(served.url, token, 'tests/no-such-case/runs')).body],
       [{ purpose: 'It has not run yet.', runs: [], next: null }, { purpose: null, runs: [], next: null }], 'no runs, and what the case checks only when it exists');
-    const neverRow = /<tr data-case="never-run">([\s\S]*?)<\/tr>/.exec(page((await api(served.url, token, 'tests')).body))?.[1] ?? assert.fail('the never-run case is listed');
+    const neverRow = /<tr data-case="never-run">([\s\S]*?)<\/tr>/.exec(page((await api(served.url, token, 'tests')).body, 'never'))?.[1] ?? assert.fail('the never-run case is listed under Never run');
     assert.match(neverRow, /○ never run/);
     assert.doesNotMatch(neverRow, /History/, 'a case with no run has no History fold');
 
