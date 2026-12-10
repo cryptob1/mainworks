@@ -5,7 +5,7 @@ const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** `at 09:20` later the same day, else `Sun 22 Nov 05:00` (UTC). */
-function backAt(iso: string, now: number) {
+export function backAt(iso: string, now: number) {
   const date = new Date(iso); iso = date.toISOString(); const clock = iso.slice(11, 16);
   return iso.slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? `at ${clock}` : `${days[date.getUTCDay()]} ${date.getUTCDate()} ${months[date.getUTCMonth()]} ${clock}`;
 }
@@ -42,4 +42,24 @@ export function allowanceWarning(account: { name: string; usage: readonly Window
   const length = span(window.window), its = length === 'week' ? 'weekly' : length === 'day' ? 'daily' : length ?? '';
   return { subject: `account ${account.name}`, text: `${account.name} has used ${Math.round(window.percent)}% of its ${its ? `${its} ` : ''}allowance${window.resetsAt ? `; it is back ${backAt(window.resetsAt, now)}` : ''}`,
     next: 'the loop tries other accounts first' };
+}
+
+/** How long a hold is: `15 minutes`, `5 hours`, `2 hours 13 minutes`, `3 days 4 hours`. */
+function holdLength(ms: number) {
+  const words = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
+  let minutes = Math.max(1, Math.round(ms / 60_000));
+  const days = Math.floor(minutes / 1_440); minutes -= days * 1_440;
+  const hours = Math.floor(minutes / 60); minutes %= 60;
+  return [days ? words(days, 'day') : null, hours ? words(hours, 'hour') : null, minutes && !days ? words(minutes, 'minute') : null].filter(Boolean).join(' ');
+}
+
+/**
+ * GY-5606: an account held for its provider's limit, in one sentence — `held 5 hours, back Thu 10 Dec 06:00` —
+ * or null when none holds. The hold's length runs from its last live reading to its reset.
+ */
+export function holdSentence(account: { quota: string; resetsAt: string | null; checkedLive?: string | null }, now: number): string | null {
+  if (account.quota !== 'exhausted' || !account.resetsAt || Date.parse(account.resetsAt) <= now) return null;
+  const since = Date.parse(account.checkedLive ?? ''), resets = Date.parse(account.resetsAt);
+  const length = Number.isFinite(since) && since < resets ? holdLength(resets - since) : null;
+  return length ? `held ${length}, back ${backAt(account.resetsAt, now)}` : `held until ${backAt(account.resetsAt, now)}`;
 }

@@ -33,7 +33,7 @@ import { appRelease } from '../../app-url.js';
 import { thisWeekReport } from '../../project-memory.js';
 import { currentMergeStep } from '../../model/merge-ledger.js';
 import { codeSizeSummary, gateRecordPath, readGateRecord } from '../../batch-gate.js';
-import { gateInFlightSummary, releaseCheckNotice } from '../../batch-gate-status.js';
+import { gateInFlightSummary, gateTimeout, releaseCheckNotice } from '../../batch-gate-status.js';
 import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
@@ -160,7 +160,7 @@ export const statusRoutes = defineRoutes('status', [
         // the in-flight check's slot-wait timing, live step and failing checks, and a hold's reason, for Home to name the cause.
         releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}),
           ...(flight ? { tip: flight.tip, startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0, step: gateInFlightSummary(flight)?.step ?? null, failing: [...new Set(Object.values(flight.results ?? {}).flat())].sort() } : {}),
-          ...(gate?.held ? { held: gate.held.reason } : {}) } : null)(
+          ...(gate?.held ? { held: gate.held.reason } : {}), ...(timedOut => timedOut ? { timedOut: { times: timedOut.times, step: timedOut.step, next: timedOut.next } } : {})(gateTimeout(gate)) } : null)(
           releaseCheckSince(gate, visibleWork),
           releaseCheckNotice(gate),
           gate?.held ? null : gate?.inFlight ?? null,

@@ -12,7 +12,7 @@ import { formatAge } from '../model/duration.js';
 import { standingHostCauses, type DispatchCursor } from '../dispatch/cursor.js';
 import { liveReviewRequest } from '../model/dispatch.js';
 import { staleReviewReason, type ReviewRecord } from '../reviewer.js';
-import { allowanceSentence, allowanceWarning } from '../model/allowance.js';
+import { allowanceSentence, allowanceWarning, holdSentence } from '../model/allowance.js';
 import type { LockHold, SlowQuery } from '../store/slow-queries.js';
 /**
  * GY-5108: one line per hold with no release condition held for over 12 hours (an older hold without
@@ -95,8 +95,8 @@ export const launchCooldownAttention = (state: Pick<DaemonState, 'launchCooldown
   ({ subject: `account ${entry.account} on ${entry.host}`, text: `${entry.account} is cooled down on ${entry.host} until ${entry.until}: ${entry.reason}`, next: `Nothing to do; ${entry.account} launches on ${entry.host} again after ${entry.until}` }));
 export const loggedOutAttention = (fleet: (Pick<FleetView, 'accounts'> & Partial<Pick<FleetView, 'roles' | 'runtimes'>>) | null) => signedOutLines(fleet).map(({ account, text }) =>
   ({ subject: `account ${account}`, text, next: text.slice(text.indexOf(': ') + 2) }));
-/** GY-3499: `NAME: about 24% of this week left, back Sun 22 Nov 05:00`, one line per account. */
-export const accountAllowances = (fleet: Pick<FleetView, 'accounts'> | null, now: number) => (fleet?.accounts ?? []).map(account => `${account.name}: ${allowanceSentence(account.usage, now)}`);
+/** GY-3499: `NAME: about 24% of this week left, back Sun 22 Nov 05:00`, one line per account; GY-5606: one held for its provider's limit says how long and when it is back. */
+export const accountAllowances = (fleet: Pick<FleetView, 'accounts'> | null, now: number) => (fleet?.accounts ?? []).map(account => `${account.name}: ${holdSentence(account, now) ?? allowanceSentence(account.usage, now)}`);
 /** GY-3499: each account with live sessions past 80% of a window; the row goes once the window resets or a reading drops under 80%. */
 export const allowanceAttention = (fleet: Pick<FleetView, 'accounts'> | null, now: number) => (fleet?.accounts ?? []).flatMap(account => { const row = allowanceWarning(account, now); return row ? [row] : []; });
 /** GY-3596: each enabled account caught running a model other than its own, naming both. */
