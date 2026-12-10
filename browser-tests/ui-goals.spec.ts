@@ -458,8 +458,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await openGoal(page, 'Readable map');
       const review = page.getByRole('region', { name: 'Milestone review' });
       await expect(review).toContainText('The Map is an unreadable 270 px column at 1280 px.');
-      await expect(review.locator('img[alt="Milestone review screenshot goal-review-map-1280.png"]')).toBeVisible();
-      await expect(review.locator('img')).toHaveCount(2);
+      // GY-5618: the finding's row shows its own screenshot as a thumbnail; both screenshots also sit in the closed 'All screenshots'.
+      await expect(review.locator('.goal-finding img[alt="Milestone review screenshot goal-review-map-1280.png"]')).toBeVisible();
+      await expect(review.locator('img')).toHaveCount(3);
       await expect(review, 'the Milestone review never says Goal').not.toContainText(/\bGoals?\b/);
       await check('Readable map');
       // GY-5168: the review panel above the items puts the first item card near the bottom of the screen, where the tab bar and version label sit.
@@ -644,10 +645,17 @@ test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a 
     expect((await row.boundingBox())!.y, 'the goal sorts below the first screen').toBeGreaterThan(800);
     await openGoal(page, diskGoal);
     await expect(main.locator('h1')).toHaveText(diskGoal);
-    await expect(page.getByRole('region', { name: 'Milestone review' }).locator('img')).toHaveCount(2);
+    await expect(page.getByRole('region', { name: 'Milestone review' }).locator('img')).toHaveCount(3);
     // On the base tip the click leaves the window scrolled to the row, so the page opens halfway down and the menu with it.
     await expect.poll(() => standing(page), { message: 'the side menu starts at the top of the goal page' }).toMatchObject(atTop);
     expect(firstScreen(await standing(page)), 'every destination and the goal\'s title are on the first screen').toBe(true);
+
+    // GY-5618: the review's screenshots are thumbnails; shown full size, they make the page taller than two screens.
+    const review = page.getByRole('region', { name: 'Milestone review' });
+    await review.getByText('All screenshots', { exact: true }).click();
+    for (const thumb of await review.locator('.screenshot-thumb').all()) await thumb.click();
+    await expect(review.locator('.thumb.full')).toHaveCount(3);
+    await page.evaluate(() => window.scrollTo(0, 0));
 
     // Scrolled, the menu stays at the top of the screen with every destination on it.
     await page.evaluate(() => window.scrollTo(0, 600));
