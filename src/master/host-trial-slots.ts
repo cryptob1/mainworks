@@ -7,7 +7,7 @@ import { machineName } from '../model/machine-load.js';
 import { flockCommand } from '../flock.js';
 import { heavyJobLimit, machineSlots, readHeavyDrain, readJson, readMachines, readStrictCap, readyHosts, scaledMachines, writeJsonAtomic } from './verification-budget.js';
 import {
-  activeTrialCount, declarationSlot, envPollMs, gateSlot, heldSlots, isBuilderTrialSlot, isGateSlot, isTrialSlot, liveWaiters, makeOwner,
+  activeTrialCount, declarationSlot, envPollMs, gateSlot, heldSlots, isBuilderTrialSlot, isDeploy, isGateSlot, isTrialSlot, liveWaiters, makeOwner,
   queueDirectory, readOwner, reclaimStaleSlots, running, sleep, slotPath, tryTake, type HeldEntry, type HeldSlot, type SlotOwner,
 } from './verification-slots.js';
 
@@ -191,6 +191,15 @@ export async function takeHostSlot(directory: string, host: string, label: strin
 const gateAllowedNonGateSlots = (slots: number) => Math.floor(slots / 2);
 /** GY-4969: Builder checks take at most half a machine's slots (one on a one-slot machine), so merge trials and the gate keep room. */
 const builderAllowedSlots = (slots: number) => Math.max(1, Math.floor(slots / 2));
+/** GY-5591: the release check's own ticket in the queue: the deploy-path tier, a deploy's aside. */
+const isReleaseCheckTicket = (name: string) => name.startsWith('0-') && !isDeploy(name);
+/** GY-5591: the live waiters a Builder check yields to: every one, or for a priority-0 item's check (`ahead`) every one but the release check's own — a deploy's and a merge trial's still hold it. */
+async function waitersYieldedTo(directory: string, ahead?: boolean) {
+  const waiters = await liveWaiters(directory, false);
+  return ahead ? waiters.filter(waiter => !isReleaseCheckTicket(waiter.name)) : waiters;
+}
+/** GY-5591: whether the release check in flight holds its half of each machine: never over a priority-0 item's check (`ahead`). */
+const gateClaims = (entries: readonly HeldEntry[], ahead?: boolean) => !ahead && entries.some(isGateSlot);
 const buildersOnHost = (entries: readonly HeldEntry[], host: string) =>
   entries.filter(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && isBuilderTrialSlot(entry)).length;
 
@@ -198,10 +207,12 @@ export interface IdleTrialSlotOptions {
   trialCap?: number | null;
   /** Take the slot on this build machine only (a running check taking its slot back). */
   host?: string;
+  /** GY-5591: a priority-0 item's check: the release check's first claim on trial slots does not hold it back. */
+  ahead?: boolean;
   onReason?: (reason: 'drain' | 'gate' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => void;
 }
 
-/** GY-4908 / GY-4952: a build machine's trial slot for a Builder's `check trial`, yielding to the batch gate (half of each machine while in flight), waiting jobs, and trialCap; never queues. */
+/** GY-4908 / GY-4952: a build machine's trial slot for a Builder's `check trial`, yielding to the batch gate (half of each machine while in flight), waiting jobs, and trialCap; never queues. GY-5591: a priority-0 item's check yields to everything but the batch gate. */
 export function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
   // GY-4969: one Builder take at a time per directory in this process, so two checks never both pass the half-machine bound.
   const take = (builderTakes.get(directory) ?? Promise.resolve()).then(() => takeIdleHostTrialSlot(directory, label, project, options));
@@ -212,9 +223,9 @@ const builderTakes = new Map<string, Promise<unknown>>();
 async function takeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
   mkdirSync(queueDirectory(directory), { recursive: true });
   if (readHeavyDrain(directory)) { options?.onReason?.('drain'); return null; }
-  const waiters = await liveWaiters(directory, false);
+  const waiters = await waitersYieldedTo(directory, options?.ahead);
   if (waiters.length) {
-    options?.onReason?.(waiters.some(waiter => waiter.name.startsWith('0-')) ? 'gate' : 'busy');
+    options?.onReason?.(waiters.some(waiter => isReleaseCheckTicket(waiter.name)) ? 'gate' : 'busy');
     return null;
   }
   await reclaimIdleHostSlots(directory);
@@ -224,14 +235,14 @@ async function takeIdleHostTrialSlot(directory: string, label: string, project?:
     const active = activeTrialCount(directory, project, live);
     if (active >= cap) { options?.onReason?.('trialCap', { cap, active }); return null; }
   }
-  const gateInFlight = live.some(isGateSlot);
+  const gateInFlight = gateClaims(live, options?.ahead);
   for (const candidate of readyTrialHosts(directory).filter(host => host.freeSlots > 0 && (!options?.host || host.name === options.host)).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
     const allowed = gateInFlight ? gateAllowedNonGateSlots(candidate.slots) : candidate.slots;
     if (trialsOnHost(directory, candidate.name) >= allowed || buildersOnHost(live, candidate.name) >= builderAllowedSlots(candidate.slots)) continue;
     const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host: candidate.name, project, step: 'builder trial check' }), hostTrialSlot, async () => {
-      if (readHeavyDrain(directory) || (await liveWaiters(directory, false)).length) return false;
+      if (readHeavyDrain(directory) || (await waitersYieldedTo(directory, options?.ahead)).length) return false;
       const current = heldSlots(directory);
-      const nowAllowed = current.some(isGateSlot) ? gateAllowedNonGateSlots(candidate.slots) : candidate.slots;
+      const nowAllowed = gateClaims(current, options?.ahead) ? gateAllowedNonGateSlots(candidate.slots) : candidate.slots;
       if (trialsOnHost(directory, candidate.name) > nowAllowed || buildersOnHost(current, candidate.name) > builderAllowedSlots(candidate.slots)) return false;
       if (cap !== null && activeTrialCount(directory, project, current) > cap) return false;
       return true;
@@ -242,18 +253,18 @@ async function takeIdleHostTrialSlot(directory: string, label: string, project?:
   return null;
 }
 
-/** GY-4908 / GY-4952: a slot on this machine for a `check trial`'s local part, yielding to the batch gate (half of this machine while in flight), waiting jobs, and trialCap; it never queues. */
+/** GY-4908 / GY-4952: a slot on this machine for a `check trial`'s local part, yielding to the batch gate (half of this machine while in flight), waiting jobs, and trialCap; it never queues. GY-5591: a priority-0 item's check yields to everything but the batch gate. */
 export async function takeIdleSlot(directory: string, label: string, project?: string, signal?: AbortSignal, pollMs = 1000,
-  options?: { trialCap?: number | null | (() => number | null); onWait?: (line: string) => void }): Promise<HeldSlot> {
+  options?: { trialCap?: number | null | (() => number | null); onWait?: (line: string) => void; ahead?: boolean }): Promise<HeldSlot> {
   mkdirSync(queueDirectory(directory), { recursive: true });
   const waited = new Set<string>();
   const notify = (key: string, line: string) => { if (!waited.has(key)) { waited.add(key); options?.onWait?.(line); } };
   for (;;) {
     if (signal?.aborted) throw signal.reason;
     if (!readHeavyDrain(directory)) {
-      const waiters = await liveWaiters(directory, false);
+      const waiters = await waitersYieldedTo(directory, options?.ahead);
       if (waiters.length) {
-        if (waiters.some(waiter => waiter.name.startsWith('0-'))) notify('gate', 'waiting for the release check: it has first claim on trial slots');
+        if (waiters.some(waiter => isReleaseCheckTicket(waiter.name))) notify('gate', 'waiting for the release check: it has first claim on trial slots');
         else notify('busy', 'waiting for a free trial slot: merge trials go first');
       } else {
         const live = await reclaimStaleSlots(directory);
@@ -266,17 +277,17 @@ export async function takeIdleSlot(directory: string, label: string, project?: s
           const limit = heavyJobLimit(directory);
           const bound = readStrictCap(directory) ? declarationSlot : gateSlot;
           const localRunning = live.filter(entry => entry.slot < bound);
-          const gateInFlight = live.some(isGateSlot);
+          const gateInFlight = gateClaims(live, options?.ahead);
           const nonGateRunning = localRunning.filter(entry => !isGateSlot(entry)).length;
           const allowedNonGate = gateInFlight ? gateAllowedNonGateSlots(limit) : limit;
           if (localRunning.length < limit && nonGateRunning < allowedNonGate && localRunning.filter(isBuilderTrialSlot).length < builderAllowedSlots(limit)) {
             const held = await tryTake(directory, limit, makeOwner(label, { project, step: 'builder trial check' }), 0, async () => {
-              if (readHeavyDrain(directory) || (await liveWaiters(directory, false)).length) return false;
+              if (readHeavyDrain(directory) || (await waitersYieldedTo(directory, options?.ahead)).length) return false;
               const current = heldSlots(directory);
               const currentBound = readStrictCap(directory) ? declarationSlot : gateSlot;
               const currentLocal = current.filter(entry => entry.slot < currentBound);
               if (currentLocal.length > limit || currentLocal.filter(isBuilderTrialSlot).length > builderAllowedSlots(limit)) return false;
-              if (current.some(isGateSlot) && currentLocal.filter(entry => !isGateSlot(entry)).length > gateAllowedNonGateSlots(limit)) return false;
+              if (gateClaims(current, options?.ahead) && currentLocal.filter(entry => !isGateSlot(entry)).length > gateAllowedNonGateSlots(limit)) return false;
               const currentCap = typeof options?.trialCap === 'function' ? options.trialCap() : (options?.trialCap ?? null);
               if (currentCap !== null && activeTrialCount(directory, project, current) > currentCap) return false;
               return true;

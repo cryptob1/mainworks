@@ -45,6 +45,7 @@ useTestStore('builder-trial-check-yields-to-gate', { leaseSeconds: 600, principa
 
 const buildA = 'gy-compute@build-a';
 const buildB = 'gy-compute@build-b';
+const gateLine = 'waiting for the release check: it has first claim on trial slots';
 
 test('integration:builder-trial-check-yields-to-gate — AC-1: on a one-slot machine, a waiting gate takes the next freed slot before a queued builder check, and while a gate is in flight builder checks leave half of each machine free', { timeout: 120_000 }, async () => {
   const root = await temporaryDirectory('builder-yields-ac1', process.cwd());
@@ -273,5 +274,122 @@ test('integration:builder-trial-check-yields-to-gate — AC-2: builder trial che
   assert.equal(await tryTakeIdleHostTrialSlot(slots, 'builder trial check GY-INV-2', undefined, { trialCap: 1 }), null,
     'second builder trial check waits under trialCap=1');
   heldBuilder.release();
+  assert.equal(heldSlots(slots).length, 0);
+});
+
+// GY-5591: a priority-0 item (the fix for a red main) does not wait behind the release check that keeps
+// re-finding the same failure. Through the Builder's own `check trial`, the control plane's queue and the
+// loop's pump, the item's priority is the one thing the slot order reads.
+test('integration:builder-trial-check-yields-to-gate — GY-5591: while the release check holds its first claim on trial slots, a priority-0 item\'s check trial starts on the next free slot without waiting for it, and a priority-2 item\'s still waits and is told so in one line', { timeout: 180_000 }, async t => {
+  const root = await temporaryDirectory('builder-yields-p0', process.cwd());
+  const slots = await temporaryDirectory('slots', root), base = await temporaryDirectory('trials', root);
+  // A one-slot build machine: while the release check is in flight it is all the release check's, except to a priority-0 item's check.
+  writeMachines(slots, [
+    { name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 },
+    { name: buildA, away: false, cores: 6, busy: 0, celsius: 40 },
+  ]);
+  const runningGate = await acquireVerificationSlot({
+    directory: slots,
+    label: testMergeLabel('batch-gate'),
+    step: 'batch gate',
+    reserved: true,
+    pollMs: 20,
+  });
+
+  const coordinator = await temporaryDirectory('coordinator', root);
+  await gitRepo({ root: coordinator, files: {} });
+  /** A claimed item of `priority` whose assigned worktree holds a head with one passing check and case. */
+  const item = async (name: string, priority: number) => {
+    let work = await lifecycle(engine, operator, { type: 'bug', title: `Trial check ${name}`, priority, criteria: [{ id: 'AC-1', text: 'Passes', proofs: ['e2e:ok'] }] }, { claim: worker });
+    assert.equal(work.priority, priority, 'the control plane holds the item at its priority');
+    const branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, `worker-${name}`);
+    git(coordinator, 'worktree', 'add', '-qb', branch, repository);
+    writeFileSync(join(repository, '.gitignore'), '.mainworks/\n');
+    writeFileSync(join(repository, 'mainworks.json'), mergeGateConfigFixture([{ check: 'ok', command: 'node -e "0"' }]));
+    mkdirSync(join(repository, 'e2e', 'cases'), { recursive: true });
+    writeFileSync(join(repository, 'e2e', 'cases', 'ok.json'), JSON.stringify({
+      id: 'ok', title: 'Ok', tags: ['api'], target: 'any', required: false,
+      steps: [{ kind: 'command', name: 'pass', run: 'node -e "0"', timeoutSeconds: 30 }],
+    }));
+    git(repository, 'add', '-A');
+    git(repository, 'commit', '-qm', 'passing check');
+    work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: repository, branch }, randomUUID());
+    return { work, repository };
+  };
+  const ordinary = await item('priority 2', 2), first = await item('priority 0', 0);
+
+  const run: ChildRun = async (command, args, options = {}) => {
+    if (command === 'git') return defaultChildRun(command, args, options);
+    const script = args.find(arg => arg.endsWith('.mjs') && !arg.includes('loader'));
+    if (script?.includes('/e2e-')) writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, process.cwd()));
+    return defaultChildRun(command, args.map(arg => arg.replaceAll(trialHarness, process.cwd())), { ...options, wrapper: undefined });
+  };
+  const placed: { key?: string; ahead?: boolean }[] = [], waits: string[] = [];
+  const onBuildMachine = async (input: MergeTrialInput) => {
+    placed.push({ key: input.key, ahead: input.ahead });
+    return runMergeTrial({ ...input, trialHost: undefined, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, e2eOrigins: { ok: 'http://127.0.0.1:1' } });
+  };
+  const mutate = (path: string, data: unknown) => apiOk(url, 'host-test-token', path, { method: 'POST', body: data });
+  // The loop's own stop for each check it runs, as a closed item or an ended lease gives it; the test gives it too when it ends.
+  const stop = new AbortController();
+  const pump = workerVerificationPump(
+    coordinator,
+    () => 'test',
+    mutate,
+    () => base,
+    undefined,
+    undefined,
+    request => runBuilderTrial({
+      ...request,
+      slots,
+      pollMs: 20,
+      trial: onBuildMachine,
+      signal: AbortSignal.any([request.signal!, stop.signal]),
+      onWait: line => { waits.push(`${request.work.key}: ${line}`); request.onWait?.(line); },
+    }),
+  );
+  const pumping = setInterval(() => { void pump().catch(() => {}); }, 50);
+  const children: ReturnType<typeof spawn>[] = [];
+  t.after(() => { stop.abort(new Error('the test ended')); clearInterval(pumping); runningGate.release(); for (const child of children) child.kill(); });
+
+  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-test-token' };
+  /** The Builder's `mainworks check trial` in `repository`: what it printed, and whether it has returned. */
+  const checkTrial = (repository: string) => {
+    let out = '', err = '', ended = false;
+    const child = spawn(process.execPath, [cli, 'check', 'trial'], { cwd: repository, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    children.push(child);
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.stderr.on('data', chunk => { err += chunk; });
+    const done = new Promise<{ code: number; out: string; err: string }>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', code => resolve({ code: code ?? 1, out, err }));
+    }).finally(() => { ended = true; });
+    return { done, err: () => err, ended: () => ended };
+  };
+
+  // A priority-2 item's check waits as today and is told why.
+  const second = checkTrial(ordinary.repository);
+  await until(() => waits.some(line => line.startsWith(`${ordinary.work.key}: `)), 'the priority-2 item\'s check says why it waits', 15_000, 100);
+  assert.deepEqual(waits, [`${ordinary.work.key}: ${gateLine}`]);
+
+  // A priority-0 item's check starts on the build machine while the release check is still in flight, and runs to its end.
+  const zero = checkTrial(first.repository);
+  await until(() => zero.ended() || waits.some(line => line.startsWith(`${first.work.key}: `)), 'the priority-0 item\'s check ends or says why it waits', 60_000, 100);
+  assert.deepEqual(waits.slice(1), [], 'the priority-0 item\'s check never waited for the release check');
+  const result = await zero.done;
+  assert.equal(result.code, 0, `${result.out}\n${result.err}`);
+  assert.match(result.out, /trial check passed on [0-9a-f]{12} on gy-compute@build-a;/);
+  assert.doesNotMatch(result.err, /waiting/, 'the priority-0 Builder is told no wait');
+  assert.deepEqual(placed, [{ key: first.work.key, ahead: true }], 'the priority-0 check ran on the build machine ahead of the release check; the priority-2 check has not started');
+  assert.ok(heldSlots(slots).some(entry => entry.owner?.step === 'batch gate'), 'the release check is still in flight');
+
+  // The priority-2 Builder is told in one line, and its check runs only once the release check is over.
+  await until(() => second.err().includes('first claim'), 'the priority-2 Builder is told why it waits', 15_000, 100);
+  runningGate.release();
+  const secondResult = await second.done;
+  assert.equal(secondResult.code, 0, `${secondResult.out}\n${secondResult.err}`);
+  assert.deepEqual(placed, [{ key: first.work.key, ahead: true }, { key: ordinary.work.key, ahead: false }], 'the priority-2 check ran after the release check, as today');
+  assert.deepEqual(waits, [`${ordinary.work.key}: ${gateLine}`, `${ordinary.work.key}: running on ${buildA}`], 'the priority-2 Builder is told why it waited and where it runs, each once');
+  assert.equal(secondResult.err.trim().split('\n').filter(line => line.includes('first claim')).length, 1, 'the priority-2 Builder is told the wait in one line');
   assert.equal(heldSlots(slots).length, 0);
 });
