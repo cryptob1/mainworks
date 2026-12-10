@@ -99,12 +99,12 @@ export function systemdSupervisor(): LocalSupervisor {
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /**
- * Stops the runtime the last apply started, and waits: it closes its store and stops its cluster (about two
- * seconds), and the runtime started in its place opens the same cluster, so as a systemd restart waits for the
- * stop (TimeoutStopSec=60), the stop is waited out here. Without the wait the new postmaster found the old one's
- * lock file and exited, and nothing served after the redeploy (GY-5663).
+ * Stops the runtime the last apply started without systemd, and waits until it has exited: it closes its store
+ * and stops its cluster (about two seconds), and the runtime started in its place opens the same cluster, so the
+ * stop is waited out as a systemd restart waits for it (TimeoutStopSec=60). Without the wait the new postmaster
+ * found the old one's lock file and exited, and nothing served after the redeploy (GY-5663).
  */
-async function stopDetached(pid: number, timeoutMs = 60_000) {
+export async function stopDetached(pid: number, timeoutMs = 60_000) {
   try { process.kill(pid, 'SIGTERM'); } catch (error: any) { if (error.code !== 'ESRCH') throw error; return; }
   for (const deadline = Date.now() + timeoutMs; alive(pid) && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 100));
 }

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { freePort } from '../src/cli/test-isolation.js';
 import { schemaAt } from '../src/cli/upgrade.js';
+import { stopDetached } from '../src/install/local.js';
 import { installIdFor } from '../src/install/types.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -38,14 +39,6 @@ function run(command: string, args: string[], options: { cwd: string; env: NodeJ
   });
 }
 
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-/** SIGTERM a process the upgrade left running, and wait for it to exit. */
-async function stop(pid: number | null) {
-  if (pid === null || !alive(pid)) return;
-  process.kill(pid, 'SIGTERM');
-  for (const deadline = Date.now() + 60_000; alive(pid) && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 100));
-}
-
 /**
  * npm, Docker, gh and systemctl as a trial has them: no registry, daemon, GitHub or user manager. `npm ci` links
  * this checkout's installed dependencies and runs the release's own postinstall, the handover an old CLI's
@@ -58,8 +51,7 @@ async function standIns(directory: string, modules: string) {
 if [ "$1" = "ci" ]; then
   prefix=""
   while [ $# -gt 0 ]; do if [ "$1" = "--prefix" ]; then prefix="$2"; break; fi; shift; done
-  mkdir -p "$prefix/node_modules"
-  [ -e "$prefix/node_modules" ] || ln -s ${JSON.stringify(modules)} "$prefix/node_modules"
+  mkdir -p "$prefix" && ln -sfn ${JSON.stringify(modules)} "$prefix/node_modules"
   cd "$prefix" && grep -q '"postinstall"' package.json && exec ${JSON.stringify(npm)} run --silent postinstall
   exit 0
 fi
@@ -99,7 +91,7 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   let loopPid: number | null = null;
   after(async () => {
     const runtime = Number(await readFile(runtimePidFile, 'utf8').catch(() => ''));
-    await Promise.all([stop(runtime || null), stop(loopPid)]);
+    await Promise.all([runtime, loopPid].filter(pid => pid).map(pid => stopDetached(pid!)));
   });
   for (const directory of [join(home, 'run'), join(base, 'bin'), join(base, 'locks')]) await mkdir(directory, { recursive: true });
   await standIns(join(base, 'bin'), join(source, 'node_modules'));
@@ -173,11 +165,11 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   assert.ok(migrated.schema > before.schema, `the database migrated: from generation ${before.schema} to ${migrated.schema}`);
   assert.equal((await fetch(`${url}/api/work/${item}`, { headers: { Authorization: `Bearer ${operator}` } })).status, 200, 'the work created before the upgrade is still there');
 
-  // The new CLI, from the install's launcher, reads the new server with the install's operator credential: the same release on each side.
+  // The new CLI, from the install's launcher, reads the new server with the install's operator credential: the same release and commit on each side.
   const status = await cli(['status'], { MAINWORKS_TOKEN: operator }), version = await cli(['version', '--json'], { MAINWORKS_TOKEN: operator });
   assert.equal(status.code, 0, status.stderr);
-  assert.equal((JSON.parse(status.stdout) as { repository: string; release: { version: string } }).repository, repository, 'status answers for the install');
+  assert.equal((JSON.parse(status.stdout) as { repository: string }).repository, repository, 'status answers for the install');
   const releases = JSON.parse(version.stdout) as { cli: { version: string; commit: string }; server: { version: string | null; commit: string | null } | null };
   assert.deepEqual(releases.cli, { version: `unreleased ${short(to)}`, commit: to }, 'the CLI runs the tip');
-  assert.equal(releases.server?.version, releases.cli.version, `the server runs the CLI's release: ${version.stdout}`);
+  assert.deepEqual(releases.server && { version: releases.server.version, commit: releases.server.commit }, { version: releases.cli.version, commit: to }, `the server runs the CLI's release and commit: ${version.stdout}`);
 });
