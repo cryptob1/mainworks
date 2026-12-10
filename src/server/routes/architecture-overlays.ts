@@ -3,7 +3,7 @@ import { demand, type Work } from '../../model.js';
 import { defineRoutes, parseJson } from '../routes.js';
 import { countedServing, liveRelease } from '../../deploy-watch.js';
 import { architectureOverlays } from '../../architecture/overlays.js';
-import { shownArchitecture } from './architecture.js';
+import { architectureMap } from '../architecture-shown.js';
 
 const overlaySchema = z.object({
   work: z.string().min(1).max(80), key: z.string().min(1).max(80), host: z.string().min(1).max(200),
@@ -51,7 +51,7 @@ export const architectureOverlayRoutes = defineRoutes('architecture-overlays', [
           : 'No files observed: it has not registered a worktree yet';
         return { id: item.id, key: item.key, title: item.title, host: overlay?.host ?? space?.host ?? null, components: overlay?.components ?? [], paths: overlay?.paths ?? [], observedAt: overlay?.at ?? null, lobby };
       });
-      const { servingRoot, read, serving, graph } = await shownArchitecture(services, services.repository);
+      const { servingRoot, read, serving, graph } = (await architectureMap(services, services.repository)).shown;
       const reading = new Map(items.map(({ id, ...item }) => [id, item]));
       // GY-5428: counted from the commit Delivery counts 'awaiting release' from, as /api/status counts it.
       const live = graph && servingRoot && read ? await liveRelease(servingRoot, await countedServing(servingRoot, serving?.commit ?? null), serving?.main ?? null, work, read) : null;
