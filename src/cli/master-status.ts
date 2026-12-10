@@ -54,7 +54,7 @@ import { starvedShare } from '../daemon/supply-history.js';
 import { stoppedRoles, type StoppedRole } from '../master/stopped-roles.js';
 import { deliverySpeed, reviewTimes, type MergedItem, type SpeedEvent } from '../pipeline-speed.js';
 import type { FlowAnswer, FlowReport } from '../server/flow.js';
-import { type FleetView } from '../model/registry.js';
+import { type FleetView, type RegistryStopgap } from '../model/registry.js';
 import { observeApplications } from '../production-watch.js';
 import { appRelease } from '../app-url.js';
 import { applicationAttention, reworkAttention } from '../master/attention.js';
@@ -547,6 +547,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-3285: worker sessions running of the number the registry worker role allows (master workers N sets it).
     // GY-3499: what each account has left, one plain sentence each.
     accounts: accountAllowances(fleet, now),
+    // GY-5611: each registry cut the loop puts back once its item is live.
+    stopgaps: fleet?.stopgaps?.map(stopgapLine(fleet)) ?? [],
     workers: `${sessions.filter(session => session.kind === 'implementation').length}/${workersAllowed(master, workerFleet(fleet))}`,
     sessions,
     // GY-3405: the latest sessions that ran on an added host, running or ended: which item, where, and how it stands.
@@ -562,6 +564,11 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     freeWorkers: health.filter(entry => entry.healthy).map(entry => entry.profile.name),
   };
 }
+const setting = (value: unknown) => Array.isArray(value) ? value.join(', ') || 'no accounts' : String(value);
+/** GY-5611: one pending restore: what is cut, what comes back, and the item that ends it. */
+export const stopgapLine = (fleet: FleetView) => (stopgap: RegistryStopgap) => stopgap.field === 'enabled'
+  ? `${stopgap.name} is ${stopgap.previous ? 'disabled' : 'enabled'} until ${stopgap.untilLive} is live`
+  : `${stopgap.name} ${stopgap.field} is ${setting(fleet.roles.find(role => role.role === stopgap.name)?.[stopgap.field])} until ${stopgap.untilLive} is live, then ${setting(stopgap.previous)}`;
 /** GY-4302: every remaining owner ask in one plain line with the reason it needs a person. */
 export function ownerAskLines(input: {
   openHumanRequests: readonly { work: string; request: { kind: string; ask?: string | null; needed: string } }[];

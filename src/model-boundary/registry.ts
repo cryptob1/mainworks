@@ -1,6 +1,6 @@
 import { legacyPrefix } from '../../bin/legacy-names.mjs';
 import { z } from 'zod';
-import { secretName, isAbsolute, launchEnvironmentValueLimit, capabilityTiers, quotaStates, fleetRoles, type AgentRegistry, type RegistryMutation, type FleetAccount, type FleetRuntime, upsert, demandRegistry, registryLimits, type FleetModel, type FleetAccountInput, unobservedQuota, type FleetRole, roleRuntimeRefusal } from '../model/registry.js';
+import { secretName, isAbsolute, launchEnvironmentValueLimit, capabilityTiers, quotaStates, fleetRoles, type AgentRegistry, type RegistryMutation, type FleetAccount, type FleetRuntime, upsert, demandRegistry, registryLimits, type FleetModel, type FleetAccountInput, unobservedQuota, type FleetRole, type RegistryStopgap, roleRuntimeRefusal } from '../model/registry.js';
 import { notSecret, secretPaths } from '../model/registry-keys.js';
 import { accountKeySchema, smokeObservationSchema } from './registry-keys.js';
 /**
@@ -152,6 +152,7 @@ export const roleSchema = z.object({
 }).strict();
 
 const reason = text(2000);
+const workKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, 'Name the item as its key, such as GY-123');
 /** GY-4086: naming (or clearing) the machine that holds agent logins for every linked factory. */
 export const loginHomeSchema = z.object({
   host: hostName,
@@ -169,10 +170,12 @@ export const registryMutationSchemas = {
   'runtime.remove': z.object({ name: entryName, reason }).strict(),
   'model.set': z.object({ model: modelSchema, reason }).strict(),
   'model.remove': z.object({ name: entryName, reason }).strict(),
-  'account.set': z.object({ account: accountSchema, reason }).strict(),
+  'account.set': z.object({ account: accountSchema, reason, untilLive: workKey.optional() }).strict(),
   'account.remove': z.object({ name: entryName, reason }).strict(),
   'account.quota': z.object({ name: entryName, quota: quotaObservationSchema, reason }).strict(),
-  'role.set': z.object({ role: roleSchema, reason }).strict(),
+  'role.set': z.object({ role: roleSchema, reason, untilLive: workKey.optional() }).strict(),
+  /** GY-5611: the loop puts a stopgap's field back once its item is live. */
+  'stopgap.restore': z.object({ id: text(200), reason }).strict(),
   'role.remove': z.object({ name: z.enum(fleetRoles), reason }).strict(),
   'login-home.set': z.object({ loginHome: loginHomeSchema, reason }).strict(),
   'login-home.clear': z.object({ reason }).strict(),
@@ -233,7 +236,18 @@ export const observationRequestSchema = selectionRequestSchema.pick({ host: true
 export function applyRegistryMutation(current: AgentRegistry, kind: RegistryMutation, input: unknown, context: { actor: string; at: string }) {
   const next: AgentRegistry = structuredClone(current);
   const removed = { accounts: [] as string[], roles: {} as Record<string, string[]> };
+  // GY-5611: a change to a field a stopgap cut cancels that stopgap; a change made --until-live is one.
+  const stopgapFields = { account: ['enabled'], role: ['concurrency', 'accounts'] } as const;
+  const dropStopgaps = (keep: (stopgap: RegistryStopgap) => boolean) => { next.stopgaps = (next.stopgaps ?? []).filter(keep); if (!next.stopgaps.length) delete next.stopgaps; };
+  const track = <C extends keyof typeof stopgapFields>(collection: C, before: Record<string, unknown> | undefined, after: Record<string, unknown> & { name: string }, untilLive?: string) => {
+    const changed = stopgapFields[collection].filter(field => before && JSON.stringify(before[field]) !== JSON.stringify(after[field])) as RegistryStopgap['field'][];
+    dropStopgaps(stopgap => !(stopgap.collection === collection && stopgap.name === after.name && changed.includes(stopgap.field)));
+    if (!untilLive) return;
+    demandRegistry(changed.length, `${after.name} already has these settings; --until-live restores a change, so name what changes`);
+    next.stopgaps = [...next.stopgaps ?? [], ...changed.map(field => ({ id: `${collection}/${after.name}/${field}`, collection, name: after.name, field, previous: before![field] as RegistryStopgap['previous'], untilLive, at: context.at, reason: reasonText }))];
+  };
   const dropAccounts = (names: string[]) => {
+    dropStopgaps(stopgap => !(stopgap.collection === 'account' && names.includes(stopgap.name)));
     for (const name of names) {
       next.accounts = next.accounts.filter(account => account.name !== name); removed.accounts.push(name);
       for (const role of next.roles) if (role.accounts.includes(name)) { role.accounts = role.accounts.filter(entry => entry !== name); (removed.roles[role.name] ??= []).push(name); }
@@ -243,7 +257,7 @@ export function applyRegistryMutation(current: AgentRegistry, kind: RegistryMuta
   const retest = (names: (account: FleetAccount) => boolean) => { for (const account of next.accounts) if (names(account)) { delete account.smoke; delete account.unjudged; } };
   const setRuntime = (runtime: FleetRuntime) => { upsert(next.runtimes, runtime); retest(account => account.runtime === runtime.name); demandRegistry(next.runtimes.length <= registryLimits.runtimes, `The registry holds at most ${registryLimits.runtimes} runtimes`); };
   const setModel = (model: FleetModel) => { upsert(next.models, model); retest(account => account.model === model.name); demandRegistry(next.models.length <= registryLimits.models, `The registry holds at most ${registryLimits.models} models`); };
-  const setAccount = (account: FleetAccountInput) => {
+  const setAccount = (account: FleetAccountInput, untilLive?: string) => {
     demandRegistry(next.runtimes.some(runtime => runtime.name === account.runtime), `Unknown runtime ${account.runtime}; add the runtime before its accounts`);
     demandRegistry(next.models.some(model => model.name === account.model), `Unknown model ${account.model}; add the model before the accounts that run it`);
     const existing = next.accounts.find(entry => entry.name === account.name);
@@ -253,11 +267,12 @@ export function applyRegistryMutation(current: AgentRegistry, kind: RegistryMuta
     // holds its earlier runs set: the change is what an operator makes to fix it.
     // Its identity is read again by the next probe (GY-1573): the operator may have logged the home in afresh.
     // The registry's copy of a session's exhaustion report is one (GY-1581); its reporting host re-reports its own until the reset.
+    track('account', existing && { ...existing, enabled: existing.enabled ?? true }, account, untilLive);
     const { session: _held, ...kept } = existing?.quota ?? unobservedQuota;
     upsert(next.accounts, { ...account, quota: sameLogin ? { ...kept, identity: null } : { ...unobservedQuota }, ...existing?.quotaDecision ? { quotaDecision: existing.quotaDecision } : {} });
     demandRegistry(next.accounts.length <= registryLimits.accounts, `The registry holds at most ${registryLimits.accounts} accounts`);
   };
-  const setRole = (role: FleetRole) => {
+  const setRole = (role: FleetRole, untilLive?: string) => {
     const unknown = role.accounts.filter(name => !next.accounts.some(account => account.name === name));
     demandRegistry(!unknown.length, `Unknown account${unknown.length === 1 ? '' : 's'} ${unknown.join(', ')}; add an account before the role that names it`);
     const model = role.policy?.model;
@@ -269,9 +284,10 @@ export function applyRegistryMutation(current: AgentRegistry, kind: RegistryMuta
       return refusal ? [refusal] : [];
     });
     demandRegistry(!unsupported.length, unsupported.join('; '));
+    track('role', next.roles.find(entry => entry.name === role.name), role, untilLive);
     upsert(next.roles, role.name === 'master' ? { ...role, concurrency: Math.min(role.concurrency, 1) } : role); // One master session per ownership scope; all scopes share one coordinator loop.
   };
-  let reasonText: string;
+  let reasonText = '';
   if (kind === 'runtime.set') { const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason; setRuntime(data.runtime); }
   else if (kind === 'runtime.remove') {
     const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason;
@@ -289,7 +305,7 @@ export function applyRegistryMutation(current: AgentRegistry, kind: RegistryMuta
     demandRegistry(!roles.length, `Model ${data.name} is what the ${roles.join(', ')} role policy runs; change that policy first`);
     next.models = next.models.filter(model => model.name !== data.name);
   }
-  else if (kind === 'account.set') { const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason; setAccount(data.account); }
+  else if (kind === 'account.set') { const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason; setAccount(data.account, data.untilLive); }
   else if (kind === 'account.remove') {
     const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason;
     demandRegistry(next.accounts.some(account => account.name === data.name), `Unknown account ${data.name}`);
@@ -304,11 +320,23 @@ export function applyRegistryMutation(current: AgentRegistry, kind: RegistryMuta
     account.quota = { ...data.quota, reason: data.quota.reason ?? data.reason.slice(0, 500), identity: data.quota.identity !== undefined ? data.quota.identity : account.quota.identity ?? null, observedAt: context.at, observedBy: context.actor, source: 'operator' };
     account.quotaDecision = { state: data.quota.state, at: context.at }; // GY-3117: what it overrides is never replayed onto it
   }
-  else if (kind === 'role.set') { const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason; setRole(data.role); }
+  else if (kind === 'role.set') { const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason; setRole(data.role, data.untilLive); }
   else if (kind === 'role.remove') {
     const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason;
     demandRegistry(next.roles.some(role => role.name === data.name), `Role ${data.name} is not configured`);
     next.roles = next.roles.filter(role => role.name !== data.name);
+    dropStopgaps(stopgap => !(stopgap.collection === 'role' && stopgap.name === data.name));
+  }
+  else if (kind === 'stopgap.restore') {
+    const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason;
+    const stopgap = next.stopgaps?.find(entry => entry.id === data.id);
+    demandRegistry(stopgap, `No pending restore ${data.id}; lead status lists them`);
+    const account = stopgap.collection === 'account' ? next.accounts.find(entry => entry.name === stopgap.name) : undefined;
+    const role = stopgap.collection === 'role' ? next.roles.find(entry => entry.name === stopgap.name) : undefined;
+    if (account) account.enabled = stopgap.previous as boolean;
+    if (role && stopgap.field === 'concurrency') role.concurrency = stopgap.previous as number;
+    if (role && stopgap.field === 'accounts') role.accounts = (stopgap.previous as string[]).filter(name => next.accounts.some(entry => entry.name === name));
+    dropStopgaps(entry => entry.id !== data.id);
   }
   else if (kind === 'login-home.set') {
     const data = registryMutationSchemas[kind].parse(input); reasonText = data.reason;
@@ -329,7 +357,7 @@ export function applyRegistryMutation(current: AgentRegistry, kind: RegistryMuta
   else {
     const data = registryMutationSchemas.apply.parse(input); reasonText = data.reason;
     demandRegistry(data.runtimes.length + data.models.length + data.accounts.length + data.roles.length > 0, 'The proposal is empty; nothing to apply');
-    data.runtimes.forEach(setRuntime); data.models.forEach(setModel); data.accounts.forEach(setAccount); data.roles.forEach(setRole);
+    data.runtimes.forEach(setRuntime); data.models.forEach(setModel); data.accounts.forEach(account => setAccount(account)); data.roles.forEach(role => setRole(role));
   }
   // Past each field's own check, the registry holds references, never secrets: a write carrying
   // anything that looks like a credential, in any field, is refused whole (GY-446).
