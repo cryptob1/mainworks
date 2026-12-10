@@ -1,6 +1,7 @@
 import { proveFixtureCase } from './ledger-delivery.js';
 import { itemObservation } from './observation-fixture.js';
 import { lifecycle } from './work-lifecycle.js';
+import { passTrialCheck } from './builder-check.js';
 import { randomUUID } from 'node:crypto';
 import type { Engine } from '../../src/engine.js';
 import type { Principal, Work } from '../../src/model.js';
@@ -22,6 +23,8 @@ const record = (engine: Engine, work: Work, body: unknown) => recordMergeEvent({
 /** The writer's intent of the item's submitted head on its base: its trial passed, so the test gate passes and the merge gate waits on the push. */
 export async function mergeIntent(engine: Engine, work: Work, mergeSha = fixtureMergeSha(work)): Promise<Work> {
   work = await proveFixtureCase(engine, work);
+  // GY-5609: merge admission wants a passing Builder trial check on the head, which its Builder ran before complete.
+  await passTrialCheck(engine, work.id, work.candidate!.sha);
   await record(engine, work, { kind: 'intent', head: work.candidate!.sha, baseTip: work.candidate!.baseSha, mergeSha, risk: 'normal', at: new Date().toISOString() });
   if (work.observation?.source === 'control-plane') await record(engine, work, { kind: 'trial', head: work.candidate!.sha, baseTip: work.candidate!.baseSha, mergeSha,
     outcome: 'verdict', build: 'pass', tests: { passed: 1, failed: [], files: 1 }, files: [], durationMs: 1, attempts: [],

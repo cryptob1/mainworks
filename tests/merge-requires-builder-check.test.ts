@@ -26,7 +26,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 const operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const }, worker = { id: 'worker', role: 'worker' as const };
 const credentials = [{ ...worker, token: 'worker-test-token' }, { id: 'host', role: 'coordinator' as const, token: 'host-test-token' }];
 let engine: Engine, url = '', checkout = '';
-useTestStore('merge-requires-builder-check', { leaseSeconds: 600, principals: [operator, ...credentials], credentials }, async ctx => {
+useTestStore('merge-requires-builder-check', { leaseSeconds: 600, principals: [operator, ...credentials], credentials, builderCheck: 'required' }, async ctx => {
   ({ engine, url } = ctx);
   checkout = join(await realpath(await temporaryDirectory('merge-requires-builder-check')), 'checkout');
   await gitRepo({ root: checkout, origin: true, files: { 'src/app.ts': 'export const app = 1;\n' } });
