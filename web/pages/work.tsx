@@ -263,7 +263,7 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
       <GoalChips goals={goals} progress={progress} activeGoal={activeGoal} onSelect={setGoalFilter}/>
     </div>
     {closedError && <p role="alert">{closedError}</p>}
-    {visible.length > 0 ? <Paged key={`${filter}:${needle}:${activeGoal ?? ''}`} total={visible.length}>{limit => <section className="panel work-table-panel">{table(visible.slice(0, limit))}</section>}</Paged> : empty}
+    {visible.length > 0 ? <Paged key={`${filter}:${needle}:${activeGoal ?? ''}`} total={visible.length}>{limit => <section className="panel work-table-panel"><h2>{filter ? filterLabel[filter] : 'All tasks'}</h2>{table(visible.slice(0, limit))}</section>}</Paged> : empty}
     <Flow api={api}/>
     <button type="button" className="row work-link" data-human-requests onClick={() => setView('needs-you')}><span>Human requests</span><span>{needs.length ? `${needs.length} waiting` : 'Inbox and history'} ›</span></button>
     {caretaker.length > 0 && <ul className="caretaker-lines" aria-label="The caretaker needs you" data-caretaker>{caretaker.map(line => <li key={line}>{line}</li>)}</ul>}
