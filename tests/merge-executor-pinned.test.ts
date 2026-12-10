@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { oldRepositoryConfigName } from '../bin/legacy-names.mjs';
 import { runMergeTrial } from '../src/merge-writer/executor.js';
 import type { ChildRun } from '../src/child-runner.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -13,7 +14,7 @@ function recordingRun(answers: (command: string, args: string[]) => string | Pro
   return { calls, run };
 }
 
-test('unit:merge-executor-pinned — a trial over a checkout holding mainworks.json finds its declaration there and never reads the former graphyard.json, so the trial passes', async () => {
+test('unit:merge-executor-pinned — a trial over a checkout holding mainworks.json finds its declaration there and never reads the former declaration name, so the trial passes', async () => {
   const checkout = { worktree: '' };
   const runner = recordingRun(async (command, args) => {
     await answerCheckout(checkout, command, args);
@@ -25,7 +26,7 @@ test('unit:merge-executor-pinned — a trial over a checkout holding mainworks.j
   assert.deepEqual([verdict.build, verdict.tests], ['pass', { passed: 1, failed: [], files: 1 }], verdict.logTail);
   const probed = runner.calls.filter(call => call.args.includes('cat-file')).map(call => call.args.at(-1)!.split(':')[1]);
   assert.ok(probed.includes('mainworks.json'), `the trial looked for mainworks.json: ${probed.join(', ')}`);
-  assert.ok(!probed.includes('graphyard.json'), `found under its current name, the former name is never asked for: ${probed.join(', ')}`);
+  assert.ok(!probed.includes(oldRepositoryConfigName), `found under its current name, the former name is never asked for: ${probed.join(', ')}`);
 });
 
 test('unit:merge-executor-pinned — the trial fixture answers cat-file as git does: a path its checkout holds is present, any other path fails with status 128', async () => {
@@ -33,5 +34,5 @@ test('unit:merge-executor-pinned — the trial fixture answers cat-file as git d
   await assert.rejects(answerCheckout(checkout, 'git', ['-C', '/c', 'cat-file', '-e', `${sha('x')}:mainworks.json`]), { status: 128 }, 'nothing is checked out yet');
   await answerCheckout(checkout, 'git', ['-C', '/c', 'worktree', 'add', '--detach', `${await temporaryDirectory('trial-checkout')}/checkout`, sha('x')]);
   for (const file of ['mainworks.json', 'package.json']) await answerCheckout(checkout, 'git', ['-C', '/c', 'cat-file', '-e', `${sha('x')}:${file}`]);
-  await assert.rejects(answerCheckout(checkout, 'git', ['-C', '/c', 'cat-file', '-e', `${sha('x')}:graphyard.json`]), { status: 128 });
+  await assert.rejects(answerCheckout(checkout, 'git', ['-C', '/c', 'cat-file', '-e', `${sha('x')}:${oldRepositoryConfigName}`]), { status: 128 });
 });
