@@ -39,8 +39,8 @@ async function world(label: string) {
   engine.gitRunner = gitRunnerFor(checkout);
   const ids: string[] = [];
   /** An approved, submitted head of priority `priority` writing its own file. */
-  const approved = async (name: string, priority: number) => {
-    const created = await lifecycle(engine, operator, { type: 'bug', priority, title: `Change ${name} (${label})`, criteria: [{ id: 'AC-1', text: `${name} works`, proofs: [`e2e:case-${name}`] }] }, { claim: worker, submit: {} });
+  const approved = async (name: string, priority: number, { title = `Change ${name} (${label})`, text = `${name} works` } = {}) => {
+    const created = await lifecycle(engine, operator, { type: 'bug', priority, title, criteria: [{ id: 'AC-1', text, proofs: [`e2e:case-${name}`] }] }, { claim: worker, submit: {} });
     const files = { [`src/${name}.ts`]: `export const ${name} = 1;\n` };
     git(checkout, 'checkout', '-qb', `mainworks/${created.key.toLowerCase()}-1`, baseTip);
     for (const [path, text] of Object.entries(files)) { await mkdir(dirname(join(checkout, path)), { recursive: true }); await writeFile(join(checkout, path), text); }
@@ -95,6 +95,18 @@ test('unit:merge-writer-stops-the-line — with main red only the priority-0 hea
 
   await w.gate({ tip: w.baseTip, outcome: 'verified', reason: null, finishedAt: at(), cases: { smoke: 'pass' } });
   assert.deepEqual(await w.cycle(), [p0, p1, p2, p3], 'once main verifies the queued heads land in queue order on the next cycle');
+});
+
+test('unit:merge-writer-stops-the-line — the gate\'s own repair, a base repair and a hotfix land while main is red, whatever their priority', { timeout: 120_000 }, async () => {
+  const w = await world('stops-the-line-repairs');
+  const plain = await w.approved('plain', 1);
+  const repair = await w.approved('repair', 1, { text: 'main verifies again (batch-gate-repaired)' });
+  const base = await w.approved('base', 2, { title: 'Base branch main fails build test: smoke' });
+  const hotfix = await w.approved('hotfix', 3, { title: 'Hotfix: smoke on main' });
+  await w.gate({ tip: w.baseTip, outcome: 'reverted', reason: 'reverted GY-9 for failing e2e:smoke', finishedAt: at(), cases: { smoke: 'fail' } });
+  const landed = await w.cycle();
+  assert.deepEqual([...landed].sort(), [repair, base, hotfix].sort(), 'the repairs and the hotfix land; the plain priority-1 head waits');
+  assert.ok(!landed.includes(plain));
 });
 
 test('unit:merge-writer-stops-the-line — a held release check stops the line too; with a verified main every approved head lands as today', { timeout: 120_000 }, async () => {
