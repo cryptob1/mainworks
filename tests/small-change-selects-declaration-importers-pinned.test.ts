@@ -8,7 +8,9 @@ import { oldRepositoryConfigName } from '../bin/legacy-names.mjs';
 // GY-5310: GY-5075 made the trial look for mainworks.json before the former declaration's name. The declaration-importers
 // trial tests' fake git answered `cat-file -e` for every path, so the trial read a mainworks.json the
 // checkout never held and failed with ENOENT. The fake now answers from the checkout it wrote.
-test('unit:small-change-selects-declaration-importers-pinned — the trial reads the mainworks.json its checkout holds, not an absent declaration under the former name', async () => {
+// GY-5669: the rename swapped this assertion's names, so it expected the former name probed and absent; the trial
+// stops at the mainworks.json it finds first and never asks for the former name.
+test('unit:small-change-selects-declaration-importers-pinned — the trial reads the mainworks.json its checkout holds and never looks for the former name', async () => {
   const { runMergeTrial } = await import('../src/merge-writer/executor.js');
   const fakeGit = declarationTrialGit();
   const base = await temporaryDirectory('declaration-importers-pinned');
@@ -27,7 +29,7 @@ test('unit:small-change-selects-declaration-importers-pinned — the trial reads
     return '';
   };
   const outcome = await runMergeTrial({ root: base, base, mergeSha: 'a'.repeat(40), baseTip: 'b'.repeat(40), changedFiles: ['src/common.ts'], proofs: ['unit:widen-proof'], proofFiles: ['tests/proof.test.ts'], timeoutMs: 60_000, key: 'GY-1', temporaryRoots: [await temporaryDirectory('declaration-importers-pinned-tmp')], checkoutRoots: [], run: run as never, remove: async () => {}, cores: 2 });
-  assert.deepEqual([probes['mainworks.json'], probes[oldRepositoryConfigName]], [true, false], 'the checkout holds mainworks.json, not a declaration under the former name');
+  assert.deepEqual([probes['mainworks.json'], probes[oldRepositoryConfigName]], [true, undefined], 'the trial finds mainworks.json first and never probes the former name');
   assert.equal(selectionEnv.MAINWORKS_SELECTION_IMPORTERS, '1', "the declaration the checkout holds named the selection that ran");
   assert.deepEqual(listed.sort(), ['tests/proof.test.ts', 'tests/widen.test.ts']);
   assert.notEqual((outcome as { status?: string }).status, 'fail', JSON.stringify(outcome).slice(0, 400));

@@ -37,7 +37,7 @@ export function systemdContainment(command: string, args: string[], run: typeof 
   const testBudget = workers ? ['env', `VITEST_MAX_WORKERS=${workers}`, `PLAYWRIGHT_WORKERS=${workers}`] : [];
   return {
     command: 'systemd-run', unit,
-    args: ['--user', '--scope', '--quiet', `--unit=${unit}`, ...properties, ...reservedCpuProperties(), '--', ...reservedCpuPrefix(), ...testBudget, 'nice', '-n', String(sessionNice), command, ...args],
+    args: ['--user', '--scope', '--quiet', `--unit=${unit}`, ...properties, ...reservedCpuProperties(), '--', ...reservedCpuPrefix(), ...testBudget, 'ionice', '-c', '3', 'nice', '-n', String(sessionNice), command, ...args],
     signal: signal => { run('systemctl', ['--user', 'kill', '--kill-whom=all', `--signal=${signal}`, unit], { stdio: 'ignore' }); },
     empty: () => {
       const query = ['--user', 'show', '--property=LoadState', '--property=ActiveState', unit];
@@ -349,7 +349,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
         if (prelaunchInterrupted) { finish(null, 1); return; }
         let fresh = options.log ? freshCommand(options.log) : null, reborrowed = false;
         const launch = (file: string, words: string[]) => {
-          const started = file === containment?.command ? [file, ...words] : [...reservedCpuPrefix(), ...(platform === 'linux' ? ['nice', '-n', String(sessionNice)] : []), file, ...words];
+          const started = file === containment?.command ? [file, ...words] : [...reservedCpuPrefix(), ...(platform === 'linux' ? ['ionice', '-c', '3', 'nice', '-n', String(sessionNice)] : []), file, ...words];
           const logStart = scanned = options.log ? fileSize(options.log) : 0, launchedAt = Date.now();
           child = spawn(started[0]!, started.slice(1), { stdio: options.log ? ['inherit', 'pipe', 'pipe'] : 'inherit', detached, env });
           if (options.log) for (const stream of ['stdout', 'stderr'] as const) runLogLines(child[stream]!, stream, options.log);

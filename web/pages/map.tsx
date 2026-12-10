@@ -60,10 +60,10 @@ const mapSlowLabel = `Reading the map… The control plane has not answered in $
  * answer and false when the read ends; a read still unanswered at `mapReadGiveUpMs` fails as 'no answer
  * in N seconds', so the page never sits on one read forever. A slow answer is kept: it still draws.
  */
-async function mapRead<T>(api: Dashboard['api'], path: string, waiting: (value: boolean) => void = () => {}): Promise<T> {
+async function mapRead<T>(api: Dashboard['api'], path: string, waiting: (value: boolean) => void = () => {}, etags?: Map<string, string>): Promise<T> {
   const controller = new AbortController();
   const slow = setTimeout(() => waiting(true), mapReadSlowMs), giveUp = setTimeout(() => controller.abort(), mapReadGiveUpMs);
-  try { const body: T = await api(path, undefined, controller.signal); return body; }
+  try { const body: T = await api(path, undefined, controller.signal, etags); return body; }
   catch (error) {
     if (controller.signal.aborted) throw new Error(`no answer in ${mapReadGiveUpMs / 1000} seconds`);
     throw error;
@@ -582,15 +582,19 @@ export default function MapPage(dashboard: Dashboard) {
 
   // GY-5166: each read is asked again 5 seconds after its last run began, never on top of one still waiting (web/poll),
   // so a busy control plane is not buried under the reads queued behind the first; each read's wait and failure show on the page.
+  // GY-5659: the map's read sends back the ETag it last got, so with no new revision the server answers 304 and nothing is downloaded.
   useEffect(() => {
     let active = true;
-    const read = <T,>(path: string, keep: (body: T) => void, fail: (message: string) => void = () => {}, waitFor: (value: boolean) => void = () => {}) => () =>
-      mapRead<T>(api, path, value => { if (active) waitFor(value); }).then(
+    const etags = new Map<string, string>();
+    const read = <T,>(path: string, keep: (body: T) => void, fail: (message: string) => void = () => {}, waitFor: (value: boolean) => void = () => {}, conditional = false) => () =>
+      mapRead<T>(api, path, value => { if (active) waitFor(value); }, conditional ? etags : undefined).then(
         body => { if (active) keep(body); },
         (err: Error) => { if (active) fail(err.message); },
       );
-    const map = poll(read<ArchitectureReply>('architecture', body => { if (body && !Array.isArray(body) && typeof body === 'object') { setReply(body); setError(''); } },
-      message => setError(`The map could not be read (${message}); it retries every 5 seconds.`), setWaiting), 5000);
+    const map = poll(read<ArchitectureReply | null>('architecture', body => {
+      if (body === null) setError('');
+      else if (!Array.isArray(body) && typeof body === 'object') { setReply(body); setError(''); }
+    }, message => setError(`The map could not be read (${message}); it retries every 5 seconds.`), setWaiting, true), 5000);
     const who = poll(read<Overlays>('architecture/overlays', body => {
       if (body && Array.isArray(body.figures) && Array.isArray(body.lobby) && Array.isArray(body.changed) && Array.isArray(body.buildings)) setOverlays(body);
       setOverlaysError('');

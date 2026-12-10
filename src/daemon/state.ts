@@ -114,6 +114,8 @@ const masterSessionRecordSchema = z.object({
   lastReview: z.object({ at: z.string(), cause: z.string().max(2000) }).strict().nullable().default(null),
   /** GY-5233: per goal whose open items none can move, since when (src/daemon/plan-review.ts). */
   planStalls: z.record(z.string().max(200), z.string().max(40)).default({}),
+  /** GY-5661: the day's outcome comparison: the UTC day it ran and each number past its limit, with its wake text (src/daemon/outcome-alarm.ts). */
+  outcomeAlarm: z.object({ day: z.string().max(10), alarms: z.array(z.object({ name: z.string().max(40), detail: z.string().max(1000) }).strict()).max(4) }).strict().nullable().default(null),
   /** GY-4194: consecutive heartbeats with no real wake in between; doubles the heartbeat interval up to 8 hours. */
   heartbeatStreak: z.number().int().min(0).default(0),
   /** GY-4194: open item IDs held or blocked outside the factory on the last cycle, so lifting one wakes the Lead at once. */
@@ -277,6 +279,12 @@ export const daemonStateSchema = z.object({
     /** GY-3401: the test parallelism a session launched now gets, and the merge writer's trial cap now and when cool. */
     testBudget: z.number().int().min(0).nullable().default(null),
     trialCap: z.object({ now: z.number().int().min(0), full: z.number().int().min(0) }).strict().nullable().default(null),
+    /** GY-5698: the host's 5-minute load average and core count; above twice the cores holds every new session. */
+    load: z.number().min(0).max(1_000_000).nullable().default(null),
+    cores: z.number().int().min(1).max(1_000_000).nullable().default(null),
+    /** GY-5698: swap in use (kB) now, and the readings of the last five minutes a growth is measured against. */
+    swapUsedKb: z.number().min(0).nullable().default(null),
+    swapSamples: z.array(z.tuple([z.number(), z.number().min(0)])).default([]),
     /** GY-3446: the launch heat limit a temporary `launchHotCelsius` sets while it stands; absent, the default. */
     hotCelsius: z.number().int().optional() }).strict().nullable().default(null),
   /** GY-3418: the host's busy CPU-seconds per UTC day, from the /proc/stat counters above: the first day measured (the baseline) and the last eight. */

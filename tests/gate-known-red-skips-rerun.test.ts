@@ -20,8 +20,8 @@ const [verified, prefix, tip, revertTip] = ['a', 'b', 'c', 'd'].map(letter => le
 const [smoke, journey] = ['e2e:smoke', 'e2e:journey'];
 const checks = ['build', smoke, journey];
 const landing = (sha: string, before: string, key: string): ServeLanding => ({ sha, before, subject: `Merge ${key}`, item: workFixture({ id: key, key, title: key }) });
-/** A trial run red on exactly `proofs`. */
-const red = (proofs: readonly string[]): MergeTrialRun => ({ ...passingTrial, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: `step 1 ${proof.slice(4)}: exit 1` })) } as MergeTrialRun);
+/** A trial run red on exactly `proofs`, failing at step `step`. */
+const red = (proofs: readonly string[], step = 1): MergeTrialRun => ({ ...passingTrial, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: `step ${step} ${proof.slice(4)}: exit 1` })) } as MergeTrialRun);
 
 test('unit:gate-known-red-skips-rerun — a case whose probe failed on the verified commit is known red at once on the next tip: it is not re-run, probed or bisected, and the batch verifies', async () => {
   const file = gateRecordPath(await temporaryDirectory('gate-known-red-skips-rerun'));
@@ -46,8 +46,8 @@ test('unit:gate-known-red-skips-rerun — a case whose probe failed on the verif
   // The first check confirms smoke on the tip, probes it and journey on the verified commit, and reverts GY-2.
   const first = await gate();
   assert.deepEqual([first.outcome, gateOutcomeReason(first)], ['reverted', `reverted GY-2 for failing ${smoke}; ${journey} fails on the verified commit too`], 'smoke broke on the tip alone and its culprit is reverted');
-  assert.deepEqual(calls.map(call => [call.commit, call.run]), [[tip, checks], [tip, [smoke, journey]], [verified, [smoke]], [verified, [journey]], [prefix, [smoke]]],
-    'nothing was cached yet: both cases were re-run on the tip and probed on the verified commit before smoke was bisected');
+  assert.deepEqual(calls.map(call => [call.commit, call.run]), [[tip, checks], [tip, [smoke]], [tip, [journey]], [verified, [smoke]], [verified, [journey]], [prefix, [smoke]]],
+    'nothing was cached yet: each case was re-run alone on the tip (GY-5699) and probed on the verified commit before smoke was bisected');
   assert.deepEqual([readGateRecord(file)?.results[verified], reverted, filed], [{ [smoke]: false, [journey]: true }, ['GY-2'], [`known-red:${journey}`]], 'the probe recorded journey red on the verified commit and filed it once');
 
   // The revert is main's new tip: journey fails there again and is known red at once.
@@ -73,7 +73,8 @@ test('e2e:pipeline-gate-known-red — through the loop the same way: a case alre
       if (trialled.key !== gateTrialKey) return passingTrial; // the revert's own trial
       const proofs = trialled.criteria.flatMap(criterion => criterion.proofs);
       calls.push({ sha, proofs });
-      if (sha === yard.tip) return red(proofs);
+      // Each run on the tip fails at another step, so no case repeats its step and the round re-runs every case (GY-5699 ends it early on a repeat).
+      if (sha === yard.tip) return red(proofs, calls.length);
       if (sha === yard.verified || sha === revertTip) return red(proofs.filter(proof => proof === journey));
       return passingTrial;
     },
@@ -90,8 +91,8 @@ test('e2e:pipeline-gate-known-red — through the loop the same way: a case alre
   await gate();
   const first = git(yard.coordinator, 'rev-parse', `${yard.tip}^1`);
   assert.deepEqual(calls, [
-    { sha: yard.tip, proofs: [smoke, journey] }, { sha: yard.tip, proofs: [smoke, journey] }, { sha: yard.verified, proofs: [smoke] }, { sha: yard.verified, proofs: [journey] }, { sha: first, proofs: [smoke] },
-  ], 'the first check re-ran both cases, probed them on the verified commit and bisected smoke to GY-2');
+    { sha: yard.tip, proofs: [smoke, journey] }, { sha: yard.tip, proofs: [smoke] }, { sha: yard.tip, proofs: [journey] }, { sha: yard.verified, proofs: [smoke] }, { sha: yard.verified, proofs: [journey] }, { sha: first, proofs: [smoke] },
+  ], 'the first check re-ran each case alone, probed them on the verified commit and bisected smoke to GY-2');
   let record = readGateRecord(yard.file)!;
   assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.reason, pushes.length], ['reverted', `reverted GY-2 for failing ${smoke}; ${journey} fails on the verified commit too`, 1]);
   assert.deepEqual(record.results[yard.verified], { [smoke]: false, [journey]: true }, 'the probe left journey red on the verified commit');
