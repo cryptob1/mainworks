@@ -124,7 +124,7 @@ export interface DaemonEffects {
    * the pressure file is missing (not Linux), in which case nothing is held. Absent, no reading is
    * kept and no launch waits on the CPU.
    */
-  cpuPressure?: () => Promise<{ pressure: string | null; stat: string | null; celsius?: number | null } | null>;
+  cpuPressure?: () => Promise<{ pressure: string | null; stat: string | null; celsius?: number | null; loadavg?: string | null; meminfo?: string | null; cores?: number | null } | null>;
   /** GY-3407: this machine and every added host read once, steal measured from the previous readings. */
   hostReadings?: (previous: HostReading[]) => Promise<HostReading[]>;
   /** GY-4833: writes the host diagnostics snapshot `lead diagnose` prints, from what this cycle read. */
