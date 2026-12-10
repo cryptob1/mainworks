@@ -67,6 +67,8 @@ export function suiteRunEnvironment(input: { browser?: boolean; browserPort: num
       ? { MAINWORKS_BROWSER_PORT: String(input.browserPort), MAINWORKS_TEST_DATABASE_URL: input.clusterUrl }
       : { ...testPortEnvironment(input.clusterPort), MAINWORKS_TEST_DATABASE_URL: input.clusterUrl, [hostMemoryVariable]: 'unreadable' }),
     MAINWORKS_DATA_HOME: input.dataHome,
+    // GY-5660: status and the board computed per read, so a test that writes and reads at once sees its write; tests/status-answered-from-memory.test.ts turns the refresher on.
+    MAINWORKS_STATUS_REFRESH: 'off',
     ...(input.tmpRoot ? { TMPDIR: input.tmpRoot, TMP: input.tmpRoot, TEMP: input.tmpRoot } : {}),
   };
 }
