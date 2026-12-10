@@ -1,6 +1,11 @@
-import { test } from 'node:test';
+import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import WorkPage from '../web/pages/work.js';
@@ -8,6 +13,19 @@ import '../web/pages/index.js';
 import SettingsPage from '../web/pages/settings.js';
 import { workFixture } from './helpers/work-fixture.js';
 import type { Dashboard } from '../web/pages/dashboard.js';
+import { withDatabase } from './helpers/postgres.js';
+import { patchEnv } from './helpers/env.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { listen } from './helpers/http-server.js';
+import { Store } from '../src/store.js';
+import { Engine } from '../src/engine.js';
+import { server } from '../src/server.js';
+import type { Principal } from '../src/model.js';
+import { parseCase } from '../src/e2e/case.js';
+import { projectCaseSuite } from '../src/release-project.js';
+import type { E2eReport } from '../src/e2e/runner.js';
+import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 
 // GY-4093: since GY-3600 Work groups tasks by goal with a "No goal" fold instead of per-stage
 // details.group-backlog folds, so e2e:project-name-header timed out waiting for
@@ -95,4 +113,48 @@ test('unit:e2e-project-name-header-pinned — the case opens Settings › Worker
     assert.doesNotMatch(step.run!, /getByRole\('button',\{name:'Workers'/, `${step.name} must not wait for a Workers button`);
     assert.match(step.run!, /getByRole\('tab',\{name:'Workers',exact:true\}\)\.click\(\)/, `${step.name} clicks the Workers tab`);
   }
+});
+
+// GY-5687: since GY-5426 the pill leads with goal velocity once /api/flow has a report, and the activity figures sit in its
+// closed fold, so both steps failed on an install whose flow was measured: .activity-strip resolved 14 times, always hidden.
+// The case itself, run here the way the merge trial runs it, against a real control plane: once while no report is stored yet,
+// then with the report stored before the page loads, as an install that has been serving a ledger serves it — the run that failed.
+// The case signs in to the served dashboard: a fresh checkout (a worker's private verification) has none built yet.
+before(() => { if (!existsSync('dist/index.html')) execFileSync(process.execPath, [join(dirname(createRequire(import.meta.url).resolve('vite/package.json')), 'bin', 'vite.js'), 'build', '--configLoader', 'runner'], { stdio: 'ignore' }); });
+
+test('unit:e2e-project-name-header-pinned — the case passes at 1280 and 390px once /api/flow has its report, where the activity figures sit in the pill\'s fold', { timeout: 300_000 }, async () => {
+  const operator: Principal = { id: 'e2e-operator', role: 'admin' }, token = `trial-${randomUUID()}`;
+  const { root } = await gitRepo({ label: 'project-name-header-root', message: 'fixture', files: { 'README.md': 'project name header\n' } });
+  let close: (() => Promise<void>) | undefined, store: Store | null = null;
+  const restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
+  try {
+    store = await withDatabase('project-name-header-case'); await store.init();
+    const engine = new Engine(store, 120, 'fixture/shop');
+    const { url: origin, close: stop } = await listen(server(engine, [{ ...operator, token }], {})); close = stop;
+    // The case's first step files an item whose criterion names the case, which a repository with no declared serve refuses (GY-2965).
+    setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+
+    const file = 'e2e/cases/project-name-header.json';
+    const definition = parseCase(file, await readFile(file, 'utf8'));
+    /** The case run whole against the plane, from this checkout as the trial runs it from the head's: each browser step's output once it passed. */
+    const run = async () => {
+      let report: E2eReport | null = null;
+      await projectCaseSuite(process.cwd(), token, { cases: [{ file, definition }], select: () => true, withholdSecrets: true,
+        artifactsDirectory: await temporaryDirectory('project-name-header-artifacts'), signal: AbortSignal.timeout(240_000), report: value => { report = value; } })
+        .run(origin, null);
+      const outcome = (report as E2eReport | null)?.cases.find(entry => entry.id === 'project-name-header');
+      assert.equal(outcome?.verdict, 'passed', JSON.stringify(outcome?.failingStep ?? outcome));
+      return (outcome!.attemptResults!.at(-1)?.steps ?? []).filter(step => step.kind === 'command').map(step => (step.output ?? []).join('\n'));
+    };
+    // No report is stored yet: the page's own first read starts it, so this run meets the figures in the pill, in the fold, or both.
+    await run();
+    // The report is stored before the page loads, as on an install that has been serving a ledger.
+    for (let attempt = 0; ; attempt++) {
+      const flow = await (await fetch(new URL('/api/flow', origin), { headers: { Authorization: `Bearer ${token}` } })).json() as { measured?: boolean; '24h'?: unknown; error: string | null };
+      if (flow['24h']) break;
+      assert.ok(attempt < 1200, `the flow stayed unmeasured: ${JSON.stringify(flow)}`);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    for (const output of await run()) assert.match(output, /activity figures read from the fold/, 'with the flow measured, the case reads the figures from the fold it opens');
+  } finally { restoreEnv(); await close?.(); if (store) await store.close(); }
 });
