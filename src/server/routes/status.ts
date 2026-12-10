@@ -54,7 +54,8 @@ async function computeFlow(services: any, now: number): Promise<FlowStored> {
   const { servingRoot, read } = servingCheckout(engine);
   const deploys = servingRoot ? readDeployHistory(servingRoot, repository ?? null) : [];
   const work = await engine.store.fleet();
-  return { at: now, work, flow: await readFlow(engine.store.pool, work, now, { repository, deploys, git: read, releaseFlakes: servingRoot ? readGateRecord(gateRecordPath(servingRoot))?.flakes : [] }) };
+  const gate = servingRoot ? readGateRecord(gateRecordPath(servingRoot)) : null;
+  return { at: now, work, flow: await readFlow(engine.store.pool, work, now, { repository, deploys, git: read, releaseFlakes: gate?.flakes ?? [], releaseOutcomes: gate ? gate.outcomes ?? [] : undefined }) };
 }
 /** GY-5456: the flow's first computation starts with the server (src/server/main.ts), so the first read after a restart finds a report sooner; a read never waits for it. */
 export const measureFlowAtStart = (services: any) => startFlow(services.engine.store, now => computeFlow(services, now));

@@ -24,6 +24,7 @@ import { releaseView, verifiedLive } from '../../src/model/release';
 import type { FlowReport } from '../../src/server/flow';
 import { plainDuration } from '../../src/pipeline-speed';
 import { flowReport } from '../flow';
+import { outcomeText, type OutcomeReading } from '../../src/outcome-limits';
 
 // GY-5456: the strip reads the flow again each minute (a merge that lands shows without a reload), and again this soon after a read fails or answers a report a
 // minute old, which is when the server starts its next computation.
@@ -34,6 +35,11 @@ const oldReportSeconds = 180;
 const ago = (ageSeconds: number) => { const minutes = Math.floor(ageSeconds / 60); return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`; };
 const states = ['Building', 'In review', 'Queued', 'Held', 'Awaiting release'] as const;
 type State = typeof states[number];
+
+/** GY-5661: the four outcome numbers of the last 24 hours beside their limits on one line, any past its limit marked. */
+export function OutcomeLine({ readings }: { readings: readonly OutcomeReading[] }) {
+  return <p className="overview-outcomes" data-outcomes>Last 24 h: {readings.map((reading, index) => <span key={reading.name} data-outcome={reading.name} data-past={reading.past ? '' : undefined}>{index ? ' · ' : ''}{outcomeText(reading)}</span>)}</p>;
+}
 
 function OverviewItems({ items, renderItem }: { items: Work[]; renderItem: (item: Work) => ReactNode }) {
   const [expanded, setExpanded] = useState(false);
@@ -148,6 +154,8 @@ export default function HomePage(dashboard: Dashboard) {
         {aged && <span data-velocity-age>as of {ago(ageSeconds)}</span>}
       </>}
     </button>
+    {/* GY-5661: the four outcome numbers of the last 24 hours beside their limits on one line, any past its limit marked. */}
+    {read?.outcomes && <OutcomeLine readings={read.outcomes}/>}
     {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneckLine(bottleneck, now)}</span><span>{owner} · {bottleneck.count} affected ›</span></button></div>}
     <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waitingCount : lists[state].length}</strong> {state}</button>)}</section>
     <section aria-label="Human decisions" className="overview-decisions">

@@ -311,8 +311,10 @@ export async function saveProducerProfile(root: string, profileInput: unknown, v
  * identity paths, the environment inventory — is onboarding's or the operator's: no CLI path
  * writes it, and the master's harness grants no direct edit of master.json, so re-pointing a credential can never be a routine master action.
  */
-export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'gateSmoke', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules'] as const;
-const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules'] as const;
+/** GY-5661: the four outcome limits, each a whole number; empty restores its default. */
+const outcomeLimitFields = ['mergeToLiveLimitMinutes', 'redMainLimitMinutes', 'revertsLimitPer1000', 'reactiveLimitPercent'] as const;
+export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'gateSmoke', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules', ...outcomeLimitFields] as const;
+const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules', ...outcomeLimitFields] as const;
 /** GY-3446: the temporary limits, each set with `until=TIME`; `hostHeavyJobs` is the host-wide strict cap every install here shares. */
 const temporaryFields = ['trialCap', 'launchHotCelsius', 'hostHeavyJobs'] as const;
 type TemporaryLimit = { value: number; until: string } | null;
@@ -331,6 +333,7 @@ export interface MasterOwnedSettings {
   githubCallSharePercent?: number | null;
   leadSandbox?: 'off' | null;
   schedules?: { paused: true; by?: string; at?: string; until?: string } | null;
+  mergeToLiveLimitMinutes?: number | null; redMainLimitMinutes?: number | null; revertsLimitPer1000?: number | null; reactiveLimitPercent?: number | null;
   accounts?: { profile: string; accounts: string[] }[];
 }
 
