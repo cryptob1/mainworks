@@ -26,6 +26,8 @@ export const hostProbeScript = [
   // GY-4008: whether turbo (intel_pstate) or boost (cpufreq) is off now; no line on a CPU with neither.
   turboProbeLine,
   '_weight=$(cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/cpu.weight" 2>/dev/null) || _weight=unknown; echo "slice-cpu-weight $_weight"',
+  // GY-5613: the slice's memory caps; the kernel reads "max" where none is set.
+  '_slice="/sys/fs/cgroup/user.slice/user-$(id -u).slice"; echo "slice-memory $(cat "$_slice/memory.high" 2>/dev/null || echo unknown) $(cat "$_slice/memory.max" 2>/dev/null || echo unknown)"',
 ].join('\n');
 
 

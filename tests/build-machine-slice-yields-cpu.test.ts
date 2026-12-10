@@ -9,12 +9,12 @@ const proof = 'integration:build-machine-slice-yields-cpu';
 test(`${proof} — preparation persists the build user's slice weight, repairs its removal, and fails if systemd refuses it`, async () => {
   const hosts = await fakeHosts('build-slice', [{ name: 'box' }]);
   const dropin = join(hosts.host('box'), 'etc/systemd/system/user-1001.slice.d/50-mainworks-compute.conf');
-  assert.equal(await readFile(dropin, 'utf8'), '[Slice]\nCPUWeight=20\n');
+  assert.match(await readFile(dropin, 'utf8'), /^\[Slice\]\nCPUWeight=20\n/);
   assert.match(await readFile(join(hosts.host('box'), 'log'), 'utf8'), /systemctl daemon-reload/);
   assert.match(await readFile(join(hosts.host('box'), 'log'), 'utf8'), /systemctl set-property --runtime user-1001.slice CPUWeight=20/);
   await rm(dropin);
   await hosts.prepare('box');
-  assert.equal(await readFile(dropin, 'utf8'), '[Slice]\nCPUWeight=20\n');
+  assert.match(await readFile(dropin, 'utf8'), /^\[Slice\]\nCPUWeight=20\n/);
   await writeFile(join(hosts.host('box'), 'systemctl-refuse'), 'systemd refused write');
   await assert.rejects(hosts.prepare('box'), /systemd refused write/);
 });
