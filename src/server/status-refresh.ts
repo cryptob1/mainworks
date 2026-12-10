@@ -1,0 +1,54 @@
+// Concern: GY-5660 — /api/status's expensive reads computed in the background and answered from memory, and one fleet read per tick.
+import type { Work } from '../model.js';
+
+/** How often the background refresher recomputes, and the oldest answer a read is given without waiting. */
+export const statusRefreshMs = 5_000, statusMaxAgeMs = 10_000;
+/** A refresher stops once no read has come for this long; the next read starts it again. */
+const idleMs = 60_000;
+
+/**
+ * GY-5660: the fleet (store.fleet()) read once per tick and shared by status, the board, the flow and
+ * the not-moving alarm: a read within the tick, or while one is in flight, gets that read.
+ */
+const fleets = new WeakMap<object, { at: number; work: Promise<Work[]> }>();
+export function tickFleet(store: { fleet(): Promise<Work[]> }, now = Date.now()): Promise<Work[]> {
+  const held = fleets.get(store);
+  if (held && now - held.at < statusRefreshMs) return held.work;
+  const work = store.fleet();
+  fleets.set(store, { at: now, work });
+  work.catch(() => { if (fleets.get(store)?.work === work) fleets.delete(store); });
+  return work;
+}
+
+interface Refresher<T> { last?: { at: number; value: T }; error?: unknown; running?: Promise<void>; timer?: NodeJS.Timeout; readAt: number }
+const refreshers = new WeakMap<object, Refresher<any>>();
+
+/**
+ * GY-5660: one computation per KEY every 5 s while anyone reads, however many read. A read answers the
+ * last result with when it was computed; only a read finding none, or one older than 10 s (the first
+ * read after the refresher went idle), waits for the computation in flight.
+ */
+export async function refreshed<T>(key: object, compute: () => Promise<T>, now = Date.now()): Promise<{ value: T; at: number }> {
+  let job = refreshers.get(key) as Refresher<T> | undefined;
+  if (!job) refreshers.set(key, job = { readAt: now });
+  job.readAt = now;
+  const run = (own: Refresher<T>) => {
+    const started = Date.now();
+    own.timer = undefined;
+    own.running = compute().then(value => { own.last = { at: started, value }; own.error = undefined; }, error => { own.error = error; console.error(`status refresh failed: ${error instanceof Error ? error.message : String(error)}`); })
+      .finally(() => {
+        own.running = undefined;
+        if (refreshers.get(key) === own && Date.now() - own.readAt < idleMs) (own.timer = setTimeout(() => run(own), Math.max(0, started + statusRefreshMs - Date.now()))).unref();
+      });
+  };
+  if (!job.running && !job.timer) run(job);
+  if (!job.last || now - job.last.at > statusMaxAgeMs) await job.running;
+  if (!job.last) throw job.error;
+  return job.last;
+}
+/** Drops KEY's stored result and stops its refresher: a test that changes what status reads and reads again at once. */
+export function forgetRefreshed(key: object) {
+  const job = refreshers.get(key);
+  if (job?.timer) clearTimeout(job.timer);
+  refreshers.delete(key);
+}
