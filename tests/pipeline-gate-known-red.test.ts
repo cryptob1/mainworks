@@ -33,7 +33,7 @@ test('e2e:pipeline-gate-known-red — a catalog-only case red before the batch i
     const breaking = await world.submit('A change that breaks smoke', { broken: 'yes\n' });
     await cycleUntil(loop, `the gate reverts ${breaking.key}`, () => gate().lastOutcome?.outcome === 'reverted');
     record = gate();
-    assert.equal(record.lastOutcome!.reason, `reverted ${breaking.key} for failing e2e:smoke`);
+    assert.equal(record.lastOutcome!.reason, `reverted ${breaking.key} for failing e2e:smoke (step 1 smoke)`);
     assert.deepEqual(record.merges.map(merge => [merge.item, merge.reverted]), [[benign.key, false], [breaking.key, true]]);
     const tip = world.main();
     assert.equal(reverts().length, 1, 'the culprit\'s landing is reverted on main');
