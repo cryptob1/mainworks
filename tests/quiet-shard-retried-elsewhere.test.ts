@@ -147,12 +147,15 @@ test(`${proof} — over a 10-minute bench an install sharing the host gets exact
   const start = Date.now();
   mock.timers.enable({ apis: ['Date'], now: start });
   try {
-    // The other install benched the shared host for 10 minutes; this install reads the same host list.
+    // The other install benched the shared host for 10 minutes; this install reads the same host list. One item is affected: with none, a machine wakes nobody (GY-5601).
+    const item = await call(operator, 'work', { type: 'chore', title: 'Export the monthly report', why: 'Owners need it', simplest: 'Export it', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }], policy: { checks: ['test'], review: true } }) as Work;
+    await call(operator, `work/${item.id}/ready`, { expectedRevision: item.revision, reason: 'Ready to build' });
     await benchHost(hostA, 'shard 14 silent for 3.1 min with no CPU use or output', { file, durationMs: 10 * minute });
     let now = start;
+    const work = async (headers: Record<string, string> = {}) => (await call(coordinator, 'work-snapshot', undefined, { [coordinationViewHeader]: 'coordination', ...headers })).work as Work[];
     const effects = loopEffects({
-      snapshot: async () => ({ work: (await call(coordinator, 'work-snapshot', undefined, { [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '60', [loopHostsHeader]: encodeLoopHosts(state.hosts) })).work as Work[], now: new Date(now).toISOString() }),
-      flow: async () => ({ notMoving: [], bottleneck: overviewBottleneck({ hosts: loopRegistry(engine).hosts(new Date(now)) }, [], now) }),
+      snapshot: async () => ({ work: await work({ [loopPresenceHeader]: '60', [loopHostsHeader]: encodeLoopHosts(state.hosts) }), now: new Date(now).toISOString() }),
+      flow: async () => ({ notMoving: [], bottleneck: overviewBottleneck({ hosts: loopRegistry(engine).hosts(new Date(now)) }, await work(), now) }),
       hostReadings: previous => readHostReadings(previous, { file, knownHosts: join(dir, 'known_hosts'), run: answersProbe, local: 'here' }),
       herdr: () => ({ agents: [{ name: 'master', pane_id: 'pM', agent_status: 'idle' }], available: true }),
       dispatch: async () => { throw new Error('no worker launches in this test'); },
@@ -169,6 +172,7 @@ test(`${proof} — over a 10-minute bench an install sharing the host gets exact
     assert.equal(awaySeen.at(-1), false, 'the host reads ready once the bench ends');
     const offline = wakes.filter(text => text.includes('Test machine offline'));
     assert.equal(offline.length, 1, wakes.join('\n---\n'));
-    assert.match(offline[0]!, /Test machine gy-compute@host-a has not answered/);
+    assert.match(offline[0]!, /Test machine gy-compute@host-a has not answered for/);
+    assert.equal(wakes.filter(text => text.includes('Test machine benched')).length, 0, 'a bench under 30 minutes old wakes nobody');
   } finally { mock.timers.reset(); }
 });

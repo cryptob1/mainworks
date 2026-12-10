@@ -284,7 +284,7 @@ export function activeBuilderTrialCount(directory: string, project?: string, ent
 /** The projects queued now, oldest first, read without locking: only for the line a waiting job prints. */
 const queuedProjects = (directory: string) =>
   readdirSync(queueDirectory(directory)).sort().flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });
-const isDeploy = (name: string) => name.endsWith('-deploy');
+export const isDeploy = (name: string) => name.endsWith('-deploy');
 const deployQueued = async (directory: string) => (await liveWaiters(directory, false)).some(waiter => isDeploy(waiter.name));
 /** GY-3487, GY-3803, GY-4834: deploys go first, then other deploy-path waiters (`0-`); within each tier, oldest waiter whose project holds none, else oldest. */
 function admitted(waiters: { name: string; project: string }[], holders: string[], free: number) {

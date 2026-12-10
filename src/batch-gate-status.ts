@@ -48,7 +48,7 @@ export function gateInFlightSummary(flight: GateRecord['inFlight']) {
     tip: flight.tip.slice(0, 12), startedAt: flight.startedAt,
     step: exited ? null : flight.step ?? null, progress: exited ? null : flight.progress ?? null,
     run: exited || !flight.run ? null : basename(flight.run.directory), waitedMs: flight.waitedMs ?? 0,
-    holds: 'first claim on trial slots (up to half; merge trials keep the rest); implementation continues within heat and worker capacity limits',
+    holds: 'first claim on trial slots (up to half; merge trials keep the rest; a priority-0 item\'s Builder check goes ahead); implementation continues within heat and worker capacity limits',
   };
 }
 
