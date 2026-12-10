@@ -59,7 +59,7 @@ test('unit:batch-gate-reverts-culprit-while-newest-main-fails — newest main fa
     const gate = world(check, 3);
     const outcome = await runGate(gate.ports, gate.record);
     const newest = gate.runs.filter(entry => Number(entry.commit[0]) > 4);
-    assert.ok(newest.length >= 2, `${check}: newest main was re-checked on each move: ${JSON.stringify(gate.runs)}`);
+    assert.equal(newest.length, 1, `${check}: newest main was re-checked once, not after each bisect step: ${JSON.stringify(gate.runs)}`);
     assert.deepEqual(gate.reverts, ['GY-3'], `${check}: the bisect reached the merge that introduced it: ${JSON.stringify(outcome)} ${gate.logs.join(' | ')}`);
     assert.equal(outcome.outcome, 'reverted', check);
     assert.equal((outcome as { culprit: string }).culprit, 'GY-3');

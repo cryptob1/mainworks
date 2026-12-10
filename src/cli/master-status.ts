@@ -35,7 +35,7 @@ import { baseFailureName } from '../merge-writer/base-failure-revert.js';
 import { leadRepairAttention } from '../daemon/lead-repair.js';
 import { servingReport, controlPlaneRecordPath, controlPlaneSummary, controlPlaneUpdateAttention, deployWatchStatus, readControlPlaneRecord } from '../deploy-watch.js';
 import { deployLines } from '../deploy-commands.js';
-import { codeSizeSummary, diagnosticsAttention, gateRecordPath, gateHoldAttention, gateSummary, readGateRecord } from '../batch-gate.js';
+import { codeSizeSummary, diagnosticsAttention, gateRecordPath, gateHoldAttention, gateSummary, gateTimeoutAttention, readGateRecord } from '../batch-gate.js';
 import { readLoopBehind } from '../daemon/host-diagnostics.js';
 import { thisWeekReport } from '../project-memory.js';
 import { qaFigures } from '../model/qa-walk.js';
@@ -350,7 +350,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const cycleFailureAttention = cycleFailure ? [{ subject: 'the master loop', text: cycleFailure, next: 'mainworks lead restart (or fix the failing step; the incident clears on the next completed cycle)' }] : [];
   // GY-3383: the gate record once — a held batch gate is one attention line naming the hold and its reason.
   const gateRecord = readGateRecord(gateRecordPath(root));
-  const heldGateAttention = [...gateHoldAttention(gateRecord, now), ...diagnosticsAttention(gateRecord, now)];
+  const heldGateAttention = [...gateHoldAttention(gateRecord, now), ...gateTimeoutAttention(gateRecord), ...diagnosticsAttention(gateRecord, now)];
   // GY-4833: one line when the loop runs a revision behind main, naming why.
   const loopBehind = (await readLoopBehind(root, master.baseBranch, state?.release?.commit ?? null, run)).line;
   const loopBehindAttention = loopBehind ? [{ subject: 'the loop', text: loopBehind, next: 'It catches up once main is verified and served; lead diagnose shows what each part runs' }] : [];
