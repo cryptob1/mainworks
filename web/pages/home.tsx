@@ -16,7 +16,7 @@ import HomeBrief from '../components/home-brief';
 import { HomeStatus } from '../components/home';
 import { hasMergedWork } from '../../src/model/first-run';
 import FirstRunPage from './first-run';
-import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
+import { hostsNeedingUpdate, hostUpdateCommand } from '../components/caretaker';
 import { machineName } from '../../src/model/machine-load';
 import FirstTimeChecklist, { checklistShown } from '../components/home-checklist';
 import { dashboardCounts } from '../../src/model/dashboard-snapshot';
