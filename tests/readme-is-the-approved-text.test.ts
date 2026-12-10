@@ -12,12 +12,13 @@ import { fileURLToPath } from 'node:url';
 // image lines (GY-3926) are checked by readme-media-exist-and-fit and set aside here. With current rounded numbers in 'How fast is it?', prerequisites
 // in docs/setup.md as a list, where-things-run.svg linked only from docs/architecture.md
 // (at most 250 words), and package.json's description matching the README's first bold line.
-// GY-5668: the owner-approved 'Why not just Claude Code or Codex?' section replaces 'Why a software factory' and links the
-// Why Mainworks exists section of docs/how-mainworks-works.md. To stay inside the 850-word budget the wording elsewhere is
-// trimmed where the README said it twice or in more words: the opening sentence's second half (the new section and 'How it works'
-// say it), 'Writers never approve or prove their own changes.' (the new section and step 3 of 'How it works' say it), the
-// license link (the badge links it), the setup guide link under Learn more (Try it links it), 'with Socket Mode on'
-// (the linked manifest sets it) and 'the … codebase' in the two code map alt texts. No fact or command left the README.
+// GY-5668: the owner-approved 'Why not just Claude Code or Codex?' section (the robot-arm text the owner chose on 12-10) replaces
+// 'Why a software factory' and links the Why Mainworks exists section of docs/how-mainworks-works.md. To stay inside the
+// README's 846-word pin the opening sentence loses its second half, which the new section and 'How it works' already say
+// (another agent reviews, every merge is tested on latest main and reverted, bad releases roll back), and five wordings are
+// shorter: 'carries its proof — requirement, test, and reviewer' to 'carries its proof: requirement, test and reviewer',
+// 'you state the goal' to 'you state it', 'reverts a change that breaks it' to 'reverts what breaks it', 'A good fit is a' to
+// 'A good fit: a' and 'Add more machines' to 'Add machines'. No fact, link or command left the README.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 
@@ -33,9 +34,9 @@ Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your 
 
 ## Why not just Claude Code or Codex?
 
-A coding agent is a fast developer with no team. Alone, it grades its own work, tests its branch instead of main, stops at limits and crashes, forgets yesterday, collides with other agents, and stops at the pull request. Run several and you become that team: reviewing, re-running, restarting. Output rises; you become the limit.
+A coding agent is a robot arm: fast and precise, but someone has to feed it, watch it and check its work. Run several and that someone is you.
 
-Mainworks is the team: a software factory line where each change has an owner, passes a second agent's review and a test on latest main, then ships and is watched. It spreads work across Claude, Codex and other accounts, and asks you only for goals, money and access. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
+Mainworks is the factory around it: it feeds each agent its next job, inspects every change, stops the line on a defect, moves work when an agent jams, and ships only what passed. You decide what to build; you don't stand on the floor. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
 
 ## What it looks like
 
@@ -61,7 +62,7 @@ Mainworks is the team: a software factory line where each change has an owner, p
 
 ## Try it
 
-Needs Linux, Docker, Git, Node 24 and a Claude Code, Codex or Gemini account.
+Requires a Linux server with Docker, Git, Node 24, and a Claude Code, Codex or Gemini account.
 
 \`\`\`sh
 git clone https://github.com/cryptob1/mainworks.git && cd mainworks
@@ -80,7 +81,7 @@ Mainworks building itself:
 | | |
 |---|---|`;
 
-const expectedAfterTable = `Our measurements; your tests set your speed.
+const expectedAfterTable = `These are our own measurements; your tests set your speed.
 
 ## What to run it on
 
@@ -124,12 +125,13 @@ To keep coordinators from reaching anything but the build machines, tag them in 
 ## Is it safe to let AI coding agents do this?
 
 - Sandboxed agents cannot push to main; only reviewed, tested changes merge.
+- Writers never approve or prove their own changes.
 - Code and secrets stay on your server, reaching only Git and agent providers.
 - Every decision is recorded.
 
 ## Work with a factory from Slack
 
-Create a Slack app from [the manifest](integrations/slack/manifest.json), invite it to a channel and pipe its app and bot tokens into:
+Create a Slack app from [the manifest](integrations/slack/manifest.json) with Socket Mode on, invite it to a channel, and pipe its app and bot tokens into:
 
 \`\`\`sh
 mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
@@ -139,9 +141,10 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 
 ## Learn more
 
+- [Setup guide](docs/setup.md)
 - [How the parts fit together](docs/architecture.md)
 - [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md)`;
+- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)`;
 
 test('unit:readme-is-the-approved-text — README.md matches the owner-approved draft text, setup prerequisites live in docs/setup.md, where-things-run.svg is linked only from docs/architecture.md, and package.json description matches the first bold line', () => {
   const readme = read('README.md').replace(/^\[?!\[[^\]]*\]\(docs\/media\/[^\n]*\n\n/gm, '').trim();
@@ -149,9 +152,9 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   assert.equal(before, expectedBeforeTable, 'README text before the speed table matches the approved draft word for word');
   assert.ok(rest, 'README carries the speed table');
 
-  const [tableBody, after] = rest.split('\n\nOur measurements');
+  const [tableBody, after] = rest.split('\n\nThese are our own measurements');
   assert.ok(after !== undefined, 'README carries the text after the speed table');
-  assert.equal(`Our measurements${after}`, expectedAfterTable, 'README text after the speed table matches the approved draft word for word');
+  assert.equal(`These are our own measurements${after}`, expectedAfterTable, 'README text after the speed table matches the approved draft word for word');
 
   const rows = `| Changes merged per day |${tableBody}`.split('\n');
   assert.equal(rows.length, 4, 'the speed table has four rows');

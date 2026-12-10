@@ -12,9 +12,9 @@ Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your 
 
 ## Why not just Claude Code or Codex?
 
-A coding agent is a fast developer with no team. Alone, it grades its own work, tests its branch instead of main, stops at limits and crashes, forgets yesterday, collides with other agents, and stops at the pull request. Run several and you become that team: reviewing, re-running, restarting. Output rises; you become the limit.
+A coding agent is a robot arm: fast and precise, but someone has to feed it, watch it and check its work. Run several and that someone is you.
 
-Mainworks is the team: a software factory line where each change has an owner, passes a second agent's review and a test on latest main, then ships and is watched. It spreads work across Claude, Codex and other accounts, and asks you only for goals, money and access. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
+Mainworks is the factory around it: it feeds each agent its next job, inspects every change, stops the line on a defect, moves work when an agent jams, and ships only what passed. You decide what to build; you don't stand on the floor. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
 
 ## What it looks like
 
@@ -30,9 +30,9 @@ Mainworks is the team: a software factory line where each change has an owner, p
 
 **Lead** summarizes progress and what needs you.
 
-![Code map of Mainworks in 3D](docs/media/map-3d.png)
+![Code map of the Mainworks codebase in 3D](docs/media/map-3d.png)
 
-![Code map of Mainworks in 2D](docs/media/map-2d.png)
+![Code map of the Mainworks codebase in 2D](docs/media/map-2d.png)
 
 ![Feature Map listing what the product does](docs/media/feature-map.png)
 
@@ -58,7 +58,7 @@ Mainworks is the team: a software factory line where each change has an owner, p
 
 ## Try it
 
-Needs Linux, Docker, Git, Node 24 and a Claude Code, Codex or Gemini account.
+Requires a Linux server with Docker, Git, Node 24, and a Claude Code, Codex or Gemini account.
 
 ```sh
 git clone https://github.com/cryptob1/mainworks.git && cd mainworks
@@ -81,7 +81,7 @@ Mainworks building itself:
 | Merged on the first attempt | about 7 in 10 |
 | Machines | one 24-core coordinator and two test machines |
 
-Our measurements; your tests set your speed.
+These are our own measurements; your tests set your speed.
 
 ## What to run it on
 
@@ -125,12 +125,13 @@ To keep coordinators from reaching anything but the build machines, tag them in 
 ## Is it safe to let AI coding agents do this?
 
 - Sandboxed agents cannot push to main; only reviewed, tested changes merge.
+- Writers never approve or prove their own changes.
 - Code and secrets stay on your server, reaching only Git and agent providers.
 - Every decision is recorded.
 
 ## Work with a factory from Slack
 
-Create a Slack app from [the manifest](integrations/slack/manifest.json), invite it to a channel and pipe its app and bot tokens into:
+Create a Slack app from [the manifest](integrations/slack/manifest.json) with Socket Mode on, invite it to a channel, and pipe its app and bot tokens into:
 
 ```sh
 mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
@@ -140,7 +141,8 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 
 ## Learn more
 
+- [Setup guide](docs/setup.md)
 - [How the parts fit together](docs/architecture.md)
 - [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md)
+- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)
 
