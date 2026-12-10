@@ -15,10 +15,11 @@ import type { PlaneRead } from '../src/server/work-view.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
-// GY-5696: tests/qa-live-explore.test.ts failed every full run since GY-5616 made the work snapshot with no view the
-// open items. Its last check reads lead status, which reads the settled deliveries by naming the view in its read's
-// header; the stand-in the test handed it answered by path alone, so the closed filing never reached it and the line
-// read "walker precision not yet measured (0 filings, none settled)". The stand-in forwards the headers the read passes.
+// GY-5696, GY-5720: tests/qa-live-explore.test.ts failed every full run since GY-5616 made the work snapshot with no
+// view the open items. Its last check reads lead status, which reads the settled deliveries by naming the view in its
+// read's header; the stand-in the test handed it answered by path alone, so the closed filing never reached it and the
+// line read "walker precision not yet measured (0 filings, none settled)". The stand-in forwards the headers the read
+// passes, and the qa-live-explore case keeps running this test so the proof named after the case pins the fixture.
 
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
@@ -26,20 +27,20 @@ const operatorToken = `qa-walk-operator-agent-${'z'.repeat(32)}`;
 const credentials = [admin, coordinator].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
 let store: Store, url: string;
-useTestStore('test-qa-live-explore-pinned', { repository: 'owner/project', credentials }, async ctx => {
+useTestStore('e2e-qa-live-explore-pinned', { repository: 'owner/project', credentials }, async ctx => {
   ({ store, url } = ctx);
   await apiOk(url, tokenOf(admin), 'operator-agents', { body: { id: 'master-operator-agent', displayName: 'Master Operator Agent', capabilities: [], scope: { repositories: ['owner/project'], workItems: ['*'] }, token: operatorToken, reason: 'File the QA walk\'s defect items' } });
 });
 
-test('unit:test-qa-live-explore-pinned — the walk test\'s stand-in for the master\'s control-plane read forwards the view header, so lead status counts a filing the Lead closed as one settled filing', { timeout: 120_000 }, async () => {
+test('unit:e2e-qa-live-explore-pinned — the walk test\'s stand-in for the master\'s control-plane read forwards the view header, so lead status counts a filing the Lead closed as one settled filing', { timeout: 120_000 }, async () => {
   // The walk's filing and the Lead's close, each through its own route.
   const filing = await apiOk(url, operatorToken, 'work', { body: qaDefectItem([{ route: 'home', symptom: 'stuck_loading', detail: 'The Awaiting release disclosure stayed on Loading work…', screenshot: 'goal-review-home-390.png' }], 'a'.repeat(40), 'https://mainworks.example'), key: randomUUID() }) as Work;
   await apiOk(url, tokenOf(admin), `work/${filing.id}/close`, { body: { kind: 'obsolete', reason: 'The seeded read was the cause' } });
   const closed = ((await store.pool.query('SELECT document FROM work_items WHERE id=$1', [filing.id])).rows[0].document as Work);
   assert.deepEqual([closed.faultKey, closed.stage, closed.closure?.kind], ['qa:stuck_loading', 'done', 'obsolete'], 'the walk filed it under its key and the Lead closed it');
 
-  const { root } = await gitRepo({ label: 'test-qa-live-explore-pinned' });
-  const config = loopConfig({ url, credentialFile: join(await temporaryDirectory('test-qa-live-explore-pinned'), 'coordinator.token'), cliPath: '/bin/mainworks' });
+  const { root } = await gitRepo({ label: 'e2e-qa-live-explore-pinned' });
+  const config = loopConfig({ url, credentialFile: join(await temporaryDirectory('e2e-qa-live-explore-pinned'), 'coordinator.token'), cliPath: '/bin/mainworks' });
   const status = (read: PlaneRead) => masterStatusReport(root, config, read, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
   assert.equal((await status((path, _credential, _timeout, headers) => apiOk(url, tokenOf(coordinator), path, { headers }))).qa,
     '0 owner-found bugs this week · walker precision 0% (0 of 1 settled filings merged as fixes)', 'a read that forwards the header serves the closed filing to lead status');
@@ -55,4 +56,8 @@ test('unit:test-qa-live-explore-pinned — the walk test\'s stand-in for the mas
   assert.equal(names.length, 4, 'the walk test\'s stand-in takes the path, credential, timeout and headers the master\'s read passes');
   // The fourth reaches the plane call as a value (a shorthand or `headers: name`), never only as a key.
   assert.match(standIn.slice(standIn.indexOf('=>')), new RegExp(`\\b${names[3]}\\b(?!\\s*:)`), 'and passes those headers to the plane');
+  // GY-5720: the batch gate ran the e2e case, not the test file; the case must keep running the test this pins.
+  const e2eCase = JSON.parse(await readFile(new URL('../e2e/cases/qa-live-explore.json', import.meta.url), 'utf8')) as { steps: { run?: string }[] };
+  assert.ok(e2eCase.steps.some(step => step.run === 'node --import tsx tests/helpers/run-tests.ts tests/qa-live-explore.test.ts'),
+    'the qa-live-explore case runs the walk test whose stand-in this pins');
 });
