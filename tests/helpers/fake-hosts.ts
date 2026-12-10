@@ -43,6 +43,8 @@ export interface FakeHost {
   confineUser?: boolean;
   /** Redirect /sys/class/hwmon into the fixture so probes skip reading the host's sysfs sensors. */
   hwmon?: false;
+  /** GY-5613: the host's RAM in GiB, as its /proc/meminfo reports it (default 32). */
+  memoryGib?: number;
 }
 
 /** The operator public key the fixture authorizes on every host (the wrapper reads no key material). */
@@ -71,7 +73,7 @@ const systemDocker = "#!/bin/sh\ncase \"$1\" in info) exit 0 ;; ps) printf 'a1\\
 /** Stand-ins for the privileged commands the printed script calls, each acting on the host's fixture root. */
 const standins = (dir: string, host: FakeHost): Record<string, string> => ({
   cat: `#!/bin/sh
-case "$1" in /sys/fs/cgroup/*) exec /bin/cat '${dir}'"$1" ;; esac
+case "$1" in /sys/fs/cgroup/*) exec /bin/cat '${dir}'"$1" ;; /proc/meminfo) exec /bin/cat '${dir}/proc/meminfo' ;; esac
 exec /bin/cat "$@"
 `,
   docker: `#!/bin/sh
@@ -187,9 +189,9 @@ echo "ssh-keygen $*" >> "$D/log"
 D='${dir}'
 echo "systemctl $*" >> "$D/log"
 [ ! -f "$D/systemctl-refuse" ] || { cat "$D/systemctl-refuse" >&2; exit 1; }
-if [ "$1" = set-property ] && [ "$4" = CPUWeight=20 ]; then
-  mkdir -p "$D/sys/fs/cgroup/user.slice/$3"
-  echo 20 > "$D/sys/fs/cgroup/user.slice/$3/cpu.weight"
+if [ "$1" = set-property ]; then
+  slice="$D/sys/fs/cgroup/user.slice/$3"; shift 3; mkdir -p "$slice"
+  for p; do case "$p" in CPUWeight=*) echo "\${p#*=}" > "$slice/cpu.weight" ;; MemoryHigh=*) echo "\${p#*=}" > "$slice/memory.high" ;; MemoryMax=*) echo "\${p#*=}" > "$slice/memory.max" ;; esac; done
 fi
 case "$*" in *is-enabled*) cat "$D/unit-enabled" 2>/dev/null || echo enabled ;; *is-active*) cat "$D/unit-active" 2>/dev/null || echo active ;; esac
 `,
@@ -305,6 +307,7 @@ async function setupHostRoot(host: FakeHost, dir: string) {
     writeFile(join(dir, 'etc', 'group'), 'root:x:0:\n'),
     writeFile(join(dir, 'etc', 'subuid'), ''),
     writeFile(join(dir, 'etc', 'subgid'), ''),
+    mkdir(join(dir, 'proc'), { recursive: true }).then(() => writeFile(join(dir, 'proc', 'meminfo'), `MemTotal:       ${(host.memoryGib ?? 32) * 1024 * 1024} kB\nMemFree:         1048576 kB\n`)),
     writeFile(join(dir, 'standins', 'rootless-docker-template'), rootlessDockerTemplate(dir)),
   ]);
   const entries = standins(dir, host);
