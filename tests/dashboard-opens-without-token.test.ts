@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from '@playwright/test';
 import { startPlane } from '../browser-tests/signed-in.js';
+import { patchEnv } from './helpers/env.js';
 import { ensureDashboardBuilt } from './helpers/run-tests.js';
 
 // GY-5657: a local dashboard holds no token, so it must not wait on a token check. The shell (header,
@@ -41,7 +42,6 @@ test('e2e:dashboard-opens-without-token — a tokenless local dashboard opens at
   await ensureDashboardBuilt(process.cwd());
   const plane = await startPlane('dashboard_opens_without_token');
   const browser = await chromium.launch();
-  const previousRequire = process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN;
   try {
     const filed = await fetch(`${plane.url}/api/work`, { method: 'POST', headers: { ...operator, 'Idempotency-Key': 'dashboard-opens-without-token' },
       body: JSON.stringify({ title: 'The dashboard opens straight to the work', why: 'The owner sees the work at once.', simplest: 'Render the page while its reads land.', type: 'feature',
@@ -82,29 +82,30 @@ test('e2e:dashboard-opens-without-token — a tokenless local dashboard opens at
     }
 
     // AC-2: requireBrowserToken leaves a tokenless browser on the form.
-    process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN = 'true';
-    const required = await watchedPage(browser);
+    const restoreRequire = patchEnv({ MAINWORKS_REQUIRE_BROWSER_TOKEN: 'true' });
     try {
-      await required.page.goto(`${plane.url}/#work`);
-      await required.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 15_000 });
-      assert.equal(await required.page.locator('header.main-top-bar').count(), 0, 'no dashboard without the required token');
-    } finally { await required.context.close(); }
+      const required = await watchedPage(browser);
+      try {
+        await required.page.goto(`${plane.url}/#work`);
+        await required.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 15_000 });
+        assert.equal(await required.page.locator('header.main-top-bar').count(), 0, 'no dashboard without the required token');
+      } finally { await required.context.close(); }
 
-    // AC-2: a stored token whose session ended returns to the form too.
-    const link = await (await fetch(`${plane.url}/api/sign-in-links`, { method: 'POST', headers: operator })).json() as { code: string };
-    const redeemed = await (await fetch(`${plane.url}/api/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: link.code }) })).json() as { token: string };
-    assert.match(redeemed.token, /^gyh_/, 'the sign-in link opened a human session');
-    assert.equal((await fetch(`${plane.url}/api/sign-out`, { method: 'POST', headers: { Authorization: `Bearer ${redeemed.token}` } })).status, 200);
-    const endedContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
-    await endedContext.addInitScript(token => localStorage.setItem('mainworks-token', token), redeemed.token);
-    const ended = await endedContext.newPage();
-    try {
-      await ended.goto(`${plane.url}/#work`);
-      await ended.getByLabel('Access token').waitFor({ state: 'visible', timeout: 15_000 });
-      assert.equal(await ended.locator('header.main-top-bar').count(), 0, 'an ended session leaves the dashboard');
-    } finally { await endedContext.close(); }
+      // AC-2: a stored token whose session ended returns to the form too.
+      const link = await (await fetch(`${plane.url}/api/sign-in-links`, { method: 'POST', headers: operator })).json() as { code: string };
+      const redeemed = await (await fetch(`${plane.url}/api/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: link.code }) })).json() as { token: string };
+      assert.match(redeemed.token, /^gyh_/, 'the sign-in link opened a human session');
+      assert.equal((await fetch(`${plane.url}/api/sign-out`, { method: 'POST', headers: { Authorization: `Bearer ${redeemed.token}` } })).status, 200);
+      const endedContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      await endedContext.addInitScript(token => localStorage.setItem('mainworks-token', token), redeemed.token);
+      const ended = await endedContext.newPage();
+      try {
+        await ended.goto(`${plane.url}/#work`);
+        await ended.getByLabel('Access token').waitFor({ state: 'visible', timeout: 15_000 });
+        assert.equal(await ended.locator('header.main-top-bar').count(), 0, 'an ended session leaves the dashboard');
+      } finally { await endedContext.close(); }
+    } finally { restoreRequire(); }
   } finally {
-    if (previousRequire === undefined) delete process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN; else process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN = previousRequire;
     await browser.close();
     await plane.close();
   }
