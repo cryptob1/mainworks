@@ -1,16 +1,37 @@
 // GY-5267: the QA walk's look at one page of the live dashboard, read-only. scripts/goal-review-pages.mjs --explore
 // runs it on the install; the shared page guard (browser-tests/seeded/GY-5652.spec.ts) runs the same code over the seed.
 
-export const loadingLine = /(?:Verifying|Reading|Loading|Reconnecting)[^\n]*…/;
+/**
+ * GY-5651: the loading line the page shows, or null; with `settled` (true), whether the page has its text and shows none.
+ * Evaluated in the page: it takes nothing from this module.
+ *
+ * A loading line is a line of its own: a run of text that opens with the verb and ends at its ellipsis, wherever a
+ * line of the page lays it (a terminal's 'Working' before its own 'Reconnecting…'). A sentence that only carries the
+ * verb inside it is no page still loading: the Caretaker list reports the line a browser was stuck on — 'Dashboard
+ * stuck on “Loading tests…” for over 10 s' — and read as a loading line it left every page whose list the walk opened
+ * filed as stuck.
+ */
+export function shownLoadingLine(settled = false) {
+  const line = /^\s*(?:Verifying|Reading|Loading|Reconnecting)[^…]*…/, walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // Each run of text once, and only text on screen: a closed fold's or a hidden element's is not.
+    if (node.previousSibling?.nodeType === Node.TEXT_NODE || !node.parentElement?.checkVisibility({ visibilityProperty: true })) continue;
+    let text = node.data;
+    for (let sibling = node.nextSibling; sibling?.nodeType === Node.TEXT_NODE; sibling = sibling.nextSibling) text += sibling.data;
+    const shown = line.exec(text);
+    if (shown) return settled ? false : shown[0].trim();
+  }
+  return settled ? !!document.body.innerText.trim() : null;
+}
 /** Waits until the page is past sign-in and has read what it shows (no line still verifying, reading, loading or reconnecting), then lets what it fetched settle. */
 export const settle = async (tab, timeout = 20_000, passes = 4) => {
   for (let pass = 0; pass < passes; pass++) {
-    await tab.waitForFunction(source => document.body.innerText.trim() && !new RegExp(source).test(document.body.innerText), loadingLine.source, { timeout }).catch(() => {});
+    await tab.waitForFunction(shownLoadingLine, true, { timeout, polling: 250 }).catch(() => {});
     await tab.waitForTimeout(500);
   }
 };
 /** The loading line still showing once the page had its wait, or null. */
-const stuckLine = async tab => loadingLine.exec(await tab.evaluate(() => document.body.innerText))?.[0] ?? null;
+const stuckLine = tab => tab.evaluate(shownLoadingLine);
 /** The first error line the page's alerts and status lines show, or null. */
 const errorLine = async tab => /(?:Could not|Unable to|failed to)[^\n]*/i.exec(await tab.evaluate(() => [...document.querySelectorAll('[role="alert"], [role="status"]')].map(node => node.textContent).join('\n')))?.[0] ?? null;
 

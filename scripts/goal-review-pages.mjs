@@ -11,6 +11,10 @@
 //   node scripts/goal-review-pages.mjs --url URL --token-file FILE (--goal NAME | --explore) --pages goals,map [--viewports 1280x800,390x844] --out DIR
 //
 // Prints one JSON object: {"shots": ["goal-review-goals-1280.png", …], "notes": {"goal-review-map-390.png": "scrolls 40 px sideways"}, "refused": ["POST /api/…"], "defects": [{route, symptom, detail, screenshot}]}
+//
+// GY-5651: the loading line a page is read on is scripts/qa-explore.mjs's: a line of the page's own, never a sentence
+// that quotes one. The Caretaker list reports the line a browser was stuck on, and read from the whole body's text it left every
+// page whose list the walk opened filed as stuck.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
