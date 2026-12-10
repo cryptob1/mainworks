@@ -126,9 +126,14 @@ test('unit:work-snapshot-paged — GET /api/work-snapshot supports paging with c
   const every = keys(whole.body).sort((a, b) => a - b);
   assert.equal(every.length, 30, 'the ledger holds the items');
   assert.equal(whole.body.view, undefined, 'the full view response is unchanged');
-  assert.equal(defaultWhole.body.view, 'bounded', 'the default view response is unchanged');
+  // GY-5616: the default view is the open items whole, the settled deliveries' view without its summaries; an unpaged response carries no paging fields.
+  const settledWhole = await get('work-snapshot?view=bounded');
+  assert.equal(settledWhole.body.view, 'bounded');
+  assert.equal(defaultWhole.body.view, 'open', 'the default view names itself');
+  assert.deepEqual(defaultWhole.body.work, settledWhole.body.work.filter((item: { stage: string }) => item.stage !== 'done'), 'the default view is view=bounded without its settled deliveries');
   assert.equal(defaultWhole.body.hasMore, undefined, 'an unpaged response carries no paging fields');
   assert.equal(defaultWhole.body.nextCursor, undefined, 'an unpaged response names no cursor');
+  assert.equal(defaultWhole.body.cursor, undefined, 'nor a since cursor');
 
   // A paged walk of the full view covers every item exactly once, in order.
   const walked: number[] = []; let cursor = 0; let pages = 0;
@@ -148,8 +153,8 @@ test('unit:work-snapshot-paged — GET /api/work-snapshot supports paging with c
   assert.deepEqual(walked.sort((a, b) => a - b), every, 'the paged walk covers every item exactly once');
   assert.ok(pages > 1, 'the walk took more than one page');
 
-  // The default (bounded) view pages the same way, and never invents or loses items.
-  const boundedPage = await get('work-snapshot?pageSize=5');
+  // The settled deliveries (view=bounded) page the same way, and never invents or loses items.
+  const boundedPage = await get('work-snapshot?view=bounded&pageSize=5');
   assert.equal(boundedPage.body.view, 'bounded');
   assert.equal(keys(boundedPage.body).length, 5);
   assert.equal(boundedPage.body.hasMore, true);
@@ -176,12 +181,17 @@ test('unit:work-snapshot-paged — GET /api/work-snapshot supports paging with c
     finally { pool.query = original.query; pool.connect = original.connect; }
   };
   await get('work-snapshot?view=full&cursor=0&pageSize=100');
-  const before = { full: await documentsReadFor('work-snapshot?view=full&pageSize=7&cursor=3'), bounded: await documentsReadFor('work-snapshot?pageSize=7&cursor=3') };
+  const before = { full: await documentsReadFor('work-snapshot?view=full&pageSize=7&cursor=3'), bounded: await documentsReadFor('work-snapshot?view=bounded&pageSize=7&cursor=3') };
   for (let index = 0; index < 30; index++) {
     await engine.execute(operator, 'create', null, { type: 'chore',  title: `Growth item ${index + 1}`, criteria: [{ id: 'AC-1', text: 'test', proofs: ['unit:test', 'e2e:fixture'] }] }, randomUUID());
   }
   await get('work-snapshot?view=full&cursor=0&pageSize=100');
-  const grown = { full: await documentsReadFor('work-snapshot?view=full&pageSize=7&cursor=3'), bounded: await documentsReadFor('work-snapshot?pageSize=7&cursor=3') };
+  const grown = { full: await documentsReadFor('work-snapshot?view=full&pageSize=7&cursor=3'), bounded: await documentsReadFor('work-snapshot?view=bounded&pageSize=7&cursor=3') };
+  // GY-5616: with no view asked for, a page holds the open items alone, whole.
+  const openPage = await get('work-snapshot?pageSize=5');
+  assert.equal(openPage.body.view, 'open');
+  assert.ok(openPage.body.work.length > 0 && openPage.body.work.every((item: { stage: string }) => item.stage !== 'done'), 'the default page holds open items only');
+  assert.equal(openPage.body.work.some((item: { summary?: boolean }) => item.summary), false, 'and no settled summary');
   for (const view of ['full', 'bounded'] as const) {
     assert.deepEqual(before[view], { documents: 7, items: 7 }, `a ${view} page reads only its own seven documents`);
     assert.deepEqual(grown[view], before[view], `a ${view} page reads no more once the ledger doubles`);

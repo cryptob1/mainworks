@@ -44,23 +44,35 @@ const profileText = readFileSync(new URL('../../e2e/realistic-seed-profile.json'
 const profile = JSON.parse(profileText) as SeedProfile;
 
 const sum = (counts: Record<string, number>) => Object.values(counts).reduce((total, n) => total + n, 0);
-/** `counts` in the profile's proportions, totalling at least `floor`: the shortfall goes to the largest. */
-function atLeast(counts: Record<string, number>, floor: number): Record<string, number> {
-  const factor = Math.max(1, floor / sum(counts));
-  const scaled = Object.fromEntries(Object.entries(counts).map(([kind, n]) => [kind, Math.round(n! * factor)])) as Record<string, number>;
-  const largest = Object.keys(counts).sort((a, b) => counts[b]! - counts[a]!)[0]!;
-  scaled[largest] = scaled[largest]! + Math.max(0, floor - sum(scaled));
-  return scaled;
+/**
+ * `counts` in the profile's proportions: totalling at least `total`, the shortfall going to the largest, or exactly `total`
+ * (`exact`), where rounding's difference goes to or comes from the largest.
+ */
+function inProportion(counts: Record<string, number>, total: number, exact: boolean): Record<string, number> {
+  const factor = exact ? total / sum(counts) : Math.max(1, total / sum(counts));
+  const out = Object.fromEntries(Object.entries(counts).map(([kind, n]) => [kind, Math.round(n! * factor)])) as Record<string, number>;
+  const largest = Object.keys(counts).sort((a, b) => counts[b]! - counts[a]!)[0]!, difference = total - sum(out);
+  out[largest] = out[largest]! + (exact ? difference : Math.max(0, difference));
+  return out;
 }
-const openFactor = Math.max(1, 40 / sum(profile.open)), caretakerFaults = Math.max(5, Math.round(profile.faults.caretaker * openFactor));
-/** What the seed holds: the profile's counts, never fewer than the case names. Faults are open items in the backlog. */
-export const seedCounts = {
-  done: atLeast(profile.done, 5_000) as SeedProfile['done'],
-  open: atLeast(profile.open, 40) as SeedProfile['open'],
-  caretakerFaults,
-  otherFaults: Math.max(0, Math.round(profile.faults.open * openFactor) - caretakerFaults),
-};
-seedCounts.open.backlog = Math.max(seedCounts.open.backlog!, seedCounts.caretakerFaults + seedCounts.otherFaults);
+/** How many done and open items a seed holds: the case's counts when unnamed, or a smaller store of the same shape (GY-5616: 2,000 and 15). */
+export interface SeedSize { done: number; open: number }
+/** What a seed holds: the profile's counts, never fewer than the case names; a sized one the same proportions at its counts. Faults are open items in the backlog. */
+export function seedCountsOf(size?: SeedSize) {
+  // One open item is held blocked beside the stages (the seed's `plan`), so a sized seed's stages total one fewer.
+  const open = inProportion(profile.open, size ? size.open - 1 : 40, !!size) as SeedProfile['open'];
+  const caretakerFaults = Math.max(size ? 1 : 5, Math.round(profile.faults.caretaker * (size ? sum(open) / sum(profile.open) : 1)));
+  const counts = {
+    done: inProportion(profile.done, size?.done ?? 5_000, !!size) as SeedProfile['done'],
+    open, caretakerFaults,
+    otherFaults: Math.max(0, Math.round(profile.faults.open * (size ? sum(open) / sum(profile.open) : 1)) - caretakerFaults),
+    /** How much larger the open board is than the profile's: the goals its open items carry scale with it. */
+    openFactor: size ? sum(open) / sum(profile.open) : Math.max(1, 40 / sum(profile.open)),
+  };
+  counts.open.backlog = Math.max(counts.open.backlog!, counts.caretakerFaults + counts.otherFaults);
+  return counts;
+}
+export const seedCounts = seedCountsOf();
 
 // The made-up shop the seed's words come from. No real install's text is here.
 const subjects = ['orders', 'search', 'the cart', 'checkout', 'product pages', 'the mobile app', 'email receipts', 'stock counts', 'delivery slots', 'saved cards', 'gift cards', 'reviews', 'the help centre', 'the store finder', 'price labels', 'returns', 'wish lists', 'notifications'];
@@ -103,8 +115,8 @@ const hour = 3_600_000, day = 24 * hour;
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 const iso = (at: number) => new Date(at).toISOString();
 
-/** Fill the migrated database at `url` with the seed. */
-async function seed(url: string) {
+/** Fill the migrated database at `url` with the seed in the shape `counts` names. */
+async function seed(url: string, counts = seedCounts) {
   const store = new Store(url);
   await store.init();
   // Leases outlive the screenshots: a seeded builder is still building whenever the seed is read.
@@ -155,7 +167,7 @@ async function seed(url: string) {
     closed = await closeWork(services, operator, closed.id, { kind: 'obsolete', reason: 'Seeded as closed' }, randomUUID());
 
     // ── Every other closed item: copies of those two over the install's span, the latest week at its measured pace. ──
-    const done = seedCounts.done, total = sum(done);
+    const done = counts.done, total = sum(done);
     const recent = Math.min(total, Math.max(1, Math.round(profile.pace.lastWeekPerDay * 7))), earlier = total - recent;
     const pacePerItem = earlier > 0 ? (profile.pace.spanDays - 7) / earlier : 0;
     const deliveredTemplate = delivered, closedTemplate = closed;
@@ -209,10 +221,10 @@ async function seed(url: string) {
       faultKey: caretaker ? `caretaker-fault:${createHash('sha256').update(`seed-${n}`).digest('hex').slice(0, 16)}` : undefined,
       reason: caretaker ? 'Filed by the caretaker' : 'Filed by the loop from a failed diagnostic',
     });
-    for (let n = 1; n <= seedCounts.caretakerFaults; n++) await step(operator, 'create', null, fault(n, true));
-    for (let n = 1; n <= seedCounts.otherFaults; n++) await step(operator, 'create', null, fault(n, false));
-    const stages = (['backlog', 'ready', 'build', 'review'] as const).flatMap(stage => Array(Math.max(0, seedCounts.open[stage]! - (stage === 'backlog' ? seedCounts.caretakerFaults + seedCounts.otherFaults : 0))).fill(stage));
-    const openGoals = Math.min(stages.length, Math.round(profile.goals.withGoal.open * openFactor));
+    for (let n = 1; n <= counts.caretakerFaults; n++) await step(operator, 'create', null, fault(n, true));
+    for (let n = 1; n <= counts.otherFaults; n++) await step(operator, 'create', null, fault(n, false));
+    const stages = (['backlog', 'ready', 'build', 'review'] as const).flatMap(stage => Array(Math.max(0, counts.open[stage]! - (stage === 'backlog' ? counts.caretakerFaults + counts.otherFaults : 0))).fill(stage));
+    const openGoals = Math.min(stages.length, Math.round(profile.goals.withGoal.open * counts.openFactor));
     // The blocked item waits for its cause back among the ready ones; the held one is kept in the backlog.
     const claimed = stages.filter(stage => stage !== 'backlog' && stage !== 'review');
     const plan = [...claimed, 'blocked', ...stages.filter(stage => stage === 'review'), ...stages.filter(stage => stage === 'backlog')];
@@ -248,17 +260,17 @@ async function seed(url: string) {
   }
 }
 
-/** The seed as its template cluster is built from it (src/e2e/realistic-seed-server.ts): this file and the profile are its sources. */
-const template: SeedTemplate = { source: `${readFileSync(fileURLToPath(import.meta.url), 'utf8')}\n${profileText}`, fill: seed };
+/** The seed as its template cluster is built from it (src/e2e/realistic-seed-server.ts): this file, the profile and its size are its sources. */
+const templateOf = (size?: SeedSize): SeedTemplate => ({ source: `${readFileSync(fileURLToPath(import.meta.url), 'utf8')}\n${profileText}\n${JSON.stringify(size ?? null)}`, fill: url => seed(url, seedCountsOf(size)) });
 
 /**
- * A disposable cluster holding the seed: `restore(name)` copies it into a new database `name` and
- * answers its URL; `stop` stops the cluster and removes it.
+ * A disposable cluster holding the seed in the shape `size` names: `restore(name)` copies it into a new database `name`
+ * and answers its URL; `stop` stops the cluster and removes it.
  */
-export const startSeededPostgres = () => startPostgres(template);
+export const startSeededPostgres = (size?: SeedSize) => startPostgres(templateOf(size));
 
 /**
  * The real control plane serving the built dashboard in `dist` on a fresh copy of the seed: what a
  * reviewer's screenshots of a dashboard change are taken from.
  */
-export const serveSeed = (dist: string) => serve(dist, template);
+export const serveSeed = (dist: string, size?: SeedSize) => serve(dist, templateOf(size));

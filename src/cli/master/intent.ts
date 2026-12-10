@@ -9,6 +9,7 @@ import { installationRoot } from '../../release.js';
 import { remainingBlockerNotice } from '../../master/unblock.js';
 import { holdNotice } from '../../model/next-action.js';
 import { listHerdrAgents } from '../../master/herdr.js';
+import { settledDeliveries, type PlaneRead } from '../../server/work-view.js';
 import { promoteToAutonomy, assertPromotionRoute } from '../../master/promotion.js';
 import { readDaemonState } from '../../daemon/state.js';
 import { wholeDocument } from '../../model/work-summary.js';
@@ -24,13 +25,13 @@ import { setting } from '../../setting.js';
  * post-deploy (GY-1660), and so is an item of nothing but declared verifications (GY-1685).
  */
 export async function derivedIntent(id: 'create' | 'requirements', args: string[],
-  deps: { coordinator: (path: string) => Promise<any>; mutate: (path: string, data: unknown, requestId?: string, credential?: string) => Promise<any>; token: () => Promise<string>; forPerson?: string }) {
+  deps: { coordinator: PlaneRead; mutate: (path: string, data: unknown, requestId?: string, credential?: string) => Promise<any>; token: () => Promise<string>; forPerson?: string }) {
   const file = id === 'create' ? args[0] : args[1], reason = args.slice(id === 'create' ? 1 : 2).join(' ').trim();
   if (!file || id === 'requirements' && !args[0]) throw new Error(id === 'create' ? 'Use master create FILE REASON' : 'Use master requirements GY-N FILE REASON');
   if (!reason) throw new Error(`master ${id} needs a REASON; every agent decision is attributable`);
   const input = JSON.parse(await readFile(file, 'utf8'));
   if (id === 'create' && deps.forPerson && input.owner === undefined) input.owner = deps.forPerson;
-  const listed: Work | undefined = id === 'requirements' ? (await deps.coordinator('work-snapshot')).work.find((item: Work) => item.id === args[0] || item.key === args[0]) : undefined;
+  const listed: Work | undefined = id === 'requirements' ? (await deps.coordinator('work-snapshot', undefined, undefined, settledDeliveries)).work.find((item: Work) => item.id === args[0] || item.key === args[0]) : undefined;
   // A settled delivery is a summary in the snapshot (GY-422); its requirements are read whole.
   const work = listed && await wholeDocument(listed, deps.coordinator);
   if (id === 'requirements' && !work) throw new Error(`Unknown work item ${args[0]}`);

@@ -19,19 +19,29 @@ const summaryCaches = new WeakMap<pg.Pool, { id: string; built: number; entries:
  * index's stored settled form without prose, with its bounded timeline, recent sessions and
  * completed-action count. A reader that needs one delivered item's history asks for that document.
  *
+ * GY-5616: without `withSettled` is the read with no view asked for: the open items alone (`stage` is not
+ * `done`), whole, without one settled summary, so it costs what the open board costs and answers no
+ * cursor; a reader of settled deliveries names `view=bounded`.
+ *
  * Settled summaries are kept per pool (GY-3187): every write to an item rewrites its index row, so
  * the row's `xmin` versions the summary, and a poll reads the settled index rows alone, rebuilding
  * only the summaries whose row changed (or aged past `summaryMaxAgeMs`), never every settled document.
  *
- * Every answer carries a `cursor`. A poll that passes the previous one as `since` (GY-3231: the
- * dashboard) gets the open items whole and only the settled summaries rebuilt after it, marked
+ * Every answer with the summaries carries a `cursor`. A poll that passes the previous one as `since` (GY-3231:
+ * the dashboard, before it had its own view) gets the open items whole and only the settled summaries rebuilt after it, marked
  * `delta: true`, instead of every settled delivery again: 26 MB every five seconds outran a remote
  * browser's poll, so newly filed items never showed. A cursor from another process is answered whole.
  */
-export async function boundedSnapshot(pool: pg.Pool, since?: string | null): Promise<{ work: Work[]; now: string; jobs: IntegrationJob[]; cursor: string; delta?: true }> {
+export async function boundedSnapshot(pool: pg.Pool, since?: string | null, withSettled = true): Promise<{ work: Work[]; now: string; jobs: IntegrationJob[]; cursor?: string; delta?: true }> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    if (!withSettled) {
+      const rows = (await client.query(`SELECT w.number, w.document FROM work_index i JOIN work_items w ON w.id = i.id WHERE i.stage <> 'done'`)).rows;
+      const meta = (await client.query("SELECT statement_timestamp() AS observed_at, (SELECT COALESCE(jsonb_agg(jsonb_build_object('work_id',work_id,'available_at',available_at,'locked_until',locked_until,'error',error,'deferred_reason',deferred_reason,'unobserved',unobserved)), '[]'::jsonb) FROM jobs) AS jobs")).rows[0];
+      await client.query('COMMIT');
+      return { work: rows.sort((a, b) => Number(a.number) - Number(b.number)).map(row => row.document), now: meta.observed_at.toISOString(), jobs: meta.jobs };
+    }
     const caches = summaryCaches.get(pool) ?? { id: randomUUID(), built: 0, entries: new Map<string, Cached>() };
     summaryCaches.set(pool, caches);
     const cache = caches.entries;
