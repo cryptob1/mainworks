@@ -10,8 +10,16 @@ import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { servingFixture } from './helpers/architecture-serve.js';
 import { queueWorkspace } from './helpers/architecture-rulings-fixture.js';
+import { listen } from './helpers/http-server.js';
+import { lifecycle } from './helpers/work-lifecycle.js';
 import { extractArchitecture } from '../src/architecture/extract.js';
+import { startSeededPostgres } from '../src/e2e/realistic-seed.js';
+import { Store } from '../src/store.js';
+import { Engine } from '../src/engine.js';
+import { server } from '../src/server.js';
 import type { Principal } from '../src/model.js';
+import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
+import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 
 // GY-5659 AC-1/AC-2, over the real control plane on a full workload: this repository's own tree (the graph the
 // live Map draws) plus a workspace with one inferred table queue, served by the real serve pass. A second read with
@@ -36,9 +44,9 @@ useTestStore('map-architecture-cached', { repository, credentials: [loop, owner,
 after(() => restoreEnv?.());
 
 /** One GET, timed from the request to its headers (the server's time plus a local hop). */
-async function get(path: string, etag?: string) {
+async function get(path: string, etag?: string, base = url) {
   const started = performance.now();
-  const response = await fetch(`${url}/api/${path}`, { headers: { Authorization: `Bearer ${token(owner)}`, ...(etag ? { 'If-None-Match': etag } : {}) } });
+  const response = await fetch(`${base}/api/${path}`, { headers: { Authorization: `Bearer ${token(owner)}`, ...(etag ? { 'If-None-Match': etag } : {}) } });
   const ms = performance.now() - started;
   return { status: response.status, etag: response.headers.get('etag'), body: await response.text(), ms };
 }
@@ -113,4 +121,49 @@ test('e2e:map-architecture-cached — a repeat Map read answers from the cache w
   const again = await get('architecture', moved.etag!);
   assert.equal(again.status, 304);
   assert.ok(again.ms < 100, `the read after the new revision answers in ${again.ms.toFixed(0)} ms`);
+});
+
+// AC-2 on the live install's volumes: the realistic seed (5,000 closed and 48 open items) with a Builder at work. The overlays
+// read with nothing changed answers from the cache in under 100 ms; a moved overlay or a newly claimed item shows on the next read.
+test('e2e:map-architecture-cached — over the realistic seed the overlays read answers from the cache in under 100 ms and follows overlay and lease changes', { timeout: 600_000 }, async () => {
+  const seedRepository = 'shopfloor/storefront-platform', builder: Principal = { id: 'builder', role: 'worker' };
+  const repo = await gitRepo({ label: 'map-overlays-cached', files: queueWorkspace('') });
+  const restoreRoot = patchEnv({ MAINWORKS_REPOSITORY_ROOT: repo.root }), policy = repositoryPolicy();
+  // The seeded items carry e2e: proofs, so this process declares the serve a head would use.
+  setRepositoryPolicy({ ...defaultRepositoryPolicy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+  const postgres = await startSeededPostgres();
+  let store: Store | undefined, close: (() => Promise<void>) | undefined;
+  try {
+    store = new Store(await postgres.restore('map_overlays_cached')); await store.init();
+    const engine = new Engine(store, 3_600, seedRepository);
+    const plane = await listen(server(engine, [owner, coordinator, builder].map(principal => ({ ...principal, token: token(principal) }))));
+    close = plane.close;
+    const post = (path: string, body: unknown, principal: Principal) => apiOk(plane.url, token(principal), path, { body });
+    const document = await extractArchitecture({ repo: repo.root, revision: repo.head });
+    await post('architecture/graphs', { repository: seedRepository, revision: repo.head, document }, coordinator);
+    await servingFixture(repo.root)(repo.head);
+    const worker = document.components.find(component => component.name === 'worker')!;
+    const criteria = [{ id: 'AC-1', text: 'Proven', proofs: ['e2e:fixture'] }];
+    const first = await lifecycle(engine, owner, { type: 'chore', title: 'Drain the outbox faster', criteria }, { claim: builder, workspace: { host } });
+    const place = (paths: string[]) => post('architecture/overlays', { repository: seedRepository, host, overlays: [{ work: first.id, key: first.key, host, paths, components: paths.length ? [{ id: worker.id, name: worker.name }] : [] }] }, coordinator);
+    await place(['apps/worker/src/poll.ts']);
+
+    const cold = await get('architecture/overlays', undefined, plane.url);
+    assert.equal(cold.status, 200);
+    const figureAt = (body: string, key: string) => (JSON.parse(body) as { figures: { key: string; at: string }[] }).figures.find(figure => figure.key === key)?.at;
+    assert.ok(figureAt(cold.body, first.key), 'the Builder stands at the building of its changed file');
+    const warm = await get('architecture/overlays', undefined, plane.url);
+    console.log(`map-architecture-cached: overlays over the seed: first ${cold.ms.toFixed(0)} ms, repeat ${warm.ms.toFixed(0)} ms`);
+    assert.ok(warm.ms < 100, `the overlays read with nothing changed answers in ${warm.ms.toFixed(0)} ms over the seed`);
+    assert.equal(warm.body, cold.body);
+
+    await place([]);
+    const moved = await get('architecture/overlays', undefined, plane.url);
+    assert.equal(figureAt(moved.body, first.key), undefined, 'a worktree with no changes leaves the building');
+    const second = await lifecycle(engine, owner, { type: 'chore', title: 'Retry the worker poll', criteria }, { claim: builder, workspace: { host } });
+    const claimed = await get('architecture/overlays', undefined, plane.url);
+    assert.ok((JSON.parse(claimed.body) as { items: { key: string }[] }).items.some(item => item.key === second.key), 'a newly claimed item shows on the next read');
+    const again = await get('architecture/overlays', undefined, plane.url);
+    assert.ok(again.ms < 100, `the overlays read after the change answers in ${again.ms.toFixed(0)} ms`);
+  } finally { await close?.(); await store?.close(); await postgres.stop(); restoreRoot(); setRepositoryPolicy(policy); }
 });
