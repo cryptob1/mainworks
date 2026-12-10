@@ -1,8 +1,8 @@
 import { after,before,describe,test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync,readFileSync } from 'node:fs';
-import { mkdir,readFile,realpath,writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { readFile,realpath } from 'node:fs/promises';
 import { dirname,join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listen } from './helpers/http-server.js';
@@ -27,6 +27,7 @@ import { gitRunnerFor,type GitRunner } from '../src/merge-writer/local-observati
 import { completionBody } from '../src/cli/complete.js';
 import { defaultChildRun,type ChildRun } from '../src/child-runner.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { answerCheckout } from './helpers/trial-checkout.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { admin,cloneDatabase,cloneFixtureRepo,closeTemplate,config,coordinator,credentials,effectsFor,ensureTemplate,fastImport,gitAsync,iso,isolatedFixture,repository,sha,start,token,worker } from './helpers/merge-executor-fixture.js';
 
@@ -226,36 +227,6 @@ test('unit:executor-push-leased-deploy-key-only — the push is `git push origin
   assert.throws(() => mergeWriterSettingsSchema.parse({ parallel: 7 }));
   assert.deepEqual(mergeWriterSettingsSchema.parse({ futureSetting: '/k', retrials: 'retired' }), { futureSetting: '/k' }, 'future settings survive normalization; retired values do not');
   assert.equal(loopConfig({ run: { mergeWriter: { deployKeyFile: '/k' } } }).run.mergeWriter?.deployKeyFile, '/k', 'run.mergeWriter is a master.json setting');
-});
-
-/** git as a trial sees it: `worktree add` checks out a tree holding this repository's mainworks.json and
- * package.json, and `cat-file -e REV:PATH` answers from that tree, failing for a path it lacks, as git does. */
-async function answerCheckout(checkout: { worktree: string }, command: string, args: string[]) {
-  if (command !== 'git') return;
-  if (args.includes('worktree') && args.includes('add')) {
-    checkout.worktree = args[args.indexOf('--detach') + 1]!;
-    await mkdir(checkout.worktree, { recursive: true });
-    for (const file of ['mainworks.json', 'package.json']) await writeFile(join(checkout.worktree, file), readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'));
-  }
-  if (args.includes('cat-file')) {
-    const [rev, path] = args.at(-1)!.split(/:(.*)/s);
-    if (!checkout.worktree || !existsSync(join(checkout.worktree, path!))) throw childFailure(128, '', `fatal: path '${path}' does not exist in '${rev}'`);
-  }
-}
-
-test('unit:merge-executor-pinned — a trial over a checkout holding mainworks.json finds its declaration there and never reads the former graphyard.json, so the trial passes', async () => {
-  const checkout = { worktree: '' };
-  const runner = recordingRun(async (command, args) => {
-    await answerCheckout(checkout, command, args);
-    if (command === 'node' && args[0] === 'scripts/ci-tests.mjs') return 'affected: 1 of 5 test files are affected by 1 changed file(s)\ntests/a.test.ts\n';
-    if (command === 'node' && args.includes('tests/helpers/run-tests.ts')) return ['TAP version 13', '# Subtest: tests/a.test.ts', '    ok 1 - unit:alpha-works — the thing', '    1..1', 'ok 1 - tests/a.test.ts', '1..1', ''].join('\n');
-    return '';
-  });
-  const verdict = await runMergeTrial({ root: '/coordinator', base: await temporaryDirectory('merge-trial-base'), mergeSha: sha('pinned'), changedFiles: ['src/app.ts'], proofs: ['unit:alpha-works'], proofFiles: ['tests/a.test.ts'], timeoutMs: 60_000, key: 'GY-1', temporaryRoots: [await temporaryDirectory('executor-trial')], checkoutRoots: [], run: runner.run, remove: async () => {}, cores: 2 });
-  assert.deepEqual([verdict.build, verdict.tests], ['pass', { passed: 1, failed: [], files: 1 }], verdict.logTail);
-  const probed = runner.calls.filter(call => call.args.includes('cat-file')).map(call => call.args.at(-1)!.split(':')[1]);
-  assert.ok(probed.includes('mainworks.json'), `the trial looked for mainworks.json: ${probed.join(', ')}`);
-  assert.ok(!probed.includes('graphyard.json'), `found under its current name, the former name is never asked for: ${probed.join(', ')}`);
 });
 
 test('unit:executor-trial-runs-criterion-tests — the trial\'s selection is the affected pre-merge files plus every test file whose cases carry one of the item\'s unit:/integration: proof ids (found by git grep at the merge commit), the run is read as TAP, and the record stores per-proof executed and failed counts beside the failing files', async () => {
