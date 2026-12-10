@@ -7,7 +7,8 @@ import { caretakerFaults, caretakerFilings, newestCaretakerReport } from './care
 import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
 import { z } from 'zod';
-import { demand, type Work } from '../../model.js';
+import { demand, type Principal, type Work } from '../../model.js';
+import { refreshed, statusRefreshOff, tickFleet } from '../status-refresh.js';
 import type { IntegrationJob } from '../../coordination.js';
 import { parseEventHistoryQuery, readEventHistory } from '../../events-history.js';
 import { delegationSnapshot } from '../../delegation.js';
@@ -53,7 +54,7 @@ async function computeFlow(services: any, now: number): Promise<FlowStored> {
   const { engine, repository } = services;
   const { servingRoot, read } = servingCheckout(engine);
   const deploys = servingRoot ? readDeployHistory(servingRoot, repository ?? null) : [];
-  const work = await engine.store.fleet();
+  const work = await tickFleet(engine.store, now);
   return { at: now, work, flow: await readFlow(engine.store.pool, work, now, { repository, deploys, git: read, releaseFlakes: servingRoot ? readGateRecord(gateRecordPath(servingRoot))?.flakes : [] }) };
 }
 /** GY-5456: the flow's first computation starts with the server (src/server/main.ts), so the first read after a restart finds a report sooner; a read never waits for it. */
@@ -62,6 +63,168 @@ export const measureFlowAtStart = (services: any) => startFlow(services.engine.s
 
 // GY-5113: `servingCheckout` lives in ../serving-checkout.ts, a leaf outside this module's import cycle, so readers inside it re-export it.
 export { servingCheckout };
+
+type Visible = <T extends { id: string; key: string }>(items: T[]) => T[];
+/** The identity the background refresher reads as: every item, every field a dashboard reader sees. */
+const refreshActor: Principal = { id: 'status-refresh', role: 'admin' };
+
+/**
+ * GY-5660: what /api/status reads from the database, git and the deploy records, computed once per refresh for
+ * every unscoped reader (src/server/status-refresh.ts), or per request for a scoped operator agent or reporter.
+ */
+async function statusFacts(services: any, actor: Principal, operatorVisible: Visible) {
+  const { engine, repository } = services;
+  const jobs = actor.role === 'operator-agent' ? [] : (await engine.store.pool.query('SELECT work_id,available_at,locked_until,attempts,error FROM jobs WHERE error IS NOT NULL ORDER BY available_at LIMIT 50')).rows;
+  // Observation jobs rescheduled three times in a row without an observation (GY-506): the
+  // merge-queue deadlock shape, raised by master status rather than left for someone to diagnose.
+  const starvedJobs = actor.role === 'operator-agent' ? [] : await engine.store.starvedJobs();
+  const observedAt = (await engine.store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
+  // Settled deliveries as the work index's summary (GY-1376): this read never loads every document.
+  const visibleWork = operatorVisible(await tickFleet(engine.store, observedAt.getTime()));
+  // The managed repository's own serving (GY-2964), for every install managing a repository other
+  // than Mainworks's own: what the deploy record naming it serves and how far the base branch the
+  // shared checkout holds is ahead. This process's build and the production watch observe the
+  // control plane's own code, never another repository's release, so its header reads from here;
+  // an install managing Mainworks itself keeps the production watch's release line.
+  const { runner, servingRoot, read } = servingCheckout(engine);
+  const deploy = repository && repository.toLowerCase() !== mainworksRepository
+    ? await managedDeploy(repository, engine.baseBranch, setting('REPOSITORY_ROOT'), runner)
+    : null;
+  // Master status's serving block over the API (GY-2976): what the deploy record naming this
+  // repository, or the repository's declared serve, serves — the served commit, whether it is
+  // main, the URL and the last build failure, with the serve fields null when nothing is
+  // declared. Read from the checkout this process serves from: MAINWORKS_REPOSITORY_ROOT, else
+  // its own working directory's git toplevel, so a served head reports its own serving.
+  const serving = await servingReport(servingRoot, repository ?? '', engine.baseBranch, read && (async args => (await read(args)).trim()));
+  // GY-3452: what users have — the commit app.healthUrl answers, else the one served here or
+  // the production watch observed — and the merged items it does not contain yet, so the top
+  // bar and the Work page count shipped as live, both from this one answer.
+  const watched = services.production?.status();
+  const servedCommit = serving.commit ?? (watched?.observedAt && !watched.error ? watched.serving : null);
+  const servedAt = serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null);
+  // GY-5428: the merged items not live are the ones past the commit Delivery counts 'awaiting release' from, so a
+  // goal's Verified live and Delivery name the same changes as waiting.
+  const live = actor.role === 'operator-agent' ? null : await liveRelease(servingRoot, await countedServing(servingRoot, servedCommit), serving.main, visibleWork, read);
+  // When app.healthUrl is configured, Delivery reads only its health observation (never a deploy/build fallback);
+  // otherwise, the install's own serving commit (deploy/serve record or running build) is what it observes serving.
+  const observed = actor.role === 'operator-agent' ? null
+    : healthUrlIn(servingRoot) ? await observedServing(servingRoot, observedAt.getTime())
+    : servedCommit ? { commit: servedCommit, at: servedAt ?? observedAt.toISOString(), stale: false } : null;
+  const deliveryMain = observed && observed.commit !== serving.commit ? await readMainAndPending(servingRoot, engine.baseBranch, observed.commit, read) : serving;
+  // GY-3434: where the app runs — main's app.url, machine, served commit and deploy time.
+  const app = await appRelease(read, serving, loopRegistry(engine).live(observedAt)?.hosts?.find(host => host.local)?.host ?? hostname());
+  // GY-3527: merges in the last 24 hours, release-to-merge time over the last 10 merges and the open item released longest ago, for the Work page's speed line.
+  const timed = pipelineItems(visibleWork);
+  const gate = servingRoot ? readGateRecord(gateRecordPath(servingRoot)) : null;
+  const released = new Map<string, number>((await engine.store.pool.query("SELECT work_id, min(created_at) AS at FROM events WHERE kind='ready' AND work_id = ANY($1::uuid[]) GROUP BY work_id", [timed.map(item => item.id)])).rows.map((row: any) => [row.work_id, (row.at as Date).getTime()]));
+  const hidden = actor.role === 'operator-agent' || actor.role === 'reporter';
+  return { visibleWork, gate, starvedJobs, jobs, deploy, serving,
+    deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(deliveryMain, observed, gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null, servingRoot ? readBranchDeploys(servingRoot) : null),
+    live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()), app,
+    // GY-3399: the week's batch-gate reverts beside the week's gates removed, each naming its items, for the header.
+    thisWeek: servingRoot && actor.role !== 'operator-agent' ? await thisWeekReport(servingRoot, observedAt.getTime()) : null,
+    // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
+    owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),
+    // GY-3593: the caretaker's newest report; Home shows its "needs the owner" lines under Needs you.
+    caretaker: hidden ? null : await newestCaretakerReport(engine.store.pool),
+    // GY-5269: the faults the dashboard itself reported, each once per page and kind, for the Caretaker list.
+    dashboardFaults: hidden ? null : await caretakerFaults(engine.store.pool),
+    // GY-5436: where each fault the caretaker filed in the last day went, for the Caretaker list.
+    caretakerFilings: hidden ? null : await caretakerFilings(engine.store.pool, observedAt.getTime()),
+    // The fleet as the registry holds it: each account's runtime, model, eligibility, sessions,
+    // quota and reset time. A read naming `?host=` (or the executor-host header) judges placement for that executor.
+    fleet: hidden ? null : await services.agentRegistry.snapshot(null),
+    // GY-5148: a verified deploy the watch still holds is what the release line names, unless the release check itself is held on a failed batch: that red check is the thing to fix.
+    deployWait: servingRoot && !gate?.held ? deployWaitLine(readControlPlaneRecord(controlPlaneRecordPath(servingRoot)), observedAt.getTime()) : null,
+  };
+}
+
+/** GY-5660: the status answer: FACTS as computed AT, and what this process holds in memory as of NOW. */
+async function statusAnswer(services: any, actor: Principal, facts: Awaited<ReturnType<typeof statusFacts>>, at: number, now: number) {
+  const { engine, repository, principals, limits, build, production } = services;
+  const { visibleWork, gate, deployWait, ...read } = facts;
+  const observedAt = new Date(now), loop = loopRegistry(engine).live(observedAt);
+  // What waits on the operator, derived from the human-only rule table (model/human-request.ts)
+  // on the read every client polls, so the Needs you page renders that table (GY-102).
+  // GY-4345: and each build machine whose helper cannot self-update, with the exact host add command, so the Lead and the page read it here.
+  const humanOnly = humanOnlyRows(await humanOnlySubjects(services, visibleWork), loop?.hosts, now);
+  const merger = await reportedLoopMerger(loopRegistry(engine), (text, values) => engine.store.pool.query(text, values), observedAt);
+  const status = { ...read, workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, delegation: delegationSnapshot(principals.map((p: any) => p.actor), visibleWork, now, limits), repository: repository || null,
+    baseBranch: engine.baseBranch,
+    // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change, for Home's status line.
+    codeSize: codeSizeSummary(gate),
+    // GY-4116: the deploy commands run for the latest verified commit, with the changes it carries, for each change's page.
+    deploys: gate?.deploy ?? null,
+    // GY-5163: each merge the batch gate judged, by item, verified or reverted, for each item's stage strip.
+    gateMerges: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate?.merges ?? [] : [],
+    // GY-3601, GY-4934, GY-5250, GY-5388: since when the release check on main has tried without passing, any bisect-ended notice,
+    // the in-flight check's slot-wait timing, live step and failing checks, and a hold's reason, for Home to name the cause.
+    releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}),
+      ...(flight ? { tip: flight.tip, startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0, step: gateInFlightSummary(flight)?.step ?? null, failing: [...new Set(Object.values(flight.results ?? {}).flat())].sort() } : {}),
+      ...(gate?.held ? { held: gate.held.reason } : {}), ...(timedOut => timedOut ? { timedOut: { times: timedOut.times, step: timedOut.step, next: timedOut.next } } : {})(gateTimeout(gate)) } : null)(
+      releaseCheckSince(gate, visibleWork),
+      releaseCheckNotice(gate),
+      gate?.held ? null : gate?.inFlight ?? null,
+    ),
+    // GY-5632: while approved heads wait for a red main to verify, the one line naming the failing case and how many wait.
+    mergesPaused: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? mergesPaused(gate, visibleWork) : null,
+    // GY-3483: the checks running now, for the header — merge trials the merge writer has in flight
+    // (an intent with no trial verdict yet) and a batch gate run on main.
+    checksRunning: visibleWork.filter(item => item.mergeLedger?.state === 'intent' && !item.mergeLedger.trial && currentMergeStep(item, now)?.fresh).length
+      + (gate?.inFlight ? 1 : 0),
+    // GY-3348: the host's CPU as the live loop last named it on its coordination read — the
+    // Workers page's pressure and steal figures; null while no live loop names any.
+    cpu: loop?.cpu ?? null,
+    // GY-3407: every host the live loop reads — this machine and each added one — for the Workers page's host list.
+    hosts: loopRegistry(engine).hosts(observedAt),
+    // GY-3438: every live agent session's CPU and memory use against its caps, for the Workers page.
+    sessions: loop?.sessions ?? [],
+    // The installation facts the master and doctor raise as attention: capacity variables
+    // that no longer cover the roster, what production serves against the base branch, and
+    // the build/protocol the CLI checks before brokering a merge. Production names work
+    // items across the repository, so a scoped operator agent does not see it.
+    // The production environment this process is configured with (MAINWORKS_PRODUCTION_ENVIRONMENT,
+    // else `production`), so the dashboard reads a release under the name production watches.
+    delegationLimits: services.delegationLimits, build, repositoryPolicy: repositoryPolicy(), production: actor.role === 'operator-agent' ? null : production?.status() ?? null, productionEnvironment: productionEnvironmentFromEnv(),
+    // Delivery defaults, applications and case bindings (GY-1901).
+    project: projectDelivery(),
+    // The first-run facts the Setup page and `mainworks up` read beside the App and the fleet (GY-1419):
+    // whether a master loop is live, and who reviews and merges as the live loop names it (GY-1501):
+    // `supervised` drops the reviewer App and reviewing account from the Setup checklist.
+    setup: { loop: !!merger?.live,
+      // GY-4822: when the loop last named a master pane, so the Lead page says when the Lead last was attached once none reaches it.
+      leadAttachedAt: loopPanesRegistry(engine).attachedAt,
+      // GY-5320: the Lead's last plan review (`{ at, cause }`), so the Lead page shows when it last reviewed the plan and why.
+      lastReview: loop?.lastReview ?? null,
+      supervision: loop?.supervision ?? null,
+      // GY-3101: and whether the loop alerts the operator directly when queued work can neither start nor merge (null while the live loop names nothing, an older loop).
+      alerts: loop?.alerts ?? null,
+      // GY-3225: and the standing checkout-trust refusal the live loop raised (an untrusted checkout carrying repository Claude configuration), for the Setup checklist's one item.
+      checkoutTrust: loop?.checkoutTrust ?? null,
+      // GY-3299: and the loop's standing worker-pool growth failure, for Needs you.
+      workerGrowth: loop?.workerGrowth ?? null,
+      // GY-3293: and the standing repeated step-failure line the live loop raised (a cycle step failing the same way ten consecutive cycles), for the Setup checklist's Needs you item.
+      stepFailure: loop?.stepFailure ?? null,
+      // GY-3336: and the standing fetch refusal the live loop raised (the remote refusing the base branch's fetch), quoting the remote's words and the fix, for the Setup checklist's one item.
+      fetchRefusal: loop?.fetchRefusal ?? null,
+      // GY-3432: and the stall alarm the live loop raised, for the Master page.
+      stallAlarm: loop?.stallAlarm ?? null,
+      pinnedCli: loop?.pinnedCli ?? null,
+      // GY-4489: consecutive failed cycles incident (after 3+ failures), for Home and status.
+      cycleFailure: loop?.cycleFailure ?? null,
+      // and the pane server its agents run in as that loop last named it (GY-1511).
+      panes: loop ? loopPanesRegistry(engine).latest : null,
+      // GY-3277: and where this install's parts run as it last named them — units, containers, port, URL, directories, CLI — for the Setup page's panel.
+      where: loop ? loopWhereRegistry(engine).latest : null },
+    // GY-4490: the server's last reconciliation tick time, so status flags CPU starvation past 10 s.
+    lastReconcile: (tick => tick ? { at: tick.at, ms: tick.ms } : null)(engine.reconcileTicks.at(-1)),
+    now: observedAt.toISOString(), release: releaseInfo(), schema: schemaVersion,
+    // GY-5660: when the database and git reads above were made, and how long ago.
+    asOf: new Date(at).toISOString(), ageSeconds: Math.max(0, Math.round((now - at) / 1000)) };
+  // GY-5123: the Overview's bottleneck, the same one the loop wakes the Lead with once it has stood 30 minutes.
+  // GY-5434: the Builders line's account refusals as the loop last recorded a load wait, so an item waiting for a Builder reads why on the Overview.
+  return { ...status, buildersWait: loop?.buildersWait ?? null, bottleneck: overviewBottleneck(status as any, visibleWork, now, deployWait) };
+}
 
 export const statusRoutes = defineRoutes('status', [
   { method: 'GET', path: '/api/work-replay', async handle({ services, url, operatorVisible }) {
@@ -75,7 +238,7 @@ export const statusRoutes = defineRoutes('status', [
   { method: 'GET' as const, path: '/api/flow', handle: ({ services, operatorVisible }: any) => sharedFlow(services.engine.store, Date.now(), now => computeFlow(services, now), operatorVisible) },
   // GY-5329: its own read, of only the items the alarm judges, not the flow's whole 7-day ledger.
   { method: 'GET' as const, path: '/api/not-moving', handle: ({ services, operatorVisible }: any) => sharedNotMoving(services.engine.store, Date.now(), async now => {
-    const work = await services.engine.store.fleet();
+    const work = await tickFleet(services.engine.store, now);
     return { at: now, work, stall: await readNotMoving(services.engine.store.pool, work, now) };
   }, operatorVisible) },
   // GY-3757: the slowest database query of the last 10 minutes when it ran past 3 s, for master status; `name` keeps the queries whose name starts with it.
@@ -90,149 +253,18 @@ export const statusRoutes = defineRoutes('status', [
     return { slowest: slowestQuery(Date.now(), url.searchParams.get('name') ?? ''), lockHold: longestLockHold(), lastReconcile: tick ? { at: tick.at, ms: tick.ms } : null };
   } },
   {
+    // GY-5660: the expensive reads (database, git, deploy records) come from the background refresher, at most 10 s
+    // old, with their age in `asOf` and `ageSeconds`; what this process holds in memory is read per request.
     method: 'GET', path: '/api/status',
     async handle({ actor, req, url, services, operatorVisible }) {
-      const { engine, repository, principals, limits, build, production } = services;
-      const jobs = actor.role === 'operator-agent' ? [] : (await engine.store.pool.query('SELECT work_id,available_at,locked_until,attempts,error FROM jobs WHERE error IS NOT NULL ORDER BY available_at LIMIT 50')).rows;
-      // Observation jobs rescheduled three times in a row without an observation (GY-506): the
-      // merge-queue deadlock shape, raised by master status rather than left for someone to diagnose.
-      const starvedJobs = actor.role === 'operator-agent' ? [] : await engine.store.starvedJobs();
-      const observedAt = (await engine.store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
-      // Settled deliveries as the work index's summary (GY-1376): this read never loads every document.
-      const work = await engine.store.fleet();
-      const visibleWork = operatorVisible(work);
-      // What waits on the operator, derived from the human-only rule table (model/human-request.ts)
-      // on the read every client polls, so the Needs you page renders that table (GY-102).
-      // The production environment this process is configured with (MAINWORKS_PRODUCTION_ENVIRONMENT,
-      // else `production`), so the dashboard reads a release under the name production watches.
-      const productionEnvironment = productionEnvironmentFromEnv();
-      // GY-4345: and each build machine whose helper cannot self-update, with the exact host add command, so the Lead and the page read it here.
-      const humanOnly = humanOnlyRows(await humanOnlySubjects(services, visibleWork), loopRegistry(engine).live(observedAt)?.hosts, observedAt.getTime());
-      const loop = await reportedLoopMerger(loopRegistry(engine), (text, values) => engine.store.pool.query(text, values), observedAt);
-      // The managed repository's own serving (GY-2964), for every install managing a repository other
-      // than Mainworks's own: what the deploy record naming it serves and how far the base branch the
-      // shared checkout holds is ahead. This process's build and the production watch observe the
-      // control plane's own code, never another repository's release, so its header reads from here;
-      // an install managing Mainworks itself keeps the production watch's release line.
-      const { runner, servingRoot, read } = servingCheckout(engine);
-      const deploy = repository && repository.toLowerCase() !== mainworksRepository
-        ? await managedDeploy(repository, engine.baseBranch, setting('REPOSITORY_ROOT'), runner)
-        : null;
-      // Master status's serving block over the API (GY-2976): what the deploy record naming this
-      // repository, or the repository's declared serve, serves — the served commit, whether it is
-      // main, the URL and the last build failure, with the serve fields null when nothing is
-      // declared. Read from the checkout this process serves from: MAINWORKS_REPOSITORY_ROOT, else
-      // its own working directory's git toplevel, so a served head reports its own serving.
-      const serving = await servingReport(servingRoot, repository ?? '', engine.baseBranch, read && (async args => (await read(args)).trim()));
-      // GY-3452: what users have — the commit app.healthUrl answers, else the one served here or
-      // the production watch observed — and the merged items it does not contain yet, so the top
-      // bar and the Work page count shipped as live, both from this one answer.
-      const watched = production?.status();
-      const servedCommit = serving.commit ?? (watched?.observedAt && !watched.error ? watched.serving : null);
-      const servedAt = serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null);
-      // GY-5428: the merged items not live are the ones past the commit Delivery counts 'awaiting release' from, so a
-      // goal's Verified live and Delivery name the same changes as waiting.
-      const live = actor.role === 'operator-agent' ? null : await liveRelease(servingRoot, await countedServing(servingRoot, servedCommit), serving.main, visibleWork, read);
-      // When app.healthUrl is configured, Delivery reads only its health observation (never a deploy/build fallback);
-      // otherwise, the install's own serving commit (deploy/serve record or running build) is what it observes serving.
-      const observed = actor.role === 'operator-agent' ? null
-        : healthUrlIn(servingRoot) ? await observedServing(servingRoot, observedAt.getTime())
-        : servedCommit ? { commit: servedCommit, at: servedAt ?? observedAt.toISOString(), stale: false } : null;
-      const deliveryMain = observed && observed.commit !== serving.commit ? await readMainAndPending(servingRoot, engine.baseBranch, observed.commit, read) : serving;
-      // GY-3434: where the app runs — main's app.url, machine, served commit and deploy time.
-      const app = await appRelease(read, serving, loopRegistry(engine).live(observedAt)?.hosts?.find(host => host.local)?.host ?? hostname());
-      // GY-3527: merges in the last 24 hours, release-to-merge time over the last 10 merges and the open item released longest ago, for the Work page's speed line.
-      const timed = pipelineItems(visibleWork);
-      const gate = servingRoot ? readGateRecord(gateRecordPath(servingRoot)) : null;
-      const released = new Map<string, number>((await engine.store.pool.query("SELECT work_id, min(created_at) AS at FROM events WHERE kind='ready' AND work_id = ANY($1::uuid[]) GROUP BY work_id", [timed.map(item => item.id)])).rows.map(row => [row.work_id, (row.at as Date).getTime()]));
-      const status = { workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, app, delegation: delegationSnapshot(principals.map(p => p.actor), visibleWork, observedAt.getTime(), limits), repository: repository || null,
-        baseBranch: engine.baseBranch, starvedJobs, jobs, deploy, serving,
-        deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(deliveryMain, observed, gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null, servingRoot ? readBranchDeploys(servingRoot) : null), live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
-        // GY-3399: the week's batch-gate reverts beside the week's gates removed, each naming its items, for the header.
-        thisWeek: servingRoot && actor.role !== 'operator-agent' ? await thisWeekReport(servingRoot, observedAt.getTime()) : null,
-        // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change, for Home's status line.
-        codeSize: codeSizeSummary(gate),
-        // GY-4116: the deploy commands run for the latest verified commit, with the changes it carries, for each change's page.
-        deploys: gate?.deploy ?? null,
-        // GY-5163: each merge the batch gate judged, by item, verified or reverted, for each item's stage strip.
-        gateMerges: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate?.merges ?? [] : [],
-        // GY-3601, GY-4934, GY-5250, GY-5388: since when the release check on main has tried without passing, any bisect-ended notice,
-        // the in-flight check's slot-wait timing, live step and failing checks, and a hold's reason, for Home to name the cause.
-        releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}),
-          ...(flight ? { tip: flight.tip, startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0, step: gateInFlightSummary(flight)?.step ?? null, failing: [...new Set(Object.values(flight.results ?? {}).flat())].sort() } : {}),
-          ...(gate?.held ? { held: gate.held.reason } : {}), ...(timedOut => timedOut ? { timedOut: { times: timedOut.times, step: timedOut.step, next: timedOut.next } } : {})(gateTimeout(gate)) } : null)(
-          releaseCheckSince(gate, visibleWork),
-          releaseCheckNotice(gate),
-          gate?.held ? null : gate?.inFlight ?? null,
-        ),
-        // GY-5632: while approved heads wait for a red main to verify, the one line naming the failing case and how many wait.
-        mergesPaused: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? mergesPaused(gate, visibleWork) : null,
-        // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
-        owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),
-        // GY-3483: the checks running now, for the header — merge trials the merge writer has in flight
-        // (an intent with no trial verdict yet) and a batch gate run on main.
-        checksRunning: visibleWork.filter(item => item.mergeLedger?.state === 'intent' && !item.mergeLedger.trial && currentMergeStep(item, observedAt.getTime())?.fresh).length
-          + (gate?.inFlight ? 1 : 0),
-        // GY-3348: the host's CPU as the live loop last named it on its coordination read — the
-        // Workers page's pressure and steal figures; null while no live loop names any.
-        cpu: loopRegistry(engine).live(observedAt)?.cpu ?? null,
-        // GY-3407: every host the live loop reads — this machine and each added one — for the Workers page's host list.
-        hosts: loopRegistry(engine).hosts(observedAt),
-        // GY-3438: every live agent session's CPU and memory use against its caps, for the Workers page.
-        sessions: loopRegistry(engine).live(observedAt)?.sessions ?? [],
-        // GY-3593: the caretaker's newest report; Home shows its "needs the owner" lines under Needs you.
-        caretaker: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await newestCaretakerReport(engine.store.pool),
-        // GY-5269: the faults the dashboard itself reported, each once per page and kind, for the Caretaker list.
-        dashboardFaults: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await caretakerFaults(engine.store.pool),
-        // GY-5436: where each fault the caretaker filed in the last day went, for the Caretaker list.
-        caretakerFilings: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await caretakerFilings(engine.store.pool, observedAt.getTime()),
-        // The installation facts the master and doctor raise as attention: capacity variables
-        // that no longer cover the roster, what production serves against the base branch, and
-        // the build/protocol the CLI checks before brokering a merge. Production names work
-        // items across the repository, so a scoped operator agent does not see it.
-        delegationLimits: services.delegationLimits, build, repositoryPolicy: repositoryPolicy(), production: actor.role === 'operator-agent' ? null : production?.status() ?? null, productionEnvironment,
-        // The fleet as the registry holds it: each account's runtime, model, eligibility, sessions,
-        // quota and reset time. `?host=` (or the executor-host header) judges placement for that
-        // executor. It names hosts and login homes, so implementers and producers do not read it.
-        fleet: ['admin', 'coordinator', 'reader', 'slice-lead'].includes(actor.role) ? await services.agentRegistry.snapshot(executorHost(url, req)) : null,
-        // Delivery defaults, applications and case bindings (GY-1901).
-        project: projectDelivery(),
-        // The first-run facts the Setup page and `mainworks up` read beside the App and the fleet (GY-1419):
-        // whether a master loop is live, and who reviews and merges as the live loop names it (GY-1501):
-        // `supervised` drops the reviewer App and reviewing account from the Setup checklist.
-        setup: { loop: !!loop?.live,
-          // GY-4822: when the loop last named a master pane, so the Lead page says when the Lead last was attached once none reaches it.
-          leadAttachedAt: loopPanesRegistry(engine).attachedAt,
-          // GY-5320: the Lead's last plan review (`{ at, cause }`), so the Lead page shows when it last reviewed the plan and why.
-          lastReview: loopRegistry(engine).live(observedAt)?.lastReview ?? null,
-          supervision: loopRegistry(engine).live(observedAt)?.supervision ?? null,
-          // GY-3101: and whether the loop alerts the operator directly when queued work can neither start nor merge (null while the live loop names nothing, an older loop).
-          alerts: loopRegistry(engine).live(observedAt)?.alerts ?? null,
-          // GY-3225: and the standing checkout-trust refusal the live loop raised (an untrusted checkout carrying repository Claude configuration), for the Setup checklist's one item.
-          checkoutTrust: loopRegistry(engine).live(observedAt)?.checkoutTrust ?? null,
-          // GY-3299: and the loop's standing worker-pool growth failure, for Needs you.
-          workerGrowth: loopRegistry(engine).live(observedAt)?.workerGrowth ?? null,
-          // GY-3293: and the standing repeated step-failure line the live loop raised (a cycle step failing the same way ten consecutive cycles), for the Setup checklist's Needs you item.
-          stepFailure: loopRegistry(engine).live(observedAt)?.stepFailure ?? null,
-          // GY-3336: and the standing fetch refusal the live loop raised (the remote refusing the base branch's fetch), quoting the remote's words and the fix, for the Setup checklist's one item.
-          fetchRefusal: loopRegistry(engine).live(observedAt)?.fetchRefusal ?? null,
-          // GY-3432: and the stall alarm the live loop raised, for the Master page.
-          stallAlarm: loopRegistry(engine).live(observedAt)?.stallAlarm ?? null,
-          pinnedCli: loopRegistry(engine).live(observedAt)?.pinnedCli ?? null,
-          // GY-4489: consecutive failed cycles incident (after 3+ failures), for Home and status.
-          cycleFailure: loopRegistry(engine).live(observedAt)?.cycleFailure ?? null,
-          // and the pane server its agents run in as that loop last named it (GY-1511).
-          panes: loopRegistry(engine).live(observedAt) ? loopPanesRegistry(engine).latest : null,
-          // GY-3277: and where this install's parts run as it last named them — units, containers, port, URL, directories, CLI — for the Setup page's panel.
-          where: loopRegistry(engine).live(observedAt) ? loopWhereRegistry(engine).latest : null },
-        // GY-4490: the server's last reconciliation tick time, so status flags CPU starvation past 10 s.
-        lastReconcile: (tick => tick ? { at: tick.at, ms: tick.ms } : null)(engine.reconcileTicks.at(-1)),
-        now: observedAt.toISOString(), release: releaseInfo(), schema: schemaVersion };
-      // GY-5123: the Overview's bottleneck, the same one the loop wakes the Lead with once it has stood 30 minutes.
-      // GY-5148: a verified deploy the watch still holds is what the release line names, unless the release check itself is held on a failed batch: that red check is the thing to fix.
-      const deployWait = servingRoot && !gate?.held ? deployWaitLine(readControlPlaneRecord(controlPlaneRecordPath(servingRoot)), observedAt.getTime()) : null;
-      // GY-5434: the Builders line's account refusals as the loop last recorded a load wait, so an item waiting for a Builder reads why on the Overview.
-      return { ...status, buildersWait: loopRegistry(engine).live(observedAt)?.buildersWait ?? null, bottleneck: overviewBottleneck(status, visibleWork, observedAt.getTime(), deployWait) };
+      const host = executorHost(url, req), now = Date.now();
+      // A scoped operator agent or a reporter sees only its own items, so its facts are its own read.
+      const { value: facts, at } = actor.role === 'operator-agent' || actor.role === 'reporter' || statusRefreshOff()
+        ? { value: await statusFacts(services, actor, operatorVisible), at: now }
+        : await refreshed(services.engine, () => statusFacts(services, refreshActor, items => items), now);
+      const fleet = !['admin', 'coordinator', 'reader', 'slice-lead'].includes(actor.role) ? null
+        : host ? await services.agentRegistry.snapshot(host) : facts.fleet;
+      return statusAnswer(services, actor, { ...facts, fleet }, at, now);
     },
   },
   {
@@ -244,7 +276,7 @@ export const statusRoutes = defineRoutes('status', [
     async handle({ actor, services, operatorVisible }) {
       const { engine, production } = services;
       const now = ((await engine.store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date).getTime();
-      const work = operatorVisible(await engine.store.fleet());
+      const work = operatorVisible(await tickFleet(engine.store));
       return boardFromStatus(work, now, { humanOnly: humanOnlyRows(await humanOnlySubjects(services, work), loopRegistry(engine).live(new Date(now))?.hosts, now), productionEnvironment: productionEnvironmentFromEnv(),
         production: actor.role === 'operator-agent' ? null : production?.status() ?? null });
     },
