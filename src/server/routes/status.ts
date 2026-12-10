@@ -33,7 +33,7 @@ import { appRelease } from '../../app-url.js';
 import { thisWeekReport } from '../../project-memory.js';
 import { currentMergeStep } from '../../model/merge-ledger.js';
 import { codeSizeSummary, gateRecordPath, readGateRecord } from '../../batch-gate.js';
-import { gateInFlightSummary, gateTimeout, releaseCheckNotice } from '../../batch-gate-status.js';
+import { gateInFlightSummary, gateTimeout, mergesPaused, releaseCheckNotice } from '../../batch-gate-status.js';
 import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
@@ -165,6 +165,8 @@ export const statusRoutes = defineRoutes('status', [
           releaseCheckNotice(gate),
           gate?.held ? null : gate?.inFlight ?? null,
         ),
+        // GY-5632: while approved heads wait for a red main to verify, the one line naming the failing case and how many wait.
+        mergesPaused: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? mergesPaused(gate, visibleWork) : null,
         // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
         owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),
         // GY-3483: the checks running now, for the header — merge trials the merge writer has in flight
