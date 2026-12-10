@@ -74,6 +74,8 @@
 .goal-chip .count{margin-left:4px;padding:1px 5px;font-size:10px}
 .goal-tag{flex:0 0 auto;font-size:10px;padding:1px 6px;border-radius:4px;background:var(--raised);border:1px solid var(--border);color:var(--text-2);white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .work-table-panel{padding:0;gap:0}
+/* Its section heading names the filter shown, in the shell's section heading type (GY-5686). */
+.work-table-panel>h2{padding:6px 8px 4px;margin:0}
 .sessions-table.work-table{display:block;width:100%;border:0;font-size:var(--type-small);font-variant-numeric:tabular-nums;color:var(--text)}
 .sessions-table.work-table thead{display:block;position:sticky;top:0;z-index:2;background:var(--surface);border-bottom:1px solid var(--border)}
 .sessions-table.work-table thead tr,.sessions-table.work-table tbody tr{display:grid;grid-template-columns:128px minmax(0,1fr) 150px 84px 72px;align-items:center;gap:0 12px;min-width:0}
