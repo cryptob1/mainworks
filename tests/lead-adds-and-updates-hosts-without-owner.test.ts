@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -207,7 +206,7 @@ test(`${proof} — stand-in hosts on pre-GY-3879 launcher and GY-3891+ helper up
   //    behind an sshd with NO AcceptEnv MAINWORKS_SIGNERS.
   const pre3891Launcher = `#!/bin/sh
 if [ -z "$MAINWORKS_SHIM" ]; then
-  export ${legacyPrefix}_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-"
+  export MAINWORKS_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-"
   [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
 fi
 case "$SSH_ORIGINAL_COMMAND" in
@@ -389,7 +388,7 @@ esac
 
   // Part D: once brokenbox's sshd config explicitly has AcceptEnv MAINWORKS_SIGNERS, SetEnv is forwarded and update succeeds with NO sudo.
   await mkdir(join(hosts.root, 'hosts', 'brokenbox', 'etc', 'ssh'), { recursive: true });
-  await writeFile(join(hosts.root, 'hosts', 'brokenbox', 'etc', 'ssh', 'sshd_mainworks_config'), ("AcceptEnv " + legacyPrefix + "_SIGNERS\n"));
+  await writeFile(join(hosts.root, 'hosts', 'brokenbox', 'etc', 'ssh', 'sshd_mainworks_config'), 'AcceptEnv MAINWORKS_SIGNERS\n');
   const sudoBeforePartD = sudoInvoked;
   const acceptedError = await refreshHostHelper(brokenTarget, { run, knownHosts, login: 'vish@brokenbox' });
   assert.equal(acceptedError, null, `sshd with AcceptEnv MAINWORKS_SIGNERS updates with no sudo, got: ${acceptedError}`);
