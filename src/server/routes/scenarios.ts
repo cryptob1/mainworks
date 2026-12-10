@@ -59,8 +59,8 @@ function servedGate(repository: string | null | undefined) {
  * The versioned E2E test-case registry, and its run history (GY-162): every case with its latest
  * result, and one case's runs paged by sequence. Trusted evidence runs are written only by the
  * evidence command and the validation collector; the one run route appends an operator's
- * `mainworks e2e run` of a repository case (GY-1351) to the revision it measured. The summary reads
- * at most `historyWindow` runs per case, and older runs page. Operator agents are refused here by
+ * `mainworks e2e run` of a repository case (GY-1351) to the revision it measured. The list carries
+ * no run (GY-5617): a case's runs page from tests/ID/runs when it is opened. Operator agents are refused here by
  * the route guard, as they are for the registry itself.
  */
 export const scenarioRoutes = defineRoutes('scenarios', [

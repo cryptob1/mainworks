@@ -54,8 +54,6 @@ export async function withdrawnEvidence(db: Queryable): Promise<Map<string, stri
 }
 const toRun = (row: RunRow, withdrawn: ReadonlyMap<string, string>): ScenarioRun =>
   ({ ...row.document, seq: Number(row.seq), ...(withdrawn.has(row.document.evidenceId) ? { withdrawn: true } : {}) });
-/** GY-5366: a run as the Tests summary lists it, its steps without their output, which `runHistory` serves for one run when it is opened. */
-const summaryRun = (run: ScenarioRun): ScenarioRun => run.steps ? { ...run, steps: run.steps.map(({ output: _output, ...head }) => head) } : run;
 /** Where a run ran, as the Tests page's matrix places it (store/tables/scenarios.ts keeps the same rule in SQL): a merge trial's (any run but an operator's `e2e run`), else a served release's; a batch gate or UAT run has no place. */
 const placeSql = `CASE WHEN document->'run'->>'kind' <> 'e2e' THEN 'trial' WHEN document->>'environment' NOT IN ('uat', 'batch-gate') THEN 'served' END`;
 /** One matrix cell: the run's result and time, and where its output opens. */
@@ -65,8 +63,9 @@ const cellOf = (run: ScenarioRun & { e2e?: { failingStep: { name: string; reason
     detail: step ? `${step.name}: ${step.reason}` : run.environment ? `on ${run.environment}` : null };
 };
 
+/** One case's facts as the Tests list reads them (GY-5617): no run leaves this shape whole; `trackedCases` answers what a row shows, and a case's runs page from `runHistory`. */
 export interface CaseSummary {
-  id: string; title: string | null; purpose: string | null; testPath: string | null; environment: string | null;
+  id: string; title: string | null; testPath: string | null; environment: string | null;
   /** Null for a case with recorded runs but no definition in the registry. */
   revision: number | null;
   /** The latest definition: when it changed and who published it. */
@@ -78,7 +77,7 @@ export interface CaseSummary {
   staleRevision: boolean;
   runs: number; failures: number; lastFailure: ScenarioRun | null;
   flaky: boolean; flakyReason: string | null;
-  /** The newest runs, newest first, `historyWindow` at most; older runs page through `runHistory`. */
+  /** The newest runs, newest first, `historyWindow` at most, without their steps: the latest result, flakiness and pass rate are read from them here. */
   history: ScenarioRun[];
 }
 const historyWindow = flakyWindow;
@@ -162,15 +161,14 @@ export async function testSummary(db: Queryable, proofs?: ProofIndex): Promise<{
   const index = new Map<string, RunIndexRow>((await db.query('SELECT scenario, runs, failures, last_failure_seq, last_trial_seq, last_served_seq FROM scenario_run_index')).rows.map(row => [row.scenario, row]));
   // A case work links to is listed even before its definition is synced or it has run (GY-3194).
   const ids = [...new Set([...definitions.keys(), ...index.keys(), ...proofs.links.map(row => row.scenario)])].sort();
-  // The window comes without its steps' output (the page lists steps without it, GY-5366; a run's output is read when it is opened):
-  // a tenth of the bytes, since the output is most of a run document.
+  // GY-5617: the window and the runs the index names come without their steps, since the list carries no run; a run's steps and output are read when it is opened.
   const history = new Map<string, RunRow[]>();
-  for (const row of (await db.query(`SELECT r.seq, r.scenario, CASE WHEN jsonb_typeof(r.document->'steps') = 'array' THEN r.document - 'steps' || jsonb_build_object('steps', COALESCE((SELECT jsonb_agg(step - 'output') FROM jsonb_array_elements(r.document->'steps') step), '[]'::jsonb)) ELSE r.document END AS document
+  for (const row of (await db.query(`SELECT r.seq, r.scenario, r.document - 'steps' AS document
     FROM unnest($1::text[]) AS c(id) CROSS JOIN LATERAL (SELECT seq, scenario, document FROM scenario_runs WHERE scenario = c.id ORDER BY seq DESC LIMIT $2) r`, [ids, historyWindow])).rows as RunRow[])
     history.set(row.scenario, [...(history.get(row.scenario) ?? []), row]);
   // The runs the index names, each by its sequence: every case's newest failure, trial and served run.
   const newest = [...new Set([...index.values()].flatMap(row => [row.last_failure_seq, row.last_trial_seq, row.last_served_seq]).filter((seq): seq is string => seq !== null))];
-  const named = new Map<string, RunRow>((await db.query('SELECT seq, scenario, document FROM scenario_runs WHERE seq = ANY($1::bigint[])', [newest.map(Number)])).rows.map((row: RunRow) => [String(row.seq), row]));
+  const named = new Map<string, RunRow>((await db.query('SELECT seq, scenario, document - \'steps\' AS document FROM scenario_runs WHERE seq = ANY($1::bigint[])', [newest.map(Number)])).rows.map((row: RunRow) => [String(row.seq), row]));
   const totals = new Map([...index].map(([scenario, row]) => [scenario, { runs: Number(row.runs), failures: Number(row.failures) }]));
   const lastFailures = new Map<string, RunRow>(), placed = new Map<string, CaseMatrix>();
   const cell = (scenario: string, run: RunRow, place: MatrixColumn) => (placed.get(scenario) ?? placed.set(scenario, {}).get(scenario)!)[place] = cellOf(toRun(run, withdrawn));
@@ -190,17 +188,16 @@ export async function testSummary(db: Queryable, proofs?: ProofIndex): Promise<{
     for (const [scenario, failure] of ledger.lastFailures) lastFailures.set(scenario, failure);
     for (const { scenario, place, run } of ledger.placed) (placed.get(scenario) ?? placed.set(scenario, {}).get(scenario)!)[place] = cellOf(run);
   }
-  await withoutDroppedScreenshots(db, [...[...history.values()].flat(), ...lastFailures.values()]);
   const links = new Map<string, LinkRow[]>();
   for (const row of proofs.links) (links.get(row.scenario) ?? links.set(row.scenario, []).get(row.scenario)!).push(row);
   const cases: CaseSummary[] = [];
   for (const id of ids) {
     const definition = definitions.get(id);
-    const runs = (history.get(id) ?? []).map(row => summaryRun(toRun(row, withdrawn)));
+    const runs = (history.get(id) ?? []).map(row => toRun(row, withdrawn));
     const total = totals.get(id), failure = lastFailures.get(id);
-    const lastFailure = failure ? summaryRun(toRun(failure, withdrawn)) : null;
+    const lastFailure = failure ? toRun(failure, withdrawn) : null;
     const latest = runs.find(run => !run.withdrawn) ?? null;
-    cases.push({ id, title: definition?.title ?? null, purpose: definition?.purpose ?? null, testPath: definition?.testPath ?? null, environment: definition?.environment ?? null,
+    cases.push({ id, title: definition?.title ?? null, testPath: definition?.testPath ?? null, environment: definition?.environment ?? null,
       revision: definition?.revision ?? null, changed: definition ? { at: definition.createdAt, by: definition.createdBy } : null, links: linksOf(links.get(id) ?? []),
       latest, staleRevision: !!latest && !!definition && latest.scenarioRevision !== null && latest.scenarioRevision < definition.revision,
       runs: total?.runs ?? 0, failures: total?.failures ?? 0, lastFailure, ...(({ flaky, reason }) => ({ flaky, flakyReason: reason }))(flakiness(runs)), history: runs });
@@ -208,8 +205,8 @@ export async function testSummary(db: Queryable, proofs?: ProofIndex): Promise<{
   return { window: historyWindow, cases, placed, definitions };
 }
 
-/** One case's runs, newest first, paged by ledger sequence: `before` is the previous page's `next`. */
-export async function runHistory(db: Queryable, id: string, params: URLSearchParams): Promise<{ runs: ScenarioRun[]; next: number | null }> {
+/** One case's runs, newest first, paged by ledger sequence: `before` is the previous page's `next`. GY-5617: the list carries no run, so what the case checks is read here too, when it is opened. */
+export async function runHistory(db: Queryable, id: string, params: URLSearchParams): Promise<{ purpose: string | null; runs: ScenarioRun[]; next: number | null }> {
   const before = params.get('before'), limit = Number(params.get('limit') ?? 50);
   demand(before === null || /^[1-9]\d{0,17}$/.test(before), 'before must be a run sequence number', 400);
   demand(Number.isInteger(limit) && limit >= 1 && limit <= 200, 'limit must be between 1 and 200', 400);
@@ -217,5 +214,6 @@ export async function runHistory(db: Queryable, id: string, params: URLSearchPar
   const withdrawn = await withdrawnEvidence(db);
   await withoutDroppedScreenshots(db, rows.slice(0, limit));
   const runs = rows.slice(0, limit).map(row => toRun({ ...row, scenario: id }, withdrawn));
-  return { runs, next: rows.length > limit ? runs.at(-1)!.seq : null };
+  const purpose = (await db.query("SELECT document->>'purpose' AS purpose FROM scenarios WHERE id=$1 ORDER BY revision DESC LIMIT 1", [id])).rows[0]?.purpose ?? null;
+  return { purpose, runs, next: rows.length > limit ? runs.at(-1)!.seq : null };
 }

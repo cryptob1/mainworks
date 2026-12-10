@@ -7,7 +7,7 @@ import type { RunScreenshotMeta } from '../../src/model/test-cases';
 import type { JudgedProof } from '../../src/test-runs';
 import { matrixColumns, type MatrixCell, type MatrixColumn } from '../../src/test-matrix';
 import type { EnvironmentRow } from '../../src/app-environments';
-import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
+import { EmptyState, MoreDetails, Paged, PageHeader } from '../components/page-layout';
 
 /** Each result in words and a mark; a skip is its own state and never reads as a pass. */
 const resultLabel: Record<string, { mark: string; word: string; tone: string }> = {
@@ -119,8 +119,8 @@ const percent = (rate: number) => `${Math.round(rate * 100)}%`;
 const merged = (link: ProofLink) => link.stage === 'done';
 const missingOnMain = (entry: TrackedCase) => entry.onMain === false && entry.links.some(merged);
 const notBuilt = (entry: TrackedCase) => entry.onMain === false && !entry.links.some(merged) && !entry.latest;
-/** Failing first (a failed run, or a merged item's missing case file), then passing, then the rest. */
-const caseRank = (entry: TrackedCase) => entry.latest?.result === 'fail' || missingOnMain(entry) ? 0 : entry.latest?.result === 'pass' ? 1 : 2;
+/** Failing first (a failed run, or a merged item's missing case file), then the flaky ones, then passing, then the rest (GY-5617). */
+const caseRank = (entry: TrackedCase) => entry.latest?.result === 'fail' || missingOnMain(entry) ? 0 : entry.flaky ? 1 : entry.latest?.result === 'pass' ? 2 : 3;
 const proofRank = (proof: JudgedProof) => proof.record?.result === 'fail' ? 0 : proof.record ? 1 : 2;
 const inBacklog = (links: ProofLink[]) => links.length > 0 && links.every(link => link.stage === 'backlog');
 
@@ -154,23 +154,46 @@ function WhereTestsRun({ environments, compact = false }: { environments: Enviro
     </details></section></details>;
 }
 
-/** One case's older runs, paged from the run ledger on request. */
-function OlderRuns({ api, id, after, token }: { api: (path: string) => Promise<any>; id: string; after: number | null; token?: string }) {
-  const [runs, setRuns] = useState<CaseRun[]>([]);
-  const [next, setNext] = useState<number | null>(after);
+type Api = (path: string) => Promise<any>;
+/** One page of a case's runs from tests/ID/runs: the runs, the sequence the next page starts before, and what the case checks. */
+type RunPage = { purpose: string | null; runs: CaseRun[]; next: number | null };
+/**
+ * A case's History fold (GY-5617). The list carries no run, so the fold reads its first page of 50
+ * from the ledger when it opens, from a click or from a matrix cell that opened it, and each older
+ * page on request.
+ */
+function RunHistory({ id, count, opened = false, api, token }: { id: string; count: number; opened?: boolean; api: Api; token?: string }) {
+  const [open, setOpen] = useState(opened);
+  const [page, setPage] = useState<RunPage | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (after === null) return null;
-  const more = async () => { setError(''); try { const page = await api(`tests/${encodeURIComponent(id)}/runs?before=${next}&limit=50`); setRuns(current => [...current, ...page.runs]); setNext(page.next); } catch (e) { setError((e as Error).message); } };
-  return <>{runs.map(run => <li key={run.seq}><RunLine run={run} token={token} api={api}/></li>)}
-    {error && <li role="alert" className="amber">{error}</li>}
-    {next !== null && <li><button type="button" className="text-button" onClick={() => void more()}>Show older runs</button></li>}</>;
+  const read = async (before: number | null) => {
+    setBusy(true);
+    try {
+      const next: RunPage = await api(`tests/${encodeURIComponent(id)}/runs?limit=50${before === null ? '' : `&before=${before}`}`);
+      setPage(current => current ? { ...current, runs: [...current.runs, ...next.runs] } : next);
+      setError('');
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => { if (open && !page && !busy) void read(null); }, [open]);
+  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary><a href={`#case-${id}`}>History</a> · {count} {count === 1 ? 'run' : 'runs'}</summary>
+    {page?.purpose && <p className="muted">{page.purpose}</p>}
+    {page && page.runs.length > 0 && <ul className="run-history">{page.runs.map(run => <li key={run.seq}><RunLine run={run} token={token} api={api}/></li>)}</ul>}
+    {busy && !page && <p role="status" className="muted">Loading runs…</p>}
+    {error && <p role="alert" className="amber">{page ? `Older runs could not be read (${error}). Show older runs tries again.` : `This case's runs could not be read (${error}). Close and reopen History to try again.`}</p>}
+    {page?.next != null && <button type="button" className="text-button" disabled={busy} onClick={() => void read(page.next)}>Show older runs</button>}
+  </details>;
 }
 
 /**
  * The Tests page (GY-162): every end-to-end test case with its latest trusted result, when its
  * definition last changed, how often it has failed and whether it is flaky; and (GY-3278) each
- * proof's item and criterion, failing rows first, the proofs of unbuilt items folded, and every
- * manual and closed-question proof with its state. The page itself writes nothing.
+ * proof's item and criterion, failing rows first, then the flaky ones, the proofs of unbuilt items
+ * folded, and every manual and closed-question proof with its state. GY-5617: the list carries no
+ * run and shows 50 cases at a time; a case's runs are read from tests/ID/runs when it is opened.
+ * The page itself writes nothing.
  */
 export default function TestsPage({ api, token, canEdit, setView, openItem, compact = false }: { api: (path: string) => Promise<any>; token?: string; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void; compact?: boolean }) {
   const [data, setData] = useState<TestsData | null>(null);
@@ -193,7 +216,7 @@ export default function TestsPage({ api, token, canEdit, setView, openItem, comp
 }
 
 /** One case's row. */
-function CaseRow({ entry, api, token, openItem }: { entry: TrackedCase; api: (path: string) => Promise<any>; token?: string; openItem: OpenItem }) {
+function CaseRow({ entry, opened = false, api, token, openItem }: { entry: TrackedCase; opened?: boolean; api: Api; token?: string; openItem: OpenItem }) {
   const stage = entry.links.every(link => link.stage === 'backlog') ? 'in backlog' : 'in progress';
   return <tr data-case={entry.id}>
     <th scope="row" id={`case-${entry.id}`}><span className="mono"><Term term="end-to-end test">e2e:</Term>{entry.id}</span>{entry.title}
@@ -201,20 +224,17 @@ function CaseRow({ entry, api, token, openItem }: { entry: TrackedCase; api: (pa
       {entry.onMain === false && !missingOnMain(entry) && <span className="case-pending"> Case file not written yet — item {stage}</span>}
       {entry.e2e && <><br/><small className="muted">E2E case · {entry.testPath} · targets {entry.e2e.target} · {entry.e2e.required ? <strong>required</strong> : 'optional, never blocks a release'}{entry.e2e.tags.length ? ` · ${entry.e2e.tags.join(', ')}` : ''}</small></>}
       {entry.flaky && <strong className="flaky-flag" title={entry.flakyReason ?? ''}> · flaky: {entry.flakyReason}</strong>}
-      {entry.runs > 0 && <details><summary><a href={`#case-${entry.id}`}>History</a> · {entry.runs} {entry.runs === 1 ? 'run' : 'runs'}</summary>
-        {entry.purpose && <p className="muted">{entry.purpose}</p>}
-        <ul className="run-history">{entry.history.map(run => <li key={run.seq}><RunLine run={run} token={token} api={api}/></li>)}
-          <OlderRuns api={api} id={entry.id} after={entry.runs > entry.history.length ? entry.history.at(-1)?.seq ?? null : null} token={token}/></ul></details>}</th>
+      {entry.runs > 0 && <RunHistory id={entry.id} count={entry.runs} opened={opened} api={api} token={token}/>}</th>
     <td><LinkedWork links={entry.links} openItem={openItem}/></td>
     <td>{entry.latest ? <><Result result={entry.latest.result}/><br/><small><Commit sha={entry.latest.sha}/><Pr pr={entry.latest.pr}/>{entry.latest.environment ? <> on {entry.latest.environment}</> : null} · {day(entry.latest.at)}</small>{entry.staleRevision && <><br/><small className="amber">measured v{entry.latest.scenarioRevision}; the case is now v{entry.revision}</small></>}</> : <Result result={entry.onMain === false ? 'not-written' : 'never'}/>}</td>
-    <td>{entry.passRate === undefined || entry.passRate === null ? '—' : <>{percent(entry.passRate)} of {entry.history.filter(run => !run.withdrawn && run.result !== 'skipped').length} runs</>}</td>
+    <td>{entry.passRate === undefined || entry.passRate === null ? '—' : <>{percent(entry.passRate)} of {entry.judged} runs</>}</td>
     <td>{entry.changed ? <>v{entry.revision} · {day(entry.changed.at)}<br/><small>by {entry.changed.by}</small></> : '—'}</td>
     <td>{entry.failures ? <>{entry.failures}<br/><small>last {day(entry.lastFailure!.at)} on <Commit sha={entry.lastFailure!.sha}/></small></> : 'none'}</td>
   </tr>;
 }
-const CaseTable = ({ cases, label, api, token, openItem }: { cases: TrackedCase[]; label: string; api: (path: string) => Promise<any>; token?: string; openItem: OpenItem }) =>
+const CaseTable = ({ cases, label, opened, api, token, openItem }: { cases: TrackedCase[]; label: string; opened?: string | null; api: Api; token?: string; openItem: OpenItem }) =>
   <table className="sessions-table test-cases" aria-label={label}><thead><tr><th scope="col">Case</th><th scope="col">Item and criterion</th><th scope="col">Latest result</th><th scope="col">Pass rate</th><th scope="col">Last change</th><th scope="col">Failures</th></tr></thead>
-    <tbody>{cases.map(entry => <CaseRow key={entry.id} entry={entry} api={api} token={token} openItem={openItem}/>)}</tbody></table>;
+    <tbody>{cases.map(entry => <CaseRow key={entry.id} entry={entry} opened={entry.id === opened} api={api} token={token} openItem={openItem}/>)}</tbody></table>;
 /** A manual or closed-question proof's state: who recorded it and when, or that it is still waiting. */
 const ProofState = ({ proof }: { proof: JudgedProof }) => proof.record
   ? <><Result result={proof.record.result}/><br/><small>{proof.proof.startsWith('manual:') ? 'attested' : 'answered'} by {proof.record.producer} · {day(proof.record.at)}</small></>
@@ -249,7 +269,7 @@ function Cell({ id, column, cell, openItem, showHistory }: { id: string; column:
     {link && 'url' in link ? <a href={link.url} target="_blank" rel="noopener noreferrer">{label}</a>
       : link ? <a href={`#${link.key}`} onClick={event => { if (openItem) { event.preventDefault(); openItem(link.item); } }}>{label}</a>
       // A run with no output of its own kept elsewhere opens the case's run history, where its failing step is.
-      : showHistory && (column === 'trial' || column === 'served') ? <a href={`#case-${id}`} onClick={() => showHistory(id)}>{label}</a> : label}
+      : showHistory && (column === 'trial' || column === 'served') ? <a href={`#case-${id}`} onClick={event => { event.preventDefault(); showHistory(id); }}>{label}</a> : label}
     <small> {ago(cell.at)}</small></td>;
 }
 const Chip = ({ on, onClick, children }: { on: boolean; onClick(): void; children: React.ReactNode }) =>
@@ -402,7 +422,11 @@ export function TestsView({ compact = false, data, error, loading, filter, setFi
   const query = item.trim().toLowerCase();
   const forItem = (links: ProofLink[]) => !query || links.some(link => link.key.toLowerCase().includes(query) || link.title.toLowerCase().includes(query));
   const active = filters.find(f => f.id === filter)!;
-  const shown = cases.filter(entry => inFeature(entry) && active.keep(entry) && forItem(entry.links)).sort((a, b) => caseRank(a) - caseRank(b));
+  // GY-5617: a matrix cell opens its case's runs. The list narrows to that case with its History open, behind a chip that brings the list back.
+  const [requested, setRequested] = useState<string | null>(null);
+  const showHistory = (id: string) => { setFilter('all'); setItem(''); setRequested(id); setTestsView('cases'); };
+  const switchView = (next: TestsViewMode) => { setRequested(null); setTestsView(next); };
+  const shown = cases.filter(entry => (!requested || entry.id === requested) && inFeature(entry) && active.keep(entry) && forItem(entry.links)).sort((a, b) => caseRank(a) - caseRank(b));
   const proofs = manual.filter(proof => active.keepProof(proof) && forItem([proof.link])).sort((a, b) => proofRank(a) - proofRank(b));
   const [visible, unbuilt] = [shown.filter(entry => !notBuilt(entry)), shown.filter(notBuilt)];
   const [visibleProofs, unbuiltProofs] = [proofs.filter(proof => proof.record || !inBacklog([proof.link])), proofs.filter(proof => !proof.record && inBacklog([proof.link]))];
@@ -413,21 +437,22 @@ export function TestsView({ compact = false, data, error, loading, filter, setFi
   const total = cases.length + manual.length, failing = allMatrixCases.filter(entry => caseState(entry, matrixColumns) === 'fail').length, flaky = count('flaky');
   const viewChips = <>
     {([['matrix', 'Where each case runs'], ['cases', 'By item and criterion']] as const).map(([id, label]) =>
-      <button key={id} type="button" className={view === id ? 'chip active' : 'chip'} aria-pressed={view === id} onClick={() => setTestsView(id)}>{label}</button>)}
+      <button key={id} type="button" className={view === id ? 'chip active' : 'chip'} aria-pressed={view === id} onClick={() => switchView(id)}>{label}</button>)}
     {activeFeature && <button type="button" className="chip active" aria-pressed={true} onClick={() => setSelectedFeature(null)}>Feature: {activeFeature.name} ×</button>}
+    {requested && <button type="button" className="chip active" aria-pressed={true} onClick={() => setRequested(null)}>Case: {requested} ×</button>}
   </>;
   const latestAt = cases.map(entry => entry.latest?.at).filter((at): at is string => !!at).sort().at(-1);
   const content = <>
     {compact && canEdit && setView && <button type="button" onClick={() => setView('scenarios')}>Define test cases</button>}
     {data?.coverage && <CoverageOverview coverage={data.coverage} selectedFeature={selectedFeature} onSelectFeature={setSelectedFeature}/>}
     {data && !cases.length && !manual.length && <EmptyState title="No test cases yet.">{canEdit && setView ? 'Add the first one with Define test cases; its runs show here.' : 'Cases show here once the owner adds the first one.'}<MoreDetails summary="From the repository">Add a case as <code>e2e/cases/ID.json</code>; <code>mainworks e2e run</code> records its runs here.</MoreDetails></EmptyState>}
-    {view === 'matrix' && (cases.length > 0 || manual.length > 0) && <Matrix cases={matrixCases} focused={!!activeFeature} filter={matrix} setFilter={setMatrix} openItem={openItem} showHistory={() => setTestsView('cases')} viewChips={viewChips}/>}
+    {view === 'matrix' && (cases.length > 0 || manual.length > 0) && <Matrix cases={matrixCases} focused={!!activeFeature} filter={matrix} setFilter={setMatrix} openItem={openItem} showHistory={showHistory} viewChips={viewChips}/>}
     {view === 'cases' && (cases.length > 0 || manual.length > 0) && <>
       <div className="case-filters" role="group" aria-label="Filter test cases">{viewChips}{filters.map(f => <button key={f.id} type="button" className={filter === f.id ? 'chip active' : 'chip'} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label} <span className="count">{count(f.id)}</span></button>)}
         <input type="search" aria-label="Filter by item" placeholder="Filter by item" value={item} onChange={event => setItem(event.target.value)}/></div>
-      <p className="muted">Failing first. Flaky: passed and failed on the same commit, or changed result twice or more in its last {data!.window} runs. Pass rate is over those runs. Skipped runs count as neither. E2E cases live in <code>e2e/cases/</code>; <code>mainworks e2e run</code> records their runs.</p>
-      {visible.length > 0 && <CaseTable cases={visible} label="Test cases" api={api} token={token} openItem={openItem}/>}
-      {unbuilt.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuilt.length)}</summary><CaseTable cases={unbuilt} label="Test cases of items not built yet" api={api} token={token} openItem={openItem}/></details>}
+      <p className="muted">Failing first, then flaky. Flaky: passed and failed on the same commit, or changed result twice or more in its last {data!.window} runs. Pass rate is over those runs. Skipped runs count as neither. E2E cases live in <code>e2e/cases/</code>; <code>mainworks e2e run</code> records their runs.</p>
+      {visible.length > 0 && <Paged key={`${filter}:${item}:${activeFeature?.name ?? ''}`} total={visible.length}>{limit => <CaseTable cases={visible.slice(0, limit)} label="Test cases" opened={requested} api={api} token={token} openItem={openItem}/>}</Paged>}
+      {unbuilt.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuilt.length)}</summary><Paged total={unbuilt.length}>{limit => <CaseTable cases={unbuilt.slice(0, limit)} label="Test cases of items not built yet" api={api} token={token} openItem={openItem}/>}</Paged></details>}
       {!shown.length && <p className="muted">No test case matches this filter.</p>}
       {!compact && manual.length > 0 && <section className="panel" aria-label="Manual and judged proofs"><h2>Manual and judged proofs</h2>
         {visibleProofs.length > 0 && <ProofTable proofs={visibleProofs} label="Manual and judged proofs" openItem={openItem}/>}

@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { withDatabase } from './helpers/postgres.js';
 import { listen } from './helpers/http-server.js';
 import { api } from './helpers/api.js';
-import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import { defineScenario, recordCaseRun, type CaseRun } from '../src/scenarios.js';
@@ -93,7 +92,7 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
     const runs = opened.body.runs as CaseRun[];
     assert.deepEqual(runs.map(run => [run.scenarioId, run.result]), Array.from({ length: runsPerCase }, (_, n) => [failing[1], n < 3 ? 'fail' : 'pass']), 'the newest run first');
     assert.ok(runs.every((run, at) => at === 0 || run.seq < runs[at - 1]!.seq), 'newest first by ledger sequence');
-    assert.deepEqual([runs[0]!.e2e!.failingStep, runs[0]!.steps!.length, runs[0]!.steps![0]!.output!.length], [{ index: 0, name: 'run browser-tests/ledger-case-023.spec.ts part 1', reason: 'expected the page to read its items' }, 2, 20], 'a failed run names its failing step and carries its output');
+    assert.deepEqual([runs[0]!.e2e!.failingStep, runs[0]!.steps!.length, runs[0]!.steps![0]!.output!.length], [{ index: 0, name: 'run browser-tests/ledger-case-023.spec.ts part 1', reason: 'expected the page to read its items' }, 3, 20], 'a failed run names its failing step and carries its output');
     const passing = (await api(served.url, token, `tests/${ids[2]}/runs`)).body as { runs: CaseRun[]; next: number | null };
     assert.deepEqual([passing.runs.length, passing.next, passing.runs[0]!.result], [runsPerCase, null, 'pass']);
 
