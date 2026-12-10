@@ -22,7 +22,7 @@ export {
 import { hostSlot, hostTrialSlot, readHostActivity, tryTakeHostTrialSlot, tryTakeOffloadHostTrialSlot } from './host-trial-slots.js';
 export {
   hostShardRoom, hostSlot, hostTrialSlot, hostTrialSteps, readyTrialHosts, reclaimIdleHostSlots, remoteTrialSlots, shardsOnHost,
-  takeHostSlot, takeIdleSlot, totalTrialBudget, trialsOnHost, tryTakeHeavySlot, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot,
+  takeHostLaneSlot, takeHostSlot, takeIdleSlot, totalTrialBudget, trialsOnHost, tryTakeHeavySlot, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot,
   type IdleTrialSlotOptions,
 } from './host-trial-slots.js';
 
