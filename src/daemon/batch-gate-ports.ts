@@ -2,10 +2,10 @@
 import { join } from 'node:path';
 import { featureMapCaseId } from '../app-feature-check.js';
 import { EnvironmentFault, declaredEnvironments, environmentSecretsFile, environmentStatePath, localEnvironment, loopLifecycle, trustedCheckout, type AppEnvironment } from '../app-environments.js';
-import { gateLimitMs, hostLoadFor, type CheckFailure, type DiagnosePort, type GatePorts, type HostLoad } from '../batch-gate.js';
+import { failureLines, gateLimitMs, hostLoadFor, type CheckFailure, type DiagnosePort, type GatePorts, type HostLoad } from '../batch-gate.js';
 import { installSecretsDirectory } from '../e2e/steps.js';
 import { e2eProofsOf, openFlakyItem, type MergeTrialRun } from '../merge-writer/executor.js';
-import { baseStillFails, relandItemFor, revertMergeCommit, serveLandings, serveRangeCommits, tipRevertsMerge, trialAndPushRevert, type ServeRevertPorts } from '../merge-writer/serve-revert.js';
+import { baseStillFails, buildErrorLines, relandItemFor, revertMergeCommit, serveLandings, serveRangeCommits, tipRevertsMerge, trialAndPushRevert, type ServeRevertPorts } from '../merge-writer/serve-revert.js';
 import { scopeOf } from '../merge-writer/base-failure-hold.js';
 import { notCovered, servedPreviewCases } from '../merge-writer/served-previews.js';
 import { gateTrialKey as gateKey } from '../merge-writer/trial-load.js';
@@ -300,7 +300,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
           },
         }, { revertSha: current, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs,
           ...(trialCheck ? { check: trialCheck } : { files: lines(await git(['diff', '--name-only', tip, current])) }),
-          ...(reportKnownRed ? { knownRed: reportKnownRed } : {}) });
+          ...(reportKnownRed ? { knownRed: reportKnownRed } : {}), buildErrors: buildErrorLines(failureLines(seen.failures[`${gated} build`])) });
       } catch (error) {
         stop.abort();
         await watch.catch(() => undefined);

@@ -110,6 +110,8 @@ export interface RunTrialInput {
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;
   localSlot?: string;
   onMetrics?: (metrics: TrialRunMetrics) => void;
+  /** GY-5591: a priority-0 item's check trial: its parts on this machine start ahead of the release check's first claim on trial slots. */
+  ahead?: boolean;
   keepGoing?: boolean; // GY-4908 check trial: every check and e2e step runs and reports; a local part takes only an idle slot.
   /** GY-4969: a check trial's build-machine slot, given up while a local part waits for this machine and taken back before the run goes on. */
   yieldHost?: { release: (line: string) => void; retake: () => Promise<void> };

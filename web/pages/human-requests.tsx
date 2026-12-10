@@ -8,7 +8,7 @@ import { humanAsk } from '../../src/model/human-ask';
 import type { Dashboard } from './dashboard';
 import { EmptyState, PageHeader } from '../components/page-layout';
 import TaskKey from '../components/task-key';
-import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
+import { hostsNeedingUpdate, hostUpdateCommand } from '../components/caretaker';
 
 /**
  * What waits on the human, and nothing else: every action the server will take from the

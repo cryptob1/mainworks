@@ -227,6 +227,13 @@ const revertTrialVerdict = (run: MergeTrialRun): { retry: string } | { held: str
  */
 export const baseStillFails = 'the base tip fails the same checks, so the revert proves nothing yet';
 
+/** GY-5589: tsc's error lines in build output, `path(line,col): error TSn: …` or its pretty `path:line:col - error TSn: …`, colour codes stripped. */
+export const buildErrorLines = (output: string) =>
+  // eslint-disable-next-line no-control-regex
+  output.replace(/\u001b\[[0-9;]*m/g, '').split('\n').flatMap(line => /[\w./@-]+\.[cm]?[jt]sx?(?:\(\d+,\d+\)|:\d+:\d+)\s*[:-]\s*error TS\d+.*/.exec(line)?.[0].trim() ?? []);
+/** GY-5589: the files tsc's error lines in build output name. */
+export const buildErrorFiles = (output: string) => new Set(buildErrorLines(output).map(line => /^[\w./@-]+?\.[cm]?[jt]sx?/.exec(line)![0].replace(/^\.\//, '')));
+
 /** What a revert is trialled as: a pseudo-item under the culprit's key; `boundOnly` keeps a batch gate revert to its own check (GY-5283). */
 export type RevertTrialItem = Pick<Work, 'key' | 'criteria'> & { type?: Work['type']; boundOnly?: boolean };
 
@@ -269,7 +276,9 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
      * The check itself is the caller's to judge there: the gate excuses it only as smoke at the step the verified commit already fails (GY-4900).
      * Failing alone, the check is `baseStillFails` — the gate confirmed it on the base tip — so the gate bisects the reverted tip.
      */
-    check?: string; knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]> }): Promise<{ ok: true; knownRed?: string[] } | { held: string } | { retry: string }> {
+    check?: string; knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]>;
+    /** GY-5589: the tsc error lines the gate's tip failed the build with; a trial failing the build with none but these is the base still failing. */
+    buildErrors?: readonly string[] }): Promise<{ ok: true; knownRed?: string[] } | { held: string } | { retry: string }> {
   const stop = new AbortController(), startMs = input.startMs ?? revertStartMs;
   let timer: ReturnType<typeof setTimeout> | undefined, started = false, settled = false;
   const stuck = new Promise<{ retry: string }>(resolve => stop.signal.addEventListener('abort', () => resolve({
@@ -296,7 +305,10 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
   const check = input.check;
   const onlyCheck = !!check && failing.length > 0 && failing.every(entry => entry === check)
     && ((run.e2e ?? []).some(entry => entry.proof === check && entry.failed > 0) || run.tests.failed.some(file => `test:${file}` === check));
-  const verdict = onlyKnown ? null : onlyCheck ? { retry: baseStillFails } : revertTrialVerdict(run);
+  // GY-5589: a build failing only with error lines the tip printed is the tip's own break, so the gate bisects on rather than holding.
+  const errors = run.build === 'fail' && input.buildErrors?.length ? buildErrorLines(`${run.failingCase ?? ''}\n${run.logTail}`) : [];
+  const sameBuildError = errors.length > 0 && errors.every(line => input.buildErrors!.includes(line));
+  const verdict = onlyKnown ? null : onlyCheck || sameBuildError ? { retry: baseStillFails } : revertTrialVerdict(run);
   if (verdict && 'retry' in verdict) return { retry: verdict.retry };
   if (verdict) return { held: `the revert of ${input.culpritKey}'s merge ${input.mergeSha.slice(0, 12)} failed its trial: ${verdict.held}` };
   if (await ports.push(input.revertSha, input.baseTip) !== 'pushed') return { retry: `the leased push of the revert of ${input.culpritKey}'s merge was rejected; the base moved` };

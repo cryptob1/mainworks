@@ -3,6 +3,7 @@
 // The worker sandbox never gets Docker; it gets the check's output and whether it passed.
 // GY-4908: `mainworks check trial` runs the whole head as its merge trial would, on a build machine,
 // without stopping at the first failure; it records no proof and the merge trial still decides.
+// GY-5591: a priority-0 item's check does not wait for the release check; a priority 1-3 item's still does.
 import { defaultChildRun } from '../child-runner.js';
 import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
@@ -43,13 +44,15 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
 
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 
-export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'>;
+export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'> & Partial<Pick<Work, 'priority'>>;
   trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void; onHost?: (host?: string) => void;
   trialCap?: number | null | (() => number | null); /** GY-5555: aborted when the item closes or its lease ends: the check stops and frees its slots. */ signal?: AbortSignal }): Promise<BuilderTrialResult> {
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
   if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs only on a build machine, and this install has none');
   const deadline = Date.now() + workerVerificationTimeoutMs;
   const readCap = () => typeof input.trialCap === 'function' ? input.trialCap() : (input.trialCap ?? null);
+  // GY-5591: a priority-0 item's check (the fix for a red main) does not wait for the release check's first claim on trial slots.
+  const ahead = work.priority === 0;
   const waited = new Set<string>();
   const notify = (reason: 'drain' | 'gate' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => {
     if (waited.has(reason)) return;
@@ -59,15 +62,15 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     else if (reason === 'drain') input.onWait?.('waiting for a free build machine: heavy work is drained');
     else input.onWait?.('waiting for a free build machine: merge trials go first');
   };
-  // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials.
+  // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials; GY-5591: a priority-0 item's check yields to everything but the batch gate.
   // GY-4969: the check holds its build-machine slot only while it runs there; it says so, and gives the slot up on any wait.
   const take = async (host?: string) => {
-    let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host });
+    let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
     while (!taken) {
       input.signal?.throwIfAborted();
       if (Date.now() >= deadline) throw new Error('No build machine was free for 55 minutes: run check trial again later');
       await sleep(input.pollMs ?? 15_000);
-      taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host });
+      taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
     }
     const resumed = host !== undefined || waited.size > 0;
     waited.clear();
@@ -87,7 +90,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
       root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
-      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, yieldHost, attribute: false,
+      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, ahead, yieldHost, attribute: false,
       proofs, e2eProofs: e2eProofsOf(work), checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });

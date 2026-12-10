@@ -3,8 +3,10 @@ import type { Work } from '../model.js';
 import { onboardingBranch } from '../model/onboarding-work.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import type { DeployHistoryEntry, GitRead } from '../deploy-watch.js';
-import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow, type LeadLoadReading } from '../flow-numbers.js';
+import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow, type LeadLoadReading, type ReactiveSource } from '../flow-numbers.js';
 import { deriveNotMoving, isRepairItem, notMovingSubjects, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
+import { isBaseRepair, isGateRepair, isHotfix } from '../model/merge-queue.js';
+import { goalReviewPrefix } from '../model/goal-review.js';
 
 interface Queryable { query: (text: string, values: unknown[]) => Promise<{ rows: any[] }> }
 export const flowKinds = ['rework', 'merge.intent', 'merge.trial', 'merge.refused', 'merge.serve-revert', 'blocked', 'unblock', 'hold', 'ready', 'complete.base-failure'];
@@ -134,6 +136,20 @@ function ledgerEvents(ledger: readonly any[]): Map<string, FlowEvent[]> {
   return events;
 }
 
+/**
+ * GY-5596: a reactive item's source, by the prefix its filer puts on its title or fault key. Every item the batch gate
+ * files carries the gate-repair criterion, so that criterion decides only for an item with no fault key.
+ */
+export function reactiveSource(item: Pick<Work, 'title' | 'criteria' | 'faultKey'>): ReactiveSource {
+  const title = item.title ?? '', key = item.faultKey ?? '';
+  if (title.startsWith(goalReviewPrefix)) return 'goal review';
+  if (title.startsWith('Diagnostic failure on main: ') || key.startsWith('diagnostic:')) return 'diagnostic failure';
+  if (/^(?:Flaky check on main: |Flake burst in )/.test(title) || /^flake(?:-burst)?:/.test(key)) return 'flaky check';
+  if (isHotfix(item) || isBaseRepair(item) || title.startsWith('Known red on main: ') || key.startsWith('known-red:')) return 'main red or hotfix';
+  if (key) return 'fault';
+  return isGateRepair(item) ? 'main red or hotfix' : 'other';
+}
+
 export function flowItems(work: readonly Flowed[], ledger: readonly any[], attempts: Attempts = new Map(), deployed: ReadonlyMap<string, string | null> = new Map(), now = Date.now()): FlowItem[] {
   const events = ledgerEvents(ledger);
   // GY-5236: an item's chain is it and every item it depends on, transitively; the chain starts at the earliest filing.
@@ -155,7 +171,7 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
       ? unproducedManualProofs(item as Work, full, atNow).length > 0 : false;
     return { key: item.key, title: item.title, stage: item.stage, stageEnteredAt: item.stageEnteredAt,
       ...(item.createdAt ? { createdAt: item.createdAt } : {}),
-      goal: item.goal ?? null, reactive: !!item.faultKey || isRepairItem(item as Work), chainStartedAt: chainStart(item),
+      goal: item.goal ?? null, ...(item.faultKey || isRepairItem(item as Work) ? { reactive: true, source: reactiveSource(item as Work) } : { reactive: false }), chainStartedAt: chainStart(item),
       mergedAt: item.delivery?.mergedAt ?? item.observation?.mergedAt ?? null,
       ...(deployed.has(item.id) ? { deployedAt: deployed.get(item.id) } : {}),
       ...(awaitingSignoff ? { awaitingSignoff: true } : {}),

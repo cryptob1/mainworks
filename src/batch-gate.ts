@@ -3,7 +3,7 @@
 // .mainworks/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
 // exempt without rerun, and spare smoke its rerun, GY-4950), every failing check is probed on the verified
 // commit (GY-5071: core and bound cases too — a fail there is a known-red / base break that never holds
-// Builders), and tip-only confirmed failures bisect by halving prefixes (GY-5583: a failing test the dependency map links to one landing names it outright; an e2e case bisects over web/ or browser-tests/ landings when any) and revert the culprit
+// Builders), and tip-only confirmed failures bisect by halving prefixes (GY-5583: a failing test the dependency map links to one landing names it outright, GY-5589: as does a build whose tsc errors name files one landing changed; an e2e case bisects over web/ or browser-tests/ landings when any) and revert the culprit
 // (preferring a forward fix on newest main, GY-4337; GY-4900: smoke is judged by its failing step against
 // the verified commit and never excused as flaky). A revert that times out keeps its culprit: the next run
 // on a tip that still holds that merge starts with the revert (GY-5284). A run that settles no verdict keeps
@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path';
 import { EnvironmentFault } from './app-environments.js';
 import { failingStepName, judgeSmoke, type SmokeFailure } from './model/smoke-failure.js';
 import type { Work } from './model.js';
-import { baseStillFails, type ServeLanding } from './merge-writer/serve-revert.js';
+import { baseStillFails, buildErrorFiles, type ServeLanding } from './merge-writer/serve-revert.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { neverRan } from './merge-writer/e2e-trial.js';
 import type { OnboardingRun } from './onboarding-time.js';
@@ -93,6 +93,8 @@ export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string; filedKey?: string }
 /** A check's failing step and the tail of its output, as one run reported them. */
 export interface CheckFailure { detail: string | null; output: string[]; step?: { index: number; name: string; reason: string } }
+/** A check's failing step and output as one text. */
+export const failureLines = (failure: CheckFailure | undefined) => [failure?.detail ?? '', ...failure?.output ?? []].join('\n');
 /** How a gate filing shows a failure, a few KB at most, so its Builder sees exactly what failed. */
 const failureText = (failure: CheckFailure | undefined) => !failure ? '' : `${failure.detail ? ` The failing run reported: ${failure.detail.slice(0, 2000)}.` : ''}${failure.output.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${failure.output.join('\n').slice(-3000)}\n\`\`\`` : ''}`;
 type OwnedLanding = ServeLanding & { item: Work };
@@ -580,8 +582,11 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         return found;
       };
       let web = new Set<string>();
-      if (!named && check.startsWith('test:') && ports.testScope) {
-        const scope = await ports.testScope(tip, check.slice(5)), linked = await touching(file => scope.has(file));
+      // GY-5589: a failing build is mapped by the files tsc's error lines name, as a failing test is by its dependency map.
+      const scope = named ? null : check.startsWith('test:') && ports.testScope ? await ports.testScope(tip, check.slice(5))
+        : check === 'build' ? buildErrorFiles(failureLines(ports.seen?.failures?.[`${tip} build`])) : null;
+      if (scope?.size) {
+        const linked = await touching(file => scope.has(file));
         if (linked.size === 1) mapped = remaining.find(landing => linked.has(landing.sha));
       } else if (!named && id) web = await touching(file => file.startsWith('web/') || file.startsWith('browser-tests/'));
       // A landing named from the web/browser-tests landings alone, or by the map, is a guess: the landings left out never ran.
