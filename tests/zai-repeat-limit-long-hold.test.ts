@@ -109,9 +109,13 @@ test('unit:zai-repeat-limit-long-hold — a 1302 holds a Z.AI account 15 minutes
   assert.ok(!liveRequests.includes('pi-b'), 'a held account gets no live request before its reset');
   await launched.release!('test');
 
+  // A second session's 1302 five minutes into the 15-minute hold changes nothing either.
+  const duringFirst = await stoppedOn(t0 + 5 * minute, 'GY-5594');
+  assert.equal(duringFirst.hold.until, iso(t0 + 15 * minute), 'a 1302 during the 15-minute hold neither shortens nor extends it');
+  assert.equal(duringFirst.account.quota.since, iso(t0));
+
   // The hold ends; the one-word live request passes, and pi-b takes the next Builder again.
-  let clock = t0 + 15 * minute + 1_000;
-  const again = await select(clock, 'GY-5594');
+  let clock = t0 + 15 * minute + 1_000;  const again = await select(clock, 'GY-5594');
   assert.equal(again.account?.name, 'pi-b', 'a passing live check frees the account, first in the role\'s order');
   assert.ok(liveRequests.includes('pi-b'));
   const freed = await piB();
@@ -129,6 +133,13 @@ test('unit:zai-repeat-limit-long-hold — a 1302 holds a Z.AI account 15 minutes
   const held = fleetView(await document(), t1, HOST).accounts.find(account => account.name === 'pi-b')!;
   assert.ok(held.ineligible?.includes(`pi-b quota is exhausted until ${iso(t1 + 5 * hour)} (${envelope})`), held.ineligible ?? 'eligible');
   assert.equal(await statusLine(t1), `pi-b: held 5 hours, back ${back(t1 + 5 * hour, t1)}`);
+
+  // Another Builder on pi-b meets the same 1302 while the hold stands: the hold is neither shortened nor extended.
+  const during = await stoppedOn(t1 + 2 * minute, 'GY-5592');
+  assert.equal(during.hold.until, iso(t1 + 5 * hour), 'a 1302 during the 5-hour hold leaves it standing');
+  assert.equal(during.account.quota.resetsAt, iso(t1 + 5 * hour));
+  assert.equal(during.account.quota.since, iso(t1), 'the hold still started when it was placed');
+  assert.equal(await statusLine(t1 + 2 * minute), `pi-b: held 5 hours, back ${back(t1 + 5 * hour, t1 + 2 * minute)}`);
 
   // Builders keep off it until then: the registry refuses it, and no live request is made on it.
   const requests = liveRequests.filter(name => name === 'pi-b').length;

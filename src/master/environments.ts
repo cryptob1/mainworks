@@ -12,7 +12,7 @@ import { defaultChildRun } from '../child-runner.js';
 import { sessionName } from '../session-name.js';
 import { launchPlan, assertNoApprovalOptOut, LaunchRefusedError, trustClaudeFolder, trustCodexFolder } from '../harness.js';
 import { hostInstallCheckouts } from '../install/units.js';
-import { limitSignalReset, type CapacityRole, quotaRoles, zaiRateLimitEnvelope } from '../model/capacity.js';
+import { limitSignalReset, type CapacityRole, quotaRoles, zaiRateLimitEnvelope, zaiRateLimitHold } from '../model/capacity.js';
 import type { FleetAccount, FleetRuntime, QuotaObservation } from '../model/registry.js';
 import { localLoginHome } from '../model/login-homes.js';
 import { planModelUnused } from '../runner/roles.js';
@@ -246,8 +246,11 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   // account is still checked live below.
   if (observed.resetsAt && Date.parse(observed.resetsAt) > now && observed.role !== 'master') {
     const since = new Date(now).toISOString(), reason = observed.reason.slice(0, 500);
-    // GY-5606: Z.AI's 1302 again within an hour of the account's last 1302 hold ending holds it 5 hours, not 15 minutes.
-    const rateLimit = zaiRateLimitEnvelope.test(reason) ? { reason, resetsAt: limitSignalReset(reason, null, now, account.quota.lastRateLimit) ?? observed.resetsAt } : null;
+    // GY-5606: Z.AI's 1302 again within an hour of the account's last 1302 hold ending holds it 5 hours, not 15 minutes; another 1302 while such a hold stands changes nothing.
+    const rateLimited = zaiRateLimitEnvelope.test(reason);
+    const standing = rateLimited && zaiRateLimitHold(account.quota) && Date.parse(account.quota.resetsAt!) > now ? account.quota.resetsAt! : null;
+    if (standing) return { ...observed, available: false, at: since, reason, resetsAt: standing, until: standing };
+    const rateLimit = rateLimited ? { reason, resetsAt: limitSignalReset(reason, null, now, account.quota.lastRateLimit) ?? observed.resetsAt } : null;
     const resetsAt = rateLimit?.resetsAt ?? observed.resetsAt;
     const marked: [FleetAccount, FleetRuntime][] = [[account, runtime]];
     const digest = await accountKeyDigest(account, runtime);
