@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { withDatabase } from './helpers/postgres.js';
+import { listen } from './helpers/http-server.js';
+import { api } from './helpers/api.js';
+import { Store } from '../src/store.js';
+import { Engine } from '../src/engine.js';
+import { server } from '../src/server.js';
+import { defineScenario, recordCaseRun, type CaseRun } from '../src/scenarios.js';
+import type { Principal } from '../src/model.js';
+import { TestsView } from '../web/pages/tests.js';
+
+// GY-5617: GET /api/tests carried every case's window of runs, so a live-sized ledger (669 cases, 20 runs each)
+// answered more than 10 MB before the Tests page could show a row. The list carries no run now: it stays under 1 MB
+// at that size, the page lists 50 cases with the failing and flaky ones first behind a Show more button, and a
+// case's runs are read from tests/ID/runs when the case is opened. The ledger is written through the calls the run
+// routes make, as a batch gate records a run.
+
+const owner: Principal = { id: 'owner', role: 'admin', sessionKind: 'human' }, token = `owner-${'t'.repeat(32)}`;
+const gate: Principal = { id: 'mainworks-merge-writer', role: 'coordinator' };
+const repository = 'shopfloor/storefront-platform';
+const cases = 669, runsPerCase = 20;
+const ids = Array.from({ length: cases }, (_, index) => `ledger-case-${String(index).padStart(3, '0')}`);
+const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
+const line = (id: string, n: number) => `  ✓  ${n} [chromium] › browser-tests/${id}.spec.ts:${40 + n}:3 › e2e:${id} — the page reads its seeded items and fits at 390 px (${(n % 9) + 1}.${n % 10}s)`;
+/** A case as `mainworks e2e sync` registers it from its file, with the length of a repository case's title and description. */
+const caseInput = (id: string) => ({ id, title: `Ledger case ${id.slice(-3)} reads its page, fits a phone and a desktop and leaves no loading line`, purpose: 'A real browser opens the owner\'s page over the seed fixture and runs every spec file under browser-tests/seeded/, one file for each item that extended this guard. Across those files the page shows its seeded items rather than an empty state, fits a phone and a desktop without scrolling sideways, names no internal word outside a closed Details fold, and is never left on a loading line.',
+  setup: [], steps: ['open the page'], expected: ['the page reads'], environment: 'any', runner: 'mainworks-e2e', testPath: `e2e/cases/${id}.json`, tags: ['dashboard'], required: false, expectedRevision: 0 });
+/** Every 23rd case failed its last three runs; the case after each of them alternates, so it is flaky while its latest run passed; the rest pass. Every fifth run is a served release's, the rest the batch gate's. */
+const failed = (index: number, run: number) => index % 23 === 0 ? run >= runsPerCase - 3 : index % 23 === 1 ? run % 2 === 0 : false;
+const failing = ids.filter((_, index) => index % 23 === 0), flaky = ids.filter((_, index) => index % 23 === 1);
+const expectedOrder = [...failing, ...flaky, ...ids.filter(id => !failing.includes(id) && !flaky.includes(id))];
+const failuresOf = (index: number) => Array.from({ length: runsPerCase }, (_, run) => run).filter(run => failed(index, run)).length;
+
+/** Every array under `value` that holds runs: a per-case runs array in the list. */
+function runArrays(value: unknown, path = '$'): string[] {
+  if (!value || typeof value !== 'object') return [];
+  if (Array.isArray(value)) return value.some(run => run && typeof run === 'object' && 'scenarioId' in run && 'seq' in run)
+    ? [path] : value.flatMap((entry, at) => runArrays(entry, `${path}[${at}]`));
+  return Object.entries(value).flatMap(([key, entry]) => runArrays(entry, `${path}.${key}`));
+}
+
+test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET /api/tests is under 1 MB and carries no per-case runs array, the page lists 50 cases failing and flaky first behind Show more, and a case\'s runs page from tests/ID/runs', { timeout: 300_000 }, async () => {
+  const store = await withDatabase('tests_list_has_no_inline_runs');
+  let close: (() => Promise<void>) | undefined;
+  try {
+    await store.init();
+    const engine = new Engine(store, 120, repository);
+    engine.gitRunner = null;
+    for (const [index, id] of ids.entries()) await defineScenario(store, owner, caseInput(id), `gy-5617-define-${index}`);
+    for (let run = 0; run < runsPerCase; run++) await Promise.all(ids.map(async (id, index) => {
+      const steps = Array.from({ length: 1 + index % 3 }, (_, step) => ({ index: step, name: `run browser-tests/${id}.spec.ts part ${step + 1}`, kind: 'command' as const,
+        outcome: failed(index, run) && step === 0 ? 'fail' as const : 'pass' as const, output: Array.from({ length: 20 }, (_, n) => line(id, n + step * 20)) }));
+      await recordCaseRun(store, gate, id, { revision: 1, runId: `gate-${run}-${id}`, baseUrl: 'http://127.0.0.1:4400', sha: sha(String(run)), environment: run % 5 === 0 ? 'production' : 'batch-gate', durationMs: 42_000,
+        outcome: failed(index, run) ? 'fail' : 'pass', executed: steps.length, failingStep: failed(index, run) ? { index: 0, name: steps[0]!.name, reason: 'expected the page to read its items' } : null, steps }, undefined, repository);
+    }));
+    assert.equal(Number((await store.pool.query('SELECT count(*) AS n FROM scenario_runs')).rows[0].n), cases * runsPerCase, 'the ledger holds every run');
+    const served = await listen(server(engine, [{ ...owner, token }]));
+    close = served.close;
+
+    // ── The list: under 1 MB, and no case carries its runs. ──
+    const response = await fetch(`${served.url}/api/tests`, { headers: { Authorization: `Bearer ${token}` } });
+    const text = await response.text();
+    assert.equal(response.status, 200);
+    assert.ok(Buffer.byteLength(text) < 1_000_000, `GET /api/tests is ${Buffer.byteLength(text)} bytes for ${cases} cases`);
+    const list = JSON.parse(text);
+    const listed = list.cases as Record<string, any>[];
+    assert.deepEqual(listed.map(entry => entry.id), ids, 'every case is listed once, in id order');
+    assert.deepEqual(listed.flatMap(entry => runArrays(entry, entry.id)), [], 'no case carries a runs array');
+    assert.ok(listed.every(entry => !('history' in entry)), 'no case carries its history window');
+    for (const [index, entry] of listed.entries()) {
+      assert.deepEqual([entry.runs, entry.failures, entry.judged], [runsPerCase, failuresOf(index), runsPerCase], `${entry.id}: its counts as the ledger holds them`);
+      assert.deepEqual([entry.latest.result, entry.latest.sha, entry.latest.environment], [failed(index, runsPerCase - 1) ? 'fail' : 'pass', sha(String(runsPerCase - 1)), runsPerCase - 1 === 0 ? 'production' : 'batch-gate'], `${entry.id}: its latest result`);
+      assert.equal(entry.flaky, index % 23 === 1, `${entry.id}: flaky exactly for the alternating case`);
+      assert.ok(entry.matrix.served && entry.matrix.served.at, `${entry.id}: its matrix cells stay in the list`);
+    }
+
+    // ── The page: 50 rows, the failing cases first, then the flaky ones, and a Show more button under them; no run in the markup. ──
+    const html = renderToStaticMarkup(createElement(TestsView, { data: list, view: 'cases', error: '', loading: false, filter: 'all', setFilter: () => {}, retry: () => {}, api: async () => ({}), canEdit: false }));
+    const rows = [...html.matchAll(/<tr data-case="([^"]+)"/g)].map(match => match[1]);
+    assert.deepEqual(rows, expectedOrder.slice(0, 50), 'the first 50 cases, failing first, then flaky');
+    assert.match(html, /<button type="button" class="show-more">Show 50 more<\/button>/);
+    assert.ok(!html.includes('gate-') && !html.includes('run-history') && !html.includes('expected the page to read its items'), 'no run is in the page until a case is opened');
+
+    // ── A case opened: its runs from tests/ID/runs, newest first, a failure with its failing step and output. ──
+    const opened = await api(served.url, token, `tests/${failing[1]}/runs`);
+    assert.equal(opened.status, 200, JSON.stringify(opened.body).slice(0, 300));
+    assert.equal(opened.body.purpose, caseInput(failing[1]!).purpose, 'what the case checks is read with its runs');
+    assert.equal(opened.body.next, null);
+    const runs = opened.body.runs as CaseRun[];
+    assert.deepEqual(runs.map(run => [run.scenarioId, run.result]), Array.from({ length: runsPerCase }, (_, n) => [failing[1], n < 3 ? 'fail' : 'pass']), 'the newest run first');
+    assert.ok(runs.every((run, at) => at === 0 || run.seq < runs[at - 1]!.seq), 'newest first by ledger sequence');
+    assert.deepEqual([runs[0]!.e2e!.failingStep, runs[0]!.steps!.length, runs[0]!.steps![0]!.output!.length], [{ index: 0, name: 'run browser-tests/ledger-case-023.spec.ts part 1', reason: 'expected the page to read its items' }, 2, 20], 'a failed run names its failing step and carries its output');
+    const passing = (await api(served.url, token, `tests/${ids[2]}/runs`)).body as { runs: CaseRun[]; next: number | null };
+    assert.deepEqual([passing.runs.length, passing.next, passing.runs[0]!.result], [runsPerCase, null, 'pass']);
+
+    // ── A case with more runs than one page: the first 50, then the rest by `next`. ──
+    for (let run = runsPerCase; run < runsPerCase + 40; run++) await recordCaseRun(store, gate, ids[0]!, { revision: 1, runId: `gate-${run}-${ids[0]}`, baseUrl: 'http://127.0.0.1:4400', sha: sha(String(run)), environment: 'batch-gate', durationMs: 42_000,
+      outcome: 'fail', executed: 1, failingStep: { index: 0, name: 'run browser-tests/ledger-case-000.spec.ts part 1', reason: 'expected the page to read its items' } }, undefined, repository);
+    const first = (await api(served.url, token, `tests/${ids[0]}/runs`)).body as { runs: CaseRun[]; next: number | null };
+    const older = (await api(served.url, token, `tests/${ids[0]}/runs?before=${first.next}`)).body as { runs: CaseRun[]; next: number | null };
+    assert.deepEqual([first.runs.length, first.next !== null, older.runs.length, older.next], [50, true, 10, null], 'a page of 50, then the 10 older ones');
+    assert.deepEqual([...first.runs, ...older.runs].map(run => run.run.id), Array.from({ length: runsPerCase + 40 }, (_, run) => `gate-${run}-${ids[0]}`).reverse(), 'every run once, newest first');
+    assert.equal(((await api(served.url, token, 'tests')).body.cases as Record<string, any>[])[0]!.runs, runsPerCase + 40, 'the list counts the runs it leaves to the case');
+  } finally { await close?.(); await store.close(); }
+});
