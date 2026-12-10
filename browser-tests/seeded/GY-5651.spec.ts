@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { signInDatabase } from '../../tests/helpers/sign-in-database';
 import { signInProcess } from '../../tests/helpers/sign-in-process';
@@ -14,6 +14,8 @@ import { shownLoadingLine } from '../../scripts/page-loading-line.mjs';
 // the walk's own reading — which still finds the line of a page that is on one, the list open beside it.
 const operator = { Authorization: 'Bearer test-human-operator', 'Content-Type': 'application/json' };
 const reported = 'Dashboard stuck on “Loading tests…” for over 10 s · Tests';
+/** The walk's reading of the page as it stands: the loading line it is on, or null. */
+const loadingLineNow = (page: Page) => page.evaluate(shownLoadingLine, false);
 
 test('e2e:pages-seeded-review — GY-5651: opening the Caretaker list over the stuck load a browser reported leaves Map, Tests and Lead off a loading line', async ({ page }) => {
   test.setTimeout(150_000);
@@ -54,7 +56,7 @@ test('e2e:pages-seeded-review — GY-5651: opening the Caretaker list over the s
         await page.waitForFunction(shownLoadingLine, true, { timeout: 15_000, polling: 250 });
         if (await fold.getAttribute('open') === null) await fold.locator('summary').click();
         await expect(fold.locator('.caretaker-faults-panel')).toContainText(reported);
-        expect(await page.evaluate(shownLoadingLine), `${id}: the walk reads no loading line over the open list at ${width} px`).toBeNull();
+        expect(await loadingLineNow(page), `${id}: the walk reads no loading line over the open list at ${width} px`).toBeNull();
       }
     }
 
@@ -64,7 +66,7 @@ test('e2e:pages-seeded-review — GY-5651: opening the Caretaker list over the s
     await expect(page.getByRole('status').filter({ hasText: 'Loading tests…' })).toBeVisible({ timeout: 15_000 });
     if (await fold.getAttribute('open') === null) await fold.locator('summary').click();
     await expect(fold.locator('.caretaker-faults-panel')).toContainText(reported);
-    expect(await page.evaluate(shownLoadingLine), 'the walk reads the line the Tests page is on').toBe('Loading tests…');
+    expect(await loadingLineNow(page), 'the walk reads the line the Tests page is on').toBe('Loading tests…');
   } finally {
     held = false;
     await http.close(); await database.close();
