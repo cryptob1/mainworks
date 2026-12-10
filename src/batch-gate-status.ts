@@ -71,7 +71,7 @@ export function gateTimeout(record: Pick<GateRecord, 'attempt'> | null): { times
   if (!attempt || attempt.timeouts < 2) return null;
   const step = attempt.longest ? `${attempt.longest.step} (${Math.round(attempt.longest.ms / 60_000)} min)` : null;
   return { times: attempt.timeouts, step, text: `The release check timed out ${attempt.timeouts} times in a row${step ? `; its longest step was ${step}` : ''}`,
-    next: 'Run mainworks upgrade to take the release check\'s own fixes live' };
+    next: 'The Lead takes the release check\'s own fixes live with mainworks upgrade' };
 }
 
 /** GY-5610: two timed-out runs in a row are one master status attention line. */

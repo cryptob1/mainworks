@@ -86,11 +86,11 @@ test('unit:gate-timeouts-raise-cause — two timed-out rounds in a row show one 
     assert.match(probe, /^probing .* on the verified commit$/, steps.join('\n'));
     banner = await cycle();
     assert.equal(banner?.title, 'Release delayed: timed out 2 times in a row');
-    assert.equal(banner?.next, `Longest step: ${probe} (${Math.round((bound + minute) / minute)} min). Run mainworks upgrade to take the release check's own fixes live`);
+    assert.equal(banner?.next, `Longest step: ${probe} (${Math.round((bound + minute) / minute)} min). The Lead takes the release check's own fixes live with mainworks upgrade`);
     const [line, ...more] = gateTimeoutAttention(record);
     assert.equal(more.length, 0);
     assert.equal(line!.text, `The release check timed out 2 times in a row; its longest step was ${probe} (${Math.round((bound + minute) / minute)} min)`);
-    assert.match(line!.next, /^Run mainworks upgrade to take the release check's own fixes live/);
+    assert.match(line!.next, /^The Lead takes the release check's own fixes live with mainworks upgrade/);
     assert.equal(timeoutWakes().length, 1, wakes.join('\n---\n'));
     assert.ok(timeoutWakes()[0]!.includes(probe) && timeoutWakes()[0]!.includes('mainworks upgrade'), timeoutWakes()[0]);
 
