@@ -277,6 +277,12 @@ export const daemonStateSchema = z.object({
     /** GY-3401: the test parallelism a session launched now gets, and the merge writer's trial cap now and when cool. */
     testBudget: z.number().int().min(0).nullable().default(null),
     trialCap: z.object({ now: z.number().int().min(0), full: z.number().int().min(0) }).strict().nullable().default(null),
+    /** GY-5698: the host's 5-minute load average and core count; above twice the cores holds every new session. */
+    load: z.number().min(0).max(1_000_000).nullable().default(null),
+    cores: z.number().int().min(1).max(1_000_000).nullable().default(null),
+    /** GY-5698: swap in use (kB) now, and the readings of the last five minutes a growth is measured against. */
+    swapUsedKb: z.number().min(0).nullable().default(null),
+    swapSamples: z.array(z.tuple([z.number(), z.number().min(0)])).default([]),
     /** GY-3446: the launch heat limit a temporary `launchHotCelsius` sets while it stands; absent, the default. */
     hotCelsius: z.number().int().optional() }).strict().nullable().default(null),
   /** GY-3418: the host's busy CPU-seconds per UTC day, from the /proc/stat counters above: the first day measured (the baseline) and the last eight. */

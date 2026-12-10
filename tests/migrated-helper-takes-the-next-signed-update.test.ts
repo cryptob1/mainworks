@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -23,7 +22,7 @@ const oldDigest = '1'.repeat(64);
 /** The pre-GY-3879 root-installed helper: exports MAINWORKS_SHIM only and takes unsigned updates (update-shim:1). */
 const previousHelperScript = `#!/bin/sh
 if [ -z "$MAINWORKS_SHIM" ]; then
-  export ${legacyPrefix}_SHIM="$HOME/.mainworks/shims/\${0##*/}-\${SSH_CLIENT%% *}"
+  export MAINWORKS_SHIM="$HOME/.mainworks/shims/\${0##*/}-\${SSH_CLIENT%% *}"
   [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
 fi
 case "$SSH_ORIGINAL_COMMAND" in

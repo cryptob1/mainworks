@@ -53,3 +53,12 @@ test(`${proof} — with no build machine ready, the gate's browser cases still r
     assert.ok(ran.result.e2e?.every(item => item.executed === 1 && item.failed === 0 && item.host === undefined), JSON.stringify(ran.result.e2e));
   }
 });
+
+// GY-5679: the gate's test lane, with nothing to run, ended before its e2e lane and took the log's tail then, so a passing run's tail never
+// held the e2e lane's [cpu] line. The tail is taken once both lanes ended.
+test(`unit:gate-e2e-avoids-overloaded-lead-pinned — a passing gate run's log tail holds its e2e lane's [cpu] line and step`, { timeout: 300_000 }, async () => {
+  const ran = await fixture.trial(undefined, [...proofs], () => ({ away: true }), { key: gateTrialKey, e2eOnly: true, thisMachine: { busy: 3 } });
+  assert.deepEqual(where(ran), { 'e2e:smoke': ['here'], 'e2e:pages': ['here'] }, ran.result.logTail);
+  assert.match(ran.result.logTail ?? '', /\[cpu\] e2e: load [\d.]+ \/ \d+ cores \(smoke\)/, ran.result.logTail);
+  assert.match(ran.result.logTail ?? '', /\[step\] tests: e2e[^\n]* took/, ran.result.logTail);
+});

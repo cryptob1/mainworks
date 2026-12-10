@@ -6,6 +6,7 @@ import { claudeKnownTools } from './harness.js';
 import { setting } from './setting.js';
 import { acceptedFlags, accountHomeEnvironment, runtimeAdapter } from './master/runtimes.js';
 import { onSearchPath, realRuntimeBinary } from './runtime-binary.js';
+import { sessionNice } from './session-share.js';
 
 /**
  * GY-3530 / GY-4033 / GY-4206 / GY-4336: one throwaway read-only investigator on an exported copy
@@ -145,7 +146,10 @@ function lastLines(stderr: string, stdout: string): string {
 function investigate(kind: string, program: string, args: string[], request: string, cwd: string, boundSeconds: number, env: NodeJS.ProcessEnv): Promise<{ stdout: string; failure?: string; exitFailure?: string; startFailure?: string }> {
   return new Promise(resolve => {
     const onArgv = promptOnArgv.has(kind);
-    const child = spawn(program, onArgv ? [...args, request] : args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    // GY-5698: an investigator is a process the loop starts, so it takes the same low CPU and I/O priority as a session.
+    const words = onArgv ? [...args, request] : args;
+    const [file, rest] = process.platform === 'linux' ? ['ionice', ['-c', '3', 'nice', '-n', String(sessionNice), program, ...words]] : [program, words];
+    const child = spawn(file, rest, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     child.stdin.on('error', () => {});
     child.stdin.end(onArgv ? '' : request);
     let stdout = '', stderr = '', timedOut = false;

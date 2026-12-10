@@ -6,7 +6,7 @@ Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your 
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) [![Node 24+](https://img.shields.io/badge/node-%3E%3D24-green)](package.json)
 
-[![AI coding agents build, review and ship a goal live](docs/media/hero.gif)](docs/media/hero.mp4)
+[![AI coding agents ship one goal](docs/media/hero.gif)](docs/media/hero.mp4)
 
 *One goal, start to live, hands-off.*
 
@@ -23,31 +23,31 @@ Mainworks surrounds the agent:
 
 ## What it looks like
 
-![Work page listing changes through every stage](docs/media/work.png)
+![Work page listing changes by stage](docs/media/work.png)
 
 **Work** shows every change's stage.
 
-![One change with goal, checks, files and review](docs/media/change.png)
+![One change with goal, checks, review](docs/media/change.png)
 
 **Each change carries its proof** — requirement, test, and reviewer.
 
-![Lead page with conversation, decisions and waiting approval](docs/media/lead.png)
+![Lead page with conversation and decisions](docs/media/lead.png)
 
 **Lead** summarizes progress and what needs you.
 
-![Code map of the Mainworks codebase in 3D](docs/media/map-3d.png)
+![Code map of Mainworks in 3D](docs/media/map-3d.png)
 
-![Code map of the Mainworks codebase in 2D](docs/media/map-2d.png)
+![Code map of Mainworks in 2D](docs/media/map-2d.png)
 
-![Feature Map listing what the product does](docs/media/feature-map.png)
+![Feature Map listing what Mainworks does](docs/media/feature-map.png)
 
-![Tests page with tiles for each feature's coverage](docs/media/feature-coverage.png)
+![Tests page tiling each feature's coverage](docs/media/feature-coverage.png)
 
-![Overview with merges an hour and changes by state](docs/media/overview.png)
+![Overview with merges and change states](docs/media/overview.png)
 
 ## How it works
 
-![Pipeline from goal through build to watch](docs/media/pipeline.svg)
+![Pipeline running from goal to watch](docs/media/pipeline.svg)
 
 1. **Goal** — you state the goal; Lead writes checkable requirements.
 2. **Build** — an agent writes the change and tests in a sandbox.
@@ -84,7 +84,7 @@ Mainworks building itself:
 | Changes merged per day | about 60 |
 | Start to merged, typical | about 25 minutes |
 | Merged on the first attempt | about 7 in 10 |
-| Machines | one 24-core coordinator and two test machines |
+| Machines | 24-core coordinator, 2 testers |
 
 These are our own measurements; your tests set your speed.
 
