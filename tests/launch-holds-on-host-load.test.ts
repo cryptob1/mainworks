@@ -175,7 +175,8 @@ test(`${proof} — a session the loop starts runs at nice 10 and idle I/O, its r
       return { cpuMs: (used.user + used.system) / 1000, wallMs: performance.now() - start };
     };
     const statusRead = await timed('status'), snapshotRead = await timed('work-snapshot');
-    // GY-5721: the runner's wall clock moves with every other process on the host; the CPU a read costs is the control plane's own work.
+    // GY-5721: the budget stays one second and the load stays three times the cores; only the quantity changes
+    // from the runner's wall clock to the CPU the control plane's own read costs, which another process cannot move.
     assert.ok(statusRead.cpuMs < 1_000, `/api/status cost ${Math.round(statusRead.cpuMs)} ms of CPU under ${burners} niced threads (${Math.round(statusRead.wallMs)} ms wall)`);
     assert.ok(snapshotRead.cpuMs < 1_000, `/api/work-snapshot cost ${Math.round(snapshotRead.cpuMs)} ms of CPU under ${burners} niced threads (${Math.round(snapshotRead.wallMs)} ms wall)`);
   } finally {
