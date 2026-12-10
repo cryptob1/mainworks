@@ -9,7 +9,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-5683: the rename rewrote the fail-closed fixture's legacy executor unit to mainworks-executor@.service,
 // a name no install writes and units.ts never reads, so tests/multi-install-isolation.test.ts failed on main.
-// The legacy executor unit is the pre-rename graphyard-executor@.service, spelled only in bin/legacy-names.mjs.
+// The legacy executor unit is the pre-rename name, spelled only in bin/legacy-names.mjs.
 
 test('unit:multi-install-isolation-pinned — a legacy executor unit that runs another checkout is refused by name, and the fail-closed suite writes that legacy name', async () => {
   assert.equal(legacyExecutorUnit, oldExecutorUnit);
