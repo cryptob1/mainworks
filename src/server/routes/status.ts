@@ -8,7 +8,7 @@ import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
 import { z } from 'zod';
 import { demand, type Principal, type Work } from '../../model.js';
-import { refreshed, tickFleet } from '../status-refresh.js';
+import { refreshed, statusRefreshOff, tickFleet } from '../status-refresh.js';
 import type { IntegrationJob } from '../../coordination.js';
 import { parseEventHistoryQuery, readEventHistory } from '../../events-history.js';
 import { delegationSnapshot } from '../../delegation.js';
@@ -259,7 +259,7 @@ export const statusRoutes = defineRoutes('status', [
     async handle({ actor, req, url, services, operatorVisible }) {
       const host = executorHost(url, req), now = Date.now();
       // A scoped operator agent or a reporter sees only its own items, so its facts are its own read.
-      const { value: facts, at } = actor.role === 'operator-agent' || actor.role === 'reporter'
+      const { value: facts, at } = actor.role === 'operator-agent' || actor.role === 'reporter' || statusRefreshOff()
         ? { value: await statusFacts(services, actor, operatorVisible), at: now }
         : await refreshed(services.engine, () => statusFacts(services, refreshActor, items => items), now);
       const fleet = !['admin', 'coordinator', 'reader', 'slice-lead'].includes(actor.role) ? null

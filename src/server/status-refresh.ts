@@ -1,8 +1,14 @@
 // Concern: GY-5660 — /api/status's expensive reads computed in the background and answered from memory, and one fleet read per tick.
 import type { Work } from '../model.js';
+import { setting } from '../setting.js';
 
 /** How often the background refresher recomputes, and the oldest answer a read is given without waiting. */
 export const statusRefreshMs = 5_000, statusMaxAgeMs = 10_000;
+/**
+ * The test suite (src/cli/test-isolation.ts) sets MAINWORKS_STATUS_REFRESH=off: its tests change the ledger and read
+ * status and the board at once, so there each read computes its own answer, as every read did before GY-5660.
+ */
+export const statusRefreshOff = () => setting('STATUS_REFRESH') === 'off';
 /** A refresher stops once no read has come for this long; the next read starts it again. */
 const idleMs = 60_000;
 
@@ -12,6 +18,7 @@ const idleMs = 60_000;
  */
 const fleets = new WeakMap<object, { at: number; work: Promise<Work[]> }>();
 export function tickFleet(store: { fleet(): Promise<Work[]> }, now = Date.now()): Promise<Work[]> {
+  if (statusRefreshOff()) return store.fleet();
   const held = fleets.get(store);
   if (held && now - held.at < statusRefreshMs) return held.work;
   const work = store.fleet();

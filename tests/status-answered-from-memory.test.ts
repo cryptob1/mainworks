@@ -1,7 +1,8 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTestStore } from './helpers/test-store.js';
 import { api, apiOk } from './helpers/api.js';
+import { patchEnv } from './helpers/env.js';
 import { probeFeatures } from '../web/features.js';
 import type { Store } from '../src/store.js';
 import type { Principal } from '../src/model.js';
@@ -10,6 +11,9 @@ import type { Principal } from '../src/model.js';
 const operator: Principal = { id: 'operator', role: 'admin' };
 const token = `operator-${'t'.repeat(32)}`;
 let store: Store, url: string;
+
+// The suite computes status per read (src/cli/test-isolation.ts); this file proves the refresher production runs.
+patchEnv({ MAINWORKS_STATUS_REFRESH: undefined }, { after });
 
 useTestStore('status-answered-from-memory', { repository: 'owner/game', credentials: [{ ...operator, token }] }, ctx => { ({ store, url } = ctx); });
 
