@@ -53,6 +53,7 @@ test('unit:registry-discovers-agent-environments — propose discovers every ~/.
   await mkdir(home, { recursive: true });
   // Only the fixture is looked at: no runtime default home, no provider, no executable on this machine.
   patchEnv({ XDG_DATA_HOME: undefined }, t);
+  await installedPi(t);
   const written: { path: string; data: any }[] = [];
   let registry: AgentRegistry = emptyRegistry();
   const api = {
@@ -64,7 +65,7 @@ test('unit:registry-discovers-agent-environments — propose discovers every ~/.
       return { revision: registry.revision, registry };
     },
   };
-  const options = { home, executables: () => false };
+  const options = proposeOptions(home);
   const preview = await registryCommand({ hostId: HOST }, ['propose', '--directory', directory], api, options) as any;
     assert.equal(preview.applied, false, 'a proposal alone stores nothing');
     assert.equal(written.length, 0);
@@ -139,6 +140,18 @@ test('unit:registry-discovers-agent-environments — propose discovers every ~/.
     assert.match(again.next, /already holds every login/);
 });
 
+/** What a test's propose sees of this host: no executables and no installs, so the proposal is the same on every host (GY-5671). */
+const proposeOptions = (home: string) => ({ home, executables: () => false, install: () => null });
+
+/** A `pi` executable in its own folder, first on PATH: a host where Pi is installed. */
+async function installedPi(t: { after(fn: () => unknown): void }) {
+  const bin = join(scratch, 'installed-pi-bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, 'pi'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  patchEnv({ PATH: `${bin}:${process.env.PATH ?? ''}` }, t);
+  return bin;
+}
+
 /** A logged-in Claude environment under the agent environment directory, ready for discovery. */
 async function loggedClaude(root: string, name: string) {
   await file(join(root, name, '.credentials.json'), { claudeAiOauth: { accessToken: secret(`${name}-access`), refreshToken: secret(`${name}-refresh`), expiresAt: Date.now() + 3_600_000 } });
@@ -154,7 +167,7 @@ test('unit:registry-propose-names-master-role — a proposal over a host with th
   patchEnv({ XDG_DATA_HOME: join(home, '.local/share') }, t);
   const preview = await registryCommand({ hostId: HOST }, ['propose', '--directory', directory],
     { read: async () => emptyRegistry(), write: async () => { throw new Error('a preview stores nothing'); } },
-    { home, executables: () => false }) as any;
+    proposeOptions(home)) as any;
   const roles = Object.fromEntries(preview.proposal.roles.map((role: any) => [role.name, role]));
   assert.deepEqual(Object.keys(roles), ['worker', 'reviewer', 'producer', 'master', 'caretaker'], 'the proposal names the master role alongside the worker, reviewer and producer roles');
   const named = ['claude-a', 'claude-b', 'claude-c'];
@@ -175,7 +188,7 @@ test('unit:registry-propose-dedupes-symlinked-homes — a login home that is a s
   patchEnv({ XDG_DATA_HOME: join(home, '.local/share') }, t);
   const preview = await registryCommand({ hostId: HOST }, ['propose', '--directory', directory],
       { read: async () => emptyRegistry(), write: async () => { throw new Error('a preview stores nothing'); } },
-      { home, executables: () => false }) as any;
+      proposeOptions(home)) as any;
     const names = preview.proposal.accounts.map((account: any) => account.name);
     assert.deepEqual(names, ['claude-a', 'opencode-a'], 'one account per login, named after the real directory');
     for (const role of preview.proposal.roles) {

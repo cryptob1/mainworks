@@ -13,7 +13,7 @@ import { underTestRunner } from '../runtime-environment.js';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -59,6 +59,8 @@ export function perInstallUnits(repository: string, prefix: UnitPrefix = 'mainwo
   return { version: 1, slug, master: `${prefix}-master-${slug}.service`, alias: false };
 }
 export const legacyInstallUnits: InstallUnits = { version: 1, slug: null, master: legacyLoopUnit, alias: true };
+/** The packaged example's name (examples/master/mainworks-master.service): a hand-copied install runs it with no record. */
+export const exampleLoopUnit = 'mainworks-master.service';
 
 /** The install's deploy unit (GY-2877), named beside its loop unit: `mainworks-deploy.service` for the legacy alias, `mainworks-deploy-OWNER-NAME.service` otherwise. */
 export const deployUnitOf = (units: Pick<InstallUnits, 'master'>) => units.master.replace(installedUnitPrefix, '$1-deploy');
@@ -78,7 +80,7 @@ export const userUnitDirectory = (env: NodeJS.ProcessEnv = process.env) =>
 export function legacyUnitFiles(unitDirectory = userUnitDirectory()): LegacyUnitFile[] {
   const temporary = canonical(tmpdir());
   if (underTestRunner() && !`${canonical(unitDirectory)}${sep}`.startsWith(`${temporary}${sep}`)) return [];
-  return [legacyLoopUnit, legacyExecutorUnit].map(name => {
+  return [legacyLoopUnit, legacyExecutorUnit, exampleLoopUnit].map(name => {
     const path = join(unitDirectory, name);
     try { return { path, text: readFileSync(path, 'utf8') }; } catch (error) { if (!absent(error)) throw error; return { path, text: null }; }
   });
@@ -126,7 +128,9 @@ export function unrecordedInstallUnits(root: string, legacy: LegacyUnitFile[], h
     const checkout = text === null ? null : foreignUnitText(text, root, home);
     if (checkout) throw new LegacyUnitRefusal(path, checkout, root);
   }
-  return legacyInstallUnits;
+  // GY-5682: a hand-copied example with no old-name loop unit beside it is this install's loop.
+  const installed = (name: string) => legacy.some(unit => unit.text !== null && basename(unit.path) === name);
+  return !installed(legacyLoopUnit) && installed(exampleLoopUnit) ? { ...legacyInstallUnits, master: exampleLoopUnit } : legacyInstallUnits;
 }
 
 /**
@@ -218,8 +222,8 @@ export function foreignUnitText(text: string, root: string, home = homedir()): s
 
 /** The names an install of REPOSITORY at ROOT takes when it records none yet: what `resolveInstallUnits` writes. */
 export function proposedInstallUnits(root: string, repository: string, unitDirectory: string, home = homedir()): InstallUnits {
-  const legacy = legacyUnitFiles(unitDirectory).filter(unit => unit.text !== null);
-  return legacy.length && legacy.every(unit => foreignUnitText(unit.text!, root, home) === null) ? legacyInstallUnits : perInstallUnits(repository, unitPrefix(root));
+  const files = legacyUnitFiles(unitDirectory), legacy = files.filter(unit => unit.text !== null);
+  return legacy.length && legacy.every(unit => foreignUnitText(unit.text!, root, home) === null) ? unrecordedInstallUnits(root, files, home) : perInstallUnits(repository, unitPrefix(root));
 }
 /**
  * The names this install writes, decided once and recorded: an existing record stands; a host
