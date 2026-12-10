@@ -1,11 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { z } from 'zod';
-import { defineRoutes, parseJson } from '../routes.js';
+import { defineRoutes, parseJson, Sent } from '../routes.js';
 import { demand } from '../../model.js';
-import { stateDirectory } from '../../install/layout.js';
 import { servingCheckout } from '../serving-checkout.js';
-import { sameRepository, shownKnowledge } from '../architecture-shown.js';
+import { architectureMap, sameRepository } from '../architecture-shown.js';
 import { findKnowledgeComponent, knowledgeCard, knowledgeDigest } from '../../architecture/knowledge.js';
 import { brief, investigate, listBriefs, listRulings } from '../architecture-rulings.js';
 
@@ -13,8 +10,6 @@ import { brief, investigate, listBriefs, listRulings } from '../architecture-rul
 // served revision's graph, else its nearest ancestor's with the served revision named as pending.
 // GY-5109: what it answers is that graph as the knowledge base — its components in their districts and
 // its links with the rulings applied — the one read the Map and the agents share.
-// GY-5113: what serves and the knowledge base for it are read in ../architecture-shown.ts, a leaf an ask reads too; the Map's routes re-export them.
-export { shownArchitecture } from '../architecture-shown.js';
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const postSchema = z.object({
@@ -36,16 +31,6 @@ const postSchema = z.object({
     && (!body.nextRetryAt || body.error !== undefined),
   'Send one of document, sameAs, partial with counts (with revision), or error',
 );
-
-/** The serve history's last commit other than `served` — a rollback when `served` is its ancestor. */
-function previousServed(root: string, served: string): string | null {
-  let lines: string[];
-  try { lines = readFileSync(join(stateDirectory(root), 'serve-history.jsonl'), 'utf8').split('\n'); } catch { return null; }
-  for (const line of lines.reverse()) {
-    try { const commit = (JSON.parse(line) as { commit?: unknown }).commit; if (typeof commit === 'string' && commit !== served) return commit; } catch { /* blank or malformed */ }
-  }
-  return null;
-}
 
 export const architectureRoutes = defineRoutes('architecture', [
   { method: 'POST', path: '/api/architecture/graphs', async handle(context) {
@@ -101,27 +86,18 @@ export const architectureRoutes = defineRoutes('architecture', [
     }
     return { repository: body.repository, revision, stored: inserted.rowCount === 1 };
   } },
-  { method: 'GET', path: '/api/architecture', async handle({ url, services }) {
-    const repository = url.searchParams.get('repository') || services.repository;
-    const { servingRoot, read, serving, served, target, ancestors, row, knowledge, progress, readError, nextRetryAt, emptyReason } = await shownKnowledge(services, repository);
-    const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
-    const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
-    const inAncestors = !!row && ancestors.includes(row.revision);
-    return {
-      repository, main: serving?.main ?? null, served, shown: row?.revision ?? null,
-      pending: row && target && row.revision !== target && (served || inAncestors) ? target : null, rolledBackFrom,
-      sameAs: row?.same_as ?? null,
-      knowledge,
-      progress,
-      readError,
-      nextRetryAt,
-      emptyReason,
-    };
+  // GY-5659: answered from the cache with its ETag; a read that sends the ETag back gets 304 until the revision tuple moves.
+  { method: 'GET', path: '/api/architecture', async handle({ req, res, url, services }) {
+    const { body, etag } = await architectureMap(services, url.searchParams.get('repository') || services.repository);
+    res.setHeader('ETag', etag);
+    if (req.headers['if-none-match'] === etag) res.writeHead(304).end();
+    else res.writeHead(200, { 'Content-Type': 'application/json' }).end(body);
+    return Sent;
   } },
   // GY-5113: a slice of the knowledge base for `mainworks map`: one component's card (by id, name or path), else the digest.
   { method: 'GET', path: '/api/architecture/card', async handle({ url, services }) {
     const repository = url.searchParams.get('repository') || services.repository;
-    const { row, knowledge, emptyReason } = await shownKnowledge(services, repository);
+    const { row, knowledge, emptyReason } = (await architectureMap(services, repository)).shown;
     demand(knowledge && row, `No knowledge base is stored for ${repository} yet. ${emptyReason}`, 404);
     const query = (url.searchParams.get('query') ?? '').trim();
     if (!query) {
