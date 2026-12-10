@@ -84,7 +84,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(review.getByText('Test merge trial behind a fold')).toBeHidden();
     await review.getByText('Review of the earlier outcome').click();
     await expect(review.getByText('Test merge trial behind a fold')).toBeVisible();
-    await expect(review.getByRole('img', { name: /Milestone review screenshot/ })).toBeVisible();
+    await expect(review.locator('.goal-finding').getByRole('img', { name: /Milestone review screenshot/ })).toBeVisible();
     await noSideScroll(page, `the stale-review goal page at ${viewport.width}`);
   });
 }
