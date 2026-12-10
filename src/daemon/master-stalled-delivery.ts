@@ -195,7 +195,7 @@ export function dispatchCauses(work: readonly Work[], cursor: Pick<DispatchCurso
 export function deploymentCauses(failure: ServingReport['failedDeploy']): MasterCause[] {
   return failure ? [cause('deployment', `Deployment ${failure.tip ?? 'unknown'}: ${failure.reason ?? 'failed'}${failure.restoring ? `; restoring ${failure.restoring}` : ''}`)] : [];
 }
-export const batchGateCauses = (record: GateRecord | null): MasterCause[] => gateCauses(record).map(entry => cause(entry.key, entry.detail));
+export const batchGateCauses = (record: GateRecord | null): MasterCause[] => gateCauses(record).map(entry => ({ ...cause(entry.key, entry.detail), digest: cause(entry.key, entry.subject ?? entry.detail).digest }));
 /** GY-3345: a message to this install's Master, as `GET master/messages` lists it; `to` marks one it sent a peer, `peer` one whose sender's peer token verified (GY-5106). */
 export type MasterMessage = { id: number; from: string; to?: string; source?: string; peer?: true; text: string; replies: unknown[] };
 /** GY-4073 / GY-4126: an owner-side message (Slack channel person or `mainworks brief`) speaks with the owner's authority. */

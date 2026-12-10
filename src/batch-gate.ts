@@ -29,11 +29,11 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
-import { gateInFlightSummary, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
+import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
 
-export { codeSizeSummary, diagnosticsAttention, gateHoldAttention } from './batch-gate-status.js';
+export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeoutAttention } from './batch-gate-status.js';
 export { hostLoadFor, runDiagnostics, type DiagnosePort, type HostLoad } from './batch-gate-diagnostics.js';
 
 export const gateLimitMs = 45 * 60_000;
@@ -104,7 +104,8 @@ export interface GateRecord {
     run?: { commit: string; input: string; directory: string }; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
-  attempt: { recuts: number; timeouts: number };
+  /** `timeouts` counts the timed-out runs since the last verified, reverted or held one; `longest` is the last timed-out run's longest step (GY-5610). */
+  attempt: { recuts: number; timeouts: number; longest?: { step: string; ms: number } };
   published?: string | null;
   releaseTagged?: string | null;
   held: { tip: string; reason: string; at: string } | null;
@@ -333,7 +334,7 @@ export async function runGate(ports: GatePorts, record: GateRecord): Promise<Gat
   // GY-5284: the culprit a timed-out revert kept ends with the outcome that acted on it (reverted, held or verified); a run that failed or waits to retry leaves it for the next.
   const settle = (tip: string | null, outcome: GateLastOutcome['outcome'], reason: string | null, cases = gatedCases(record.inFlight)) => {
     record.lastOutcome = { tip, outcome, reason, finishedAt: iso(ports.now()), ...(cases ? { cases } : {}) };
-    if (outcome === 'reverted' || outcome === 'held' || outcome === 'verified') { delete record.culprit; settled = true; }
+    if (outcome === 'reverted' || outcome === 'held' || outcome === 'verified') { delete record.culprit; settled = true; record.attempt = { recuts: record.attempt.recuts, timeouts: 0 }; }
   };
   try {
     const flight = await gateFlight(ports, record, () => { keepInFlight = true; }, reused);
@@ -433,10 +434,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       return failed;
     } finally { clearInterval(timer); }
   };
+  // GY-5610: the run's longest step, named when it times out.
+  let longest: { step: string; ms: number } | null = null;
   const inStep = async <T>(label: string, action: () => Promise<T>) => {
-    const text = label.slice(0, 200);
+    const text = label.slice(0, 200), from = ports.now();
     await step(text);
-    const result = await action();
+    const result = await action().finally(() => { const ms = ports.now() - from; if (!longest || ms > longest.ms) longest = { step: text, ms }; });
     if (record.inFlight && (record.inFlight.step === text || record.inFlight.step?.startsWith(`${text}: `))) {
       patchFlight({ step: undefined, progress: undefined }); await ports.checkpoint?.();
     }
@@ -693,7 +696,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     }
     if (error instanceof EnvironmentFault || (error instanceof TrialHeatError && error.files.length)) return { outcome: 'retry', tip, reason: error.message };
     if (!(error instanceof GateTimeout) && !(error instanceof TrialTimeoutError)) throw error;
-    record.attempt = { ...record.attempt, timeouts: record.attempt.timeouts + 1 };
+    record.attempt = { recuts: record.attempt.recuts, timeouts: record.attempt.timeouts + 1, ...(longest ? { longest } : {}) };
     // GY-5284: a timeout while reverting keeps that culprit for the next run; one anywhere else names none.
     if (reverting) record.culprit = reverting; else delete record.culprit;
     return { outcome: 'timeout', tip, boundMs: bound };
@@ -730,11 +733,12 @@ export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: bo
   };
 }
 
-/** The causes that wake the master: a held batch, and a revert rate above 1 in 5. */
-export function gateCauses(record: GateRecord | null): { key: string; detail: string }[] {
+/** The causes that wake the master: a held batch, a revert rate above 1 in 5, and two timed-out runs in a row, which wake once until a run passes (`subject`). */
+export function gateCauses(record: GateRecord | null): { key: string; detail: string; subject?: string }[] {
   if (!record) return [];
-  const rate = revertRate(record);
+  const rate = revertRate(record), timedOut = gateTimeout(record);
   return [
+    ...(timedOut ? [{ key: 'release-timeouts', detail: `${timedOut.text}. ${timedOut.next}`, subject: `release-timeouts:${record.verified}` }] : []),
     ...(record.held ? [{ key: 'batch-gate', detail: `Batch gate held: ${record.held.reason}` }] : []),
     ...(rate.rate > revertRateLimit ? [{ key: 'revert-rate', detail: `Revert rate ${rate.reverted}/${rate.merges} over the last ${revertRateWindow} merges is above 1 in 5` }] : []),
     ...(record.journeysRed ?? []).filter(red => red.commit === record.verified).map(red => ({ key: `journey:${red.check}`, detail: `Main journey ${red.check} fails on the verified commit ${short(red.commit)}, again on its rerun: decide whether to roll back` })),
