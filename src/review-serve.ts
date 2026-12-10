@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { detachedLaunch, processIdentity, readRunMeta, runAlive, runContainment, runFiles, signalRun, type RunContainment, type RunMeta } from './runner/pi.js';
+import { sessionNice } from './session-share.js';
 import type { E2eServe } from './model/repository-policy.js';
 import { ServeCommandError, servePortAttempts, serveTailLines } from './merge-writer/serve-head.js';
 import { attachContainedStep, unwrappedLaunchArgv } from './model/contained-step.js';
@@ -56,7 +57,7 @@ export async function startReviewServe(input: {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const containment = input.containment ?? runContainment({ log: input.log });
   const unitId = `review-serve-${input.id}`;
-  const launch = detachedLaunch(directory, unitId, 'sh', ['-c', serve.command], containment, [], reviewServeBoundSeconds);
+  const launch = detachedLaunch(directory, unitId, 'sh', ['-c', serve.command], containment, [], reviewServeBoundSeconds, [], undefined, undefined, sessionNice);
 
   let spawnError: string | null = null;
   const child = (input.spawn ?? spawn)(launch.file, launch.args, { cwd: input.worktree, env: input.env, detached: true, stdio: ['ignore', 'ignore', 'ignore'] });

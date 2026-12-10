@@ -367,7 +367,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       }
       checkResults[check.check] = 'pass'; passed++;
     }
-    const logTail = failingOutputs.length && log.join('\n').length > tailLength ? failureTail(failingOutputs, tailLength * (input.keepGoing ? failingOutputs.length : 1)) : tail();
+    // GY-5679: no failing output takes the tail once the gate's e2e lane beside it ended (finish awaits it), so its [remote] and [cpu] lines are in.
+    const logTail = failingOutputs.length && log.join('\n').length > tailLength ? failureTail(failingOutputs, tailLength * (input.keepGoing ? failingOutputs.length : 1)) : undefined;
     return withMeta(await finishTests('pass', { passed, failed, files }, runnerExit, groups.length ? groups : undefined, logTail, detail));
   };
   const runSelected = async (check: RepositoryTrialCheck, localOnly = false): Promise<Pick<TrialRun, 'tests' | 'runnerExit' | 'groups' | 'logTail' | 'slowest'>> => {

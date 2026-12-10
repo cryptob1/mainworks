@@ -10,7 +10,7 @@ import { pinnedCliLine, runDaemon } from '../../daemon/run.js';
 import { coordinationViewHeader } from '../../server/work-view.js';
 import { encodeLoopCheckoutTrust, encodeLoopCpu, encodeLoopHosts, loopHostsHeader, encodeLoopLastReview, loopLastReviewHeader, encodeLoopSessions, loopSessionsHeader, encodeLoopPanes, loopAlertsHeader, loopBuildersWaitHeader, loopCheckoutTrustHeader, loopCpuHeader, loopCycleFailureHeader, loopPinnedCliHeader, loopFetchRefusalHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervisionHeader, loopWorkerGrowthHeader, loopPanesHeader, loopPresenceHeader } from '../../model/loop-presence.js';
 import { cycleFailureIncident } from '../../daemon/liveness.js';
-import { cpuWaiting } from '../../daemon/cpu-pressure.js';
+import { cpuWaiting, hostWaiting } from '../../daemon/cpu-pressure.js';
 import { encodeLoopWhere, loopWhereHeader } from '../../model/where-things-run.js';
 import { loopWhereReport } from '../../master/where.js';
 import { standingStepFailures } from '../../daemon/cycle.js';
@@ -35,6 +35,7 @@ import { recordLoopOwner } from '../../check-in-author.js';
 import { runSlackBridge, syncSlackSetup } from '../../master/slack.js';
 import { ensureLoginHomeService } from '../../install/loop-unit.js';
 import { deployLines, promoteApproved } from '../../deploy-commands.js';
+import { leadFlowRead } from '../../daemon/outcome-alarm.js';
 
 /** The Herdr server the loop names on each read (GY-1511): the instance its herdr calls target, its host, whether it last answered, and the master's pane (GY-3211). */
 const loopHerdrReport = (host: string | null, master: string | null = null) => encodeLoopPanes({ configHome: herdrTarget()?.configHome ?? null, session: herdrTarget()?.session ?? null, host, running: herdrServerSeen(), master });
@@ -89,7 +90,7 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
       const cycleFailure = cycleFailureIncident(state.failures);
       // GY-5434: and the newest Builder launch waiting for load headroom, so the Overview reads the same account refusals as lead status's Builders line.
       const buildersWait = latestLoadWait(state.actions);
-      return masterApi('work-snapshot', masterToken, timeoutMs, { [loopBuildersWaitHeader]: buildersWait ? encodeLoopCheckoutTrust(loadWaitDetailOf(buildersWait.detail)) : 'off', [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: String(loopInterval()), [loopSupervisionHeader]: current().supervision ?? 'autonomous', [loopPanesHeader]: loopHerdrReport(current().hostId, state.master.pane), [loopAlertsHeader]: current().run.alertUrl ? String(alertMinutesOf(current().run)) : 'off', [loopCheckoutTrustHeader]: state.actions[checkoutTrustKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[checkoutTrustKey]!.detail) : 'off', [loopWorkerGrowthHeader]: state.actions[workerGrowthKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[workerGrowthKey]!.detail) : 'off', [loopStepFailureHeader]: stepFailureLine(standingStepFailures(state)[0]), [loopFetchRefusalHeader]: state.actions[fetchRefusalKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[fetchRefusalKey]!.detail) : 'off', [loopStallAlarmHeader]: state.actions[stallAlarmKey] ? encodeLoopCheckoutTrust(state.actions[stallAlarmKey]!.detail) : 'off', [loopPinnedCliHeader]: pinnedCli ? encodeLoopCheckoutTrust(pinnedCli) : 'off', [loopCycleFailureHeader]: cycleFailure ? encodeLoopCheckoutTrust(cycleFailure) : 'off', [loopLastReviewHeader]: state.master.lastReview ? encodeLoopLastReview(state.master.lastReview) : 'off', ...(where ? { [loopWhereHeader]: encodeLoopWhere(where) } : {}), [loopCpuHeader]: state.cpuPressure ? encodeLoopCpu({ avg60: state.cpuPressure.avg60, steal: state.cpuPressure.steal, celsius: state.cpuPressure.celsius, testBudget: state.cpuPressure.testBudget, trialCap: state.cpuPressure.trialCap, waiting: cpuWaiting(state) !== null }) : 'off', [loopHostsHeader]: await hostsHeader(), [loopSessionsHeader]: state.sessions.length ? encodeLoopSessions(state.sessions) : 'off' });
+      return masterApi('work-snapshot', masterToken, timeoutMs, { [loopBuildersWaitHeader]: buildersWait ? encodeLoopCheckoutTrust(loadWaitDetailOf(buildersWait.detail)) : 'off', [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: String(loopInterval()), [loopSupervisionHeader]: current().supervision ?? 'autonomous', [loopPanesHeader]: loopHerdrReport(current().hostId, state.master.pane), [loopAlertsHeader]: current().run.alertUrl ? String(alertMinutesOf(current().run)) : 'off', [loopCheckoutTrustHeader]: state.actions[checkoutTrustKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[checkoutTrustKey]!.detail) : 'off', [loopWorkerGrowthHeader]: state.actions[workerGrowthKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[workerGrowthKey]!.detail) : 'off', [loopStepFailureHeader]: stepFailureLine(standingStepFailures(state)[0]), [loopFetchRefusalHeader]: state.actions[fetchRefusalKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[fetchRefusalKey]!.detail) : 'off', [loopStallAlarmHeader]: state.actions[stallAlarmKey] ? encodeLoopCheckoutTrust(state.actions[stallAlarmKey]!.detail) : 'off', [loopPinnedCliHeader]: pinnedCli ? encodeLoopCheckoutTrust(pinnedCli) : 'off', [loopCycleFailureHeader]: cycleFailure ? encodeLoopCheckoutTrust(cycleFailure) : 'off', [loopLastReviewHeader]: state.master.lastReview ? encodeLoopLastReview(state.master.lastReview) : 'off', ...(where ? { [loopWhereHeader]: encodeLoopWhere(where) } : {}), [loopCpuHeader]: state.cpuPressure ? encodeLoopCpu({ avg60: state.cpuPressure.avg60, steal: state.cpuPressure.steal, celsius: state.cpuPressure.celsius, testBudget: state.cpuPressure.testBudget, trialCap: state.cpuPressure.trialCap, waiting: cpuWaiting(state) !== null, hold: hostWaiting(state) }) : 'off', [loopHostsHeader]: await hostsHeader(), [loopSessionsHeader]: state.sessions.length ? encodeLoopSessions(state.sessions) : 'off' });
     };
     // GY-3850: each snapshot also reads the owner its merges, reverts, kept work and launched workers author commits with; a failed read keeps the last one.
     // GY-3912: it also rewrites the file running local sessions read their author from at each commit.
@@ -100,11 +101,8 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     };
     const effects = { ...daemonEffects(root, current, { snapshot: retriedSnapshot(ownedSnapshot), sessionHistory: async work => (await masterApi(`work/${work.id}`, masterToken)).sessions ?? [], mutate: masterMutation,
       messages: async () => (await masterApi('master/messages', masterToken)).messages ?? [],
-      // GY-5123: and the Overview's bottleneck as /api/status serves it, so the Lead is woken for what the owner sees.
-      flow: async () => {
-        const [moving, status] = await Promise.all([masterApi('not-moving', masterToken).catch(() => null), masterApi('status', masterToken).catch(() => null)]);
-        return moving || status ? { ...moving, bottleneck: status?.bottleneck ?? null } : null;
-      },
+      // GY-5123, GY-5661: the not-moving items, the Overview's bottleneck and the day's outcome numbers the Lead is woken for.
+      flow: leadFlowRead(path => masterApi(path, masterToken)),
       pendingRepairs: async () => (await masterApi('lead/repairs?state=pending', masterToken)).repairs ?? [],
       // GY-4070: the merge writer's GitHub API calls are counted on this loop's cursor.
       github: { state } }),

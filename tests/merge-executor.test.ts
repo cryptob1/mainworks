@@ -2,7 +2,7 @@ import { after,before,describe,test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir,readFile,realpath,writeFile } from 'node:fs/promises';
+import { readFile,realpath } from 'node:fs/promises';
 import { dirname,join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listen } from './helpers/http-server.js';
@@ -27,6 +27,7 @@ import { gitRunnerFor,type GitRunner } from '../src/merge-writer/local-observati
 import { completionBody } from '../src/cli/complete.js';
 import { defaultChildRun,type ChildRun } from '../src/child-runner.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { answerCheckout } from './helpers/trial-checkout.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { admin,cloneDatabase,cloneFixtureRepo,closeTemplate,config,coordinator,credentials,effectsFor,ensureTemplate,fastImport,gitAsync,iso,isolatedFixture,repository,sha,start,token,worker } from './helpers/merge-executor-fixture.js';
 
@@ -244,13 +245,9 @@ test('unit:executor-trial-runs-criterion-tests — the trial\'s selection is the
   };
   const tap = Object.values(tapByFile).flat().join('\n');
   let listed: string[] = [], runnerArgs: string[] = [];
+  const checkout = { worktree: '' };
   const runner = recordingRun(async (command, args) => {
-    if (command === 'git' && args.includes('worktree') && args.includes('add')) {
-      const worktree = args[args.indexOf('--detach') + 1]!;
-      await mkdir(worktree, { recursive: true });
-      await writeFile(join(worktree, 'mainworks.json'), readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'));
-    }
-    if (command === 'git' && args.includes('cat-file') && args.at(-1)!.endsWith(':mainworks.json')) throw childFailure(128, '', 'fatal: path does not exist');
+    await answerCheckout(checkout, command, args);
     if (command === 'node' && args[0] === 'scripts/ci-tests.mjs') { assert.deepEqual(args.slice(1), ['affected', 'src/app.ts']); return 'affected: 1 of 5 test files are affected by 1 changed file(s)\ntests/a.test.ts\n'; }
     if (command === 'node' && args.includes('tests/helpers/run-tests.ts')) {
       runnerArgs = args;

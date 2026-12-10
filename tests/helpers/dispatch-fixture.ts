@@ -99,6 +99,9 @@ export function cpuDispatchHarness(options: { label: string; proof: string; e2eP
   const fileReady = async (title: string) => { const item = await file(title); await ok(token(operator.id), 'POST', `work/${item.id}/ready`, {}); return item; };
   return {
     reload, fileReady,
+    /** The fixture's control-plane URL and a principal's token, for tests that read its real HTTP routes. */
+    url: () => url,
+    token,
     async reset(dirLabel: string) {
       await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
       const config = dispatchMasterConfig({ url, credentialFile: join(await temporaryDirectory(dirLabel), 'coordinator.token'), cliPath: '/bin/mainworks', repository: options.repository, hostId: 'cpu-host', masterAgentName: 'mainworks-master-cpu', workers: [profile] });

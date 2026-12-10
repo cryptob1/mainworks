@@ -24,6 +24,7 @@ import { launchedSessionHandle, type SessionClosure, sessionHandleKey, reconcile
 import { postMergeWaitReason, reviewedAfterMerge, postMergeRequest, filePostMergeFollowUps } from './post-merge.js';
 import type { DispatchEffects } from './effects.js';
 import { recordLeadLoad } from '../flow-numbers.js';
+import { outcomeLimits } from '../outcome-limits.js';
 
 /**
  * The launch side of automatic dispatch at submit (model/dispatch.ts): reconciles session liveness
@@ -55,6 +56,7 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
   const clock = Number.isFinite(Date.parse(observedAt)) ? Date.parse(observedAt) : now();
   const tick: DispatchTick = { at: new Date(clock).toISOString(), launched: [], refused: [], waiting: [], skipped: 0, closed: [], closeFailures: [] };
   if (effects.leadLoad) cursor.leadLoad = recordLeadLoad(cursor.leadLoad, effects.leadLoad(), clock);
+  cursor.outcomeLimits = outcomeLimits(config.run);
   const hostSignals: string[] = []; liftHostCauses(cursor, hostCausesClearedAt(hostCausesClearPath(config)));
   const inventoryRead = await effects.inventory?.();
   const herdr = inventoryRead ? (inventoryRead.available ? sessionAgents(inventoryRead) : null) : await effects.agents();
