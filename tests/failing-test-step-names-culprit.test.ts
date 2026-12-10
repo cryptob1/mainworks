@@ -27,6 +27,6 @@ test('unit:failing-test-step-names-culprit — a failing step running a test fil
   const bisected = await runGate(unmapped.ports, unmapped.record);
   assert.equal(bisected.outcome, 'reverted', JSON.stringify(bisected));
   assert.equal(bisected.outcome === 'reverted' && bisected.culprit, 'GY-2');
-  assert.deepEqual(bisected.outcome === 'reverted' && bisected.steps, ['step 5 the page reads ok: bisected']);
+  assert.deepEqual(bisected.outcome === 'reverted' && bisected.steps, ['step 5 the page reads ok']);
   assert.ok(unmapped.gateRuns.some(commit => unmapped.merges.slice(0, -1).includes(commit)), 'a step with no mapped file bisects the batch');
 });

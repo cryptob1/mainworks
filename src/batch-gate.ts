@@ -588,7 +588,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         const reach = new Set<string>();
         if (ports.testScope) for (const file of failedStep.files) for (const reached of await ports.testScope(tip, file)) reach.add(reached);
         const linked = reach.size ? await touching(file => reach.has(file)) : new Set<string>(), candidate = remaining.findLast(landing => linked.has(landing.sha));
-        steps.push(`step ${failedStep.index + 1} ${failedStep.name}${failedStep.files.length ? ` (${failedStep.files.join(', ')})` : ''}: ${candidate ? `culprit ${candidate.item.key}` : 'bisected'}`);
+        steps.push(`step ${failedStep.index + 1} ${failedStep.name}${failedStep.files.length ? ` (${failedStep.files.join(', ')})` : ''}${candidate ? `: culprit ${candidate.item.key}` : ''}`);
         if (candidate && !stepped.includes(candidate)) stepped.push(candidate);
       }
       if (steps.length) ports.log?.(`Batch gate on ${short(tip)}: ${check} failed at ${steps.join('; ')}`);
