@@ -2,8 +2,15 @@ import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import { defineScenario, recordCaseRun } from '../src/scenarios.js';
+import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
+import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
+import type { Observation } from '../src/model.js';
 import { listen } from '../tests/helpers/http-server.js';
-import { createHash } from 'node:crypto';
+import { lifecycle } from '../tests/helpers/work-lifecycle.js';
+import { createHash, randomUUID } from 'node:crypto';
+
+// The revoked-run item below carries an e2e: proof, so this process declares the serve a head would use.
+setRepositoryPolicy({ ...defaultRepositoryPolicy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
 // GY-5366: a control plane over the test ledger a live install builds up: 600 repository cases, each
 // with its last 20 runs, every run carrying the last 20 lines of each Playwright step's output as
@@ -29,6 +36,17 @@ for (let run = 0; run < runs; run++) {
       executed: steps.length, failingStep: failed ? { index: 0, name: steps[0]!.name, reason: 'expected the page to read its items' } : null, steps }, undefined, 'owner/project');
   }));
 }
+// GY-5617: the last case also has two runs whose evidence was then revoked, as a live ledger has. They stay in its runs,
+// marked withdrawn, and decide no result: an item's trusted evidence records them and its revocation withdraws them.
+const revokedCase = ids.at(-1)!, head = sha('head'), base = sha('base');
+const builder = { id: 'ledger-builder', role: 'worker' as const }, producer = { id: 'ledger-producer', role: 'producer' as const, proofs: ['e2e:*'] };
+let item = await lifecycle(engine, owner, { title: 'Ship the revoked run', criteria: [{ id: 'AC-1', text: 'The page reads', proofs: [`e2e:${revokedCase}`] }] }, { claim: builder, submit: { pr: 990_001 } });
+item = await engine.observe(item.id, item.revision, { clockOffset: { min: 0, max: 0 }, candidate: { sha: head, baseSha: base, pr: 990_001, branch: item.workspaces.at(-1)!.branch, author: builder.id },
+  checks: [], reviews: [], protected: true, mergeable: true, merged: false, mergeSha: null, files: ['src/app.ts'], scopeFiles: [], at: new Date().toISOString() } as Observation);
+for (const result of ['pass', 'fail'] as const) item = await engine.execute(producer, 'evidence', item.id, { proof: `e2e:${revokedCase}`, sha: head, baseSha: base, policyRevision: item.policyRevision, result, executed: 4, skipped: 0,
+  scenarioRevision: item.scenarioRequirements[0]!.revision, environment: item.scenarioRequirements[0]!.environment, exercise: { behaviour: 'the page reading its items', result: 'fail', executed: 4 } }, randomUUID());
+await engine.execute(producer, 'revoke', item.id, { proof: `e2e:${revokedCase}`, sha: head, baseSha: base, policyRevision: item.policyRevision, reason: 'The staging target was misconfigured' }, randomUUID());
+
 const { url, close } = await listen(server(engine, [{ id: 'operator', role: 'admin', sessionKind: 'human', token: 'tests-ledger-operator' }]));
 process.send!({ url });
 process.on('message', () => { void close().then(() => store.close()).finally(() => process.exit(0)); });

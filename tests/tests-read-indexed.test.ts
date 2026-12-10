@@ -167,12 +167,12 @@ test('integration:tests-read-indexed — over the realistic seed and a live-size
     assert.deepEqual([revokedRuns.length, revokedRuns.every((run: any) => run.withdrawn)], [2, true], "closed or not, the item's revoked records withdraw its runs, which a case opened reads marked");
 
     // ── A case opened: its runs page from its own read, the newest first, as the ledger holds them. ──
-    for (const id of [ids[0], ids[300], ids[599]]) {
+    for (let at = 0; at < ids.length; at += 50) await Promise.all(ids.slice(at, at + 50).map(async id => {
       const page = await api(served.url, ownerToken, `tests/${id}/runs?limit=${runsPerCase}`);
       assert.equal(page.status, 200, JSON.stringify(page.body).slice(0, 300));
       assert.deepEqual(page.body.runs.map((run: any) => run.at), ledgerWindow.get(id), `${id}: the newest runs, newest first`);
       assert.equal(page.body.runs[0].result, byId.get(id).latest.result, `${id}: the newest run is the result the list shows`);
-    }
+    }));
     assert.deepEqual(revokedEntry.links, [], 'a closed item links no case');
     assert.deepEqual(tests.body.manual, [{ proof: manualProof, link: { id: manual.id, key: manual.key, title: manual.title, stage: manual.stage, criteria: [{ id: 'AC-2', text: 'The live page leaves its loading line' }] }, record: { result: 'pass', producer: producer.id, at: manual.evidence.at(-1)!.at } }], 'the manual proof is judged on its record');
     assert.deepEqual([...judged.values()], tests.body.manual, 'the ledger holds exactly the judged proofs the read answers');

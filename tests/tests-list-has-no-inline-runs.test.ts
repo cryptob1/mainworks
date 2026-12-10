@@ -33,6 +33,10 @@ const failed = (index: number, run: number) => index % 23 === 0 ? run >= runsPer
 const failing = ids.filter((_, index) => index % 23 === 0), flaky = ids.filter((_, index) => index % 23 === 1);
 const expectedOrder = [...failing, ...flaky, ...ids.filter(id => !failing.includes(id) && !flaky.includes(id))];
 const failuresOf = (index: number) => Array.from({ length: runsPerCase }, (_, run) => run).filter(run => failed(index, run)).length;
+/** The newest run of `index` that failed, or null when none did. */
+const lastFailed = (index: number) => failuresOf(index) ? Array.from({ length: runsPerCase }, (_, run) => run).findLast(run => failed(index, run)) ?? null : null;
+const noop = () => {};
+const page = (data: unknown) => renderToStaticMarkup(createElement(TestsView, { data: data as any, view: 'cases', error: '', loading: false, filter: 'all', setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
 
 /** Every array under `value` that holds runs: a per-case runs array in the list. */
 function runArrays(value: unknown, path = '$'): string[] {
@@ -72,13 +76,14 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
     assert.ok(listed.every(entry => !('history' in entry)), 'no case carries its history window');
     for (const [index, entry] of listed.entries()) {
       assert.deepEqual([entry.runs, entry.failures, entry.judged], [runsPerCase, failuresOf(index), runsPerCase], `${entry.id}: its counts as the ledger holds them`);
-      assert.deepEqual([entry.latest.result, entry.latest.sha, entry.latest.environment], [failed(index, runsPerCase - 1) ? 'fail' : 'pass', sha(String(runsPerCase - 1)), runsPerCase - 1 === 0 ? 'production' : 'batch-gate'], `${entry.id}: its latest result`);
+      assert.deepEqual([entry.latest.result, entry.latest.sha, entry.latest.environment], [failed(index, runsPerCase - 1) ? 'fail' : 'pass', sha(String(runsPerCase - 1)), 'batch-gate'], `${entry.id}: its latest result`);
+      assert.equal(entry.lastFailure?.sha ?? null, lastFailed(index) === null ? null : sha(String(lastFailed(index))), `${entry.id}: the last failure as the ledger holds it`);
       assert.equal(entry.flaky, index % 23 === 1, `${entry.id}: flaky exactly for the alternating case`);
       assert.ok(entry.matrix.served && entry.matrix.served.at, `${entry.id}: its matrix cells stay in the list`);
     }
 
     // ── The page: 50 rows, the failing cases first, then the flaky ones, and a Show more button under them; no run in the markup. ──
-    const html = renderToStaticMarkup(createElement(TestsView, { data: list, view: 'cases', error: '', loading: false, filter: 'all', setFilter: () => {}, retry: () => {}, api: async () => ({}), canEdit: false }));
+    const html = page(list);
     const rows = [...html.matchAll(/<tr data-case="([^"]+)"/g)].map(match => match[1]);
     assert.deepEqual(rows, expectedOrder.slice(0, 50), 'the first 50 cases, failing first, then flaky');
     assert.match(html, /<button type="button" class="show-more">Show 50 more<\/button>/);
@@ -95,6 +100,14 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
     assert.deepEqual([runs[0]!.e2e!.failingStep, runs[0]!.steps!.length, runs[0]!.steps![0]!.output!.length], [{ index: 0, name: 'run browser-tests/ledger-case-023.spec.ts part 1', reason: 'expected the page to read its items' }, 3, 20], 'a failed run names its failing step and carries its output');
     const passing = (await api(served.url, token, `tests/${ids[2]}/runs`)).body as { runs: CaseRun[]; next: number | null };
     assert.deepEqual([passing.runs.length, passing.next, passing.runs[0]!.result], [runsPerCase, null, 'pass']);
+
+    // ── A case with no run opens on none, and an unknown case on none either; the page gives a case with no run no History fold. ──
+    await defineScenario(store, owner, { ...caseInput('never-run'), title: 'A case that never ran', purpose: 'It has not run yet.' }, 'gy-5617-define-never-run');
+    assert.deepEqual([(await api(served.url, token, 'tests/never-run/runs')).body, (await api(served.url, token, 'tests/no-such-case/runs')).body],
+      [{ purpose: 'It has not run yet.', runs: [], next: null }, { purpose: null, runs: [], next: null }], 'no runs, and what the case checks only when it exists');
+    const neverRow = /<tr data-case="never-run">([\s\S]*?)<\/tr>/.exec(page((await api(served.url, token, 'tests')).body))?.[1] ?? assert.fail('the never-run case is listed');
+    assert.match(neverRow, /○ never run/);
+    assert.doesNotMatch(neverRow, /History/, 'a case with no run has no History fold');
 
     // ── A case with more runs than one page: the first 50, then the rest by `next`. ──
     for (let run = runsPerCase; run < runsPerCase + 40; run++) await recordCaseRun(store, gate, ids[0]!, { revision: 1, runId: `gate-${run}-${ids[0]}`, baseUrl: 'http://127.0.0.1:4400', sha: sha(String(run)), environment: 'batch-gate', durationMs: 42_000,
