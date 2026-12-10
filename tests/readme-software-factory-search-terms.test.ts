@@ -22,7 +22,9 @@ test('unit:readme-software-factory-search-terms — README opening, headings and
   const carries = (text: string) => terms.some(term => text.toLowerCase().includes(term));
   const headings = [...readme.matchAll(/^## (.+)$/gm)].map(match => match[1]!);
   assert.equal(headings.length, 11, 'the README keeps its eleven sections');
-  assert.ok(headings.filter(carries).length >= 2, `at least two headings carry a search term: ${headings.join(' | ')}`);
+  // GY-5668: the owner's 'Why not just Claude Code or Codex?' replaced 'Why a software factory', so a heading naming an agent counts too.
+  const headingTerms = [...terms, 'claude code', 'codex'];
+  assert.ok(headings.filter(heading => headingTerms.some(term => heading.toLowerCase().includes(term))).length >= 2, `at least two headings carry a search term: ${headings.join(' | ')}`);
 
   const alts = new Map([...readme.matchAll(/!\[([^\]]*)\]\(docs\/media\/([^)]+)\)/g)].map(match => [match[2]!, match[1]!]));
   for (const image of images) assert.ok(alts.has(image), `README keeps ${image}`);

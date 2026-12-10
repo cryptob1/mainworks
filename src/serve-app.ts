@@ -14,7 +14,7 @@
 // reason to stop serving or roll back. The previously served build keeps serving on a free port of
 // its own as BASELINE_URL, so a compare case judges a new build against what was live (GY-2985).
 // A repository that declares no node application is untouched.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { appendFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -65,6 +65,8 @@ export function readServeRecord(file: string): ServeRecord | null {
   if (!existsSync(file)) return null;
   try { return JSON.parse(readFileSync(file, 'utf8')) as ServeRecord; } catch { return null; }
 }
+/** GY-5717: what changes whenever the serve record at ROOT is written, rewritten or removed, for a read answered from memory. */
+export const serveRecordVersion = (root: string | null) => { if (!root) return ''; try { const stat = statSync(serveRecordPath(root)); return `${stat.mtimeMs}:${stat.size}`; } catch { return ''; } };
 async function writeServeRecord(file: string, record: Omit<ServeRecord, 'at'>) {
   const cut = (reason: string | null | undefined) => reason?.slice(0, 2000) ?? null;
   const at = new Date().toISOString();
