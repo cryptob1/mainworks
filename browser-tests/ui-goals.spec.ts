@@ -43,30 +43,37 @@ const header = (page: Page) => page.locator('header.main-top-bar');
 const goalsNav = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Milestones/ });
 
 /**
- * GY-5593: the seam behind GY-5220 and GY-5430. BROWSER_BURST_LATE_LOAD_MS holds each page load, a sign-in link's code exchange and an
- * opened goal's done-items read (work-snapshot?goal=) that long before the real plane answers, as a loaded trial host does: while a
- * reload's page is held, the page it leaves keeps running. A test's own routes, registered after this one, answer first, so a fixture
- * that holds its reads itself (GY-5569) keeps doing so.
+ * GY-5593: the seam behind GY-5220 and GY-5430. BROWSER_BURST_LATE_LOAD_MS holds each page load, a sign-in link's code exchange, an
+ * opened goal's done-items read (work-snapshot?goal=) and an item's read (work/KEY, the goal's anchor) that long before the real plane
+ * answers, as a loaded trial host does: while a reload's page is held, the page it leaves keeps running. A test's own routes, registered
+ * after this one, answer first, so a fixture that holds its reads itself (GY-5569, GY-5243) holds them at least as long.
  */
+const heldMs = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
+const itemRead = (url: URL) => /^\/api\/work\/[^/]+$/.test(url.pathname);
 test.beforeEach(async ({ page }) => {
-  const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
-  if (!late) return;
-  await page.route(url => url.pathname === '/' || url.pathname === '/api/sign-in' || (url.pathname === '/api/work-snapshot' && url.searchParams.has('goal')), async route => {
-    const request = route.request(), path = new URL(request.url()).pathname;
-    const kind = path === '/api/sign-in' ? (request.method() === 'POST' ? 'sign-in exchange' : null) : path === '/' ? (request.resourceType() === 'document' ? 'page load' : null) : 'goal read';
+  if (!heldMs) return;
+  await page.route(url => url.pathname === '/' || url.pathname === '/api/sign-in' || (url.pathname === '/api/work-snapshot' && url.searchParams.has('goal')) || itemRead(url), async route => {
+    const request = route.request(), url = new URL(request.url()), path = url.pathname;
+    const kind = path === '/api/sign-in' ? (request.method() === 'POST' ? 'sign-in exchange' : null) : path === '/' ? (request.resourceType() === 'document' ? 'page load' : null)
+      : itemRead(url) ? (request.method() === 'GET' ? 'item read' : null) : 'goal read';
     if (kind) {
-      console.log(`ui-goals: late ${kind} ${late} ms`);
-      await new Promise(resolve => setTimeout(resolve, late));
+      console.log(`ui-goals: late ${kind} ${heldMs} ms`);
+      await new Promise(resolve => setTimeout(resolve, heldMs));
     }
     await route.fallback().catch(() => {});
   });
 });
 
-/** GY-5569, GY-5593: a goal's facts render once its done items are read; this returns once that read is answered, so a 5 s check after it covers only the render. */
+/**
+ * GY-5569, GY-5593: a goal's facts render once its done items are read, and its Target and Outcome check once its anchor item is
+ * read after them; this returns once both are answered, so a 5 s check after it covers only the render.
+ */
 async function openGoal(page: Page, goal: string) {
-  const read = answered(page, 'work-snapshot', query => query.get('view') === 'closed' && query.get('goal') === goal);
+  const done = answered(page, 'work-snapshot', query => query.get('view') === 'closed' && query.get('goal') === goal);
+  const anchor = page.waitForResponse(response => response.request().method() === 'GET' && itemRead(new URL(response.url()))).then(response => response.finished());
   await page.locator(`.goal-row[data-goal="${goal}"]`).click();
-  await read;
+  await done;
+  await anchor;
 }
 
 async function noSideScroll(page: Page, label: string) {
@@ -199,7 +206,7 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     // The goal lists with its verified-live count, and opens to its two separate facts and its items.
     const row = page.locator(`.goal-row[data-goal="${outcome}"]`);
     await expect(row).toContainText('0/1 verified live', { timeout: 15_000 });
-    await row.click();
+    await openGoal(page, outcome);
     await expect(page.locator('main.main h1')).toHaveText(outcome);
     const facts = page.getByRole('region', { name: 'Milestone', exact: true });
     await expect(facts).toContainText(criterion);
@@ -220,7 +227,7 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     await expect(page.locator('main.main')).toContainText('← Back', { timeout: 15_000 });
     await page.locator('main.main').getByRole('button', { name: /Back/ }).first().click();
     await goalsNav(page).click();
-    await page.locator(`.goal-row[data-goal="${outcome}"]`).click();
+    await openGoal(page, outcome);
     await page.getByRole('button', { name: 'Open in Work ›' }).click();
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Work/ })).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('main.main')).toContainText(outcome);
@@ -252,7 +259,7 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     await page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="${item!.key}"]`).click();
     await expect(page.locator('main.main')).toContainText('← Back', { timeout: 15_000 });
     await goalsNav(page).click();
-    await page.locator(`.goal-row[data-goal="${outcome}"]`).click();
+    await openGoal(page, outcome);
     await page.getByRole('button', { name: 'Open in Work ›' }).click();
     await expect(page.locator('main.main')).toContainText(outcome);
     // Work keeps New work item visible and disabled for a viewer (same role check as Delegate milestone).
@@ -343,7 +350,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
     expect(counts.goals['Factory clarity']).toEqual({ total: 4014, shipped: 4000, verifiedLive: 1000, state: 'open', review: null });
     await page.setViewportSize(viewport);
-    const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
     const { url, close } = await openLivePlane(context, `ui_goals_crowd_${viewport.width}_${Date.now()}`, { principals: principals as never });
     await serveXterm(context);
     await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -355,7 +361,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         if (closed) await new Promise(resolve => setTimeout(resolve, 1500));
         // GY-5569: BROWSER_BURST_LATE_LOAD_MS holds an opened goal's done-items read past 5 s, as a loaded trial host does.
         const goal = request.searchParams.get('goal');
-        if (goal && late) { console.log(`ui-goals: late goal read ${late} ms`); await new Promise(resolve => setTimeout(resolve, late)); }
+        if (goal && heldMs) { console.log(`ui-goals: late goal read ${heldMs} ms`); await new Promise(resolve => setTimeout(resolve, heldMs)); }
         return route.fulfill({ json: { work: closed ? delivered : open, counts, now: at(0), jobs: [] } });
       }
       if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
@@ -614,7 +620,10 @@ test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a 
     const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
     if (path === 'work-snapshot') {
       const closed = request.searchParams.get('view') === 'closed';
-      if (closed) await new Promise(resolve => setTimeout(resolve, 1500));
+      // GY-5593: BROWSER_BURST_LATE_LOAD_MS holds an opened goal's done-items read past 5 s, as a loaded trial host does.
+      const held = closed && request.searchParams.has('goal') ? heldMs : 0;
+      if (held) console.log(`ui-goals: late goal read ${held} ms`);
+      if (closed) await new Promise(resolve => setTimeout(resolve, held || 1500));
       return route.fulfill({ json: { work: closed ? delivered : open, counts, now: at(0), jobs: [] } });
     }
     if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
@@ -633,7 +642,7 @@ test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a 
     await expect(list.locator('.goal-row')).toHaveCount(31);
     const row = list.locator(`.goal-row[data-goal="${diskGoal}"]`);
     expect((await row.boundingBox())!.y, 'the goal sorts below the first screen').toBeGreaterThan(800);
-    await row.click();
+    await openGoal(page, diskGoal);
     await expect(main.locator('h1')).toHaveText(diskGoal);
     await expect(page.getByRole('region', { name: 'Milestone review' }).locator('img')).toHaveCount(2);
     // On the base tip the click leaves the window scrolled to the row, so the page opens halfway down and the menu with it.
@@ -704,7 +713,7 @@ test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor 
 
     await signInWithLink(page, url, 'goals');
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
-    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    await openGoal(page, goal);
     const facts = page.getByRole('region', { name: 'Milestone', exact: true });
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes', { timeout: 15_000 });
     const items = page.getByRole('region', { name: 'Milestone items' });
@@ -716,7 +725,7 @@ test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor 
     await page.reload();
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await goalsNav(page).click();
-    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    await openGoal(page, goal);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
     await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
     await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Live · \d/);
@@ -743,7 +752,8 @@ test('e2e:ui-goals — GY-5428: with app.healthUrl declared and the deploy recor
     items.push(await filedAndDelivered(engine, operator, worker, { type: 'chore', title: `Change ${n + 1} of the goal`, goal, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['unit:works', 'e2e:fixture'] }] }, mergeSha));
   const go = (route: string) => page.evaluate(hash => { location.hash = hash; }, route);
   const goalReads = async (when: string) => {
-    await page.locator(`.goal-row[data-goal="${goal}"]`).click({ timeout: 15_000 });
+    await expect(page.locator(`.goal-row[data-goal="${goal}"]`)).toBeVisible({ timeout: 15_000 });
+    await openGoal(page, goal);
     const facts = page.getByRole('region', { name: 'Milestone', exact: true });
     await expect(facts.locator('[data-fact="verified"]'), `${when}: Verified live counts the one merge users have`).toHaveText('1 of 3 changes', { timeout: 15_000 });
     await expect(facts.locator('[data-fact="outcome"]'), `${when}: the Outcome check is not Met while two merges wait`).toHaveText('1 of 3 live', { timeout: 15_000 });
@@ -805,7 +815,7 @@ test('e2e:ui-goals — GY-5455: a goal whose every change the served commit hold
   const [first, second] = [await change('Keep a release serving', world.first), await change('Keep its checks green', world.first)];
   const review = (state: string, items: string[]) => call('test-loop', `work/${first.id}/goal-review`, { goal, state, items, ...(state === 'delivered' ? { evidence: { reading: '1 release serving, its checks green', at: new Date().toISOString() } } : {}) });
   const goals = async () => { await goalsNav(page).click(); await expect(header(page)).toBeVisible(); };
-  const open = async () => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
+  const open = async () => { await openGoal(page, goal); await expect(page.locator('main.main h1')).toHaveText(goal); };
   const row = () => page.locator(`.goal-row[data-goal="${goal}"]`), line = () => page.getByRole('region', { name: 'Milestone review' }).locator('[data-fact="goal-review"]');
   try {
     await signInWithLink(page, url, 'goals');
@@ -1220,7 +1230,7 @@ test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or 
       await goalsNav(page).click();
       const facts = page.getByRole('region', { name: 'Milestone', exact: true });
       const open = async (goal: string) => {
-        await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+        await openGoal(page, goal);
         await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
         await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 1 changes', { timeout: 15_000 });
       };
@@ -1267,7 +1277,7 @@ test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or 
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await goalsNav(page).click();
     for (const goal of [unread, stale]) {
-      await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+      await openGoal(page, goal);
       await expect(page.getByRole('region', { name: 'Milestone', exact: true }).locator('[data-fact="outcome"]'), `${goal} after its review again`).toHaveText('Met', { timeout: 15_000 });
       await page.getByRole('button', { name: '← All milestones' }).click();
     }
