@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "the Tests page over a live-sized ledger lists 50 cases failing and flaky first behind Show more, and reads a case's runs when it is opened, at 1280 and 390 px (GY-5617)",
+  "run": "npm run test:browser -- browser-tests/seeded/GY-5617.spec.ts",
+  "timeoutSeconds": 300
+}
