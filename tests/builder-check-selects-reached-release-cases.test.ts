@@ -23,10 +23,12 @@ async function repository() {
     'tests/map.test.ts': "import { readFileSync } from 'node:fs';\nreadFileSync(new URL('../design/map/reference.html', import.meta.url));\n",
     'tests/lib.test.ts': "import { one } from '../src/lib.js';\nvoid one;\n",
     'tests/other.test.ts': '// reads nothing\n',
+    'tests/helpers/store.ts': 'export const store = 1;\n',
+    'tests/helper.test.ts': "import { store } from './helpers/store.js';\nvoid store;\n",
     // The core case's own steps name only lib's test; its `.d/` step, as create-work-item's do, runs the map test.
     'e2e/cases/journey.json': caseOf('journey', [step('lib', 'node --test tests/lib.test.ts')]),
     'e2e/cases/journey.d/map.json': JSON.stringify(step('map', 'test ! -e tests/map.test.ts || node --test tests/map.test.ts')),
-    'e2e/cases/quiet.json': caseOf('quiet', [step('other', 'node --test tests/other.test.ts')]),
+    'e2e/cases/quiet.json': caseOf('quiet', [step('other', 'node --test tests/other.test.ts'), step('helper', 'node --test tests/helper.test.ts')]),
     // Not a core case: never added, whatever it reaches.
     'e2e/cases/side.json': caseOf('side', [step('map', 'node --test tests/map.test.ts')]),
   } });
@@ -58,6 +60,8 @@ test('unit:builder-check-selects-reached-release-cases — a head changing a fil
   assert.deepEqual(await check(repo.change({ 'design/map/reference.html': '<html>edited</html>\n' })), ['e2e:own', 'e2e:journey']);
   // A source file a step's test imports reaches the case too.
   assert.deepEqual(await check(repo.change({ 'src/lib.ts': 'export const one = 2;\n' })), ['e2e:own', 'e2e:journey']);
+  // A helper a step's test imports by a relative specifier reaches the case.
+  assert.deepEqual(await check(repo.change({ 'tests/helpers/store.ts': 'export const store = 2;\n' })), ['e2e:own', 'e2e:quiet']);
   // A doc no step reads adds no release case.
   assert.deepEqual(await check(repo.change({ 'docs/notes.md': '# Notes, edited\n' })), ['e2e:own']);
 });

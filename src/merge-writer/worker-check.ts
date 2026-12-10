@@ -5,6 +5,7 @@
 // without stopping at the first failure; it records no proof and the merge trial still decides.
 // GY-5591: a priority-0 item's check does not wait for the release check; a priority 1-3 item's still does.
 // GY-5609: a pass is what the build gate wants on the submitted head; the check also runs the release cases the head reaches.
+import { posix } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
 import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
@@ -71,9 +72,13 @@ export async function reachedReleaseCases(root: string, head: string, changedFil
   })]));
   const testsOf = (run: string) => run.match(/\btests\/[\w./-]+\.test\.[cm]?[jt]sx?/g) ?? [];
   const tests = [...new Set([...runs.values()].flat().flatMap(testsOf))];
-  // One search of those test files for any changed file they read or import.
-  const reading = new Set(tests.length ? (await git('grep', '-l', '-F', ...changedFiles.flatMap(namings).flatMap(text => ['-e', text]), head, '--', ...tests).catch(() => ''))
-    .split('\n').filter(Boolean).map(line => line.slice(head.length + 1)) : []);
+  // One search per test directory for any changed file its tests read or import, by its repository path or relative to the test (`./helpers/x.js`).
+  const relative = (from: string, file: string) => { const path = posix.relative(from, file); return path.startsWith('../') ? path : `./${path}`; };
+  const reading = new Set((await Promise.all([...new Set(tests.map(test => posix.dirname(test)))].map(async directory => {
+    const texts = changedFiles.flatMap(file => [...namings(file), ...namings(relative(directory, file))]);
+    return (await git('grep', '-l', '-F', ...texts.flatMap(text => ['-e', text]), head, '--', ...tests.filter(test => posix.dirname(test) === directory)).catch(() => ''))
+      .split('\n').filter(Boolean).map(line => line.slice(head.length + 1));
+  }))).flat());
   return core.filter(id => runs.get(id)!.some(run => changedFiles.some(file => namings(file).some(text => run.includes(text))) || testsOf(run).some(test => reading.has(test))));
 }
 
