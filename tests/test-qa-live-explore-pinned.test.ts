@@ -49,9 +49,10 @@ test('unit:test-qa-live-explore-pinned — the walk test\'s stand-in for the mas
 
   const fixture = await readFile(new URL('./qa-live-explore.test.ts', import.meta.url), 'utf8');
   const standIn = (/masterStatusReport\(root, config, (.*?), async \(command, args\)/.exec(fixture)?.[1] ?? '').trim();
-  const parenthesised = /^\(([^)]*)\)\s*=>/.exec(standIn)?.[1];
-  // Each parameter's name, without its type or default.
-  const names = (parenthesised ?? standIn.split('=>')[0]!).split(',').map(part => part.trim().split(/[:?=]/)[0]!.trim());
+  const parameters = /^\(([^)]*)\)\s*=>/.exec(standIn)?.[1] ?? standIn.split('=>')[0]!;
+  // Each parameter's name: the identifier that opens the list or follows a comma, before its optional type or default.
+  const names = [...parameters.matchAll(/(?:^|,)\s*([A-Za-z_$][\w$]*)\s*(?=[?=:,]|$)/g)].map(match => match[1]!);
   assert.equal(names.length, 4, 'the walk test\'s stand-in takes the path, credential, timeout and headers the master\'s read passes');
-  assert.match(standIn.slice(standIn.indexOf('=>')), new RegExp(`\\bheaders: ${names[3]}\\b`), 'and forwards those headers to the plane');
+  // The fourth reaches the plane call as a value (a shorthand or `headers: name`), never only as a key.
+  assert.match(standIn.slice(standIn.indexOf('=>')), new RegExp(`\\b${names[3]}\\b(?!\\s*:)`), 'and passes those headers to the plane');
 });
