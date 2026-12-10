@@ -18,6 +18,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { listen } from './helpers/http-server.js';
 import { apiOk } from './helpers/api.js';
 import { mainworksRepository } from '../src/release.js';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 
 // GY-5230: `mainworks sre report-fault TITLE DESCRIPTION [--reason TEXT]` files one anonymised
 // fault upstream through the install's configured upstream peer using redactUpstreamFault and
@@ -40,8 +41,9 @@ async function startControlPlane(label: string, repository: string, principals: 
 }
 
 function cliEnv(url: string, bearer: string): NodeJS.ProcessEnv {
+  // GY-5615: clear only what could override these two — a token file, under either name the CLI still reads.
   const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: bearer };
-  for (const key of ['MAINWORKS_TOKEN_FILE', 'MAINWORKS_URL', 'MAINWORKS_TOKEN']) delete env[key];
+  for (const key of ['MAINWORKS_TOKEN_FILE', `${legacyPrefix}_URL`, `${legacyPrefix}_TOKEN`, `${legacyPrefix}_TOKEN_FILE`]) delete env[key];
   return env;
 }
 
