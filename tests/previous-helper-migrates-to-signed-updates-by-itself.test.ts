@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -35,7 +34,7 @@ const previousHelperScript = `#!/bin/sh
 refuse() { echo "mainworks-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2; exit 1; }
 [ $# -eq 0 ] || { [ $# -eq 2 ] && [ "$1" = --home ]; } || refuse
 if [ -z "$MAINWORKS_SHIM" ]; then
-  export ${legacyPrefix}_SHIM="\${2:-$HOME}/.mainworks/shims/\${0##*/}-\${SSH_CLIENT%% *}"
+  export MAINWORKS_SHIM="\${2:-$HOME}/.mainworks/shims/\${0##*/}-\${SSH_CLIENT%% *}"
   [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
 fi
 case "$SSH_ORIGINAL_COMMAND" in

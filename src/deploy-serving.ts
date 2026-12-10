@@ -69,6 +69,16 @@ export interface ServingReport {
   serve: { url: string | null; failure: { commit: string; reason: string | null } | null; check: ServeCheck | null } | null;
 }
 
+/**
+ * GY-5685: the commit a detached checkout holds. A trial or e2e shard works in a fresh clone whose
+ * HEAD is the commit under test and which carries no branch or remote ref (scripts/e2e-shard.mjs), so
+ * the base branch cannot be resolved there while the declaration file is still in the tree.
+ */
+const checkedOutCommit = async (git: GitRead | null | undefined): Promise<string | null> => {
+  if (!git) return null;
+  try { const sha = (await git(['rev-parse', '--verify', 'HEAD']))?.trim(); return sha && shaRe.test(sha) ? sha : null; } catch { return null; }
+};
+
 export async function servingReport(root: string | null | undefined, repository: string, baseBranch: string, git?: GitRead | null): Promise<ServingReport> {
   const { record, configured } = configuredDeploy(root, repository);
   const serve = root ? readServeRecord(serveRecordPath(root)) : null;
@@ -77,8 +87,11 @@ export async function servingReport(root: string | null | undefined, repository:
   const failed = serveFailure ? { tip: serveFailure.commit, reason: serveFailure.reason }
     : !serve && configured && record!.failed ? { tip: record!.failed, reason: record!.reason } : null;
   const { main, pending } = await readMainAndPending(root, baseBranch, commit, git ?? null);
+  // GY-5685: with no base ref to name main, the declaration is read at the commit the checkout holds: the
+  // project is never called un-onboarded while the file declaring its serve and feature map is right there.
+  const declarationAt = main ?? await checkedOutCommit(git);
   let onboarding = appOnboarding(null);
-  if (main && git) { try { onboarding = appOnboarding(JSON.parse(await configJsonAt(git, main))); } catch { /* missing or invalid */ } }
+  if (declarationAt && git) { try { onboarding = appOnboarding(JSON.parse(await configJsonAt(git, declarationAt))); } catch { /* missing or invalid */ } }
   return {
     onboarding, unconfigured: !commit && !configured, commit, main, pending,
     deployedAt: serve?.commit ? serve.started ?? serve.at : configured && record!.tip ? record!.at : null,
