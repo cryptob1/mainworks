@@ -44,3 +44,9 @@ test('unit:goal-review-panel-compact — one row per open finding, fixed finding
   assert.equal((html.match(/class="product-screenshot thumb"/g) ?? []).length, (html.match(/data-screenshot=/g) ?? []).length);
   assert.ok(rest);
 });
+
+test('unit:goal-review-panel-compact — a finding whose item is not loaded yet names only its key, never a false state', () => {
+  const html = renderToStaticMarkup(createElement(GoalReviewPanel, { dashboard: { token: 't', work: work.filter(w => w.key !== 'GY-9604'), setSelected() {}, api: async () => ({}), observedAt: 0, status: null } as any, carrier, line: null, stands: true }));
+  assert.doesNotMatch(html, /(Open|Fixed) · GY-9604/);
+  assert.match(html, /disabled="">GY-9604<\/button>/);
+});

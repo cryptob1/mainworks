@@ -294,18 +294,26 @@ function ReferencePanel({ goal, reference, admin, now, api, onDecided }: { goal:
 
 /** GY-5104: the goal review on the live install — its verdict and each shortfall with the item it filed; `carrier` is the item keeping it. GY-5618: each finding is one compact row — its item's state, its text, a thumbnail of its own screenshot; fixed findings and every screenshot fold away. */
 export function GoalReviewPanel({ dashboard, carrier, line, stands }: { dashboard: Dashboard; carrier: Work; line: string | null; stands: boolean }) {
-  const { token, work, setSelected } = dashboard;
+  const { token, work, setSelected, api } = dashboard;
   const review = carrier.goalReview;
   const found = review?.shortfalls.length ?? 0;
+  // A finding's item may be filed under another goal, so one the page has not loaded is read on its own; until then it shows only its key.
+  const [read, setRead] = useState<Record<string, Work>>({});
+  const missing = (review?.shortfalls ?? []).flatMap(s => s.key && !work.some(w => w.key === s.key) ? [s.key] : []).join(' ');
+  useEffect(() => {
+    let active = true;
+    for (const key of missing ? missing.split(' ') : []) void api(`work/${encodeURIComponent(key)}`).then((item: Work) => { if (active) setRead(was => ({ ...was, [key]: item })); }, () => {});
+    return () => { active = false; };
+  }, [missing, api, dashboard.observedAt]);
   // GY-5427: a review of an earlier outcome; GY-5430: or one that named no reading taken since the last item went live.
   const earlier = line === 'Not yet reviewed' && !stands, unread = line === 'Not yet reviewed' && stands;
   const rows = (review?.shortfalls ?? []).map((shortfall, index) => {
-    const filed = shortfall.key ? work.find(w => w.key === shortfall.key) : undefined;
+    const filed = shortfall.key ? work.find(w => w.key === shortfall.key) ?? read[shortfall.key] : undefined;
     const fixed = filed?.stage === 'done';
     return { fixed, row: <li key={`${index}:${shortfall.text}`} className="goal-finding">
       <ProductScreenshot key={`${review!.at}:${shortfall.screenshot}`} item={carrier} name={shortfall.screenshot} token={token} label="Milestone review screenshot" thumb/>
       <div>
-        {shortfall.key && <button type="button" className="text-button" data-item={shortfall.key} disabled={!filed} onClick={() => filed && setSelected(filed.id)}>{fixed ? 'Fixed' : 'Open'} · {shortfall.key}</button>}
+        {shortfall.key && <button type="button" className="text-button" data-item={shortfall.key} disabled={!filed} onClick={() => filed && setSelected(filed.id)}>{filed ? `${fixed ? 'Fixed' : 'Open'} · ` : ''}{shortfall.key}</button>}
         <span>{shortfall.text}</span>
       </div>
     </li> };

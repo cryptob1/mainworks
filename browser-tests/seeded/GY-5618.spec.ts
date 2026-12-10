@@ -20,7 +20,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const goal = 'Readable reviews';
     const template = realDeliveredWork()[0];
     const delivery = { environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: iso(-30 * minute), interval: { from: iso(-2 * 60 * minute), to: iso(0) } };
-    const filed = (n: number, title: string, stage: string) => ({ ...template, id: `00000000-0000-4000-9600-00000000000${n}`, key: `GY-96${n}`, title: `Goal review: ${title}`, goal, stage,
+    // GY-964 was filed under another goal, so the goal page's own work never loads it: its state is read on its own.
+    const filed = (n: number, title: string, stage: string, under = goal) => ({ ...template, id: `00000000-0000-4000-9600-00000000000${n}`, key: `GY-96${n}`, title: `Goal review: ${title}`, goal: under, stage,
       createdAt: iso(-50 * minute), updatedAt: iso(-10 * minute), releaseDeliveries: stage === 'done' ? [delivery] : [] });
     const findings = [
       { text: 'The goal page hides its open items below the fold', screenshot: 'goal-review-goals-1280.png', key: 'GY-962' },
@@ -33,7 +34,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       goalReview: { goal, state: 'shortfalls', at: iso(-60 * minute), items: ['GY-961'], shortfalls: findings,
         screenshots: ['goal-review-goals-1280.png', 'goal-review-goals-390.png', 'goal-review-work-1280.png', 'goal-review-home-1280.png'] },
     };
-    const items = [anchor, filed(2, findings[0].text, 'building'), filed(3, findings[1].text, 'done'), filed(4, findings[2].text, 'done')];
+    const items = [anchor, filed(2, findings[0].text, 'building'), filed(3, findings[1].text, 'done'), filed(4, findings[2].text, 'done', 'Another milestone')];
     const all = [...boardWork(), ...items];
     const counts = dashboardCounts(all, NOW, new Date(NOW).setHours(0, 0, 0, 0));
     await openSignedIn(page, {
