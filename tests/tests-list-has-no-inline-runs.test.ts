@@ -9,6 +9,8 @@ import { api } from './helpers/api.js';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import { defineScenario, recordCaseRun, type CaseRun } from '../src/scenarios.js';
+import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
+import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import type { Principal } from '../src/model.js';
 import { TestsView } from '../web/pages/tests.js';
 
@@ -36,6 +38,16 @@ const failuresOf = (index: number) => Array.from({ length: runsPerCase }, (_, ru
 /** The newest run of `index` that failed, or null when none did. */
 const lastFailed = (index: number) => failuresOf(index) ? Array.from({ length: runsPerCase }, (_, run) => run).findLast(run => failed(index, run)) ?? null : null;
 const noop = () => {};
+// The live install's links and judged proofs (GY-5617 review): items whose criteria name cases, a smoke-like case named by 580
+// of them and a create-work-item-like one by 753, every item naming one more case, and 1,222 manual proofs, each criterion in
+// the words an item's criterion takes. The items are filed through the create command, as the owner files them.
+const items = 1400, manualProofs = 1222;
+const vocabulary = ['the', 'owner', 'opens', 'page', 'reads', 'every', 'item', 'case', 'merge', 'release', 'served', 'fold', 'shows', 'count', 'runs', 'without', 'loading', 'line', 'phone', 'desktop'];
+const words = (seed: number, length: number) => { let text = ''; for (let n = seed; text.length < length; n = (n * 7 + 3) % 9973) text += `${vocabulary[n % vocabulary.length]} `; return text.slice(0, length).trim(); };
+const caseOf = (n: number) => n < 580 ? ids[0]! : n < 1333 ? ids[1]! : ids[2 + n % (cases - 2)]!;
+const itemInput = (n: number) => ({ title: `Item ${n}: ${words(n, 70)}`, why: words(n + 1, 120), simplest: words(n + 2, 80), description: words(n + 3, 400), type: 'feature', priority: 1,
+  criteria: [{ id: 'AC-1', text: `With ${n} seeded items ${words(n + 4, 230)}`, proofs: [...new Set([`e2e:${caseOf(n)}`, `e2e:${ids[2 + n % (cases - 2)]}`])] },
+    ...(n < manualProofs ? [{ id: 'AC-2', text: `The owner walks item ${n}: ${words(n + 5, 230)}`, proofs: [`manual:owner-walk/item-${n}-reads-its-page`] }] : [])] });
 const page = (data: unknown, filter: Parameters<typeof TestsView>[0]['filter'] = 'all') => renderToStaticMarkup(createElement(TestsView, { data: data as any, view: 'cases', error: '', loading: false, filter, setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
 
 /** Every array under `value` that holds runs: a per-case runs array in the list. */
@@ -61,6 +73,8 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
         outcome: failed(index, run) ? 'fail' : 'pass', executed: steps.length, failingStep: failed(index, run) ? { index: 0, name: steps[0]!.name, reason: 'expected the page to read its items' } : null, steps }, undefined, repository);
     }));
     assert.equal(Number((await store.pool.query('SELECT count(*) AS n FROM scenario_runs')).rows[0].n), cases * runsPerCase, 'the ledger holds every run');
+    setRepositoryPolicy({ ...defaultRepositoryPolicy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+    for (let n = 0; n < items; n += 50) await Promise.all(Array.from({ length: Math.min(50, items - n) }, (_, at) => engine.execute(owner, 'create', null, itemInput(n + at), `gy-5617-item-${n + at}`)));
     const served = await listen(server(engine, [{ ...owner, token }]));
     close = served.close;
 
@@ -68,12 +82,22 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
     const response = await fetch(`${served.url}/api/tests`, { headers: { Authorization: `Bearer ${token}` } });
     const text = await response.text();
     assert.equal(response.status, 200);
-    assert.ok(Buffer.byteLength(text) < 1_000_000, `GET /api/tests is ${Buffer.byteLength(text)} bytes for ${cases} cases`);
     const list = JSON.parse(text);
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value ?? null));
+    console.log(`GET /api/tests: ${Buffer.byteLength(text)} bytes: ${Object.keys(list).map(key => `${key} ${bytes(list[key])}`).join(", ")}; links ${bytes(list.cases.map((entry: any) => entry.links))}`);
+    assert.ok(Buffer.byteLength(text) < 1_000_000, `GET /api/tests is ${Buffer.byteLength(text)} bytes for ${cases} cases: ${Object.keys(list).map(key => `${key} ${bytes(list[key])}`).join(', ')}; links ${bytes(list.cases.map((entry: any) => entry.links))}`);
     const listed = list.cases as Record<string, any>[];
     assert.deepEqual(listed.map(entry => entry.id), ids, 'every case is listed once, in id order');
     assert.deepEqual(listed.flatMap(entry => runArrays(entry, entry.id)), [], 'no case carries a runs array');
     assert.ok(listed.every(entry => !('history' in entry)), 'no case carries its history window');
+    // The items that name the cases: each case names them by key and criterion; their titles and criteria's words wait for the case to open.
+    assert.deepEqual([listed[0]!.links.length, listed[1]!.links.length], [580, 753], 'the smoke-like and create-work-item-like cases name every item that needs them');
+    assert.equal(listed.reduce((sum, entry) => sum + entry.links.length, 0), items + 1333, 'every link once');
+    assert.ok(listed.every(entry => entry.links.every((key: unknown) => typeof key === 'string' && key in list.items)), 'each case names its items by key, each in the list\'s items');
+    assert.equal(Object.keys(list.items).length, items, 'one entry for each item that names a case or a manual proof');
+    assert.equal(list.manual.length, manualProofs, 'every manual proof is listed');
+    assert.deepEqual(Object.keys(list.manual[0]).sort(), ['criteria', 'key', 'proof', 'record']);
+    assert.ok(!text.includes('seeded items') && !text.includes('The owner walks item') && !text.includes('Item 0:'), 'no criterion text or item title is in the list');
     for (const [index, entry] of listed.entries()) {
       assert.deepEqual([entry.runs, entry.failures, entry.judged], [runsPerCase, failuresOf(index), runsPerCase], `${entry.id}: its counts as the ledger holds them`);
       assert.deepEqual([entry.latest.result, entry.latest.sha, entry.latest.environment], [failed(index, runsPerCase - 1) ? 'fail' : 'pass', sha(String(runsPerCase - 1)), 'batch-gate'], `${entry.id}: its latest result`);
@@ -93,6 +117,9 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
     const opened = await api(served.url, token, `tests/${failing[1]}/runs`);
     assert.equal(opened.status, 200, JSON.stringify(opened.body).slice(0, 300));
     assert.equal(opened.body.purpose, caseInput(failing[1]!).purpose, 'what the case checks is read with its runs');
+    const smoke = (await api(served.url, token, `tests/${ids[0]}/runs`)).body.links as { key: string; title: string; criteria: { id: string; text: string }[] }[];
+    assert.equal(smoke.length, 580, 'an opened case names every item that needs it');
+    assert.deepEqual([smoke[0]!.title, smoke[0]!.criteria], [itemInput(0).title, [{ id: 'AC-1', text: itemInput(0).criteria[0]!.text }]], 'each with its title and the criteria in their own words');
     assert.equal(opened.body.next, null);
     const runs = opened.body.runs as CaseRun[];
     assert.deepEqual(runs.map(run => [run.scenarioId, run.result]), Array.from({ length: runsPerCase }, (_, n) => [failing[1], n < 3 ? 'fail' : 'pass']), 'the newest run first');
@@ -104,7 +131,7 @@ test('unit:tests-list-has-no-inline-runs — with 669 cases of 20 runs each GET 
     // ── A case with no run opens on none, and an unknown case on none either; the page gives a case with no run no History fold. ──
     await defineScenario(store, owner, { ...caseInput('never-run'), title: 'A case that never ran', purpose: 'It has not run yet.' }, 'gy-5617-define-never-run');
     assert.deepEqual([(await api(served.url, token, 'tests/never-run/runs')).body, (await api(served.url, token, 'tests/no-such-case/runs')).body],
-      [{ purpose: 'It has not run yet.', runs: [], next: null }, { purpose: null, runs: [], next: null }], 'no runs, and what the case checks only when it exists');
+      [{ purpose: 'It has not run yet.', links: [], runs: [], next: null }, { purpose: null, links: [], runs: [], next: null }], 'no runs, no item, and what the case checks only when it exists');
     const neverRow = /<tr data-case="never-run">([\s\S]*?)<\/tr>/.exec(page((await api(served.url, token, 'tests')).body, 'never'))?.[1] ?? assert.fail('the never-run case is listed under Never run');
     assert.match(neverRow, /○ never run/);
     assert.doesNotMatch(neverRow, /History/, 'a case with no run has no History fold');

@@ -4,7 +4,7 @@ import Term from '../components/term';
 import type { CaseRun, TrackedCase } from '../../src/scenarios';
 import type { CoverageSummary, FeatureCoverage } from '../../src/test-coverage';
 import type { RunScreenshotMeta } from '../../src/model/test-cases';
-import type { JudgedProof } from '../../src/test-runs';
+import type { JudgedProof, ProofLink } from '../../src/test-runs';
 import { matrixColumns, type MatrixCell, type MatrixColumn } from '../../src/test-matrix';
 import type { EnvironmentRow } from '../../src/app-environments';
 import { EmptyState, MoreDetails, Paged, PageHeader } from '../components/page-layout';
@@ -97,41 +97,51 @@ const E2eRunLine = ({ run, e2e }: { run: CaseRun; e2e: NonNullable<CaseRun['e2e'
   {e2e.failingStep && <><br/><small className="fail">failed at step {e2e.failingStep.index + 1} {e2e.failingStep.name}: {e2e.failingStep.reason}</small></>}</>;
 /** How many items link a case, newest first: the latest few shown, the rest folded away (GY-3194). */
 const linkedShown = 3;
-type ProofLink = TrackedCase['links'][number];
+/** An item a proof belongs to as a row shows it (GY-5617): its key, id and stage, and for a manual proof the ids of the criteria naming it; its title and the criteria's words are read when a case is opened. */
+type Linked = { key: string; id: string; stage: string; criteria: string[] };
+/** A case or proof with its items joined from the list's `items`. */
+type ListedCase = Omit<TrackedCase, 'links'> & { links: Linked[] };
+type ListedProof = JudgedProof & { link: Linked };
+/** A case as the matrix reads it: its cells and category, never its items. */
+type MatrixCase = Omit<TrackedCase, 'links'>;
 type OpenItem = ((id: string) => void) | undefined;
-/** One item a proof belongs to (GY-3278): its key and title, linking to the item, and the criteria that name the proof, in their own words. */
-const Link = ({ link, openItem }: { link: ProofLink; openItem: OpenItem }) => <div className="proof-item">
-  <a href={`#${link.key}`} onClick={event => { if (openItem) { event.preventDefault(); openItem(link.id); } }}><span className="mono">{link.key}</span> {link.title}</a>
-  {link.criteria.map(criterion => <small key={criterion.id} className="proof-criterion">{criterion.id}: {criterion.text}</small>)}</div>;
-const LinkedWork = ({ links, openItem }: { links: TrackedCase['links']; openItem?: OpenItem }) => {
+const itemHref = (link: { key: string; id: string }, openItem: OpenItem) => ({ href: `#${link.key}`, onClick: (event: { preventDefault(): void }) => { if (openItem) { event.preventDefault(); openItem(link.id); } } });
+/** One item a proof belongs to (GY-3278): its key, linking to the item, and the criteria that name the proof. */
+const Link = ({ link, openItem }: { link: Linked; openItem: OpenItem }) => <div className="proof-item">
+  <a {...itemHref(link, openItem)}><span className="mono">{link.key}</span></a>{link.criteria.length ? <> <small className="proof-criterion">{link.criteria.join(', ')}</small></> : null}</div>;
+const LinkedWork = ({ links, openItem }: { links: Linked[]; openItem?: OpenItem }) => {
   if (!links.length) return <span className="muted">none</span>;
   const newest = [...links].reverse(), rest = newest.slice(linkedShown);
   return <>{links.length > 1 && <>{links.length} items</>}
     {newest.slice(0, linkedShown).map(link => <Link key={link.key} link={link} openItem={openItem}/>)}
     {rest.length > 0 && <details><summary>and {rest.length} more {rest.length === 1 ? 'item' : 'items'}</summary>{rest.map(link => <Link key={link.key} link={link} openItem={openItem}/>)}</details>}</>;
 };
+/** The items that need an opened case, each with its title and the criteria in their own words (GY-5617). */
+const CaseItems = ({ links, openItem }: { links: ProofLink[]; openItem: OpenItem }) => <details className="case-items"><summary>What needs it · {links.length} {links.length === 1 ? 'item' : 'items'}</summary>
+  <ul>{[...links].reverse().map(link => <li key={link.key}><a {...itemHref(link, openItem)}><span className="mono">{link.key}</span> {link.title}</a>
+    {link.criteria.map(criterion => <small key={criterion.id} className="proof-criterion">{criterion.id}: {criterion.text}</small>)}</li>)}</ul></details>;
 const percent = (rate: number) => `${Math.round(rate * 100)}%`;
 
 /**
  * Where a case's file stands (GY-3278). Only a case whose item merged without its file on main is
  * an alarm; one whose items are not merged yet is simply not written yet, and is folded away.
  */
-const merged = (link: ProofLink) => link.stage === 'done';
-const missingOnMain = (entry: TrackedCase) => entry.onMain === false && entry.links.some(merged);
-const notBuilt = (entry: TrackedCase) => entry.onMain === false && !entry.links.some(merged) && !entry.latest;
+const merged = (link: Linked) => link.stage === 'done';
+const missingOnMain = (entry: ListedCase) => entry.onMain === false && entry.links.some(merged);
+const notBuilt = (entry: ListedCase) => entry.onMain === false && !entry.links.some(merged) && !entry.latest;
 /** Failing first (a failed run, or a merged item's missing case file), then the flaky ones, then passing, then the rest (GY-5617). */
-const caseRank = (entry: TrackedCase) => entry.latest?.result === 'fail' || missingOnMain(entry) ? 0 : entry.flaky ? 1 : entry.latest?.result === 'pass' ? 2 : 3;
+const caseRank = (entry: ListedCase) => entry.latest?.result === 'fail' || missingOnMain(entry) ? 0 : entry.flaky ? 1 : entry.latest?.result === 'pass' ? 2 : 3;
 const proofRank = (proof: JudgedProof) => proof.record?.result === 'fail' ? 0 : proof.record ? 1 : 2;
-const inBacklog = (links: ProofLink[]) => links.length > 0 && links.every(link => link.stage === 'backlog');
+const inBacklog = (links: Linked[]) => links.length > 0 && links.every(link => link.stage === 'backlog');
 
 type Filter = 'all' | 'fail' | 'flaky' | 'never';
-const filters: { id: Filter; label: string; keep: (entry: TrackedCase) => boolean; keepProof: (proof: JudgedProof) => boolean }[] = [
+const filters: { id: Filter; label: string; keep: (entry: ListedCase) => boolean; keepProof: (proof: JudgedProof) => boolean }[] = [
   { id: 'all', label: 'All', keep: () => true, keepProof: () => true },
   { id: 'fail', label: 'Failing', keep: entry => caseRank(entry) === 0, keepProof: proof => proofRank(proof) === 0 },
   { id: 'flaky', label: 'Flaky', keep: entry => entry.flaky, keepProof: () => false },
   { id: 'never', label: 'Never run', keep: entry => !entry.latest, keepProof: proof => !proof.record },
 ];
-type TestsData = { window: number; cases: TrackedCase[]; manual?: JudgedProof[]; environments?: EnvironmentRow[]; coverage?: CoverageSummary };
+type TestsData = { window: number; cases: TrackedCase[]; manual?: JudgedProof[]; items?: Record<string, { id: string; stage: string }>; environments?: EnvironmentRow[]; coverage?: CoverageSummary };
 
 const lastWords: Record<string, string> = { passed: 'passed', failed: 'failed', waiting: 'waiting for capacity', fault: 'environment fault, retried' };
 /**
@@ -156,13 +166,13 @@ function WhereTestsRun({ environments, compact = false }: { environments: Enviro
 
 type Api = (path: string) => Promise<any>;
 /** One page of a case's runs from tests/ID/runs: the runs, the sequence the next page starts before, and what the case checks. */
-type RunPage = { purpose: string | null; runs: CaseRun[]; next: number | null };
+type RunPage = { purpose: string | null; links?: ProofLink[]; runs: CaseRun[]; next: number | null };
 /**
  * A case's History fold (GY-5617). The list carries no run, so the fold reads its first page of 50
  * from the ledger when it opens, from a click or from a matrix cell that opened it, and each older
  * page on request.
  */
-function RunHistory({ id, count, opened = false, api, token }: { id: string; count: number; opened?: boolean; api: Api; token?: string }) {
+function RunHistory({ id, count, opened = false, api, token, openItem }: { id: string; count: number; opened?: boolean; api: Api; token?: string; openItem: OpenItem }) {
   const [open, setOpen] = useState(opened);
   const [page, setPage] = useState<RunPage | null>(null);
   const [busy, setBusy] = useState(false);
@@ -180,6 +190,7 @@ function RunHistory({ id, count, opened = false, api, token }: { id: string; cou
   return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><a href={`#case-${id}`}>History</a> · {count} {count === 1 ? 'run' : 'runs'}</summary>
     {page?.purpose && <p className="muted">{page.purpose}</p>}
+    {page?.links?.length ? <CaseItems links={page.links} openItem={openItem}/> : null}
     {page && page.runs.length > 0 && <ul className="run-history">{page.runs.map(run => <li key={run.seq}><RunLine run={run} token={token} api={api}/></li>)}</ul>}
     {busy && !page && <p role="status" className="muted">Loading runs…</p>}
     {error && <p role="alert" className="amber">{page ? `Older runs could not be read (${error}). Show older runs tries again.` : `This case's runs could not be read (${error}). Close and reopen History to try again.`}</p>}
@@ -216,7 +227,7 @@ export default function TestsPage({ api, token, canEdit, setView, openItem, comp
 }
 
 /** One case's row. */
-function CaseRow({ entry, opened = false, api, token, openItem }: { entry: TrackedCase; opened?: boolean; api: Api; token?: string; openItem: OpenItem }) {
+function CaseRow({ entry, opened = false, api, token, openItem }: { entry: ListedCase; opened?: boolean; api: Api; token?: string; openItem: OpenItem }) {
   const stage = entry.links.every(link => link.stage === 'backlog') ? 'in backlog' : 'in progress';
   return <tr data-case={entry.id}>
     <th scope="row" id={`case-${entry.id}`}><span className="mono"><Term term="end-to-end test">e2e:</Term>{entry.id}</span>{entry.title}
@@ -224,7 +235,7 @@ function CaseRow({ entry, opened = false, api, token, openItem }: { entry: Track
       {entry.onMain === false && !missingOnMain(entry) && <span className="case-pending"> Case file not written yet — item {stage}</span>}
       {entry.e2e && <><br/><small className="muted">E2E case · {entry.testPath} · targets {entry.e2e.target} · {entry.e2e.required ? <strong>required</strong> : 'optional, never blocks a release'}{entry.e2e.tags.length ? ` · ${entry.e2e.tags.join(', ')}` : ''}</small></>}
       {entry.flaky && <strong className="flaky-flag" title={entry.flakyReason ?? ''}> · flaky: {entry.flakyReason}</strong>}
-      {entry.runs > 0 && <RunHistory id={entry.id} count={entry.runs} opened={opened} api={api} token={token}/>}</th>
+      {entry.runs > 0 && <RunHistory id={entry.id} count={entry.runs} opened={opened} api={api} token={token} openItem={openItem}/>}</th>
     <td><LinkedWork links={entry.links} openItem={openItem}/></td>
     <td>{entry.latest ? <><Result result={entry.latest.result}/><br/><small><Commit sha={entry.latest.sha}/><Pr pr={entry.latest.pr}/>{entry.latest.environment ? <> on {entry.latest.environment}</> : null} · {day(entry.latest.at)}</small>{entry.staleRevision && <><br/><small className="amber">measured v{entry.latest.scenarioRevision}; the case is now v{entry.revision}</small></>}</> : <Result result={entry.onMain === false ? 'not-written' : 'never'}/>}</td>
     <td>{entry.passRate === undefined || entry.passRate === null ? '—' : <>{percent(entry.passRate)} of {entry.judged} runs</>}</td>
@@ -232,14 +243,14 @@ function CaseRow({ entry, opened = false, api, token, openItem }: { entry: Track
     <td>{entry.failures ? <>{entry.failures}<br/><small>last {day(entry.lastFailure!.at)} on <Commit sha={entry.lastFailure!.sha}/></small></> : 'none'}</td>
   </tr>;
 }
-const CaseTable = ({ cases, label, opened, api, token, openItem }: { cases: TrackedCase[]; label: string; opened?: string | null; api: Api; token?: string; openItem: OpenItem }) =>
+const CaseTable = ({ cases, label, opened, api, token, openItem }: { cases: ListedCase[]; label: string; opened?: string | null; api: Api; token?: string; openItem: OpenItem }) =>
   <table className="sessions-table test-cases" aria-label={label}><thead><tr><th scope="col">Case</th><th scope="col">Item and criterion</th><th scope="col">Latest result</th><th scope="col">Pass rate</th><th scope="col">Last change</th><th scope="col">Failures</th></tr></thead>
     <tbody>{cases.map(entry => <CaseRow key={entry.id} entry={entry} opened={entry.id === opened} api={api} token={token} openItem={openItem}/>)}</tbody></table>;
 /** A manual or closed-question proof's state: who recorded it and when, or that it is still waiting. */
-const ProofState = ({ proof }: { proof: JudgedProof }) => proof.record
+const ProofState = ({ proof }: { proof: ListedProof }) => proof.record
   ? <><Result result={proof.record.result}/><br/><small>{proof.proof.startsWith('manual:') ? 'attested' : 'answered'} by {proof.record.producer} · {day(proof.record.at)}</small></>
   : <span className="case-result result-none">○ waiting{proof.proof.startsWith('manual:') ? ' for an attestation' : ' for an answer'}</span>;
-const ProofTable = ({ proofs, label, openItem }: { proofs: JudgedProof[]; label: string; openItem: OpenItem }) =>
+const ProofTable = ({ proofs, label, openItem }: { proofs: ListedProof[]; label: string; openItem: OpenItem }) =>
   <table className="sessions-table test-cases" aria-label={label}><thead><tr><th scope="col">Proof</th><th scope="col">Item and criterion</th><th scope="col">State</th></tr></thead>
     <tbody>{proofs.map(proof => <tr key={`${proof.link.key} ${proof.proof}`} data-proof={proof.proof}><th scope="row"><span className="mono">{proof.proof}</span></th><td><Link link={proof.link} openItem={openItem}/></td><td><ProofState proof={proof}/></td></tr>)}</tbody></table>;
 const folded = (count: number) => `${count} ${count === 1 ? 'proof' : 'proofs'} of items not built yet`;
@@ -255,9 +266,9 @@ const ago = (at: string) => {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60_000));
   return minutes < 60 ? `${minutes} min ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`;
 };
-const categoryOf = (entry: TrackedCase) => entry.category ?? 'other';
+const categoryOf = (entry: MatrixCase) => entry.category ?? 'other';
 /** A case's state over the shown places: failing when any failed, passing when any passed, else not run. */
-const caseState = (entry: TrackedCase, columns: readonly MatrixColumn[]) => columns.some(column => entry.matrix?.[column]?.result === 'fail') ? 'fail'
+const caseState = (entry: MatrixCase, columns: readonly MatrixColumn[]) => columns.some(column => entry.matrix?.[column]?.result === 'fail') ? 'fail'
   : columns.some(column => entry.matrix?.[column]?.result === 'pass') ? 'pass' : 'none';
 const count = (cells: (MatrixCell | undefined)[], result: MatrixCell['result']) => cells.filter(cell => cell?.result === result).length;
 const tally = (cells: (MatrixCell | undefined)[]) =>
@@ -276,7 +287,7 @@ const Chip = ({ on, onClick, children }: { on: boolean; onClick(): void; childre
   <button type="button" className={on ? 'chip active' : 'chip'} aria-pressed={on} onClick={onClick}>{children}</button>;
 
 /** Categories by place (GY-3278 AC-4): each cell coloured by its worst case, with its counts, a dot where no case of the category runs there; a click filters the matrix to it. */
-function CoverageGrid({ cases, categories, columns, filter, setFilter }: { cases: TrackedCase[]; categories: string[]; columns: readonly MatrixColumn[]; filter: MatrixFilter; setFilter(filter: MatrixFilter): void }) {
+function CoverageGrid({ cases, categories, columns, filter, setFilter }: { cases: MatrixCase[]; categories: string[]; columns: readonly MatrixColumn[]; filter: MatrixFilter; setFilter(filter: MatrixFilter): void }) {
   return <table className="sessions-table coverage-grid" aria-label="Coverage by category">
     <thead><tr><th scope="col">Category</th>{columns.map(column => <th key={column} scope="col">{places[column].label}</th>)}</tr></thead>
     <tbody>{categories.map(category => <tr key={category}><th scope="row">{category}</th>{columns.map(column => {
@@ -293,9 +304,9 @@ function CoverageGrid({ cases, categories, columns, filter, setFilter }: { cases
 const neverListed = 10;
 /** The line that unfolds those rest, under the groups' own toggle: never a category, which is one word. */
 const restKey = 'more not run yet';
-const inState = (members: TrackedCase[], state: ReturnType<typeof caseState>, columns: readonly MatrixColumn[]) => members.filter(entry => caseState(entry, columns) === state).length;
+const inState = (members: MatrixCase[], state: ReturnType<typeof caseState>, columns: readonly MatrixColumn[]) => members.filter(entry => caseState(entry, columns) === state).length;
 /** A group's line: its passing and failing cases, and its never-run ones when it has any. */
-const groupCounts = (members: TrackedCase[], columns: readonly MatrixColumn[]) =>
+const groupCounts = (members: MatrixCase[], columns: readonly MatrixColumn[]) =>
   [`${inState(members, 'pass', columns)} passing`, `${inState(members, 'fail', columns)} failing`, ...inState(members, 'none', columns) ? [`${inState(members, 'none', columns)} not run`] : []].join(' · ');
 /** One line that unfolds what follows it: a group, or the never-run cases past the first few. */
 const Fold = ({ name, label, counts, width, open, toggle }: { name: string; label: string; counts?: string; width: number; open: boolean; toggle(name: string): void }) =>
@@ -309,7 +320,7 @@ const Fold = ({ name, label, counts, width, open, toggle }: { name: string; labe
  * every group is one collapsed line with its counts that expands on click, and the search box
  * narrows the list to the cases whose name matches, folded or not.
  */
-export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded, toggle, openItem, showHistory, viewChips, focused = false }: { cases: TrackedCase[]; filter: MatrixFilter; setFilter(filter: MatrixFilter): void; focused?: boolean;
+export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded, toggle, openItem, showHistory, viewChips, focused = false }: { cases: MatrixCase[]; filter: MatrixFilter; setFilter(filter: MatrixFilter): void; focused?: boolean;
   query: string; setQuery(query: string): void; expanded: ReadonlySet<string>; toggle(name: string): void; openItem: OpenItem; showHistory?(id: string): void; viewChips?: React.ReactNode }) {
   const ran = matrixColumns.filter(column => cases.some(entry => entry.matrix?.[column]));
   const columns = filter.column === 'all' ? ran : [filter.column];
@@ -319,12 +330,12 @@ export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded
   const inCategory = kept.filter(entry => filter.category === 'all' || categoryOf(entry) === filter.category);
   const states = inCategory.map(entry => caseState(entry, columns));
   const search = query.trim().toLowerCase();
-  const state = (entry: TrackedCase) => caseState(entry, columns);
+  const state = (entry: MatrixCase) => caseState(entry, columns);
   const rows = inCategory.filter(entry => (!filter.failing || state(entry) === 'fail') && (!search || `${entry.id} ${entry.title ?? ''}`.toLowerCase().includes(search)));
   const failing = rows.filter(entry => state(entry) === 'fail'), never = rows.filter(entry => state(entry) === 'none'), passing = rows.filter(entry => state(entry) === 'pass');
   const rest = never.slice(neverListed);
   const groups = [...new Set(passing.map(categoryOf))].sort();
-  const row = (entry: TrackedCase) => <tr key={entry.id} data-case={entry.id}><th scope="row"><span className="mono">{entry.id}</span>{entry.title ? <small>{entry.title}</small> : null}</th>
+  const row = (entry: MatrixCase) => <tr key={entry.id} data-case={entry.id}><th scope="row"><span className="mono">{entry.id}</span>{entry.title ? <small>{entry.title}</small> : null}</th>
     {columns.map(column => <Cell key={column} id={entry.id} column={column} cell={entry.matrix?.[column]} openItem={openItem} showHistory={showHistory}/>)}</tr>;
   // A search, a category picked from the coverage grid, or a feature tile (GY-4771) is a request for those cases: they show open. Everything else is one line until clicked.
   const open = (name: string) => focused || !!search || filter.category !== 'all' || expanded.has(name);
@@ -415,12 +426,15 @@ function CoverageOverview({ coverage, selectedFeature, onSelectFeature }: { cove
 /** The page as rendered from one read, so it can be drawn and tested without the network. */
 export function TestsView({ compact = false, data, error, loading, filter, setFilter, item = '', setItem = () => {}, view = 'matrix', setTestsView = () => {}, matrix = allPlaces, setMatrix = () => {}, selectedFeature = null, setSelectedFeature = () => {}, retry, api, token, canEdit, setView, openItem }: { data: TestsData | null; error: string; loading: boolean; filter: Filter; setFilter(filter: Filter): void; item?: string; setItem?(item: string): void;
   view?: TestsViewMode; setTestsView?(view: TestsViewMode): void; matrix?: MatrixFilter; setMatrix?(filter: MatrixFilter): void; selectedFeature?: string | null; setSelectedFeature?(feature: string | null): void; retry(): void; api: (path: string) => Promise<any>; token?: string; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void; compact?: boolean }) {
-  const cases = data?.cases ?? [], manual = data?.manual ?? [];
+  // GY-5617: the list names each item by key; its id and stage are joined here from the list's one table of items.
+  const items = data?.items ?? {}, linked = (key: string, criteria: string[]): Linked => ({ key, id: items[key]?.id ?? '', stage: items[key]?.stage ?? '', criteria });
+  const cases: ListedCase[] = (data?.cases ?? []).map(entry => ({ ...entry, links: entry.links.map(key => linked(key, [])) }));
+  const manual: ListedProof[] = (data?.manual ?? []).map(proof => ({ ...proof, link: linked(proof.key, proof.criteria) }));
   const activeFeature = selectedFeature ? data?.coverage?.features.find(f => f.name === selectedFeature) ?? null : null;
   const featureCaseIds = activeFeature ? new Set(activeFeature.cases) : null;
-  const inFeature = (entry: TrackedCase) => !featureCaseIds || featureCaseIds.has(entry.id);
+  const inFeature = (entry: ListedCase) => !featureCaseIds || featureCaseIds.has(entry.id);
   const query = item.trim().toLowerCase();
-  const forItem = (links: ProofLink[]) => !query || links.some(link => link.key.toLowerCase().includes(query) || link.title.toLowerCase().includes(query));
+  const forItem = (links: Linked[]) => !query || links.some(link => link.key.toLowerCase().includes(query));
   const active = filters.find(f => f.id === filter)!;
   // GY-5617: a matrix cell opens its case's runs. The list narrows to that case with its History open, behind a chip that brings the list back.
   const [requested, setRequested] = useState<string | null>(null);
@@ -449,7 +463,7 @@ export function TestsView({ compact = false, data, error, loading, filter, setFi
     {view === 'matrix' && (cases.length > 0 || manual.length > 0) && <Matrix cases={matrixCases} focused={!!activeFeature} filter={matrix} setFilter={setMatrix} openItem={openItem} showHistory={showHistory} viewChips={viewChips}/>}
     {view === 'cases' && (cases.length > 0 || manual.length > 0) && <>
       <div className="case-filters" role="group" aria-label="Filter test cases">{viewChips}{filters.map(f => <button key={f.id} type="button" className={filter === f.id ? 'chip active' : 'chip'} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label} <span className="count">{count(f.id)}</span></button>)}
-        <input type="search" aria-label="Filter by item" placeholder="Filter by item" value={item} onChange={event => setItem(event.target.value)}/></div>
+        <input type="search" aria-label="Filter by item" placeholder="Filter by item key" value={item} onChange={event => setItem(event.target.value)}/></div>
       <p className="muted">Failing first, then flaky. Flaky: passed and failed on the same commit, or changed result twice or more in its last {data!.window} runs. Pass rate is over those runs. Skipped runs count as neither. E2E cases live in <code>e2e/cases/</code>; <code>mainworks e2e run</code> records their runs.</p>
       {visible.length > 0 && <Paged key={`${filter}:${item}:${activeFeature?.name ?? ''}`} total={visible.length}>{limit => <CaseTable cases={visible.slice(0, limit)} label="Test cases" opened={requested} api={api} token={token} openItem={openItem}/>}</Paged>}
       {unbuilt.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuilt.length)}</summary><Paged key={`${filter}:${item}:${activeFeature?.name ?? ''}`} total={unbuilt.length}>{limit => <CaseTable cases={unbuilt.slice(0, limit)} label="Test cases of items not built yet" api={api} token={token} openItem={openItem}/>}</Paged></details>}

@@ -70,8 +70,8 @@ export interface CaseSummary {
   revision: number | null;
   /** The latest definition: when it changed and who published it. */
   changed: { at: string; by: string } | null;
-  /** The items whose criteria name this case, closed-unmerged items left out: each item and the criteria, with their text, that need it. */
-  links: ProofLink[];
+  /** The keys of the items whose criteria name this case, closed-unmerged items left out (GY-5617: each item's id and stage are in the list's `items`; its title and the criteria that need the case are read when the case is opened). */
+  links: string[];
   latest: ScenarioRun | null;
   /** Whether the latest run measured an older revision than the case now defines. */
   staleRevision: boolean;
@@ -81,14 +81,14 @@ export interface CaseSummary {
   history: ScenarioRun[];
 }
 const historyWindow = flakyWindow;
-/** An item a proof belongs to: its id (to open it), key, title, stage and the criteria naming the proof. */
+/** An item a proof belongs to, as an opened case reads it: its id (to open it), key, title, stage and the criteria naming the proof, with their text. */
 export interface ProofLink { id: string; key: string; title: string; stage: string; criteria: { id: string; text: string }[] }
 /** One criterion's proof as the work index lists it: the proof, the case it names, the item and the criterion. */
 interface LinkRow { proof: string; scenario: string; id: string; key: string; title: string | null; stage: string | null; criterion: string; text: string }
-/** A manual or closed-question proof (GY-3278): its item and criterion, and the latest trusted record of it, or null while it waits. */
-export interface JudgedProof { proof: string; link: ProofLink; record: { result: 'pass' | 'fail'; producer: string; at: string } | null }
-/** What the Tests page takes from the work index in one read: the criteria rows, the judged proofs and the withdrawn evidence. */
-export interface ProofIndex { links: LinkRow[]; manual: JudgedProof[]; withdrawn: Map<string, string> }
+/** A manual or closed-question proof (GY-3278): its item's key and the criteria naming it, and the latest trusted record of it, or null while it waits. */
+export interface JudgedProof { proof: string; key: string; criteria: string[]; record: { result: 'pass' | 'fail'; producer: string; at: string } | null }
+/** What the Tests page takes from the work index in one read: the criteria rows, the judged proofs, each listed item's id and stage by key, and the withdrawn evidence. */
+export interface ProofIndex { links: LinkRow[]; manual: JudgedProof[]; items: Record<string, { id: string; stage: string }>; withdrawn: Map<string, string> }
 /** Group criterion rows by item, one link per item. */
 function linksOf(rows: LinkRow[]): ProofLink[] {
   const byWork = new Map<string, ProofLink>();
@@ -99,6 +99,16 @@ function linksOf(rows: LinkRow[]): ProofLink[] {
   }
   return [...byWork.values()];
 }
+/** The criterion rows of the open and delivered items whose criteria name `proof`, in number order. */
+const linkRows = (items: IndexRow[], proof: (proof: string) => boolean): LinkRow[] => items.flatMap(item => (item.criteria.criteria ?? []).flatMap(criterion => (criterion.proofs ?? []).filter(proof)
+  .map(named => ({ proof: named, scenario: named.slice(4), id: item.id, key: item.key, title: item.criteria.title, stage: item.stage, criterion: criterion.id, text: criterion.text }))));
+type IndexRow = { id: string; key: string; stage: string | null; criteria: IndexedCriteria };
+
+/** The items whose criteria name case `id`, each with its title and the criteria in their own words: what an opened case shows (GY-5617). */
+export async function caseLinks(db: Queryable, id: string): Promise<ProofLink[]> {
+  const items = (await db.query(`SELECT id::text AS id, key, stage, criteria FROM work_index WHERE criteria IS NOT NULL AND criteria->'criteria' @> $1::jsonb ORDER BY number`, [JSON.stringify([{ proofs: [`e2e:${id}`] }])])).rows as IndexRow[];
+  return linksOf(linkRows(items, proof => proof === `e2e:${id}`));
+}
 
 /**
  * Every open and delivered item's criteria with their proofs (one row per item, criterion and proof, in number
@@ -107,26 +117,26 @@ function linksOf(rows: LinkRow[]): ProofLink[] {
  * all of them, four times, on every read).
  */
 export async function proofIndex(db: Queryable): Promise<ProofIndex> {
-  const items = (await db.query('SELECT id::text AS id, key, stage, criteria FROM work_index WHERE criteria IS NOT NULL ORDER BY number')).rows as { id: string; key: string; stage: string | null; criteria: IndexedCriteria }[];
-  const links: LinkRow[] = [], manual = new Map<string, JudgedProof>(), withdrawn = new Map<string, string>();
+  const items = (await db.query('SELECT id::text AS id, key, stage, criteria FROM work_index WHERE criteria IS NOT NULL ORDER BY number')).rows as IndexRow[];
+  const links = linkRows(items, proof => proof.startsWith('e2e:')), manual = new Map<string, JudgedProof>(), withdrawn = new Map<string, string>(), listed: ProofIndex['items'] = {};
   for (const item of items) {
     const indexed = item.criteria, criteria = indexed.criteria ?? [], closed = indexed.closed ?? [];
     for (const entry of indexed.withdrawn ?? []) withdrawn.set(entry.id, entry.scenario);
     const judged = new Map<string, JudgedProof>();
     for (const criterion of criteria) for (const proof of criterion.proofs ?? []) {
-      if (proof.startsWith('e2e:')) links.push({ proof, scenario: proof.slice(4), id: item.id, key: item.key, title: indexed.title, stage: item.stage, criterion: criterion.id, text: criterion.text });
       if (!proof.startsWith('manual:') && !closed.includes(proof)) continue;
       const existing = judged.get(proof);
-      if (existing) existing.link.criteria.push({ id: criterion.id, text: criterion.text });
-      else judged.set(proof, { proof, link: { id: item.id, key: item.key, title: indexed.title ?? '', stage: item.stage ?? '', criteria: [{ id: criterion.id, text: criterion.text }] }, record: null });
+      if (existing) existing.criteria.push(criterion.id);
+      else judged.set(proof, { proof, key: item.key, criteria: [criterion.id], record: null });
     }
     for (const entry of judged.values()) {
       const last = (indexed.judged ?? []).findLast(record => record.proof === entry.proof);
       entry.record = last ? { result: last.result, producer: last.producer, at: last.at } : null;
       manual.set(`${item.key} ${entry.proof}`, entry);
     }
+    if (judged.size || criteria.some(criterion => criterion.proofs?.some(proof => proof.startsWith('e2e:')))) listed[item.key] = { id: item.id, stage: item.stage ?? '' };
   }
-  return { links, manual: [...manual.values()], withdrawn };
+  return { links, manual: [...manual.values()], items: listed, withdrawn };
 }
 
 /**
@@ -198,15 +208,15 @@ export async function testSummary(db: Queryable, proofs?: ProofIndex): Promise<{
     const lastFailure = failure ? toRun(failure, withdrawn) : null;
     const latest = runs.find(run => !run.withdrawn) ?? null;
     cases.push({ id, title: definition?.title ?? null, testPath: definition?.testPath ?? null, environment: definition?.environment ?? null,
-      revision: definition?.revision ?? null, changed: definition ? { at: definition.createdAt, by: definition.createdBy } : null, links: linksOf(links.get(id) ?? []),
+      revision: definition?.revision ?? null, changed: definition ? { at: definition.createdAt, by: definition.createdBy } : null, links: [...new Set((links.get(id) ?? []).map(row => row.key))],
       latest, staleRevision: !!latest && !!definition && latest.scenarioRevision !== null && latest.scenarioRevision < definition.revision,
       runs: total?.runs ?? 0, failures: total?.failures ?? 0, lastFailure, ...(({ flaky, reason }) => ({ flaky, flakyReason: reason }))(flakiness(runs)), history: runs });
   }
   return { window: historyWindow, cases, placed, definitions };
 }
 
-/** One case's runs, newest first, paged by ledger sequence: `before` is the previous page's `next`. GY-5617: the list carries no run, so what the case checks is read here too, when it is opened. */
-export async function runHistory(db: Queryable, id: string, params: URLSearchParams): Promise<{ purpose: string | null; runs: ScenarioRun[]; next: number | null }> {
+/** One case's runs, newest first, paged by ledger sequence: `before` is the previous page's `next`. GY-5617: the list carries no run, so what the case checks, and the items that need it with their titles and criteria, are read here too, when it is opened. */
+export async function runHistory(db: Queryable, id: string, params: URLSearchParams): Promise<{ purpose: string | null; links?: ProofLink[]; runs: ScenarioRun[]; next: number | null }> {
   const before = params.get('before'), limit = Number(params.get('limit') ?? 50);
   demand(before === null || /^[1-9]\d{0,17}$/.test(before), 'before must be a run sequence number', 400);
   demand(Number.isInteger(limit) && limit >= 1 && limit <= 200, 'limit must be between 1 and 200', 400);
@@ -215,5 +225,6 @@ export async function runHistory(db: Queryable, id: string, params: URLSearchPar
   await withoutDroppedScreenshots(db, rows.slice(0, limit));
   const runs = rows.slice(0, limit).map(row => toRun({ ...row, scenario: id }, withdrawn));
   const purpose = (await db.query("SELECT document->>'purpose' AS purpose FROM scenarios WHERE id=$1 ORDER BY revision DESC LIMIT 1", [id])).rows[0]?.purpose ?? null;
-  return { purpose, runs, next: rows.length > limit ? runs.at(-1)!.seq : null };
+  // The first page also names the items that need the case, in their own words; an older page repeats none of it.
+  return { purpose, ...(before === null ? { links: await caseLinks(db, id) } : {}), runs, next: rows.length > limit ? runs.at(-1)!.seq : null };
 }

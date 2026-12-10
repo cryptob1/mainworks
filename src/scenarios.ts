@@ -287,7 +287,7 @@ export type TrackedCase = Omit<CaseSummary, 'latest' | 'lastFailure' | 'history'
  * `mainCases` names the case files on the served main (GY-3278), so a case written there never reads
  * as missing; the read also lists every manual and closed-question proof with its state.
  */
-export async function trackedCases(db: Store['pool'], repository?: string | null, mainCases: Set<string> | null = null, gate: GateRecord | null = null): Promise<{ window: number; cases: TrackedCase[]; manual: JudgedProof[] }> {
+export async function trackedCases(db: Store['pool'], repository?: string | null, mainCases: Set<string> | null = null, gate: GateRecord | null = null): Promise<{ window: number; cases: TrackedCase[]; manual: JudgedProof[]; items: Record<string, { id: string; stage: string }> }> {
   // GY-5439: one read of the work index (the criteria, the judged proofs and the withdrawn evidence) and one of the
   // run ledger's indexes; neither ledger is opened whole.
   const proofs = await proofIndex(db);
@@ -296,7 +296,7 @@ export async function trackedCases(db: Store['pool'], repository?: string | null
   const seededElsewhere = repository?.toLowerCase() !== mainworksRepository;
   // The system actor id is recorded history: a release before GY-5025's rename seeded cases under the former name.
   const seededByMainworks = (by: string | undefined) => by === 'mainworks' || by === legacyName;
-  return { window: summary.window, manual: proofs.manual, cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && seededByMainworks(entry.changed?.by))).map(entry => {
+  return { window: summary.window, manual: proofs.manual, items: proofs.items, cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && seededByMainworks(entry.changed?.by))).map(entry => {
     const { latest, lastFailure, history, ...facts } = entry;
     const judged = history.filter(run => !run.withdrawn && run.result !== 'skipped');
     const definition = summary.definitions.get(entry.id);
