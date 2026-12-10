@@ -36,7 +36,7 @@ const failuresOf = (index: number) => Array.from({ length: runsPerCase }, (_, ru
 /** The newest run of `index` that failed, or null when none did. */
 const lastFailed = (index: number) => failuresOf(index) ? Array.from({ length: runsPerCase }, (_, run) => run).findLast(run => failed(index, run)) ?? null : null;
 const noop = () => {};
-const page = (data: unknown, filter = 'all') => renderToStaticMarkup(createElement(TestsView, { data: data as any, view: 'cases', error: '', loading: false, filter, setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
+const page = (data: unknown, filter: Parameters<typeof TestsView>[0]['filter'] = 'all') => renderToStaticMarkup(createElement(TestsView, { data: data as any, view: 'cases', error: '', loading: false, filter, setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
 
 /** Every array under `value` that holds runs: a per-case runs array in the list. */
 function runArrays(value: unknown, path = '$'): string[] {
