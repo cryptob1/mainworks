@@ -564,9 +564,13 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       // GY-5284: the kept culprit is reverted as the bisect named it; without one the bisect finds it here.
       let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, mapped: OwnedLanding | undefined;
       // GY-5583: a failing test whose dependency map links exactly one landing names it without a bisect; a failing e2e case bisects over the landings touching web/ or browser-tests/ while any are left.
+      const changed = new Map<string, Promise<string[]>>();
       const touching = async (match: (file: string) => boolean) => {
         const found = new Set<string>();
-        for (const landing of remaining) if ((await ports.files(landing.before, landing.sha)).some(match)) found.add(landing.sha);
+        for (const landing of remaining) {
+          if (!changed.has(landing.sha)) changed.set(landing.sha, ports.files(landing.before, landing.sha));
+          if ((await changed.get(landing.sha)!).some(match)) found.add(landing.sha);
+        }
         return found;
       };
       let web = new Set<string>();
