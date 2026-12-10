@@ -452,6 +452,8 @@ export interface FleetView {
   available?: AvailableLogin[];
   sessions: FleetSession[]; refusals: FleetRefusal[]; lastMutation: AgentRegistry['lastMutation'];
   attention: string[];
+  /** GY-5611: the cuts the loop puts back once their item is live. */
+  stopgaps?: AgentRegistry['stopgaps'];
 }
 
 /** GY-4785: how long a machine's report of its logins stands; an executor reports again every few minutes while it runs. */
@@ -521,7 +523,7 @@ export function fleetView(registry: AgentRegistry, now: number, host: string | n
   const plans = groupAccountsByPlan({ accounts: registry.accounts }, now);
   const available = availableLogins(registry, now);
   return { revision: registry.revision, updatedAt: registry.updatedAt, configured: registry.roles.length > 0, host, ...(registry.loginHome ? { loginHome: registry.loginHome } : {}), ...(available.length ? { available } : {}), runtimes: registry.runtimes, models: registry.models, accounts, roles, plans,
-    sessions: registry.sessions.slice(-30), refusals: registry.refusals, lastMutation: registry.lastMutation,
+    sessions: registry.sessions.slice(-30), refusals: registry.refusals, lastMutation: registry.lastMutation, ...(registry.stopgaps?.length ? { stopgaps: registry.stopgaps } : {}),
     attention: [...roles.flatMap(role => roleAttention(role, live)), ...unassigned, ...missing, ...checkFaults] };
 }
 

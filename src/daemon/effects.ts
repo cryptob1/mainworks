@@ -173,7 +173,7 @@ export interface DaemonEffects {
    */
   dispatch: (work: Work, profile: WorkerProfile, agents: RuntimeSession[], snapshot: { work: Work[]; now: string }, launch?: { diagnosis?: string; canaries?: CanaryOffer[]; exclude?: string[]; onRuntime?: (kind: string) => void; onRun?: (run: WorkerRun) => Promise<unknown> }) => Promise<unknown>;
   /** The agent registry, read for runtime canaries and launch back-off (GY-3103); absent, neither applies to registry accounts. */
-  registry?: () => Promise<Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> & Partial<Pick<AgentRegistry, 'sessions'>>>;
+  registry?: () => Promise<Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> & Partial<Pick<AgentRegistry, 'sessions' | 'stopgaps'>>>;
   /** Ends one live agent-registry session by id with its reason (GY-3346: a session recorded on another host). */
   endRegistrySession?: (id: string, reason: string) => Promise<unknown>;
   /** GY-3285: add worker profiles, each under an identity the control plane mints, until `allowed` exist; returns the ones added. */
@@ -189,6 +189,8 @@ export interface DaemonEffects {
   checkoutTrust?: (registry: CheckoutTrustFleet | null) => Promise<CheckoutTrustRefusal[]>;
   /** A registry runtime.set with its reason: how a passed canary switches its runtime (GY-3103). */
   setRuntime?: (runtime: FleetRuntime, reason: string) => Promise<unknown>;
+  /** GY-5611: put a registry stopgap's field back once its item is live (`POST agent-registry/stopgaps/restore`). */
+  restoreStopgap?: (stopgap: import('../model/registry.js').RegistryStopgap, reason: string) => Promise<unknown>;
   /** The install's compose server (GY-2966), which the loop starts when the control plane stays unreachable; null when the install is not a compose install on this host. */
   composeServer?: () => ComposeServer | null | Promise<ComposeServer | null>;
   /** Returns one head to a worker with the master's own operator-agent identity (`POST work/:id/rework`); `revertedBy` (GY-4779) reopens a delivered item whose merge that commit on main reverts. */

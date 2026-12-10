@@ -340,6 +340,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // Claude configuration), read from the registry document and this host's account configs.
     checkoutTrust: registry => checkoutTrustRefusals(root, registry, current().hostId),
     setRuntime: (runtime, reason) => mutate('agent-registry/runtimes', { runtime, reason }, randomUUID()),
+    restoreStopgap: (stopgap, reason) => mutate('agent-registry/stopgaps/restore', { id: stopgap.id, reason }, `stopgap-restore:${stopgap.id}:${stopgap.at}`),
     // The reviewer and producer sessions the dispatcher owes, over the cycle's own snapshot; a tick
     // still running after the step's wait for it (GY-3605) is not started twice. `held` (GY-3348) waits every launch
     // the tick would make while the host's CPU is saturated.

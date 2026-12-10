@@ -116,7 +116,11 @@ export interface AgentRegistry {
   sessions: FleetSession[];
   refusals: FleetRefusal[];
   lastMutation: { kind: string; actor: string; at: string; reason: string } | null;
+  /** GY-5611: temporary cuts the loop puts back to `previous` once `untilLive` is merged and served. */
+  stopgaps?: RegistryStopgap[];
 }
+/** GY-5611: one registry field cut until an item is live, with the value it had before the cut. */
+export interface RegistryStopgap { id: string; collection: 'account' | 'role'; name: string; field: 'enabled' | 'concurrency' | 'accounts'; previous: boolean | number | string[]; untilLive: string; at: string; reason: string }
 export const emptyRegistry = (): AgentRegistry => ({ version: 1, revision: 0, updatedAt: null, runtimes: [], models: [], accounts: [], roles: [], sessions: [], refusals: [], lastMutation: null });
 export type RegistryMutation = keyof typeof registryMutationSchemas;
 export const registryLimits = { runtimes: 50, models: 100, accounts: 200 } as const;
