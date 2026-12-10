@@ -2,6 +2,7 @@
 // Builder check's selection (a failing step's tests and every file the dependency map links to them, as the
 // gate's `testScope` follows them): caught when that scope reaches a file the culprit changed, missed when not.
 import type { Work } from './model.js';
+import type { ServeLanding } from './merge-writer/serve-revert.js';
 import { isHotfix } from './model/merge-queue.js';
 import { parseCase, parseStepFile } from './e2e/case.js';
 import { commandStepFiles } from './e2e/runner.js';
@@ -9,13 +10,14 @@ import { relandTitle } from './merge-writer/serve-revert.js';
 
 /** One breakage of main: the culprit's item, head and merge, the failing case and step, the tests that step runs, and the verdict. */
 export interface Breakage {
-  item: string; head: string; mergeSha: string; check: string; step: string | null; tests: string[];
+  item: string; head: string; mergeSha: string;
+  /** The tip before the culprit's landing: with `mergeSha`, the change that landed. */
+  before: string;
+  check: string; step: string | null; tests: string[];
   /** When it was recorded, and what recorded it: the release check's revert, or the fix item that named the culprit. */
   at: string; via: string;
   /** The culprit's changed files the step's tests reach; none is a miss. */
   reached: string[];
-  /** The culprit landed again since (its own item or its re-land), so this record named the wrong item. */
-  relanded?: boolean;
 }
 
 interface BreakagePorts {
@@ -67,23 +69,36 @@ async function reachedBy(ports: BreakagePorts, landing: Pick<CulpritLanding, 'sh
   return (await ports.files(landing.before, landing.sha)).filter(file => scope.has(file));
 }
 
-/** Adds one judged breakage, once per culprit and case: it replaces a record of the same case naming another culprit that landed again since, or that main has not verified past since. */
+/** Adds one judged breakage, once per culprit and case. A record of the same case gives way when it is shown mistaken: another culprit is
+ * named for the same failure before main verified past it. A culprit that was fixed and re-landed broke main: its record stays. */
 export async function recordBreakage(ports: BreakagePorts, record: { breakages?: Breakage[]; verifiedAt: string | null },
   input: { landing: CulpritLanding; check: string; step: string | null; tests: readonly string[]; at: string; via: string }): Promise<void> {
   const list = record.breakages ?? [];
   if (list.some(entry => entry.item === input.landing.item && entry.check === input.check)) return;
   const reached = await reachedBy(ports, input.landing, input.tests);
   // Culprits recorded together (one revert of several landings) never replace each other.
-  const mistaken = (entry: Breakage) => entry.check === input.check && entry.at !== input.at && (entry.relanded || !record.verifiedAt || record.verifiedAt < entry.at);
+  const mistaken = (entry: Breakage) => entry.check === input.check && entry.at !== input.at && (!record.verifiedAt || record.verifiedAt < entry.at);
   record.breakages = [...list.filter(entry => !mistaken(entry)), {
-    item: input.landing.item, head: input.landing.head, mergeSha: input.landing.sha, check: input.check, step: input.step, tests: [...input.tests],
+    item: input.landing.item, head: input.landing.head, mergeSha: input.landing.sha, before: input.landing.before, check: input.check, step: input.step, tests: [...input.tests],
     at: input.at, via: input.via, reached,
   }].slice(-kept);
 }
 
-/** Marks the records whose culprit lands again in `landed` (its own item or its re-land item). */
-export function noteRelanded(record: { breakages?: Breakage[] }, landed: readonly Pick<Work, 'key' | 'title'>[]) {
-  for (const entry of record.breakages ?? []) if (landed.some(item => item.key === entry.item || item.title?.startsWith(relandTitle({ key: entry.item })))) entry.relanded = true;
+/** Forgets each record whose culprit lands again in `landed` with the very change the release check reverted (under its own item or its
+ * re-land): main verifying this commit shows that change never broke main, so the record was mistaken. A re-land that changed anything keeps its record. */
+export async function forgetInnocent(ports: Pick<BreakagePorts, 'git'>, record: { breakages?: Breakage[] },
+  landed: readonly (Pick<ServeLanding, 'sha' | 'before'> & { item: Pick<Work, 'key' | 'title'> })[]) {
+  // Each changed path with the blobs it left and arrived at, so the same change to the same content reads the same whatever else landed.
+  const change = (landing: { before: string; sha: string }) => ports.git(['diff', '--raw', '--no-abbrev', landing.before, landing.sha]).catch(() => null);
+  const innocent: Breakage[] = [];
+  for (const entry of record.breakages ?? []) {
+    const reland = relandTitle({ key: entry.item });
+    const again = landed.find(landing => landing.item.key === entry.item || landing.item.title === reland || landing.item.title?.startsWith(`${reland}:`));
+    if (!again) continue;
+    const [was, is] = await Promise.all([change(entry), change(again)]);
+    if (was !== null && was === is) innocent.push(entry);
+  }
+  if (innocent.length) record.breakages = record.breakages!.filter(entry => !innocent.includes(entry));
 }
 
 /** What a 'Main red' or hotfix item's title names: the culprit (another item's key), the failing case, its step and any test files. Null unless it names a culprit and a case.

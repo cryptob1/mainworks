@@ -33,7 +33,7 @@ import { stateDirectory } from './install/layout.js';
 import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
-import { backfillBreakages, noteRelanded, recordBreakage, recordNamedBreakage, revertedLanding, type Breakage } from './breakages.js';
+import { backfillBreakages, forgetInnocent, recordBreakage, recordNamedBreakage, revertedLanding, type Breakage } from './breakages.js';
 
 export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeoutAttention, mainRed, mergesPaused, waitsForGreenMain } from './batch-gate-status.js';
 export { hostLoadFor, runDiagnostics, type DiagnosePort, type HostLoad } from './batch-gate-diagnostics.js';
@@ -712,12 +712,13 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     // Publish before the record names the commit verified: a mid-flight checkpoint writes the shared record, so readers never see a verified commit the ref does not yet carry.
     await noteFailure(record, 'verified-ref', async () => { await ports.publish?.(tip); record.published = tip; });
     const reverted = revertedShas(record);
-    // GY-5662: a culprit landing again marks its record mistaken; a merged 'Main red' or hotfix item records the culprit and case it names.
+    // GY-5662: a culprit landing again with the very change the release check reverted is shown innocent once main verifies this commit, and its record goes;
+    // a merged 'Main red' or hotfix item records the culprit and case it names.
     const git = ports.git;
     if (git) await noteFailure(record, 'breakages', async () => {
-      const landed = landings.filter(landing => landing.item && !reverted.has(landing.sha)).map(landing => landing.item!);
-      noteRelanded(record, landed);
-      for (const item of landed) await recordNamedBreakage({ ...ports, git }, record, item, tip, at());
+      const landed = landings.filter((landing): landing is OwnedLanding => !!landing.item && !reverted.has(landing.sha));
+      await forgetInnocent({ git }, record, landed);
+      for (const landing of landed) await recordNamedBreakage({ ...ports, git }, record, landing.item, tip, at());
       await backfillBreakages({ ...ports, git }, record, tip);
     });
     record.merges = pushBounded(record.merges, landings.filter(landing => landing.item && !reverted.has(landing.sha) && !record.merges.some(merge => merge.sha === landing.sha))

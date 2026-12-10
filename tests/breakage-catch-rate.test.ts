@@ -7,70 +7,114 @@ import { bootstrapGate, gateRecordPath, readGateRecord, writeGateRecord, type Ga
 import { backfillBreakages, breakageReport } from '../src/breakages.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { scopeOf } from '../src/merge-writer/base-failure-hold.js';
-import { commandCase, cycleUntil, pipelineWorld, repository, worldLoop } from './helpers/pipeline-world.js';
+import { commandCase, cycleUntil, git, pipelineWorld, repository, worldLoop } from './helpers/pipeline-world.js';
 
 // GY-5662: every main breakage is recorded once with its culprit's head, the failing case and step, and judged by the
 // Builder check's selection: caught when the failing step's tests reach a file the culprit changed, missed when not.
+// A record gives way only to proof that it was mistaken: another culprit is named for the same failure before main
+// verified past it, or the culprit's own change lands again unchanged and main verifies. A culprit that was fixed and
+// re-landed broke main, so its record stays through later breakages of the same case.
 
 const library = 'module.exports = 1;\n', libraryTest = "const value = require('../src/lib.cjs');\nif (value !== 1) process.exit(1);\n";
+/** A library reading a constant an earlier landing added: the constant alone breaks nothing; wired in, it fails lib-core. */
+const wired = (file: string) => `module.exports = require("./${file}");\n`;
 
-test('e2e:breakage-catch-rate — release-check reverts and merged Main red or hotfix items record each breakage once; a re-landed culprit\'s record is replaced; lead status shows the catch rate and the misses', { timeout: 400_000 }, async () => {
+test('e2e:breakage-catch-rate — release-check reverts and merged Main red or hotfix items record each breakage once; a fixed, re-landed culprit\'s record stays; a mistaken one gives way to proof; lead status shows the catch rate and the misses', { timeout: 900_000 }, async () => {
   const world = await pipelineWorld('breakage-catch-rate', {
     'src/lib.cjs': library, 'tests/lib.test.cjs': libraryTest, 'e2e/cases/lib-core.json': commandCase('lib-core', 'node tests/lib.test.cjs'),
   });
   const gateFile = gateRecordPath(world.checkout), gate = () => readGateRecord(gateFile)!;
-  const breakages = () => (gate().breakages ?? []).map(entry => ({ item: entry.item, check: entry.check, step: entry.step, reached: entry.reached, via: entry.via }));
-  const done = async (id: string) => (await world.work()).find(item => item.id === id)?.stage === 'done';
+  const breakages = () => (gate().breakages ?? []).map(({ item, check, step, reached, via }) => ({ item, check, step, reached, via }));
+  const item = async (id: string) => (await world.work()).find(entry => entry.id === id)!;
+  const done = async (id: string) => (await item(id)).stage === 'done';
+  const verified = async () => gate().verified === world.main();
+  /** The re-land the loop filed for a reverted item. */
+  const relandOf = async (key: string) => {
+    const filed = (await world.work()).find(entry => entry.title?.startsWith(`Re-land ${key}`) && entry.stage !== 'done');
+    assert.ok(filed, `the loop filed ${key}'s re-land`);
+    return filed;
+  };
   try {
     await writeGateRecord(gateFile, { ...bootstrapGate(repository, world.base), diagnosticsAt: new Date().toISOString() });
     const loop = worldLoop(world, { gate: true });
+    const reverted = (key: string) => () => gate().lastOutcome?.outcome === 'reverted' && gate().lastOutcome.reason!.startsWith(`reverted ${key} `);
 
     // AC-1, AC-2: a landing whose changed file the core case's test imports is reverted, and recorded as caught.
     const changed = await world.submit('Change the library', { 'src/lib.cjs': 'module.exports = 2;\n' });
-    await cycleUntil(loop, `the release check reverts ${changed.key}`, () => gate().lastOutcome?.outcome === 'reverted', 150_000);
+    await cycleUntil(loop, `the release check reverts ${changed.key}`, reverted(changed.key), 150_000);
     assert.match(gate().lastOutcome!.reason!, new RegExp(`^reverted ${changed.key} for failing e2e:lib-core`));
-    const changedLedger = (await world.work()).find(item => item.id === changed.id)!.mergeLedger!;
-    let record = gate().breakages!;
-    assert.equal(record.length, 1, 'the revert records one breakage');
-    assert.equal(record[0]!.item, changed.key);
-    assert.equal(record[0]!.head, changedLedger.head, 'the record names the culprit\'s head');
-    assert.equal(record[0]!.mergeSha, changedLedger.mergeSha);
-    assert.equal(record[0]!.check, 'e2e:lib-core');
-    assert.equal(record[0]!.step, 'step 1 lib-core');
-    assert.deepEqual(record[0]!.tests, ['tests/lib.test.cjs']);
-    assert.deepEqual(record[0]!.reached, ['src/lib.cjs'], 'the failing step\'s test imports the file the culprit changed: caught');
+    const changedRecord = gate().breakages![0]!;
+    assert.equal(gate().breakages!.length, 1, 'the revert records one breakage');
+    assert.equal(changedRecord.item, changed.key);
+    assert.equal(changedRecord.head, (await item(changed.id)).mergeLedger!.head, 'the record names the culprit\'s head');
+    assert.equal(changedRecord.mergeSha, (await item(changed.id)).mergeLedger!.mergeSha);
+    assert.equal(changedRecord.check, 'e2e:lib-core');
+    assert.equal(changedRecord.step, 'step 1 lib-core');
+    assert.deepEqual(changedRecord.tests, ['tests/lib.test.cjs']);
+    assert.deepEqual(changedRecord.reached, ['src/lib.cjs'], 'the failing step\'s test imports the file the culprit changed: caught');
 
     // A landing that breaks smoke through no test file is reverted, and recorded as missed.
     const smoke = await world.submit('Break smoke', { broken: 'yes\n' });
-    await cycleUntil(loop, `the release check reverts ${smoke.key}`, () => gate().lastOutcome?.outcome === 'reverted' && gate().lastOutcome!.reason!.startsWith(`reverted ${smoke.key}`), 150_000);
+    await cycleUntil(loop, `the release check reverts ${smoke.key}`, reverted(smoke.key), 150_000);
     assert.deepEqual(breakages().at(-1), { item: smoke.key, check: 'e2e:smoke', step: 'step 1 smoke', reached: [], via: 'release check revert' });
+    const kept = breakages();
 
-    // The first culprit re-lands, another item edits the file the case's test imports, and a 'Main red' item naming that item merges:
-    // the re-landed item's record was a mistake and is replaced. A hotfix naming the smoke culprit adds no second record.
-    const filed = (await world.work()).find(item => item.title?.startsWith(`Re-land ${changed.key}`) && item.stage !== 'done');
-    assert.ok(filed, `the loop filed ${changed.key}'s re-land`);
-    const reland = await world.submit(filed.title!, { 'src/lib.cjs': 'module.exports = 1; // again\n' }, { item: filed });
-    await cycleUntil(loop, `${reland.key} lands and verifies`, async () => await done(reland.id) && gate().verified === world.main(), 150_000);
+    // The first culprit re-lands with its change fixed. It broke main, so its record stays as it was.
+    const filed = await relandOf(changed.key);
+    const fixed = await world.submit(filed.title!, { 'src/lib.cjs': 'module.exports = 1; // again\n' }, { item: filed });
+    await cycleUntil(loop, `${fixed.key} lands and verifies`, async () => await done(fixed.id) && await verified(), 150_000);
     assert.equal(gate().breakagesBackfilled, true, 'the first verified commit after reverts already recorded breakages still judges the 12-10 breakages');
-    assert.ok(gate().breakages!.find(entry => entry.item === changed.key)?.relanded, 'the re-landed culprit\'s record is marked');
-    const edit = await world.submit('Tidy the library', { 'src/lib.cjs': 'module.exports = 1; // tidied\n' });
-    await cycleUntil(loop, `${edit.key} lands and verifies`, async () => await done(edit.id) && gate().verified === world.main(), 150_000);
-    const fix = await world.submit(`Main red: e2e:lib-core step 1 fails since ${edit.key} tidied the library`, { 'fix.txt': 'fix\n' });
-    const hotfix = await world.submit(`hotfix: e2e:smoke step 1 broke when ${smoke.key} added a file`, { 'hotfix.txt': 'hotfix\n' });
-    await cycleUntil(loop, `${fix.key} and ${hotfix.key} land and verify`, async () => await done(fix.id) && await done(hotfix.id) && gate().verified === world.main(), 150_000);
-    assert.deepEqual(breakages(), [
-      { item: smoke.key, check: 'e2e:smoke', step: 'step 1 smoke', reached: [], via: 'release check revert' },
-      { item: edit.key, check: 'e2e:lib-core', step: 'step 1', reached: ['src/lib.cjs'], via: fix.key },
-    ], 'the Main red item replaces the re-landed culprit\'s record; the hotfix records nothing twice');
-    record = gate().breakages!;
-    assert.equal(record[1]!.head, (await world.work()).find(item => item.id === edit.id)!.mergeLedger?.head);
+    assert.deepEqual(breakages(), kept, 'a fixed re-land broke nothing: the culprit\'s own record stays');
 
-    // AC-2: lead status shows the 30-day catch rate and names the miss.
+    // A later breakage of the same case: one landing adds a constant, a later one wires it into the library. The release check
+    // names the wiring; the first culprit's record, fixed and re-landed, survives it.
+    const constant = await world.submit('Add a constant', { 'src/times.cjs': 'module.exports = 2;\n' });
+    const wiring = await world.submit('Read the constant', { 'src/lib.cjs': wired('times.cjs') });
+    await cycleUntil(loop, `the release check reverts ${wiring.key}`, reverted(wiring.key), 150_000);
+    assert.deepEqual(breakages(), [...kept, { item: wiring.key, check: 'e2e:lib-core', step: 'step 1 lib-core', reached: ['src/lib.cjs'], via: 'release check revert' }],
+      'the later breakage of the same case is recorded beside the first culprit\'s, which stays');
+
+    // A hotfix names the constant's landing as the culprit before main verifies: the wiring's record was mistaken, and the real culprit's replaces it.
+    loop.gating(false);
+    const hotfix = await world.submit(`hotfix: e2e:lib-core step 1 broke when ${constant.key} added the constant`, { 'src/times.cjs': 'module.exports = 1;\n' });
+    await cycleUntil(loop, `${hotfix.key} lands before main verifies`, () => done(hotfix.id), 150_000);
+    assert.notEqual(gate().verified, world.main(), 'main is not verified past the hotfix yet');
+    loop.gating(true);
+    await cycleUntil(loop, 'the gate verifies the hotfix', verified, 150_000);
+    const constantRecord = { item: constant.key, check: 'e2e:lib-core', step: 'step 1', reached: [], via: hotfix.key };
+    assert.deepEqual(breakages(), [kept[0], kept[1], constantRecord], 'another culprit named for the same failure before main verified replaces the mistaken record');
+
+    // The same breakage again. This time main verifies before a 'Main red' item names the real culprit: both records stand until
+    // the wiring is shown innocent.
+    const other = await world.submit('Add another constant', { 'src/times2.cjs': 'module.exports = 2;\n' });
+    const wiring2 = await world.submit('Read the other constant', { 'src/lib.cjs': wired('times2.cjs') });
+    await cycleUntil(loop, `the release check reverts ${wiring2.key}`, reverted(wiring2.key), 150_000);
+    const wiringRecord = { item: wiring2.key, check: 'e2e:lib-core', step: 'step 1 lib-core', reached: ['src/lib.cjs'], via: 'release check revert' };
+    assert.deepEqual(breakages(), [kept[0], kept[1], constantRecord, wiringRecord], 'the first culprit\'s record survives a second later breakage of the same case');
+    const mainRed = await world.submit(`Main red: e2e:lib-core step 1 fails since ${other.key} added the other constant`, { 'src/times2.cjs': 'module.exports = 1;\n' });
+    await cycleUntil(loop, `${mainRed.key} lands and verifies`, async () => await done(mainRed.id) && await verified(), 150_000);
+    const otherRecord = { item: other.key, check: 'e2e:lib-core', step: 'step 1', reached: [], via: mainRed.key };
+    assert.deepEqual(breakages(), [kept[0], kept[1], constantRecord, wiringRecord, otherRecord], 'main verified past the revert, so the culprit a Main red item names is recorded beside it');
+
+    // The wiring's own change lands again unchanged, the constant now fixed, and main verifies it: its record was a mistake and
+    // is forgotten. A hotfix naming the culprit already recorded adds nothing.
+    const again = await relandOf(wiring2.key);
+    const relanded = await world.submit(again.title!, { 'src/lib.cjs': wired('times2.cjs') }, { item: again });
+    const repeat = await world.submit(`hotfix: e2e:lib-core step 1 broke when ${other.key} added the other constant`, { 'hotfix.txt': 'again\n' });
+    await cycleUntil(loop, `${relanded.key} and ${repeat.key} land and verify`, async () => await done(relanded.id) && await done(repeat.id) && await verified(), 150_000);
+    assert.deepEqual(breakages(), [kept[0], kept[1], constantRecord, otherRecord], 'a change that landed again unchanged and verified never broke main: its record goes, and the culprit named twice is recorded once');
+
+    // AC-1: each record names the culprit as it landed.
+    for (const entry of gate().breakages!) assert.equal(entry.before, git(world.checkout, 'rev-parse', `${entry.mergeSha}^1`), `${entry.item}'s record names the tip before its landing`);
+
+    // AC-2: lead status shows the 30-day catch rate and names each miss.
     const status = await masterStatusReport(world.checkout, world.config, async () => ({ work: await world.work(), now: new Date().toISOString() }));
     assert.deepEqual(status.breakages, {
-      line: 'Builder checks would have caught 1 of 2 main breakages in 30 days (50%)', catchRate: 50,
-      misses: [`${smoke.key} broke e2e:smoke at step 1 smoke: missed, its test reaches no file ${smoke.key} changed`],
-      caught: [`${edit.key} broke e2e:lib-core at step 1: caught, its test reaches src/lib.cjs`],
+      line: 'Builder checks would have caught 1 of 4 main breakages in 30 days (25%)', catchRate: 25,
+      misses: [`${smoke.key} broke e2e:smoke at step 1 smoke: missed, its test reaches no file ${smoke.key} changed`,
+        `${constant.key} broke e2e:lib-core at step 1: missed, its test reaches no file ${constant.key} changed`,
+        `${other.key} broke e2e:lib-core at step 1: missed, its test reaches no file ${other.key} changed`],
+      caught: [`${changed.key} broke e2e:lib-core at step 1 lib-core: caught, its test reaches src/lib.cjs`],
     });
   } finally { await world.close(); }
 });
@@ -81,7 +125,7 @@ test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this rep
   const tip = (await run(['rev-parse', 'HEAD'])).trim();
   const ports = { git: run, files: async (from: string, to: string) => (await run(['diff', '--name-only', from, to])).split('\n').filter(Boolean), testScope: (commit: string, file: string) => scopeOf(run, commit, [file]) };
   // A release-check revert recorded before the first verified commit after the upgrade does not skip the backfill.
-  const reverted = { item: 'GY-1', head: tip, mergeSha: tip, check: 'e2e:smoke', step: null, tests: [], at: '2026-12-10T17:00:00Z', via: 'release check revert', reached: [] };
+  const reverted = { item: 'GY-1', head: tip, mergeSha: tip, before: tip, check: 'e2e:smoke', step: null, tests: [], at: '2026-12-10T17:00:00Z', via: 'release check revert', reached: [] };
   const record: Pick<GateRecord, 'breakages' | 'verifiedAt' | 'breakagesBackfilled'> = { verifiedAt: new Date().toISOString(), breakages: [reverted] };
   await backfillBreakages(ports, record, tip);
   assert.equal(record.breakagesBackfilled, true);
