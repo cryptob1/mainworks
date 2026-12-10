@@ -48,7 +48,7 @@ export function capacityLimitRedispatchRevision(createdAt = new Date().toISOStri
     kind: 'command', name: 'mid-attempt capacity redispatch proofs',
     // Through the reserving harness: e2e stepEnvironment omits MAINWORKS_TEST_PORT, so
     // `node --test` would bind fixed ports outside any reserved window.
-    run: 'node --import tsx tests/helpers/run-tests.ts tests/capacity-hold-respects-machine-bounds.test.ts tests/capacity-silent-exhaustion.test.ts tests/zai-repeat-limit-long-hold.test.ts',
+    run: 'node --import tsx tests/helpers/run-tests.ts tests/capacity-hold-respects-machine-bounds.test.ts tests/capacity-silent-exhaustion.test.ts tests/outside-sigterm-relaunch-once.test.ts tests/zai-repeat-limit-long-hold.test.ts',
     timeoutSeconds: 600,
   });
   const definition = {

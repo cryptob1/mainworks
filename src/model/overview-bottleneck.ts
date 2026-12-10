@@ -32,7 +32,7 @@ const bottleneckWakeMs = 30 * 60_000;
 
 const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'machine-benched': 'Test machine benched', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
 
-type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number; step?: string | null; failing?: string[]; held?: string; tip?: string } | null };
+type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number; step?: string | null; failing?: string[]; held?: string; tip?: string; timedOut?: { times: number; step: string | null; next: string } } | null };
 
 /** GY-5250: an in-flight release check that spent most of its run waiting for test slots names that wait, never a fix for main. */
 export function releaseSlotWaitLine(releaseCheck: Status['releaseCheck'], now: number): string | null {
@@ -48,6 +48,9 @@ export function releaseSlotWaitLine(releaseCheck: Status['releaseCheck'], now: n
 /** GY-5388: what delays the release, from the release check's live step, failing checks, hold or slot wait: the banner's title suffix and the next action. */
 export function releaseDelayCause(releaseCheck: Status['releaseCheck'], now: number): { cause: string; next: string; waiting?: true } {
   const step = releaseCheck?.step ?? '', failing = releaseCheck?.failing ?? [];
+  // GY-5610: two timed-out runs in a row name the longest step and the upgrade that takes the gate's own fixes live; the tip's wake key keeps the banner from waking the Lead again.
+  const timedOut = releaseCheck?.timedOut;
+  if (timedOut) return { cause: `timed out ${timedOut.times} times in a row`, next: `${timedOut.step ? `Longest step: ${timedOut.step}. ` : ''}${timedOut.next}`, waiting: true };
   const revert = /^reverting (\S+)(?: for|, which added) (\S+?)(?:: |$)/.exec(step);
   if (revert) return { cause: `reverting ${revert[1]} for ${revert[2]}`, next: `${revert[2]} fails on main; the release check reverts ${revert[1]} so finished work can go live` };
   const bisect = /^bisecting (\S+)/.exec(step);

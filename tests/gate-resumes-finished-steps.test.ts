@@ -59,9 +59,9 @@ test('unit:gate-resumes-finished-steps — a check that times out after its batc
   calls.length = 0;
   const second = await gate();
   assert.deepEqual(calls.map(call => [call.commit, call.run]), [[verified, ['e2e:journey']]], 'the next check on the same tip ran the probe alone: neither finished step ran again');
-  assert.deepEqual([second.outcome, gateOutcomeReason(second), second.resumed], ['verified', 'reused the batch run and the re-run from the previous run on this tip', 'the batch run and the re-run'], 'the outcome names the reused steps');
+  assert.deepEqual([second.outcome, gateOutcomeReason(second), second.resumed], ['verified', 'reused the batch run and the re-run from the previous check', 'the batch run and the re-run'], 'the outcome names the reused steps');
   assert.deepEqual([(second as { knownRed: string[] }).knownRed, filed], [['e2e:journey'], ['known-red:e2e:journey']], 'the case failing on both commits is filed once as known red');
-  assert.deepEqual([record().verified, record().lastOutcome?.reason, record().kept, record().inFlight], [tip, 'reused the batch run and the re-run from the previous run on this tip', undefined, null], 'the verified outcome is on the record with what it reused, and ends the kept steps');
+  assert.deepEqual([record().verified, record().lastOutcome?.reason, record().kept, record().inFlight], [tip, 'reused the batch run and the re-run from the previous check', undefined, null], 'the verified outcome is on the record with what it reused, and ends the kept steps');
 });
 
 test('unit:gate-resumes-finished-steps — a check that times out again at the same step keeps the finished steps for the next one: each outcome names what it reused, and the third check verifies', async () => {
@@ -70,7 +70,7 @@ test('unit:gate-resumes-finished-steps — a check that times out again at the s
 
   calls.length = 0;
   const second = await gate();
-  assert.deepEqual([second.outcome, gateOutcomeReason(second)], ['timeout', "past 45 minutes; reused the batch run and the re-run from the previous run on this tip"]);
+  assert.deepEqual([second.outcome, gateOutcomeReason(second)], ['timeout', "past 45 minutes; reused the batch run and the re-run from the previous check"]);
   assert.deepEqual(calls.map(call => call.commit), [verified], 'the second check ran the probe alone');
   assert.deepEqual(record().kept, keptSteps, 'a second timeout keeps the finished steps still');
 

@@ -74,9 +74,13 @@ function mainCheck(check: string, main: GateRecord | null | undefined) {
 const checkLine = <T>(label: string, items: readonly T[] | undefined, format: (item: T) => string) =>
   items?.length ? [`${label}: ${items.map(format).join('; ')}.`] : [];
 
+/** GY-5603: approval-to-live median and p90 minutes, or that nothing merged went live in the window. */
+const liveText = (hours: number, flow: FlowNumbers) => flow.mergeToLive
+  ? `approval to live median ${Math.round(flow.mergeToLive.median)} min, p90 ${Math.round(flow.mergeToLive.p90)} min (${flow.mergeToLive.samples} live)`
+  : `no merge went live in ${hours} hours${flow.notYetLive ? ` (${flow.notYetLive} merged, not yet live)` : ''}`;
 const flowLines = (hours: number, flow: FlowNumbers | null, now: number, main?: GateRecord | null): string[] => flow
   ? [
-      `${hours}-hour flow: ${flow.mergesPerHour.toFixed(1)} merges/h (${flow.merges} merges), ${flow.attemptsPerHour.toFixed(1)} attempts/h (${flow.attempts} attempts), first-pass yield ${percent(flow.firstPassYield)}, trials ${flow.trials}, flaky ${flow.flaky} (${percent(flow.flakyRate)}), reverts ${flow.reverts}, starved ${percent(flow.starvedShare ?? null)}.`,
+      `${hours}-hour flow: ${flow.mergesPerHour.toFixed(1)} merges/h (${flow.merges} merges), ${flow.attemptsPerHour.toFixed(1)} attempts/h (${flow.attempts} attempts), first-pass yield ${percent(flow.firstPassYield)}, flaky ${flow.flaky} (${percent(flow.flakyRate)}), reverts ${flow.reverts}, starved ${percent(flow.starvedShare ?? null)}; ${liveText(hours, flow)}; ${flow.leadLoad ? `Lead load peak ${flow.leadLoad.peak} on ${flow.leadLoad.cores} cores (median ${flow.leadLoad.median})` : 'Lead load unmeasured'}.`,
       `Rework causes (${hours}h): ${reworkCauses.map(cause => `${cause}: ${flow.rework[cause] ?? 0}`).join(', ')}; top review reasons: ${flow.reviewReasons?.length ? flow.reviewReasons.map(r => `${r.label} (${r.count})`).join(', ') : 'none'}.`,
       ...checkLine(`Attempts ended without a merge or rework (${hours}h)`, flow.endings?.slice(0, 5), r => `${r.reason} (${r.count}: ${r.keys.join(', ')})`),
       ...checkLine(`Lead rework reasons (${hours}h)`, flow.leadReasons?.slice(0, 5), r => `${r.reason.length > 160 ? `${r.reason.slice(0, 159)}…` : r.reason} (${r.count}: ${r.keys.join(', ')})`),

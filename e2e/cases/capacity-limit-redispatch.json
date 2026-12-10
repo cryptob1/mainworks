@@ -27,7 +27,7 @@
     {
       "kind": "command",
       "name": "mid-attempt capacity redispatch proofs",
-      "run": "node --import tsx tests/helpers/run-tests.ts tests/capacity-hold-respects-machine-bounds.test.ts tests/capacity-silent-exhaustion.test.ts tests/zai-repeat-limit-long-hold.test.ts",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/capacity-hold-respects-machine-bounds.test.ts tests/capacity-silent-exhaustion.test.ts tests/outside-sigterm-relaunch-once.test.ts tests/zai-repeat-limit-long-hold.test.ts",
       "timeoutSeconds": 600
     }
   ]
