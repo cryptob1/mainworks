@@ -67,8 +67,9 @@ test('e2e:lead-review-on-goal-events — a goal done, a stalled goal and a react
     assert.match(report.lastReview?.cause ?? '', goalDone, 'lead status shows the goal-done review as the last');
     assert.ok(report.lastReview?.at, 'lead status shows when the review was');
 
-    // 2. Reactive fixes over 30% of the last day's merges wake the Lead once.
-    await deliver('Fix the broken deploy alert', 'site/alert.txt', { type: 'bug' });
+    // 2. Reactive fixes over 30% of the last day's merges wake the Lead once. GY-5597: the share counts a fault or a repair (a hotfix,
+    // priority 0, a base or gate repair), never a plain bug, so the spike is a hotfix.
+    await deliver('Hotfix: fix the broken deploy alert', 'site/alert.txt', { type: 'bug' });
     await lead(); await lead();
     assert.equal(count(reactive), 1, `one reactive-spike review: ${JSON.stringify(wakes)}`);
     assert.equal(count(goalDone), 1, 'the goal-done episode does not wake again');
