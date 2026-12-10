@@ -226,7 +226,7 @@ export interface DaemonEffects {
   /** GY-3345: the messages to this install's Master (`GET master/messages`); each unanswered one from another install wakes the session once. Absent, none is read. */
   masterMessages?: () => Promise<MasterMessage[]>;
   /** GY-4000: the control plane's flow read (`GET flow`), carrying not-moving open items, and (GY-5123) the Overview's bottleneck `GET status` serves. Absent, none are read. */
-  flow?: () => Promise<{ notMoving?: NotMovingItem[]; bottleneck?: import('../model/overview-bottleneck.js').Bottleneck | null } | null>;
+  flow?: () => Promise<{ notMoving?: NotMovingItem[]; bottleneck?: import('../model/overview-bottleneck.js').Bottleneck | null; outcomes?: import('../outcome-limits.js').OutcomeReading[] | null } | null>;
   /** GY-5078: the SRE action log (`GET sre-actions`), the current flow numbers (`GET flow`) and an action's after value (`POST sre-actions/after`). Absent, none is measured. */
   sreActions?: { read: () => Promise<SreActionsView>; flow: () => Promise<Record<'6h', FlowNumbers>>; record: (action: number, after: number) => Promise<unknown> };
   personalMasterSession?: (config: MasterConfig) => MasterSessionEffects;

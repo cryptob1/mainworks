@@ -113,9 +113,11 @@ function App() {
   const [query, setQuery] = useState('');
   const [palette, setPalette] = useState(false);
   // Keep api stable per token so page load effects (Fleet, Slack, Setup) do not restart and discard in-flight reads on every 5 s poll (GY-4482).
-  const api = useCallback(async (path: string, data?: unknown, signal?: AbortSignal) => {
-    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
-    const body = await response.json(); if (!response.ok) throw Object.assign(new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')), { status: response.status }); return body;
+  const api = useCallback(async (path: string, data?: unknown, signal?: AbortSignal, etags?: Map<string, string>) => {
+    const etag = etags?.get(path);
+    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(etag ? { 'If-None-Match': etag } : {}), 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
+    if (response.status === 304) return null;
+    const body = await response.json(); if (response.ok && etags && response.headers.get('ETag')) etags.set(path, response.headers.get('ETag')!); if (!response.ok) throw Object.assign(new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')), { status: response.status }); return body;
   }, [token]);
   async function signOut() {
     if (token.startsWith('gyh_')) {

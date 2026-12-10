@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { NOW } from '../ui-board';
 import { ownerBar } from '../status-pill';
 import { openSignedIn } from '../signed-in';
-import { iso, itemId, expectSummaryWhole } from './seed';
+import { iso, itemId, expectSummaryWhole, leadPollsHeld } from './seed';
 
 const olderDecision = { seq: '41', work_id: itemId('Move sessions to Postgres'), actor: 'lead', kind: 'hold', created_at: iso(-90 * 60_000), details: { reason: 'needs a second Postgres instance' } };
 const newerDecision = { seq: '42', work_id: itemId('Cut the documentation to a short set'), actor: 'lead', kind: 'priority', created_at: iso(-60_000), details: { priority: 0, oldPriority: 2, reason: 'the goal waits on it' } };
@@ -31,13 +31,18 @@ test('e2e:pages-seeded-review — GY-5422: the Lead page at 390 px reads a live-
   await expect(planReview, 'the plan review is the latest update').toHaveAttribute('data-latest-update', '');
   await expectSummaryWhole(planReview, viewport, 'stalled (6 open) (+2 more)', 'the plan review on load at 390 px');
   // A newer review reaches the status poll: the stalled chain grew to nine items, and the line follows in place, whole.
+  await leadPollsHeld(page);
   review = stalledReview(9, iso(-2 * 60_000));
+  // GY-5623: the page's next 5 s status poll reads it; the spec fires it on the page clock, never waiting on a real 5 s.
+  await page.clock.fastForward(5_000);
   await expect(summary, 'the plan review follows a newer review from the status poll').toHaveText('Plan review · 2m ago · Milestone "Shrink hot files" stalled (9 open) (+2 more)', { timeout: 20_000 });
   await expectSummaryWhole(planReview, viewport, 'stalled (9 open) (+2 more)', 'the plan review after a newer review at 390 px');
   const above = (await planReview.boundingBox())!, composer = (await composerBox())!;
   expect(above.y + above.height, 'the newer plan review is still the latest update, above the composer').toBeLessThanOrEqual(composer.y + 1);
   // A Lead decision newer than that review arrives mid-view: it is the latest update, and the plan review steps below the composer, whole.
   ledger.push(newerDecision);
+  // The Lead page's next 15 s poll reads the decision; the spec fires it on the page clock too.
+  await page.clock.fastForward(15_000);
   const latest = page.locator('[data-latest-update]');
   await expect(latest, 'the latest update follows a live decision at 390 px').toContainText('Priority for “Cut the documentation to a short set” moved to P0', { timeout: 20_000 });
   await expect(latest).toHaveCount(1);

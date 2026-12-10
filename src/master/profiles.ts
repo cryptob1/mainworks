@@ -316,6 +316,12 @@ export const masterRunSchema = z.object({
   leadSandbox: z.literal('off').optional(),
   // GY-5165: `lead config schedules=paused [until=TIME]` pauses the daily full run and the planner while the project is frozen; absent, or past `until`, they run.
   schedules: z.object({ paused: z.literal(true), by: z.string().trim().min(1).max(200), at: z.string().datetime(), until: z.string().datetime().optional() }).strict().optional(),
+  // GY-5661: the daily outcome limits (src/outcome-limits.ts): merge-to-live p90 and red-main minutes over the last 24 hours,
+  // reverts per 1,000 merges and reactive share in percent. One past its limit wakes the Lead once that day. Unset: 60, 15, 5, 30.
+  mergeToLiveLimitMinutes: z.number().int().min(1).max(10_080).optional(),
+  redMainLimitMinutes: z.number().int().min(0).max(1440).optional(),
+  revertsLimitPer1000: z.number().int().min(0).max(1000).optional(),
+  reactiveLimitPercent: z.number().int().min(0).max(100).optional(),
   // GY-5043: minimum waiting planner drafts plus ready items before the planner drafts again (default 4).
   plannerDraftBuffer: z.number().int().min(1).max(100).optional(),
   runtimes: narrowRoleRuntimeSchema.optional(),

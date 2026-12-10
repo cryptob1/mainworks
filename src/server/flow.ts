@@ -3,7 +3,8 @@ import type { Work } from '../model.js';
 import { onboardingBranch } from '../model/onboarding-work.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import type { DeployHistoryEntry, GitRead } from '../deploy-watch.js';
-import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow, type LeadLoadReading, type ReactiveSource } from '../flow-numbers.js';
+import { outcomeLimits, outcomeReadings, type OutcomeLimits, type OutcomeReading } from '../outcome-limits.js';
+import { flowAttention, flowNumbers, flowWindows, type ReleaseCheckOutcome, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow, type LeadLoadReading, type ReactiveSource } from '../flow-numbers.js';
 import { deriveNotMoving, isReactiveItem, notMovingSubjects, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
 import { isBaseRepair, isGateRepair, isHotfix } from '../model/merge-queue.js';
 import { goalReviewPrefix } from '../model/goal-review.js';
@@ -87,11 +88,11 @@ async function onboarding(pool: Queryable, repository: string | null | undefined
     firstRealMinutes: firstReal === null ? null : Math.max(0, Math.round((firstReal - onboardingFinished) / 60_000)) }];
 }
 
-/** GY-5574: the Lead machine's load readings, from the dispatch cursor that ticked last. */
-export const leadLoadSql = `SELECT data->'leadLoad' AS readings FROM loop_state WHERE kind = 'dispatch' ORDER BY data->>'lastTickAt' DESC NULLS LAST LIMIT 1`;
-async function leadLoadReadings(pool: Queryable): Promise<LeadLoadReading[]> {
-  const readings = (await pool.query(leadLoadSql, [])).rows[0]?.readings;
-  return Array.isArray(readings) ? readings : [];
+/** GY-5574: the Lead machine's load readings, and GY-5661: the outcome limits, from the dispatch cursor that ticked last. */
+export const leadLoadSql = `SELECT data->'leadLoad' AS readings, data->'outcomeLimits' AS limits FROM loop_state WHERE kind = 'dispatch' ORDER BY data->>'lastTickAt' DESC NULLS LAST LIMIT 1`;
+async function loopReadings(pool: Queryable): Promise<{ leadLoad: LeadLoadReading[]; limits: OutcomeLimits }> {
+  const row = (await pool.query(leadLoadSql, [])).rows[0];
+  return { leadLoad: Array.isArray(row?.readings) ? row.readings : [], limits: outcomeLimits(row?.limits ?? {}) };
 }
 
 async function rows(pool: Queryable, now: number) {
@@ -231,27 +232,28 @@ async function resolveDeployedAt(work: readonly Flowed[], deploys: readonly Depl
   return result;
 }
 
-interface FlowLiveOptions { repository?: string | null; deploys?: readonly DeployHistoryEntry[]; git?: GitRead | null; releaseFlakes?: readonly FlakeEvent[] }
-export type Flow = Record<FlowWindow, FlowNumbers> & { attention: ReturnType<typeof flowAttention>; onboarding: OnboardingTime[] };
+interface FlowLiveOptions { repository?: string | null; deploys?: readonly DeployHistoryEntry[]; git?: GitRead | null; releaseFlakes?: readonly FlakeEvent[]; releaseOutcomes?: readonly ReleaseCheckOutcome[] }
+/** GY-5661: `outcomes` are the last 24 hours' four outcome numbers beside `limits`. */
+export type Flow = Record<FlowWindow, FlowNumbers> & { attention: ReturnType<typeof flowAttention>; onboarding: OnboardingTime[]; limits?: OutcomeLimits; outcomes?: OutcomeReading[] };
 /** The flow as every reader gets it: the stored numbers, when they were computed and how long ago. */
 export type FlowReport = Flow & { asOf: string; ageSeconds: number };
 export type NotMovingReport = { notMoving: NotMovingItem[]; waitingOnPerson: NotMovingItem[]; held: HeldItem[]; asOf: string; ageSeconds: number };
 
-function numbers(items: readonly FlowItem[], now: number, releaseFlakes: readonly FlakeEvent[] = [], leadLoad: readonly LeadLoadReading[] = []): Omit<Flow, 'onboarding'> {
-  const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(items, hours, now, releaseFlakes, leadLoad)])) as Record<FlowWindow, FlowNumbers>;
-  return { ...windows, attention: flowAttention(windows['24h']) };
+function numbers(items: readonly FlowItem[], now: number, limits = outcomeLimits(), releaseFlakes: readonly FlakeEvent[] = [], leadLoad: readonly LeadLoadReading[] = [], releaseOutcomes?: readonly ReleaseCheckOutcome[]): Omit<Flow, 'onboarding'> {
+  const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(items, hours, now, releaseFlakes, leadLoad, releaseOutcomes)])) as Record<FlowWindow, FlowNumbers>;
+  return { ...windows, attention: flowAttention(windows['24h']), limits, outcomes: outcomeReadings(windows['24h'], limits) };
 }
 
 /** The flow numbers for 6 hours, 24 hours and 7 days over `work`, and the attention line the 24 hours raise. */
 export async function readFlow(pool: Queryable, work: readonly Flowed[], now: number, live?: FlowLiveOptions): Promise<Flow & { items: FlowItem[] }> {
-  const [{ ledger, attempts }, deployed, onboarded, leadLoad] = await Promise.all([
+  const [{ ledger, attempts }, deployed, onboarded, loop] = await Promise.all([
     rows(pool, now),
     live?.deploys?.length && live.git ? resolveDeployedAt(work, live.deploys, live.git, now) : Promise.resolve(new Map<string, string | null>()),
     onboarding(pool, live?.repository, now),
-    leadLoadReadings(pool),
+    loopReadings(pool),
   ]);
   const items = flowItems(work, ledger, attempts, deployed, now);
-  return { ...numbers(items, now, live?.releaseFlakes, leadLoad), onboarding: onboarded, items };
+  return { ...numbers(items, now, loop.limits, live?.releaseFlakes, loop.leadLoad, live?.releaseOutcomes), onboarding: onboarded, items };
 }
 
 /** GY-5329: the not-moving alarm alone, reading the ledger rows of only the items it judges or takes stage medians from. */
@@ -317,7 +319,7 @@ export async function sharedFlow(key: object, now: number, compute: (now: number
   const stored = job.last;
   // A reporter sees only its own items: its numbers come from the stored histories, not a new read.
   const keys = new Set(visible([...stored.work]).map(item => item.key));
-  const { items: _items, ...flow } = keys.size === stored.work.length ? stored.flow : { ...numbers(stored.flow.items.filter(item => keys.has(item.key)), stored.at), onboarding: stored.flow.onboarding, items: [] };
+  const { items: _items, ...flow } = keys.size === stored.work.length ? stored.flow : { ...numbers(stored.flow.items.filter(item => keys.has(item.key)), stored.at, stored.flow.limits), onboarding: stored.flow.onboarding, items: [] };
   return { ...flow, asOf: new Date(stored.at).toISOString(), ageSeconds: Math.max(0, Math.round((now - stored.at) / 1000)) };
 }
 /** GY-4000: not-moving open items, human-waiting items, and held items; GY-5329: computed at most once a minute apart from the flow numbers. */

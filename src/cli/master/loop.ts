@@ -35,6 +35,7 @@ import { recordLoopOwner } from '../../check-in-author.js';
 import { runSlackBridge, syncSlackSetup } from '../../master/slack.js';
 import { ensureLoginHomeService } from '../../install/loop-unit.js';
 import { deployLines, promoteApproved } from '../../deploy-commands.js';
+import { leadFlowRead } from '../../daemon/outcome-alarm.js';
 
 /** The Herdr server the loop names on each read (GY-1511): the instance its herdr calls target, its host, whether it last answered, and the master's pane (GY-3211). */
 const loopHerdrReport = (host: string | null, master: string | null = null) => encodeLoopPanes({ configHome: herdrTarget()?.configHome ?? null, session: herdrTarget()?.session ?? null, host, running: herdrServerSeen(), master });
@@ -100,11 +101,8 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     };
     const effects = { ...daemonEffects(root, current, { snapshot: retriedSnapshot(ownedSnapshot), sessionHistory: async work => (await masterApi(`work/${work.id}`, masterToken)).sessions ?? [], mutate: masterMutation,
       messages: async () => (await masterApi('master/messages', masterToken)).messages ?? [],
-      // GY-5123: and the Overview's bottleneck as /api/status serves it, so the Lead is woken for what the owner sees.
-      flow: async () => {
-        const [moving, status] = await Promise.all([masterApi('not-moving', masterToken).catch(() => null), masterApi('status', masterToken).catch(() => null)]);
-        return moving || status ? { ...moving, bottleneck: status?.bottleneck ?? null } : null;
-      },
+      // GY-5123, GY-5661: the not-moving items, the Overview's bottleneck and the day's outcome numbers the Lead is woken for.
+      flow: leadFlowRead(path => masterApi(path, masterToken)),
       pendingRepairs: async () => (await masterApi('lead/repairs?state=pending', masterToken)).repairs ?? [],
       // GY-4070: the merge writer's GitHub API calls are counted on this loop's cursor.
       github: { state } }),
