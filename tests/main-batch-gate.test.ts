@@ -17,6 +17,7 @@ import type { ServeLanding } from '../src/merge-writer/serve-revert.js';
 import { checkoutRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import type { Work } from '../src/model.js';
 import { deployPorts } from './helpers/deploy-ports.js';
+import { bisectWorld } from './helpers/bisect-world.js';
 import { gatePortsFixture } from './helpers/gate-world.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { workFixture } from './helpers/work-fixture.js';
@@ -463,6 +464,27 @@ test('e2e:batch-gate-timeout-retry — a timeout hold an older loop wrote clears
     assert.equal((await runGate(world.ports, record)).outcome, 'verified');
     assert.equal(record.verified, sha(9), 'the moved tip is gated and verified');
   }
+});
+
+test('e2e:batch-gate-timeout-retry — release checks that time out mid-bisect while main gains landings resume the bisect each time: no case runs twice on a commit, the third check reverts the culprit and master status says what it reused (GY-5607)', async () => {
+  const world = await bisectWorld('batch-gate-timeout-retry-bisect', { tip: 9, breaks: 7 });
+  world.slowAt(n => n === 7);
+  const first = await world.gate();
+  assert.equal(first.outcome.outcome, 'timeout', 'the first check ran past its bound at its second bisect step');
+
+  world.land();
+  world.slowAt(n => n === 6);
+  const second = await world.gate();
+  assert.deepEqual([second.outcome.outcome, second.outcome.resumed], ['timeout', 'bisect steps'], 'the second check, on newer main, resumed the bisect and timed out at its next step');
+
+  world.land();
+  const third = await world.gate();
+  assert.deepEqual([third.outcome.outcome, world.reverts], ['reverted', ['GY-7']], 'the third check, on newer main again, finished the bisect and reverted the culprit');
+  const judged = [...first.ran.slice(0, -1), ...second.ran.slice(0, -1), ...third.ran];
+  assert.equal(new Set(judged).size, judged.length, `no case ran twice on a commit across the three checks: ${judged.join(', ')}`);
+  assert.equal(judged.filter(entry => entry === '1 e2e:journey').length, 1, 'the verified commit was probed once');
+  assert.match(gateSummary(world.record())!.lastOutcome!.reason ?? '', /reused bisect steps from the previous check/, 'master status names what the check reused');
+  assert.equal(world.record().kept, undefined, 'the revert ends the kept steps');
 });
 
 test('integration:batch-gate-revert-fallback — a case a batch landing added is searched from that landing, since earlier prefixes lack it, and when the culprit\'s revert does not apply the gate reverts the landing that added the case instead of holding, and master status says so (GY-3409)', async () => {
