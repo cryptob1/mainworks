@@ -18,8 +18,10 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // CLI release under the install directory, the old release's own `install --apply` creates the install's Postgres
 // cluster and serves on it, and the old release's own `mainworks upgrade` then backs up the database, moves the
 // CLI checkout, reinstalls, redeploys, restarts the loop, refreshes the generated files and checks /healthz. An
-// upgrade that would break real installs fails here on its own tip: run to a8339312b094, the tip before GY-5612's
-// handover fix merged, it stops at redeploy naming MODULE_NOT_FOUND.
+// upgrade that would break real installs fails here on its own tip, naming its step and cause: to a8339312b094, the
+// tip before GY-5612's handover fix merged, it stops at redeploy naming MODULE_NOT_FOUND; to a tip whose local provider
+// stops a detached runtime without waiting for it to exit, the new server's Postgres finds the old one's lock file and
+// nothing serves.
 //
 // UPGRADE_FROM names another release at an older schema generation to start from (default: the one the owner's
 // install served when this check was written); UPGRADE_TO names another tip (default: HEAD of this checkout).
