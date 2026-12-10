@@ -13,12 +13,16 @@ import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
 import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import type { Principal } from '../src/model.js';
 import { TestsView } from '../web/pages/tests.js';
+import { listItem, listItems, manualProofs } from './helpers/tests-list-items.js';
 
 // GY-5617: GET /api/tests carried every case's window of runs, so a live-sized ledger (669 cases, 20 runs each)
 // answered more than 10 MB before the Tests page could show a row. The list carries no run now: it stays under 1 MB
 // at that size, the page lists 50 cases with the failing and flaky ones first behind a Show more button, and a
 // case's runs are read from tests/ID/runs when the case is opened. The ledger is written through the calls the run
-// routes make, as a batch gate records a run.
+// routes make, as a batch gate records a run. The review then measured the install's own list at 2.28 MB: each case
+// carried its items' titles and criteria's words (1.16 MB) and the manual proofs theirs (595 KB). So the ledger also
+// holds the items a live one names (tests/helpers/tests-list-items.ts), filed through the create command: the list names
+// each item by key, and an opened case reads the items that need it in their own words.
 
 const owner: Principal = { id: 'owner', role: 'admin', sessionKind: 'human' }, token = `owner-${'t'.repeat(32)}`;
 const gate: Principal = { id: 'mainworks-merge-writer', role: 'coordinator' };
@@ -38,16 +42,7 @@ const failuresOf = (index: number) => Array.from({ length: runsPerCase }, (_, ru
 /** The newest run of `index` that failed, or null when none did. */
 const lastFailed = (index: number) => failuresOf(index) ? Array.from({ length: runsPerCase }, (_, run) => run).findLast(run => failed(index, run)) ?? null : null;
 const noop = () => {};
-// The live install's links and judged proofs (GY-5617 review): items whose criteria name cases, a smoke-like case named by 580
-// of them and a create-work-item-like one by 753, every item naming one more case, and 1,222 manual proofs, each criterion in
-// the words an item's criterion takes. The items are filed through the create command, as the owner files them.
-const items = 1400, manualProofs = 1222;
-const vocabulary = ['the', 'owner', 'opens', 'page', 'reads', 'every', 'item', 'case', 'merge', 'release', 'served', 'fold', 'shows', 'count', 'runs', 'without', 'loading', 'line', 'phone', 'desktop'];
-const words = (seed: number, length: number) => { let text = ''; for (let n = seed; text.length < length; n = (n * 7 + 3) % 9973) text += `${vocabulary[n % vocabulary.length]} `; return text.slice(0, length).trim(); };
-const caseOf = (n: number) => n < 580 ? ids[0]! : n < 1333 ? ids[1]! : ids[2 + n % (cases - 2)]!;
-const itemInput = (n: number) => ({ title: `Item ${n}: ${words(n, 70)}`, why: words(n + 1, 120), simplest: words(n + 2, 80), description: words(n + 3, 400), type: 'feature', priority: 1,
-  criteria: [{ id: 'AC-1', text: `With ${n} seeded items ${words(n + 4, 230)}`, proofs: [...new Set([`e2e:${caseOf(n)}`, `e2e:${ids[2 + n % (cases - 2)]}`])] },
-    ...(n < manualProofs ? [{ id: 'AC-2', text: `The owner walks item ${n}: ${words(n + 5, 230)}`, proofs: [`manual:owner-walk/item-${n}-reads-its-page`] }] : [])] });
+const itemInput = (n: number) => listItem(ids, n), items = listItems;
 const page = (data: unknown, filter: Parameters<typeof TestsView>[0]['filter'] = 'all') => renderToStaticMarkup(createElement(TestsView, { data: data as any, view: 'cases', error: '', loading: false, filter, setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
 
 /** Every array under `value` that holds runs: a per-case runs array in the list. */

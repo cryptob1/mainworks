@@ -2,16 +2,20 @@ import { test, expect, type Locator } from '@playwright/test';
 import { openSignedIn } from '../signed-in';
 import { testsLedger } from '../tests-ledger';
 import { loadingLine } from './seed';
+import { listItem, listItems, manualProofs } from '../../tests/helpers/tests-list-items';
 
 // GY-5617: the Tests page over a live-sized ledger (browser-tests/tests-ledger-main.ts: 600 cases, 20 runs each) served by a
 // real control plane. Its one read of the list stays under 1 MB and reads no case's runs; By item and criterion lists 50 cases
 // with the failing ones first and the flaky ones after them, and each Show more adds 50 until all 600 are listed; opening a case's
 // History reads its runs from tests/ID/runs; a read that fails says what to do and reopening reads them; a matrix cell opens its
-// case's runs from wherever the case sits in the list.
+// case's runs from wherever the case sits in the list. The ledger also holds the items a live install's list names (1,400
+// items, 580 on one case and 753 on another, 1,222 manual proofs): the list names each by key, and an opened case shows the
+// items that need it with their titles and criteria.
 
 const ledgerCases = 600;
 /** The ledger's case with two runs whose evidence was revoked (browser-tests/tests-ledger-main.ts). */
 const revokedCase = 'ledger-case-599';
+const ids = Array.from({ length: ledgerCases }, (_, i) => `ledger-case-${String(i).padStart(3, '0')}`);
 const caseIds = (rows: Locator) => rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-case')));
 
 test.describe('e2e:pages-seeded-review — GY-5617: the Tests page lists 50 cases at a time and reads a case\'s runs when it is opened', () => {
@@ -28,7 +32,7 @@ test.describe('e2e:pages-seeded-review — GY-5617: the Tests page lists 50 case
       page.on('requestfinished', request => { const path = new URL(request.url()).pathname; if (/^\/api\/tests(\/|$)/.test(path)) void request.sizes().then(sizes => reads.push({ path, bytes: sizes.responseBodySize })); });
       const listed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tests').then(response => response.json());
       await openSignedIn(page, { board: true, hash: '#tests', onRoute: (route, path, url, fallback) => path.startsWith('tests') ? ledger.serve(route, path, url.search) : fallback() });
-      const list: { cases: { id: string; flaky: boolean; latest: { result: string } | null }[] } = await listed;
+      const list: { cases: { id: string; flaky: boolean; latest: { result: string } | null; links: string[] }[]; manual: unknown[] } = await listed;
       const main = page.getByRole('main');
       await expect(page.locator('summary').filter({ hasText: 'Latest test runs' }), `the Tests page shows at ${width} px`).toBeVisible({ timeout: 15_000 });
       await expect(main, `the Tests page leaves no loading line at ${width} px`).not.toHaveText(loadingLine, { timeout: 15_000 });
@@ -36,6 +40,8 @@ test.describe('e2e:pages-seeded-review — GY-5617: the Tests page lists 50 case
       // The list: under 1 MB for 600 cases, and no case's runs read before one is opened.
       await expect.poll(() => reads.find(read => read.path === '/api/tests')?.bytes, 'the one read of /api/tests').toBeLessThan(1_000_000);
       expect(reads.filter(read => read.path.endsWith('/runs')), 'no case is opened yet').toEqual([]);
+      expect([list.cases[0]!.links.length, list.cases[1]!.links.length, list.manual.length], 'the list names every item and manual proof').toEqual([580, 753, manualProofs]);
+      expect(JSON.stringify(list), 'no item title or criterion text is in the list').not.toContain(listItem(ids, 0).title);
 
       // 50 cases, failing first, then flaky; each Show more adds 50 until every case is listed.
       await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
@@ -73,6 +79,14 @@ test.describe('e2e:pages-seeded-review — GY-5617: the Tests page lists 50 case
       await expect(newest, 'the newest run first: a failure naming its failing step').toContainText(`× failed`);
       await expect(newest).toContainText(`e2e run gate-19-${first} · http://127.0.0.1:4400`);
       await expect(newest).toContainText(`failed at step 1 run browser-tests/${first}.spec.ts part 1: expected the page to read its items`);
+      // What needs the case: each item that names it, with its title and the criterion in its own words.
+      const needing = Array.from({ length: listItems }, (_, n) => listItem(ids, n)).filter(item => item.criteria[0]!.proofs.includes(`e2e:${first}`));
+      const needs = opened.locator('details.case-items');
+      await expect(needs.locator('summary')).toHaveText(`What needs it · ${needing.length} ${needing.length === 1 ? 'item' : 'items'}`);
+      await needs.locator('summary').click();
+      await expect(needs.locator('li')).toHaveCount(list.cases.find(entry => entry.id === first)!.links.length);
+      await expect(needs.locator('li').first()).toContainText(needing.at(-1)!.title);
+      await expect(needs.locator('li').first()).toContainText(`AC-1: ${needing.at(-1)!.criteria[0]!.text}`);
 
       // A read that fails says what to do, and reopening the case reads its runs.
       const second = order[1]!;

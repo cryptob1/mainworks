@@ -162,7 +162,7 @@ function testsSummary() {
   const entry = (id: string, title: string, extra: Record<string, unknown> = {}) => {
     const runs = seededRuns(id) ?? [], judged = runs.filter(run => run.result !== 'skipped'), latest = runs[0], lastFailure = runs.find(run => run.result === 'fail');
     return { id, title, testPath: `tests/e2e/${id}.spec.ts`, environment: 'staging', revision: 1,
-      changed: { at: at(-72 * hour), by: 'operator' }, links: [{ key: 'GY-16', title: 'Checkout', stage: 'review', criteria: ['AC-1'] }], staleRevision: false,
+      changed: { at: at(-72 * hour), by: 'operator' }, links: ['GY-16'], staleRevision: false,
       latest: latest && { result: latest.result, sha: latest.sha, pr: latest.pr, environment: latest.environment, at: latest.at, scenarioRevision: latest.scenarioRevision },
       runs: runs.length, failures: runs.filter(run => run.result === 'fail').length, lastFailure: lastFailure && { at: lastFailure.at, sha: lastFailure.sha },
       flaky: false, flakyReason: null, judged: judged.length, passRate: judged.length ? judged.filter(run => run.result === 'pass').length / judged.length : null, ...extra };
@@ -171,7 +171,7 @@ function testsSummary() {
     entry('checkout-pays', 'Checkout takes payment', { flaky: true, flakyReason: `passed and failed on commit ${sha(3).slice(0, 8)}` }),
     entry('refund-issued', 'Refunds are issued'),
     entry('login-works', 'Signing in works', { links: [] }),
-  ] };
+  ], items: { 'GY-16': { id: 'w16', stage: 'review' } } };
 }
 
 /**

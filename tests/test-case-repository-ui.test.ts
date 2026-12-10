@@ -103,7 +103,7 @@ const at = (seq: number, result: ScenarioRun['result'], sha = head, extra: Parti
   sha, baseSha: base, policyRevision: 1, workId: 'w', workKey: 'GY-162', pr: 162, run: { kind: 'github-actions', id: String(9000 + seq), attempt: 1, url: `https://example.test/${seq}` }, evidenceId: `e${seq}`, producer: 'e2e-producer', at: iso(-seq * 60_000), ...extra });
 /** One case as GET /api/tests lists it (GY-5617): what a row shows, and no run. */
 const summary = (overrides: Partial<TrackedCase>): TrackedCase => ({ id: 'checkout-pays', title: 'Checkout takes payment', testPath: 'tests/e2e/checkout.spec.ts', environment: 'staging', revision: 2,
-  changed: { at: iso(-3_600_000), by: 'operator' }, links: [{ id: 'w', key: 'GY-162', title: 'Tests page', stage: 'review', criteria: [{ id: 'AC-1', text: 'The Tests page lists every case' }] }], latest: null, staleRevision: false, runs: 0, failures: 0, lastFailure: null, flaky: false, flakyReason: null, judged: 0, ...overrides });
+  changed: { at: iso(-3_600_000), by: 'operator' }, links: ['GY-162'], latest: null, staleRevision: false, runs: 0, failures: 0, lastFailure: null, flaky: false, flakyReason: null, judged: 0, ...overrides });
 /** What the list shows of a run: its result line, and the last failure's time and commit. */
 const line = (run: ScenarioRun) => ({ result: run.result, sha: run.sha, pr: run.pr, environment: run.environment, at: run.at, scenarioRevision: run.scenarioRevision });
 const failure = (run: ScenarioRun) => ({ at: run.at, sha: run.sha });
@@ -113,7 +113,7 @@ test('unit:test-case-repository-ui — the Tests page lists every case with its 
   const steady = summary({ id: 'refund-issued', title: 'Refunds are issued', latest: line(at(5, 'skipped')), runs: 1, judged: 0, passRate: null });
   const never = summary({ id: 'login-works', title: 'Signing in works', links: [] });
   const orphan = summary({ id: 'retired-case', title: null, revision: null, changed: null, latest: line(at(7, 'pass')), runs: 1, judged: 1, passRate: 1 });
-  const data = { window: 20, cases: [flaky, steady, never, orphan] };
+  const data = { window: 20, cases: [flaky, steady, never, orphan], items: { 'GY-162': { id: 'w', stage: 'review' } } };
   const render = (filter: 'all' | 'fail' | 'flaky' | 'never' = 'all') => renderToStaticMarkup(createElement(TestsView, { data, view: 'cases', error: '', loading: false, filter, setFilter: noop, retry: noop, api: async () => ({}), canEdit: true, setView: noop }));
   const html = render();
   const row = (id: string) => text(new RegExp(`<tr data-case="${id}">([\\s\\S]*?)</tr>`).exec(html)![1]);
@@ -130,7 +130,7 @@ test('unit:test-case-repository-ui — the Tests page lists every case with its 
   assert.doesNotMatch(html, /github-actions run|withdrawn|Show older runs/, 'no run is in the list before its case is opened');
   assert.match(row('checkout-pays'), /flaky: passed and failed on commit aaaaaaaa/);
   assert.match(text(html), /changed result twice or more in its last 20 runs/, 'the flaky window is named');
-  assert.match(row('checkout-pays'), /GY-162 Tests page AC-1: The Tests page lists every case/, 'the item and criterion each case proves');
+  assert.match(new RegExp(`<tr data-case="checkout-pays">([\\s\\S]*?)</tr>`).exec(html)![1], /<a href="#GY-162"><span class="mono">GY-162<\/span><\/a>/, 'the item each case proves; its title and criterion are read when the case is opened (GY-5617)');
   assert.match(row('refund-issued'), /◌ skipped/); assert.match(row('refund-issued'), /none/);
   assert.match(row('login-works'), /○ never run/);
   assert.doesNotMatch(row('retired-case'), /not in the registry/, 'a case with runs is never flagged missing from the registry (GY-3278)');

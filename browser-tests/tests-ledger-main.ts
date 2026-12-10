@@ -7,6 +7,7 @@ import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js'
 import type { Observation } from '../src/model.js';
 import { listen } from '../tests/helpers/http-server.js';
 import { lifecycle } from '../tests/helpers/work-lifecycle.js';
+import { listItem, listItems } from '../tests/helpers/tests-list-items.js';
 import { createHash, randomUUID } from 'node:crypto';
 
 // The revoked-run item below carries an e2e: proof, so this process declares the serve a head would use.
@@ -46,6 +47,10 @@ item = await engine.observe(item.id, item.revision, { clockOffset: { min: 0, max
 for (const result of ['pass', 'fail'] as const) item = await engine.execute(producer, 'evidence', item.id, { proof: `e2e:${revokedCase}`, sha: head, baseSha: base, policyRevision: item.policyRevision, result, executed: 4, skipped: 0,
   scenarioRevision: item.scenarioRequirements[0]!.revision, environment: item.scenarioRequirements[0]!.environment, exercise: { behaviour: 'the page reading its items', result: 'fail', executed: 4 } }, randomUUID());
 await engine.execute(producer, 'revoke', item.id, { proof: `e2e:${revokedCase}`, sha: head, baseSha: base, policyRevision: item.policyRevision, reason: 'The staging target was misconfigured' }, randomUUID());
+
+// GY-5617: the items a live install's list names: 580 name the smoke-like first case, 753 the second, each one more, and
+// 1,222 carry a manual proof; filed through the create command, as the owner files them.
+for (let n = 0; n < listItems; n += 50) await Promise.all(Array.from({ length: Math.min(50, listItems - n) }, (_, at) => engine.execute(owner, 'create', null, listItem(ids, n + at), `ledger-item-${n + at}`)));
 
 const { url, close } = await listen(server(engine, [{ id: 'operator', role: 'admin', sessionKind: 'human', token: 'tests-ledger-operator' }]));
 process.send!({ url });

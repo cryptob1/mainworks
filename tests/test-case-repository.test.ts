@@ -59,15 +59,17 @@ test('unit:test-case-repository — a test case is stored with a stable id, titl
   const work = await linkedItem(id);
   const entry = await summary(id);
   assert.equal(entry.id, id); assert.equal(entry.title, `Booking ${id} sends an SMS`);
-  assert.deepEqual((await history(id)).body, { purpose: 'A confirmed booking texts the customer', runs: [], next: null }, 'the list carries no run; what the case checks is read with its runs');
+  const link = { id: work.id, key: work.key, title: work.title, stage: work.stage, criteria: [{ id: 'AC-1', text: 'Bookings text the customer' }] };
+  assert.deepEqual((await history(id)).body, { purpose: 'A confirmed booking texts the customer', links: [link], runs: [], next: null }, 'the list carries no run; what the case checks, and the item and criterion that need it, are read with its runs');
   assert.equal(entry.revision, 1); assert.equal(entry.changed.by, operator.id);
-  assert.deepEqual(entry.links, [{ id: work.id, key: work.key, title: work.title, stage: work.stage, criteria: [{ id: 'AC-1', text: 'Bookings text the customer' }] }], 'the criterion that names e2e:ID links the case to its item');
+  // GY-5617: the list names the item by key, its id and stage in the list's items; its title and criterion's words come with the opened case above.
+  assert.deepEqual([entry.links, (await call('tests', operator)).body.items[work.key]], [[work.key], { id: work.id, stage: work.stage }], 'the criterion that names e2e:ID links the case to its item');
   assert.equal(entry.latest, null); assert.equal(entry.runs, 0);
   // The id is stable: a new revision keeps it, and the case reads as last changed by that revision.
   const revised = await call('scenarios', operator, { id, title: 'Booking texts the customer', purpose: 'Revised behaviour', steps: ['Book'], expected: ['An SMS arrives'], environment: 'staging', runner: 'Playwright', testPath: `tests/e2e/${id}.spec.ts`, expectedRevision: 1 });
   assert.equal(revised.status, 200);
   const after = await summary(id);
-  assert.equal(after.revision, 2); assert.equal(after.title, 'Booking texts the customer'); assert.equal(after.links[0].key, work.key);
+  assert.equal(after.revision, 2); assert.equal(after.title, 'Booking texts the customer'); assert.equal(after.links[0], work.key);
   assert.equal(scenarioOf('e2e:deploy-smoke'), null, 'post-deployment smoke is a delivery check, not a test case');
 });
 

@@ -13,8 +13,8 @@ import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import type { Principal, Work } from '../src/model.js';
 import { TestsView } from '../web/pages/tests.js';
 
-// GY-3278: the Tests page of a fixture install reads plainly. Each row names its item, title and
-// criterion; a backlog item's unwritten case is neutral and folded; only a merged item whose case
+// GY-3278: the Tests page of a fixture install reads plainly. Each row names its item and the case
+// opened its title and criterion (GY-5617); a backlog item's unwritten case is neutral and folded; only a merged item whose case
 // file is missing on main is an alarm; a case whose file is on main is never "not in the registry";
 // manual proofs are listed with their state; failing rows come first.
 
@@ -59,10 +59,10 @@ test('e2e:tests-page-readable — each proof shows its item and criterion; unwri
   const html = renderToStaticMarkup(createElement(TestsView, { data, view: 'cases', error: '', loading: false, filter: 'all', setFilter: noop, retry: noop, api: async () => ({}), canEdit: false, openItem: (id: string) => opened.push(id) }));
   const row = (id: string) => new RegExp(`<tr data-case="${id}">([\\s\\S]*?)</tr>`).exec(html)?.[1] ?? assert.fail(`no row for ${id}`);
 
-  // Each row names its item key and title, linking to the item, and the criterion's own words.
+  // Each row names its item key, linking to the item; the case opened reads the item's title and the criterion's own words (GY-5617: the list carries neither).
   for (const [id, work, criterion] of [['passed-case', passed, 'Paying completes the order'], ['missing-case', missing, 'A refund returns the money'], ['unwritten-case', backlog, 'The R-07 report lists every booking']] as const) {
-    assert.match(row(id), new RegExp(`<a href="#${work.key}"><span class="mono">${work.key}</span> ${work.title}</a>`), `${id} links to ${work.key}`);
-    assert.match(text(row(id)), new RegExp(`AC-1: ${criterion}`), `${id} shows its criterion`);
+    assert.match(row(id), new RegExp(`<a href="#${work.key}"><span class="mono">${work.key}</span></a>`), `${id} links to ${work.key}`);
+    assert.deepEqual((await apiOk(url, token, `tests/${id}/runs`) as any).links.map((link: any) => [link.key, link.title, link.criteria]), [[work.key, work.title, [{ id: 'AC-1', text: criterion }]]], `${id} shows its criterion`);
   }
   // The passed case reads passed, with no registry warning.
   assert.match(text(row('passed-case')), /✓ passed/);
@@ -82,5 +82,5 @@ test('e2e:tests-page-readable — each proof shows its item and criterion; unwri
   assert.deepEqual([...html.matchAll(/<tr data-case="([^"]+)"/g)].map(match => match[1]), ['missing-case', 'passed-case', 'unwritten-case']);
   // The manual proof is listed with its item, criterion and state.
   const proof = /<tr[^>]*data-proof="manual:dashboard-checked">([\s\S]*?)<\/tr>/.exec(html)?.[1] ?? assert.fail('the manual proof is listed');
-  assert.match(text(proof), new RegExp(`${manual.key} Live dashboard AC-1: The live dashboard shows the release ✓ passed attested by master`));
+  assert.match(text(proof), new RegExp(`${manual.key} AC-1 ✓ passed attested by master`));
 });

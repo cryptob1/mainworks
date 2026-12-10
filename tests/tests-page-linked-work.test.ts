@@ -12,8 +12,10 @@ const at = '2026-11-01T00:00:00.000Z';
 const run = { result: 'pass', sha: 'a'.repeat(40), pr: 12, environment: 'uat', at, scenarioRevision: 2 };
 const entry = (links: number) => ({ id: 'fixture-static-home', title: 'The home page renders', testPath: 'e2e/cases/fixture-static-home.json', environment: null,
   revision: 2, changed: { at, by: 'operator' }, latest: run, staleRevision: false, runs: 1, failures: 0, lastFailure: null, flaky: false, flakyReason: null, passRate: 1, judged: 1,
-  onMain: true, links: Array.from({ length: links }, (_, i) => ({ id: `w${i + 1}`, key: `GY-${i + 1}`, title: `Item ${i + 1}`, stage: 'done', criteria: [{ id: 'AC-1', text: 'The home page renders' }] })) });
-const render = (links: number) => renderToStaticMarkup(createElement(TestsView, { data: { window: 20, cases: [entry(links) as any] }, view: 'cases', error: '', loading: false, filter: 'all', setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
+  onMain: true, links: Array.from({ length: links }, (_, i) => `GY-${i + 1}`) });
+/** The list's items: each key's id and stage (GY-5617). */
+const items = (links: number) => Object.fromEntries(Array.from({ length: links }, (_, i) => [`GY-${i + 1}`, { id: `w${i + 1}`, stage: 'done' }]));
+const render = (links: number) => renderToStaticMarkup(createElement(TestsView, { data: { window: 20, cases: [entry(links) as any], items: items(links) }, view: 'cases', error: '', loading: false, filter: 'all', setFilter: noop, retry: noop, api: async () => ({}), canEdit: false }));
 const cells = (html: string) => html.split('<tbody>')[1].match(/<t[hd][ >][\s\S]*?<\/t[hd]>(?=<t[hd][ >]|<\/tr>)/g)!;
 
 test('unit:tests/tests-page-linked-work.test.ts — a case linked by 400 items shows the count, the latest three and the rest collapsed', () => {
@@ -32,6 +34,7 @@ test('unit:tests/tests-page-linked-work.test.ts — a case linked by 400 items s
 test('unit:tests/tests-page-linked-work.test.ts — every other column is unchanged by the number of linked items', () => {
   const without = (html: string) => cells(html).filter((_, i) => i !== 1);
   assert.deepEqual(without(render(400)), without(render(1)));
-  assert.match(cells(render(1))[1], /^<td><div class="proof-item"><a href="#GY-1"><span class="mono">GY-1<\/span> Item 1<\/a><small class="proof-criterion">AC-1: The home page renders<\/small><\/div><\/td>$/);
+  // GY-5617: the row names the item by key; its title and criterion are read when the case is opened.
+  assert.match(cells(render(1))[1], /^<td><div class="proof-item"><a href="#GY-1"><span class="mono">GY-1<\/span><\/a><\/div><\/td>$/);
   assert.match(cells(render(0))[1], /none/);
 });
