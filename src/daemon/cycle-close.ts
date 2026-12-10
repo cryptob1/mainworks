@@ -18,7 +18,7 @@ import { cpuPressureStep, heatClear, sessionUsageStep } from './cpu-pressure.js'
 import { causeCleared, environmentCause } from './environment-blockers.js';
 import { tallyLeftovers } from './leftovers.js';
 import { earlyExitKey, silentLaunchMs, workerLaunchHealth } from './worker-launch-health.js';
-import { closePane, iso, recordAction, tryNote } from './cycle-actions.js';
+import { closePane, iso, note, recordAction, tryNote } from './cycle-actions.js';
 import { reclaimHostLeftovers, reclaimWorktrees } from './cycle-reclaim.js';
 import { sharedRegistryRead } from './cycle-dispatch.js';
 import type { Cycle } from './cycle.js';
@@ -258,8 +258,17 @@ async function closeWork(cycle: Cycle, attemptedPanes: Set<string>): Promise<voi
       const cause = item.stage !== 'done' && item.blocker && !item.lease ? environmentCause(item.blocker) : null;
       return cause ? [{ item, cause }] : [];
     });
-    if (blocked.length) {
+    // GY-5621: a launch refusal (a blocker that is its last attempt's release cause) is the release's: the loop notes the release it stood under and clears it once another is served.
+    const refused = snapshot.work.filter(item => item.stage !== 'done' && !item.lease && !!item.blocker && (item as Work & CoordinationRounds).attemptEnd?.cause === item.blocker);
+    if (blocked.length || refused.length) {
       const readings = { ...await effects.environmentReadings(), heatClear: heatClear(state) };
+      for (const item of refused) {
+        const key = `launch-refusal:${item.id}:${item.blockedAt}`, under = /under release ([0-9a-f]+)/.exec(state.actions[key]?.detail ?? '')?.[1];
+        if (planeOut() || !readings.cliCommit || under === readings.cliCommit) continue;
+        if (!under) { await note(cycle, key, 'blocker', item.key, 'waiting', `${item.key} holds on its launch refusal under release ${readings.cliCommit}`); continue; }
+        const reason = `The loop cleared the launch refusal: release ${readings.cliCommit.slice(0, 12)} is served`;
+        await tryNote(cycle, key, 'blocker', item.key, async () => { await trackPlane(() => effects.unblock!(item, reason)); return `${item.key}: ${reason}`; }, `Could not clear ${item.key}'s launch refusal under release ${under}`);
+      }
       for (const { item, cause } of blocked) {
         if (planeOut()) break;
         const key = `environment-unblock:${item.id}:${item.blockedAt ?? item.revision}`;
