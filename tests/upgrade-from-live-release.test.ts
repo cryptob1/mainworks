@@ -95,8 +95,11 @@ exec git -C ${JSON.stringify(origin)} "$verb" .
 test('e2e:upgrade-from-live-release — a scratch install on the live release runs its own mainworks upgrade to the candidate tip and serves it', { timeout: 580_000 }, async () => {
   const from = process.env.UPGRADE_FROM ?? liveRelease, to = process.env.UPGRADE_TO ?? git(source, 'rev-parse', 'HEAD');
   for (const commit of [from, to]) assert.match(commit, /^[0-9a-f]{40}$/, 'UPGRADE_FROM and UPGRADE_TO name commits in full');
-  // Beside the checkout, not under the temporary directory: the installer refuses a repository checked out where a reboot removes it.
-  const base = await temporaryDirectory('.upgrade-from-live-release', source);
+  // Under the checkout's state directory, where a trial's kept tree gives each trial one of its own, so a killed run's
+  // scratch goes with the trial; never under a temporary directory, which the installer refuses for a managed repository.
+  const state = join(source, '.mainworks');
+  await mkdir(state, { recursive: true });
+  const base = await temporaryDirectory('upgrade-from-live-release', state);
   const home = join(base, 'home'), upstream = join(base, 'upstream.git'), project = join(home, 'code', 'project'), appOrigin = join(base, 'app-origin.git');
   const install = join(home, '.config', 'mainworks', installIdFor(repository));
   // Where the deploy unit lays an install's CLI release out, and the launcher every command of the install runs.
@@ -177,11 +180,17 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   assert.ok(migrated.schema > before.schema, `the database migrated: from generation ${before.schema} to ${migrated.schema}`);
   assert.equal((await fetch(`${url}/api/work/${item}`, { headers: { Authorization: `Bearer ${operator}` } })).status, 200, 'the work created before the upgrade is still there');
 
-  // The server names its commit only where a deploy stamped it; its release names the twelve characters of the checkout it serves.
+  // The new CLI, from the install's launcher, asks the new server. The server names its commit only where a deploy stamped it:
+  // its release is the commit of the checkout its runtime runs from, so that checkout is read for the full commit.
   const status = await cli(['status'], { MAINWORKS_TOKEN: operator }), version = await cli(['version', '--json'], { MAINWORKS_TOKEN: operator });
   assert.equal(status.code, 0, status.stderr);
-  assert.equal((JSON.parse(status.stdout) as { repository: string }).repository, repository, 'status answers for the install');
+  const answered = JSON.parse(status.stdout) as { repository: string; release: { version: string } };
+  assert.deepEqual([answered.repository, answered.release.version], [repository, `unreleased ${short(to)}`], 'the status call answers for the install, from the tip');
   const releases = JSON.parse(version.stdout) as { cli: { version: string; commit: string }; server: { version: string | null; commit: string | null } | null };
   assert.deepEqual(releases.cli, { version: `unreleased ${short(to)}`, commit: to }, 'the CLI runs the tip');
   assert.equal(releases.server?.version, `unreleased ${short(releases.cli.commit)}`, `the server serves the CLI's commit: ${version.stdout}`);
+  // The runtime the redeploy started runs the CLI checkout's code, and that checkout is at the tip: one commit on each side.
+  const runtime = Number(await readFile(runtimePidFile, 'utf8'));
+  const command = existsSync('/proc') ? (await readFile(`/proc/${runtime}/cmdline`, 'utf8')).split('\0') : [];
+  assert.ok(command.includes(join(release, 'src', 'install', 'local-runtime.ts')), `the new server runs the CLI checkout's code: ${command.join(' ')}`);
 });
