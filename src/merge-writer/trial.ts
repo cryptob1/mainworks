@@ -117,6 +117,9 @@ export interface RunTrialInput {
   yieldHost?: { release: (line: string) => void; retake: () => Promise<void> };
 }
 
+/** GY-5608: a Builder's check trial and every batch gate trial run each e2e case's every step, so one run names all of a case's failing steps. */
+export const casesKeepGoing = (input: Pick<RunTrialInput, 'keepGoing' | 'key'>) => !!input.keepGoing || input.key === gateTrialKey;
+
 /** Runs `runTrialAttempt`, retrying once (`trialRetries`) on host/timeout/cancel no-verdict errors (GY-1832). */
 export async function runTrial(given: RunTrialInput): Promise<TrialRun> {
   const input = given.trialHost && given.e2eFrom ? { ...given, mergeSha: await reproductionCommit(given) } : given, attempts: TrialNoVerdict[] = [], retries = Math.max(0, Math.floor(input.retries ?? trialRetries)), selections = input.selections ?? new Map();
@@ -250,7 +253,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       // GY-5144: reserve shardReportMs on long gate e2e lanes so cases stop and report inside the trial deadline instead of getting killed with no verdict.
       const e2eBudgetMs = () => Math.max(1_000, remaining() - (input.key === gateTrialKey && input.timeoutMs >= 3 * shardReportMs ? shardReportMs : 0));
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
-        worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
+        worktree, mergeSha: input.mergeSha, proofs, env: casesKeepGoing(input) ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
         networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
@@ -283,7 +286,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         const laned = !remoteTrial && !busy.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
         if (!hostable.length && !laned.length) return await here(input.e2eProofs!);
         const [remote, local] = await Promise.all([
-          !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
+          !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
             .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
           here(stay),
         ]);
@@ -303,7 +306,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       if (!ran.length || ran.some(entry => !entry.host)) cpu.finish(e2eStep.label, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
       const host = ran.find(entry => entry.hostFailure);
       if (host && !ran.some(entry => entry.executed && entry.failed)) throw runnerFailure('tests', { ok: false, out: '', status: null, signal: null, cause: `e2e case ${host.case}: ${host.failingStep}` });
-      e2e.push(...ran.filter(entry => !entry.hostFailure).map(entry => entry.failingStep ? { ...entry, failingStep: entry.failingStep.slice(0, input.keepGoing ? 8000 : 2000) } : entry));
+      e2e.push(...ran.filter(entry => !entry.hostFailure).map(entry => entry.failingStep ? { ...entry, failingStep: entry.failingStep.slice(0, casesKeepGoing(input) ? 8000 : 2000) } : entry));
       e2eDone = true;
     } };
     const sweep = async () => { const edited = kept ? proofOverlay : await editedProofFiles(localPrepared ? worktree : input.root); return !edited.length ? testChecks(checks) : withLocalFallbackSlot('reproduce on base', () => withRestoredOverlay(edited, needsExclusive, () => testChecks(checks, true))); };

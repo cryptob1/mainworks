@@ -405,7 +405,7 @@ test('integration:main-batch-gate-failures — a check red on tip and verified t
     assert.deepEqual(reverted, []);
     assert.equal(record.verified, verified, 'the last verified commit stays served');
     assert.equal(record.held, null, 'two timeouts hold nothing');
-    assert.deepEqual(gateCauses(record), []);
+    assert.deepEqual(gateCauses(record).map(cause => cause.key), ['release-timeouts'], 'two timeouts in a row wake the Lead with the step that ran long (GY-5610)');
   }
 });
 
