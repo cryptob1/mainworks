@@ -10,7 +10,7 @@ import { currentCliPath, installLauncherPath, resolvedLauncher } from './cli-rel
 import { stateDirectory } from './layout.js';
 import { installInboxDirectory, readInstallRecord, tokenFile, type InstallRecord } from './secrets.js';
 import { installIdFor } from './types.js';
-import { deployUnitOf, installSlug, installUnitsPath, legacyLoopUnit, readInstallUnits, unitCheckout, userUnitDirectory } from './units.js';
+import { deployUnitOf, exampleLoopUnit, installSlug, installUnitsPath, legacyLoopUnit, readInstallUnits, unitCheckout, userUnitDirectory } from './units.js';
 
 export interface InstallPaths {
   install: string;
@@ -225,7 +225,7 @@ export async function resolveInstallPaths(options: ResolveInstallPathsOptions = 
   const master = checkout ? masterOf(checkout) : null;
   let loopUnit: string | null = null;
   let deployUnit: string | null = null;
-  if (checkout && (existsSync(installUnitsPath(checkout)) || existsSync(join(unitDirectory, legacyLoopUnit)))) {
+  if (checkout && [installUnitsPath(checkout), join(unitDirectory, legacyLoopUnit), join(unitDirectory, exampleLoopUnit)].some(path => existsSync(path))) {
     try { const units = readInstallUnits(checkout, unitDirectory, home); loopUnit = units.master; deployUnit = deployUnitOf(units); } catch { /* fall through */ }
   }
   if (!loopUnit && (loopUnit = unitFromScan ?? findUnitByName(target.install, record, unitDirectory))) deployUnit = deployUnitOf({ master: loopUnit });
