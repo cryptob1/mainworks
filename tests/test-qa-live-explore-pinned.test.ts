@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { useTestStore } from './helpers/test-store.js';
+import { apiOk } from './helpers/api.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { loopConfig } from './helpers/loop-fixture.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { masterStatusReport } from '../src/cli/master-status.js';
+import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
+import { qaDefectItem } from '../src/model/qa-walk.js';
+import type { PlaneRead } from '../src/server/work-view.js';
+import type { Principal, Work } from '../src/model.js';
+import type { Store } from '../src/store.js';
+
+// GY-5696: tests/qa-live-explore.test.ts failed every full run since GY-5616 made the work snapshot with no view the
+// open items. Its last check reads lead status, which reads the settled deliveries by naming the view in its read's
+// header; the stand-in the test handed it answered by path alone, so the closed filing never reached it and the line
+// read "walker precision not yet measured (0 filings, none settled)". The stand-in forwards the headers the read passes.
+
+const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const operatorToken = `qa-walk-operator-agent-${'z'.repeat(32)}`;
+const credentials = [admin, coordinator].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
+const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
+let store: Store, url: string;
+useTestStore('test-qa-live-explore-pinned', { repository: 'owner/project', credentials }, async ctx => {
+  ({ store, url } = ctx);
+  await apiOk(url, tokenOf(admin), 'operator-agents', { body: { id: 'master-operator-agent', displayName: 'Master Operator Agent', capabilities: [], scope: { repositories: ['owner/project'], workItems: ['*'] }, token: operatorToken, reason: 'File the QA walk\'s defect items' } });
+});
+
+test('unit:test-qa-live-explore-pinned — the walk test\'s stand-in for the master\'s control-plane read forwards the view header, so lead status counts a filing the Lead closed as one settled filing', { timeout: 120_000 }, async () => {
+  // The walk's filing and the Lead's close, each through its own route.
+  const filing = await apiOk(url, operatorToken, 'work', { body: qaDefectItem([{ route: 'home', symptom: 'stuck_loading', detail: 'The Awaiting release disclosure stayed on Loading work…', screenshot: 'goal-review-home-390.png' }], 'a'.repeat(40), 'https://mainworks.example'), key: randomUUID() }) as Work;
+  await apiOk(url, tokenOf(admin), `work/${filing.id}/close`, { body: { kind: 'obsolete', reason: 'The seeded read was the cause' } });
+  const closed = ((await store.pool.query('SELECT document FROM work_items WHERE id=$1', [filing.id])).rows[0].document as Work);
+  assert.deepEqual([closed.faultKey, closed.stage, closed.closure?.kind], ['qa:stuck_loading', 'done', 'obsolete'], 'the walk filed it under its key and the Lead closed it');
+
+  const { root } = await gitRepo({ label: 'test-qa-live-explore-pinned' });
+  const config = loopConfig({ url, credentialFile: join(await temporaryDirectory('test-qa-live-explore-pinned'), 'coordinator.token'), cliPath: '/bin/mainworks' });
+  const status = (read: PlaneRead) => masterStatusReport(root, config, read, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
+  assert.equal((await status((path, _credential, _timeout, headers) => apiOk(url, tokenOf(coordinator), path, { headers }))).qa,
+    '0 owner-found bugs this week · walker precision 0% (0 of 1 settled filings merged as fixes)', 'a read that forwards the header serves the closed filing to lead status');
+  // A stand-in that answers by path alone asks for no view and is answered with the open items alone (GY-5616): the line the full run failed on.
+  assert.equal((await status(path => apiOk(url, tokenOf(coordinator), path))).qa,
+    '0 owner-found bugs this week · walker precision not yet measured (0 filings, none settled)');
+
+  const fixture = await readFile(new URL('./qa-live-explore.test.ts', import.meta.url), 'utf8');
+  const standIn = (/masterStatusReport\(root, config, (.*?), async \(command, args\)/.exec(fixture)?.[1] ?? '').trim();
+  const parenthesised = /^\(([^)]*)\)\s*=>/.exec(standIn)?.[1];
+  // Each parameter's name, without its type or default.
+  const names = (parenthesised ?? standIn.split('=>')[0]!).split(',').map(part => part.trim().split(/[:?=]/)[0]!.trim());
+  assert.equal(names.length, 4, 'the walk test\'s stand-in takes the path, credential, timeout and headers the master\'s read passes');
+  assert.match(standIn.slice(standIn.indexOf('=>')), new RegExp(`\\bheaders: ${names[3]}\\b`), 'and forwards those headers to the plane');
+});
