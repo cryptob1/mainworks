@@ -44,11 +44,13 @@ export function allowanceWarning(account: { name: string; usage: readonly Window
     next: 'the loop tries other accounts first' };
 }
 
-/** How long a hold is: `15 minutes`, `5 hours`, `2 hours 13 minutes`. */
+/** How long a hold is: `15 minutes`, `5 hours`, `2 hours 13 minutes`, `3 days 4 hours`. */
 function holdLength(ms: number) {
-  const minutes = Math.max(1, Math.round(ms / 60_000)), hours = Math.floor(minutes / 60), rest = minutes % 60;
   const words = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
-  return hours && rest ? `${words(hours, 'hour')} ${words(rest, 'minute')}` : hours ? words(hours, 'hour') : words(minutes, 'minute');
+  let minutes = Math.max(1, Math.round(ms / 60_000));
+  const days = Math.floor(minutes / 1_440); minutes -= days * 1_440;
+  const hours = Math.floor(minutes / 60); minutes %= 60;
+  return [days ? words(days, 'day') : null, hours ? words(hours, 'hour') : null, minutes && !days ? words(minutes, 'minute') : null].filter(Boolean).join(' ');
 }
 
 /**
