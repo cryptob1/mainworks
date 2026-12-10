@@ -27,8 +27,8 @@ const summaryCaches = new WeakMap<pg.Pool, { id: string; built: number; entries:
  * the row's `xmin` versions the summary, and a poll reads the settled index rows alone, rebuilding
  * only the summaries whose row changed (or aged past `summaryMaxAgeMs`), never every settled document.
  *
- * Every answer carries a `cursor`. A poll that passes the previous one as `since` (GY-3231: the
- * dashboard) gets the open items whole and only the settled summaries rebuilt after it, marked
+ * Every answer with the summaries carries a `cursor`. A poll that passes the previous one as `since` (GY-3231:
+ * the dashboard, before it had its own view) gets the open items whole and only the settled summaries rebuilt after it, marked
  * `delta: true`, instead of every settled delivery again: 26 MB every five seconds outran a remote
  * browser's poll, so newly filed items never showed. A cursor from another process is answered whole.
  */

@@ -84,8 +84,8 @@ const handle = delivered.sessions.find(entry => entry.id === sessionId);
 assert.equal(handle?.state, 'finished', `the worker session on a done item: ${JSON.stringify(delivered.sessions)}`);
 assert.deepEqual(delivered.sessions.filter(entry => entry.state === 'running'), [], 'a done item lists no running session');
 
-// master status counts workers as the running implementation sessions of the work snapshot.
-const snapshot = await call('work-snapshot', coordinatorToken);
+// master status counts workers as the running implementation sessions of the snapshot it reads: the settled deliveries too (GY-5616).
+const snapshot = await call('work-snapshot?view=bounded', coordinatorToken);
 const counted = snapshot.work.filter(entry => entry.id === item.id)
   .flatMap(entry => (entry.sessions ?? []).filter(session => session.state === 'running' && session.kind === 'implementation'));
 assert.deepEqual(counted, [], 'master status workers no longer counts the done item\'s session');
