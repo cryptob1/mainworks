@@ -14,6 +14,7 @@ import { emptyDispatchCursor, writeDispatchCursor } from '../src/dispatch/cursor
 // last 24 hours, one sent back by the merge trial, so first-pass yield is 75%; an item has waited
 // two hours in review, so master status raises one attention line naming review and that item.
 // GY-5574: the dispatcher's saved Lead load readings show as the median and peak load against the cores.
+// GY-5596: the two fixes among the merges show split by source in /api/flow and master status.
 const operator: Principal = { id: 'operator', role: 'admin' };
 const token = `operator-${'t'.repeat(32)}`;
 let store: Store, url: string;
@@ -37,6 +38,9 @@ test('e2e:flow-numbers-shown — /api/flow and master status read 75% first pass
   for (const [index, merged] of [30, 60, 90].entries())
     await set(items[index].id, { stage: 'done', stageEnteredAt: ago(merged), delivery: { mergedAt: ago(merged), mergeSha: 'a'.repeat(40), authorizationRevision: 1 },
       nextAction: null, queue: null, lease: null, actionQueue: { actions: [] }, sessions: [], ...timeline([attempt(merged + 60, merged + 30, 'submitted')]) });
+  // GY-5596: two of them are fixes: a diagnostic failure on main, by its fault key, and a priority-0 repair.
+  await set(items[0].id, { title: 'Diagnostic failure on main: test:tests/x.test.ts', faultKey: 'diagnostic:test:tests/x.test.ts' });
+  await set(items[1].id, { priority: 0 });
   assert.equal((await store.pool.query('SELECT count(*)::int AS n FROM work_index WHERE settled')).rows[0].n, 3);
   // One sent back by the merge trial, waiting for its next worker.
   await set(items[3].id, { stage: 'ready', stageEnteredAt: ago(100), ...timeline([attempt(200, 150, 'submitted')]) });
@@ -56,6 +60,7 @@ test('e2e:flow-numbers-shown — /api/flow and master status read 75% first pass
   assert.equal(day.rework['merge trial'], 1);
   assert.deepEqual({ p90: day.stations.review.p90, oldest: day.stations.review.oldest.key }, { p90: 120, oldest: items[4].key });
   assert.deepEqual(Object.keys(flow).sort(), ['24h', '6h', '7d', 'ageSeconds', 'asOf', 'attention', 'onboarding']);
+  for (const window of ['6h', '24h'] as const) assert.deepEqual({ reactiveMerges: flow[window].reactiveMerges, reactiveBySource: flow[window].reactiveBySource }, { reactiveMerges: 2, reactiveBySource: { 'diagnostic failure': 1, other: 1 } });
   assert.deepEqual(flow['6h'].leadLoad, { median: 6, peak: 18, cores: 16, samples: 4 });
   assert.deepEqual(flow['24h'].leadLoad, { median: 9, peak: 30, cores: 16, samples: 5 });
 
@@ -63,6 +68,7 @@ test('e2e:flow-numbers-shown — /api/flow and master status read 75% first pass
   const report = await masterStatusReport(root, config, api, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
   assert.deepEqual(Object.keys(report.flow!).sort(), ['24h', '6h', '7d', 'onboarding']);
   assert.equal(report.flow!['24h'].firstPassYield, 0.75);
+  assert.deepEqual({ '6h': report.flow!['6h'].reactiveBySource, '24h': report.flow!['24h'].reactiveBySource }, { '6h': flow['6h'].reactiveBySource, '24h': flow['24h'].reactiveBySource });
   assert.deepEqual({ '6h': report.flow!['6h'].leadLoad, '24h': report.flow!['24h'].leadLoad }, { '6h': flow['6h'].leadLoad, '24h': flow['24h'].leadLoad });
   const lines = report.attention.filter(line => line.subject === 'review');
   assert.equal(lines.length, 1);
