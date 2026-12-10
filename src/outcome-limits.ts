@@ -1,5 +1,5 @@
-// Concern: GY-5661 — the four daily outcome numbers (merge to live p90, red-main minutes, reverts per 1,000 merges,
-// reactive share) beside the limits the master config sets, as lead status, the Overview and the Lead's wake read them.
+// Concern: GY-5661 — the four daily outcome numbers (merge to live p90, worded 'Slowest merges to go live', red-main minutes, reverts per 1,000 merges,
+// reactive share, worded 'Fixes') beside the limits the master config sets, as lead status, the Overview and the Lead's wake read them.
 import type { FlowNumbers } from './flow-numbers.js';
 
 /** The master config's run fields for the four limits, with their defaults. */
@@ -17,11 +17,11 @@ export function outcomeReadings(flow: FlowNumbers, limits: OutcomeLimits): Outco
     ({ name, label, value: value ?? null, limit, unit, past: value != null && value > limit, worst });
   const share = flow.merges ? flow.reactiveMerges ?? 0 : null;
   return [
-    reading('mergeToLive', 'Merge to live p90', flow.mergeToLive ? Math.round(flow.mergeToLive.p90) : null, limits.mergeToLiveLimitMinutes, ' min', flow.worst?.mergeToLive),
+    reading('mergeToLive', 'Slowest merges to go live', flow.mergeToLiveP90 == null ? null : Math.round(flow.mergeToLiveP90), limits.mergeToLiveLimitMinutes, ' min', flow.worst?.mergeToLive),
     reading('redMain', 'Main red', flow.redMainMinutes, limits.redMainLimitMinutes, ' min',
       (flow.redSpells ?? []).map(spell => `${spell.minutes} min from ${spell.from.slice(11, 16)}Z${spell.items.length ? ` (${spell.items.join(', ')})` : ''}`)),
     reading('reverts', 'Reverts per 1,000 merges', flow.merges ? Math.round(flow.reverts / flow.merges * 1000) : null, limits.revertsLimitPer1000, '', flow.worst?.reverts),
-    reading('reactive', 'Reactive', share === null ? null : Math.round(share / flow.merges * 100), limits.reactiveLimitPercent, '%', flow.worst?.reactive),
+    reading('reactive', 'Fixes', share === null ? null : Math.round(share / flow.merges * 100), limits.reactiveLimitPercent, '%', flow.worst?.reactive),
   ];
 }
 

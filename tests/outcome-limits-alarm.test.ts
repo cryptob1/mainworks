@@ -83,6 +83,9 @@ let record: GateRecord;
 test('e2e:outcome-limits-alarm — /api/flow reports red-main minutes for each window: a passing day reads 0 and a 40-minute red spell reads 40', async () => {
   record = gateRecord(sha(1), { repository });
   const now = Date.now();
+  // A release check record with no check outcome yet (an install just upgraded) has measured nothing: unmeasured, never 0.
+  await writeGateRecord(gateRecordPath(repoRoot), record);
+  assert.deepEqual((await fresh()).outcomes.find((reading: any) => reading.name === 'redMain').value, null);
   // A red spell 30 hours ago: held on one tip at -30 h, a later tip passed 40 minutes after; then a day of passing checks.
   assert.equal(await check(record, now - 30 * hour, sha(2), true), 'held');
   assert.equal(await check(record, now - 30 * hour + 40 * minute, sha(3), false), 'verified');
@@ -111,11 +114,11 @@ test('e2e:outcome-limits-alarm — /api/flow reports red-main minutes for each w
 });
 
 test('e2e:outcome-limits-alarm — each outcome number past its master-config limit wakes the Lead once that day with the number, the limit and its worst items; lead status and the Overview show the four beside their limits', async () => {
-  // Merges of the last day: two go live slowly, one is a reactive fix, and one is reverted.
+  // Merges of the last day: one merged 5 hours ago has not gone live, one is a reactive fix live 100 minutes after its merge, and one is reverted.
   const base = git(repoRoot, 'rev-parse', 'HEAD');
   const commit = async (name: string) => { await writeFile(join(repoRoot, name), `${name}\n`); git(repoRoot, 'add', name); git(repoRoot, 'commit', '-q', '-m', name); return git(repoRoot, 'rev-parse', 'HEAD'); };
-  const m1 = await commit('m1.txt'), m2 = await commit('m2.txt'), m3 = await commit('m3.txt');
-  const slow = await seedMerged('Slow to go live', m1, 300 * minute);
+  const m2 = await commit('m2.txt'), m3 = await commit('m3.txt'), m1 = await commit('m1.txt');
+  const slow = await seedMerged('Not live yet', m1, 300 * minute);
   const fix = await seedMerged('Repair the export', m2, 200 * minute, 0);
   const reverted = await seedMerged('Quick change', m3, 50 * minute);
   await mkdir(join(repoRoot, '.mainworks'), { recursive: true });
@@ -136,14 +139,15 @@ test('e2e:outcome-limits-alarm — each outcome number past its master-config li
   assert.equal(byName.redMain.value, 50, 'the 40-minute spell and the 10-minute one before the last check passed');
   assert.equal(byName.reverts.value, 333, 'one revert in three merges');
   assert.equal(byName.reactive.value, 33);
-  assert.ok(byName.mergeToLive.value > 60, `merge to live p90 ${byName.mergeToLive.value}`);
+  // A merge still waiting to go live counts its wait so far: 5 hours, the slowest of the three.
+  assert.ok(Math.abs(byName.mergeToLive.value - 300) <= 1, `merge to live p90 ${byName.mergeToLive.value}`);
   assert.deepEqual(flow.outcomes.map((reading: any) => reading.past), [true, true, true, true]);
-  assert.deepEqual(byName.mergeToLive.worst, [slow.key, fix.key, reverted.key], 'the slowest merges to go live first');
+  assert.deepEqual(byName.mergeToLive.worst, [slow.key, fix.key, reverted.key], 'the slowest merges to go live first, the one still waiting among them');
   assert.deepEqual(byName.reverts.worst, [reverted.key]);
   assert.deepEqual(byName.reactive.worst, [fix.key]);
 
   // AC-3: lead status and the Overview show the four on one line, beside their limits, each past one marked.
-  const line = `Last 24 h: Merge to live p90 ${byName.mergeToLive.value} min (limit 60 min, past) · Main red 50 min (limit 15 min, past) · Reverts per 1,000 merges 333 (limit 5, past) · Reactive 33% (limit 30%, past)`;
+  const line = `Last 24 h: Slowest merges to go live ${byName.mergeToLive.value} min (limit 60 min, past) · Main red 50 min (limit 15 min, past) · Reverts per 1,000 merges 333 (limit 5, past) · Fixes 33% (limit 30%, past)`;
   assert.equal((await leadStatus(defaults)).outcomes, line);
   assert.equal(overview(flow), line);
   assert.equal((renderToStaticMarkup(createElement(OutcomeLine, { readings: flow.outcomes })).match(/data-past/g) ?? []).length, 4);
@@ -166,10 +170,10 @@ test('e2e:outcome-limits-alarm — each outcome number past its master-config li
   await runCycle(first.config, state, first.effects, () => morning);
   assert.equal(outcomeWakes().length, 1, wakes.join('\n---\n'));
   const wake = outcomeWakes()[0]!;
-  assert.ok(wake.includes(`Merge to live p90 was ${byName.mergeToLive.value} min over the last 24 hours, past its limit of 60 min. Worst: ${byName.mergeToLive.worst.join('; ')}.`), wake);
-  assert.ok(wake.includes(`Main red was 50 min over the last 24 hours, past its limit of 15 min. Worst: ${byName.redMain.worst.join('; ')}.`), wake);
-  assert.ok(wake.includes(`Reverts per 1,000 merges was 333 over the last 24 hours, past its limit of 5. Worst: ${reverted.key}.`), wake);
-  assert.ok(wake.includes(`Reactive was 33% over the last 24 hours, past its limit of 30%. Worst: ${fix.key}.`), wake);
+  assert.ok(wake.includes(`Slowest merges to go live: ${byName.mergeToLive.value} min over the last 24 hours, past its limit of 60 min. Worst: ${byName.mergeToLive.worst.join('; ')}.`), wake);
+  assert.ok(wake.includes(`Main red: 50 min over the last 24 hours, past its limit of 15 min. Worst: ${byName.redMain.worst.join('; ')}.`), wake);
+  assert.ok(wake.includes(`Reverts per 1,000 merges: 333 over the last 24 hours, past its limit of 5. Worst: ${reverted.key}.`), wake);
+  assert.ok(wake.includes(`Fixes: 33% over the last 24 hours, past its limit of 30%. Worst: ${fix.key}.`), wake);
 
   // The rest of the day wakes nobody again.
   await runCycle(first.config, state, first.effects, () => morning + 3 * hour);
@@ -180,13 +184,13 @@ test('e2e:outcome-limits-alarm — each outcome number past its master-config li
   await tick(raised);
   const next = await fresh();
   assert.deepEqual(next.outcomes.map((reading: any) => [reading.name, reading.past]), [['mergeToLive', false], ['redMain', false], ['reverts', false], ['reactive', true]]);
-  assert.match((await leadStatus(raised)).outcomes ?? '', /^Last 24 h: Merge to live p90 \d+ min \(limit 600 min\) · Main red 50 min \(limit 60 min\) · Reverts per 1,000 merges 333 \(limit 400\) · Reactive 33% \(limit 30%, past\)$/);
+  assert.match((await leadStatus(raised)).outcomes ?? '', /^Last 24 h: Slowest merges to go live \d+ min \(limit 600 min\) · Main red 50 min \(limit 60 min\) · Reverts per 1,000 merges 333 \(limit 400\) · Fixes 33% \(limit 30%, past\)$/);
   const second = loop(raised);
   await runCycle(second.config, state, second.effects, () => morning + 24 * hour);
   await runCycle(second.config, state, second.effects, () => morning + 26 * hour);
   assert.equal(outcomeWakes().length, 2, wakes.join('\n---\n'));
-  assert.match(outcomeWakes()[1]!, /Reactive was 33% over the last 24 hours, past its limit of 30%/);
-  assert.doesNotMatch(outcomeWakes()[1]!, /Merge to live p90 was|Main red was|Reverts per 1,000 merges was/);
+  assert.match(outcomeWakes()[1]!, /Fixes: 33% over the last 24 hours, past its limit of 30%/);
+  assert.doesNotMatch(outcomeWakes()[1]!, /Slowest merges to go live:|Main red:|Reverts per 1,000 merges:/);
 
   // Numbers within their limits wake nobody.
   const calm = { ...raised, run: { ...raised.run, reactiveLimitPercent: 50 } } as MasterConfig;

@@ -12,7 +12,7 @@ const advice: Record<OutcomeReading['name'], string> = {
   reactive: 'Find what keeps breaking and file its root fix ahead of new features.',
 };
 const alarmText = (reading: OutcomeReading) =>
-  `${reading.label} was ${reading.value}${reading.unit} over the last 24 hours, past its limit of ${reading.limit}${reading.unit}.${reading.worst.length ? ` Worst: ${reading.worst.slice(0, 3).join('; ')}.` : ''} ${advice[reading.name]}`;
+  `${reading.label}: ${reading.value}${reading.unit} over the last 24 hours, past its limit of ${reading.limit}${reading.unit}.${reading.worst.length ? ` Worst: ${reading.worst.slice(0, 3).join('; ')}.` : ''} ${advice[reading.name]}`;
 
 /** The day's outcome alarms: compared on the first `readings` of each UTC day, kept on `master.outcomeAlarm`, each one cause that day. */
 export function outcomeAlarmCauses(master: MasterSessionState, readings: readonly OutcomeReading[] | null | undefined, now: number): MasterCause[] {

@@ -19,14 +19,14 @@ for (const width of [390, 1280]) test(`e2e:outcome-limits-alarm — the Overview
   try {
     await signIn(page, '#overview', 'test-human-operator');
     const line = page.locator('[data-outcomes]');
-    await expect(line).toHaveText('Last 24 h: Merge to live p90 — (limit 60 min) · Main red — (limit 15 min) · Reverts per 1,000 merges — (limit 5) · Reactive — (limit 30%)', { timeout: 60_000 });
+    await expect(line).toHaveText('Last 24 h: Slowest merges to go live — (limit 60 min) · Main red — (limit 15 min) · Reverts per 1,000 merges — (limit 5) · Fixes — (limit 30%)', { timeout: 60_000 });
     await expect(line.locator('[data-past]')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the line fits at ${width} px`).toBe(true);
 
     widen = true;
     await page.reload();
-    await expect(line).toHaveText('Last 24 h: Merge to live p90 1234 min (limit 60 min, past) · Main red 640 min (limit 15 min, past) · Reverts per 1,000 merges — (limit 5) · Reactive — (limit 30%)', { timeout: 60_000 });
-    await expect(line.locator('[data-past]')).toHaveText(['Merge to live p90 1234 min (limit 60 min, past)', 'Main red 640 min (limit 15 min, past)']);
+    await expect(line).toHaveText('Last 24 h: Slowest merges to go live 1234 min (limit 60 min, past) · Main red 640 min (limit 15 min, past) · Reverts per 1,000 merges — (limit 5) · Fixes — (limit 30%)', { timeout: 60_000 });
+    await expect(line.locator('[data-past]')).toHaveText(['Slowest merges to go live 1234 min (limit 60 min, past)', 'Main red 640 min (limit 15 min, past)']);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the marked line fits at ${width} px`).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`overview-outcomes-${width}.png`) });
   } finally { await plane.close(); }
