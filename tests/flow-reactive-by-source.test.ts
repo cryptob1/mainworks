@@ -55,9 +55,9 @@ test('unit:flow-reactive-by-source — over the realistic seed, reactiveMerges s
       { ...gate('flake', 'test:tests/stock.test.ts') },
       { ...gateFiledItem(burst, 'main', 'shopfloor/storefront-platform') },
       { ...sreFaultItem({ title: 'The stock sync stopped answering', description: 'Seen by the loop.', reason: 'Filed by the SRE' }) },
-      { ...gateFiledItem({ key: 'host-cause:disk-full', title: 'Host cause: disk-full', description: 'next: operator — free the disk' }, 'main', 'shopfloor/storefront-platform') },
       { title: 'Repair the nightly export', priority: 0 },
-      // Not reactive: a goal-review finding at its filed priority 1, and an ordinary change.
+      // Not reactive: a host fault fixes the host, not the plan (GY-5381), a goal-review finding at its filed priority 1, and an ordinary change.
+      { ...gateFiledItem({ key: 'host-cause:disk-full', title: 'Host cause: disk-full', description: 'next: operator — free the disk' }, 'main', 'shopfloor/storefront-platform') },
       { title: shortfall.title, priority: 1 },
       { title: 'Show the order history', priority: 2 },
     ].map(({ title, priority, faultKey, criteria }: Record<string, any>) => ({ title, priority: priority ?? 1, ...(faultKey ? { faultKey } : {}), ...(criteria ? { criteria } : {}) }));
@@ -68,10 +68,10 @@ test('unit:flow-reactive-by-source — over the realistic seed, reactiveMerges s
 
     const after = await read(now);
     addsUp(after);
-    const added = { 'goal review': 1, 'diagnostic failure': 1, 'main red or hotfix': 2, 'flaky check': 2, fault: 2, other: 1 };
+    const added = { 'goal review': 1, 'diagnostic failure': 1, 'main red or hotfix': 2, 'flaky check': 2, fault: 1, other: 1 };
     for (const window of ['6h', '24h', '7d']) {
       assert.equal(after[window]!.merges, before[window]!.merges + 11, `${window}: eleven more merges`);
-      assert.equal(after[window]!.reactiveMerges, before[window]!.reactiveMerges! + 9, `${window}: nine of them reactive`);
+      assert.equal(after[window]!.reactiveMerges, before[window]!.reactiveMerges! + 8, `${window}: eight of them reactive`);
       assert.deepEqual(after[window]!.reactiveBySource, Object.fromEntries(reactiveSources.flatMap(source => {
         const count = (before[window]!.reactiveBySource?.[source] ?? 0) + added[source];
         return count ? [[source, count]] : [];
