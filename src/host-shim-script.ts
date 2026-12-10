@@ -467,7 +467,7 @@ elif verb == 'run-session':
     if has_apparmor(): create += ['--security-opt', 'apparmor=' + trial_apparmor()]
     create += [word for h in homes for word in ('--tmpfs', h + ':uid=1000,gid=0,mode=0700')] + ['--mount', 'type=bind,src=' + os.path.join(run, 'repo') + ',dst=' + cwd]
     create += [word for key, value in sorted(env.items()) for word in ('--env', key + '=' + value)]
-    create += ['--entrypoint', '/usr/bin/timeout', require_run_image(run), '--kill-after=10', '${sessionHours}h', 'nice', '-n', '${sessionNice}'] + argv
+    create += ['--entrypoint', '/usr/bin/timeout', require_run_image(run), '--kill-after=10', '${sessionHours}h', 'ionice', '-c', '3', 'nice', '-n', '${sessionNice}'] + argv
     if not quiet(*create):
         release_shares(held_share)
         sys.exit('mainworks-host-shim: the session container could not be created')

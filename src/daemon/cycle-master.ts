@@ -14,6 +14,7 @@ import { capacityRefusal } from '../fleet.js';
 import { masterCauses, masterCausePrompt, messageCauses, notMovingWakeRepeatMs, unclaimedAttention, type MasterCause } from './master-stalled-delivery.js';
 import { trustedSender } from '../trusted-sender.js';
 import { planReviewCauses, recordPlanReview } from './plan-review.js';
+import { outcomeAlarmCauses } from './outcome-alarm.js';
 import { normalizeFailureReason } from './repeated-failure.js';
 import { captureConversation } from '../master/conversation.js';
 import { masterHandover } from '../master/master-session.js';
@@ -84,7 +85,9 @@ async function collectMasterCauses(cycle: Cycle, open: Work[], sessions: NonNull
   // GY-4779: a base failure the merge writer's own revert answered or is answering is no cause: the hold lifts by itself.
   // GY-5233: a goal done, a goal stalled 30 minutes, or reactive fixes spiking asks the Lead to review the plan.
   const review = config.forPerson ? [] : planReviewCauses(cycle.snapshot.work, state.master, cycle.now(), item => canMoveForHeartbeat(item, cycle.snapshot.work, cycle.now()));
-  return [...masterCauses(open, state.actions, state.failureRuns, cycle.now(), notMoving, { heavy: !!readHeavyDrain(heavyJobsDirectory()), builders: cycle.buildersPaused, checks }, quietedBaseFailures(state.mergeWriter), flow?.bottleneck), ...review, ...extra, ...(await sessions.pendingCauses?.(open) ?? [])];
+  // GY-5661: an outcome number past its limit wakes the Lead once a day.
+  const outcomes = config.forPerson ? [] : outcomeAlarmCauses(state.master, flow?.outcomes, cycle.now());
+  return [...masterCauses(open, state.actions, state.failureRuns, cycle.now(), notMoving, { heavy: !!readHeavyDrain(heavyJobsDirectory()), builders: cycle.buildersPaused, checks }, quietedBaseFailures(state.mergeWriter), flow?.bottleneck), ...review, ...outcomes, ...extra, ...(await sessions.pendingCauses?.(open) ?? [])];
 }
 
 /** GY-5304: how long one Lead session may run before the loop rotates it onto a fresh one, when `run.masterSessionMinutes` sets no interval (minutes). */

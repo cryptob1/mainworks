@@ -1,4 +1,5 @@
-import { gatedCases, type GateRecord } from '../batch-gate.js';
+import type { GateRecord } from '../batch-gate.js';
+import { gatedCases } from './gate-steps.js';
 import type { BranchDeployRecord } from '../deploy-commands.js';
 import type { ServingReport } from '../deploy-watch.js';
 
