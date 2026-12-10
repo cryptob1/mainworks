@@ -23,14 +23,14 @@ test('unit:e2e-typecheck-memory-headroom-pinned — uncollected garbage in the t
   const project = join(directory, 'tsconfig.json');
   await writeFile(project, JSON.stringify({ compilerOptions: { noEmit: true, types: [] }, files: ['pin.ts'] }));
   // The build's type check (`npm run typecheck`) on one small project, the way `npm run build` runs it.
-  const typecheck = (cap?: number, garbage = false) => {
+  const typecheck = ({ garbage = false, cap }: { garbage?: boolean; cap?: number } = {}) => {
     const env: NodeJS.ProcessEnv = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''}${garbage ? ` --import=${seam}` : ''}`.trim() };
     delete env.TYPECHECK_HEAP_MB;
     if (cap) env.TYPECHECK_HEAP_MB = String(cap);
     const run = spawnSync(process.execPath, ['--import', 'tsx', 'tests/helpers/run-tests.ts', '--typecheck', '--project', project], { cwd: root, env, encoding: 'utf8' });
     return { status: run.status, output: run.stdout + run.stderr };
   };
-  const first = typecheck(undefined, true);
+  const first = typecheck({ garbage: true });
   assert.equal(first.status, 0, first.output);
   assert.match(first.output, /\[garbage seam\] released its 512 MB as the type check read its memory/, `the seam holds garbage in the type check's heap until it reads:\n${first.output}`);
   const usage = first.output.match(/Type check used (\d+) MB of its 6144 MB memory cap\./);
@@ -38,7 +38,7 @@ test('unit:e2e-typecheck-memory-headroom-pinned — uncollected garbage in the t
 
   // The e2e case's own step: a cap about 10% above that usage puts the check over 80% but leaves it room to finish.
   const cap = Math.round(Number(usage[1]) / 0.9);
-  const lowered = typecheck(cap);
+  const lowered = typecheck({ cap });
   assert.notEqual(lowered.status, 0, `a cap about 10% above the usage the build read over garbage (${cap} MB) fails the type check:\n${lowered.output}`);
   assert.match(lowered.output, new RegExp(`Type check used \\d+ MB of its ${cap} MB memory cap, over 80%\\. Raise TYPECHECK_HEAP_MB`));
 });
