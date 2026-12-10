@@ -6,7 +6,7 @@ import { formatAge } from './model/duration.js';
 import type { GateRecord } from './batch-gate.js';
 import type { Work } from './model/work.js';
 import type { MergeLedgerState } from './model/merge-ledger.js';
-import { awaitsMerge, isBaseRepair, isGateRepair, isHotfix } from './model/merge-queue.js';
+import { awaitsMerge } from './model/merge-queue.js';
 
 export const timeoutHold = (held: GateRecord['held']): boolean => !!held && /timed out twice/.test(held.reason);
 
@@ -100,8 +100,8 @@ export function mainRed(record: Pick<GateRecord, 'lastOutcome'> | null): string 
   return failing.length ? failing.join(', ') : last.outcome === 'held' ? 'release check held' : null;
 }
 
-/** GY-5632: stop the line — while main is red only priority-0 heads (and the repairs of main) land; every other approved head waits for main to verify. */
-export const waitsForGreenMain = (item: Work) => item.priority !== 0 && !isHotfix(item) && !isGateRepair(item) && !isBaseRepair(item);
+/** GY-5632: stop the line — while main is red only priority-0 heads land; every other approved head waits for main to verify. */
+export const waitsForGreenMain = (item: Pick<Work, 'priority'>) => item.priority !== 0;
 
 /** GY-5632: the one line lead status and the Overview show while approved heads wait for a red main, or null. */
 export function mergesPaused(record: Pick<GateRecord, 'lastOutcome'> | null, work: readonly Work[]): { red: string; count: number; since: string; line: string } | null {
