@@ -33,7 +33,7 @@ test('unit:flow-reactive-by-source — over the realistic seed, reactiveMerges s
   try {
     store = new Store(await postgres.restore('flow_reactive_by_source'));
     await store.init();
-    const read = async (now: number) => { const { items: _items, attention: _a, onboarding: _o, ...windows } = await readFlow(store!.pool, await store!.fleet(), now); return windows as Record<string, FlowNumbers>; };
+    const read = async (now: number) => { const { items: _items, attention: _a, onboarding: _o, limits: _l, outcomes: _r, ...windows } = await readFlow(store!.pool, await store!.fleet(), now); return windows as Record<string, FlowNumbers>; };
     const now = Date.now();
     const before = await read(now);
     addsUp(before);

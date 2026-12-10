@@ -229,7 +229,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // GY-3348: the host's CPU before every launch, and its hottest sensor (GY-3373); each null where unreadable.
     cpuPressure: async () => {
       const read = (path: string) => readFile(path, 'utf8').then(text => text, () => null);
-      return { pressure: await read('/proc/pressure/cpu'), stat: await read('/proc/stat'), celsius: await cpuCelsius() };
+      return { pressure: await read('/proc/pressure/cpu'), stat: await read('/proc/stat'), celsius: await cpuCelsius(), loadavg: await read('/proc/loadavg'), meminfo: await read('/proc/meminfo') };
     },
     // GY-3438: each session's scope as its cgroup counts it; a headless run is named by the session it holds.
     sessionScopes: () => sessionScopes(),

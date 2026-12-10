@@ -44,6 +44,8 @@ export const gateCeilingMs = 90 * 60_000;
 export const diagnosticsIntervalMs = 24 * 60 * 60_000;
 
 const gateRunsWindow = 5;
+/** GY-5661: release check outcomes kept, more than a week of checks. */
+const releaseOutcomesKept = 500;
 const revertRateWindow = 20;
 const revertRateLimit = 1 / 5;
 const filingNotesWindow = 5;
@@ -88,6 +90,7 @@ interface GateLastOutcome {
   finishedAt: string;
   cases?: Record<string, 'pass' | 'fail'>;
 }
+interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
 interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
 export interface CatalogShard { host: string; cases: number; ms?: number }
@@ -128,6 +131,8 @@ export interface GateRecord {
   kept?: { tip: string; verified: string; results: Record<string, string[]> };
   catalogMs: number | null;
   verifiedRuns?: { ms: number; at: string }[];
+  /** GY-5661: each release check that verified, reverted or held, oldest first, with the items a revert named; red-main minutes are read from it. */
+  outcomes?: ReleaseOutcome[];
   diagnosticsAt: string | null;
   /** The verified commit the last post-verify sweep (or daily run) covered. */
   swept?: string;
@@ -344,6 +349,8 @@ export async function runGate(ports: GatePorts, record: GateRecord): Promise<Gat
     const outcome = reused.length ? { ...flight, resumed: reused.join(' and ') } as GateOutcome : flight;
     idle = outcome.outcome === 'idle';
     if (outcome.outcome !== 'idle') settle(outcome.tip, outcome.outcome, gateOutcomeReason(outcome));
+    if (outcome.outcome === 'verified' || outcome.outcome === 'reverted' || outcome.outcome === 'held')
+      record.outcomes = pushBounded(record.outcomes, [{ tip: outcome.tip, outcome: outcome.outcome, at: iso(ports.now()), ...(outcome.outcome === 'reverted' ? { items: outcome.culprit.split(', ') } : {}) }], releaseOutcomesKept);
     return outcome;
   } catch (error) { settle(record.inFlight?.tip ?? null, 'error', errorText(error), null); keepInFlight = false; throw error; }
   finally {

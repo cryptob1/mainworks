@@ -67,7 +67,7 @@ command = sys.argv[2:]
 # The container stops at the trial deadline on its own, even when no launcher or guardian is left to remove it.
 if spec.get('deadline'):
     command = ['/usr/bin/timeout', '--kill-after=10', str(max(1, math.ceil(spec['deadline'] / 1000 - time.time())))] + command
-args += ['--entrypoint', '/usr/bin/env', spec['image']] + command
+args += ['--entrypoint', '/usr/bin/env', spec['image'], 'nice', '-n', '10', 'ionice', '-c', '3'] + command
 # A separate session owns the container, including after SIGKILL of the launcher
 # or its process group. Only the launcher holds the pipe's write end; exec'd
 # Docker clients cannot keep it alive. Create before start closes the cleanup

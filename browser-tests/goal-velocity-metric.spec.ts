@@ -102,6 +102,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       const block = page.locator('[data-velocity]'), speed = page.locator('[data-velocity-speed]'), planned = page.locator('[data-velocity-planned]'),
         trend = page.locator('[data-velocity-trend]');
       // GY-5426: the day's milestone merges a day show once, in the header pill; the strip keeps their trend and chain lead time.
+      // GY-5661: on the Overview the pill leaves out the fixes share, which the outcome line shows beside its limit.
       const figure = page.locator('header.main-top-bar .goal-pace-line');
       const noSideScroll = () => expect(page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).resolves.toBe(true);
 
@@ -112,7 +113,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       // Before any goal merge, live speed already reads (the two merges of the last 6 hours) and planned progress says so instead of disappearing.
       await expect(speed).toContainText('0.3 merges/hr', { timeout: 20_000 });
       await expect(speed).toContainText('last 6 hours');
-      await expect(figure).toHaveText('No milestone merges yet · 50% fixes');
+      await expect(figure).toHaveText('No milestone merges yet');
       await expect(planned).toHaveCount(0);
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       await expectStripFits(page, width);
@@ -121,7 +122,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       await seed.week(7); forgetFlow(engine.store);
       await page.evaluate(() => { location.hash = 'overview'; });
       await page.reload();
-      await expect(figure).toHaveText('No milestone merges yet · 50% fixes', { timeout: 20_000 });
+      await expect(figure).toHaveText('No milestone merges yet', { timeout: 20_000 });
       await expect(planned).toHaveCount(0);
       await expect(trend).toHaveCount(0);
       await expectStripFits(page, width);
@@ -151,7 +152,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       await page.evaluate(() => { location.hash = 'overview'; });
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible({ timeout: 20_000 });
-      await expect(figure).toHaveText('Milestones 3/day · 20% fixes', { timeout: 20_000 });
+      await expect(figure).toHaveText('Milestones 3/day', { timeout: 20_000 });
       await expect(block, 'the day\'s figure is the pill\'s alone').not.toContainText('planned/day');
       await expect(speed).toContainText('0.8 merges/hr');
       await expect(speed).toContainText('last 6 hours');
@@ -180,7 +181,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       await seed.week(3); forgetFlow(engine.store);
       await page.reload();
       await expect(trend).toHaveText('Milestone merges ↓ 0.4 a day below the 7-day average of 3.4', { timeout: 20_000 });
-      await expect(figure).toHaveText('Milestones 3/day · 20% fixes');
+      await expect(figure).toHaveText('Milestones 3/day');
       await expectStripFits(page, width);
       await noSideScroll();
 
@@ -193,7 +194,7 @@ for (const width of [390, 1140, 1280, 1440]) {
 
       // The strip opens Goals.
       await page.reload();
-      await expect(figure).toHaveText('Milestones 3/day · 20% fixes', { timeout: 20_000 });
+      await expect(figure).toHaveText('Milestones 3/day', { timeout: 20_000 });
       await block.click();
       await expect(page.getByRole('heading', { name: 'Milestones', level: 1 })).toBeVisible();
     } finally { await close(); }

@@ -22,7 +22,7 @@ import { applyPreviewRecord, previewRecordBodySchema, previewSiteByteLimit, prev
 import type { Services } from '../routes.js';
 import { recordInvestigatorNote } from '../investigator-note.js';
 import { dispatchInvestigatorAsk, finishInvestigatorAsk, restartInvestigatorAsks, takeInvestigatorAsks } from '../investigator-ask-queue.js';
-import { shownKnowledge } from '../architecture-shown.js';
+import { architectureMap } from '../architecture-shown.js';
 import { knowledgeDigest as digestOf } from '../../architecture/knowledge.js';
 import { listAsks } from '../architecture-rulings.js';
 import { clearContainedFailureRecord, recordContainedFailure } from '../contained-failure.js';
@@ -207,8 +207,8 @@ export const workRoutes = defineRoutes('work', [
       const boundSeconds = typeof input?.boundSeconds === 'number' && Number.isFinite(input.boundSeconds) ? input.boundSeconds : 600;
       context.res.setTimeout((Math.min(1800, Math.max(1, boundSeconds)) + 60) * 1000);
       // GY-5113: the digest `mainworks map` prints, from the knowledge base the Map shows. An ask needs no knowledge base, so a failed read adds nothing.
-      const knowledgeDigest = await shownKnowledge(context.services, context.services.repository)
-        .then(shown => shown.knowledge ? digestOf(shown.knowledge) || null : null)
+      const knowledgeDigest = await architectureMap(context.services, context.services.repository)
+        .then(({ shown }) => shown.knowledge ? digestOf(shown.knowledge) || null : null)
         .catch(() => null);
       return dispatchInvestigatorAsk(context.services, context.actor, decodeURIComponent(id!), input, knowledgeDigest);
     },

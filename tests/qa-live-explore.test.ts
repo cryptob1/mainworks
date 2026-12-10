@@ -179,7 +179,8 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     await apiOk(url, tokenOf(admin), 'work', { body: { title: 'Settings page loses my Slack channel', type: 'bug', description: 'Reported by the owner.', why: 'The owner loses Slack alerts.', simplest: 'Keep the saved channel.' } });
     const status = async () => {
       await writeFile(daemonStatePath(config), JSON.stringify(state));
-      return masterStatusReport(root, config, path => apiOk(url, tokenOf(coordinator), path), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
+      // GY-5696: master status reads the settled deliveries by naming the view in its read's header (GY-5616); the stand-in forwards it.
+      return masterStatusReport(root, config, (path: string, _credential?: string, _timeout?: number, headers: Record<string, string> = {}) => apiOk(url, tokenOf(coordinator), path, { headers }), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
     };
     const walker = (await all()).filter(item => item.faultKey?.startsWith('qa:')).length;
     assert.equal((await status()).qa, `1 owner-found bug this week · walker precision not yet measured (${walker} filing${walker === 1 ? '' : 's'}, none settled)`);
