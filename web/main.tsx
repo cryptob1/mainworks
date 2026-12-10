@@ -128,9 +128,10 @@ function App() {
     }
     forget();
   }
-  /** Drop this browser's stored session and return to the sign-in page, without asking the server. */
+  /** Drop this browser's stored session and return to the sign-in page, without asking the server. An open item closes first,
+   * so its address returns to the page it was opened from and signing back in lands there (GY-5702). */
   function forget() {
-    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setAwaitingStatus(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); keepSelected(null); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
+    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setAwaitingStatus(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setSelected(null); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
   /**
    * The dashboard's first read: the open snapshot and the board together, whose answer opens the page (GY-5423).
