@@ -70,7 +70,7 @@ test('unit:merge-requires-builder-check — a submitted head with no passing Bui
   await engine.execute(worker, 'submit', work.id, { epoch: work.epoch, head: submitted }, randomUUID());
   const unchecked = await read(work);
   assert.equal(unchecked.candidate?.sha, submitted);
-  const refusal = `No passing Builder trial check on ${submitted.slice(0, 12)}: run mainworks check trial on this head`;
+  const refusal = `No passing Builder trial check on ${submitted.slice(0, 12)}: the Builder runs check trial on this head`;
   assert.deepEqual(buildReasons(unchecked), [refusal]);
   assert.deepEqual(queued(unchecked), [], 'the head does not enter the merge queue');
   // Status names the missing check, in the API the CLI reads and in the owner's words, and the head goes back to a Builder.

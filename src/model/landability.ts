@@ -71,7 +71,7 @@ export function buildFamily(work: Work, all: Work[], now: Date): LandabilityReas
 }
 
 /** GY-5609: the build gate's refusal of a head no Builder trial check has passed on. */
-export const builderCheckRefusal = (head: string) => `No passing Builder trial check on ${head.slice(0, 12)}: run mainworks check trial on this head`;
+export const builderCheckRefusal = (head: string) => `No passing Builder trial check on ${head.slice(0, 12)}: the Builder runs check trial on this head`;
 
 /** Whether the candidate is the control plane's own observation (GY-1523): the retired gates are off for it (GY-1528). */
 export const controlPlaneObserved = (work: Pick<Work, 'observation'>) => work.observation?.source === 'control-plane';
