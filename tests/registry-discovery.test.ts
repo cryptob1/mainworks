@@ -53,6 +53,7 @@ test('unit:registry-discovers-agent-environments — propose discovers every ~/.
   await mkdir(home, { recursive: true });
   // Only the fixture is looked at: no runtime default home, no provider, no executable on this machine.
   patchEnv({ XDG_DATA_HOME: undefined }, t);
+  await installedPi(t);
   const written: { path: string; data: any }[] = [];
   let registry: AgentRegistry = emptyRegistry();
   const api = {
@@ -64,7 +65,7 @@ test('unit:registry-discovers-agent-environments — propose discovers every ~/.
       return { revision: registry.revision, registry };
     },
   };
-  const options = { home, executables: () => false };
+  const options = proposeOptions(home);
   const preview = await registryCommand({ hostId: HOST }, ['propose', '--directory', directory], api, options) as any;
     assert.equal(preview.applied, false, 'a proposal alone stores nothing');
     assert.equal(written.length, 0);
@@ -137,6 +138,33 @@ test('unit:registry-discovers-agent-environments — propose discovers every ~/.
     const again = await registryCommand({ hostId: HOST }, ['propose', '--directory', directory, '--apply'], api, options) as any;
     assert.equal(again.applied, false); assert.equal(written.length, 1);
     assert.match(again.next, /already holds every login/);
+});
+
+/** What a test's propose sees of this host: no executables and no installs, so the proposal is the same on every host (GY-5671). */
+const proposeOptions = (home: string) => ({ home, executables: () => false, install: () => null });
+
+/** A `pi` executable in its own folder, first on PATH: a host where Pi is installed. */
+async function installedPi(t: { after(fn: () => unknown): void }) {
+  const bin = join(scratch, 'installed-pi-bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, 'pi'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  patchEnv({ PATH: `${bin}:${process.env.PATH ?? ''}` }, t);
+  return bin;
+}
+
+test('unit:registry-discovery-pinned — a proposal is the same on every host: with Pi installed on PATH, propose under the test options keeps the launch environment empty, and the real resolver pins Pi to its install folder with mise kept off (GY-5671)', async t => {
+  const root = join(scratch, 'pinned'), directory = join(root, '.coding_agents'), home = join(root, 'home');
+  await file(join(directory, 'pi-a', 'auth.json'), { zai: { type: 'api_key', key: secret('pinned-pi-key') } });
+  await mkdir(home, { recursive: true });
+  const bin = await installedPi(t);
+  const api = { read: async () => emptyRegistry(), write: async () => { throw new Error('a preview stores nothing'); } };
+  const launch = async (options: object) => ((await registryCommand({ hostId: HOST }, ['propose', '--directory', directory], api, options) as any)
+    .proposal.runtimes.find((runtime: any) => runtime.name === 'pi').launch);
+
+  assert.deepEqual((await launch(proposeOptions(home))).environment, {}, 'the test options leave the host out of the proposal');
+  const pinned = (await launch({ home, executables: () => false })).environment;
+  assert.equal(pinned.PATH.split(':')[0], bin, 'the real resolver launches Pi from the folder it is installed in');
+  assert.equal(pinned.MISE_NO_CONFIG, '1');
 });
 
 /** A logged-in Claude environment under the agent environment directory, ready for discovery. */
