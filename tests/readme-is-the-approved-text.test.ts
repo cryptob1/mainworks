@@ -12,6 +12,12 @@ import { fileURLToPath } from 'node:url';
 // image lines (GY-3926) are checked by readme-media-exist-and-fit and set aside here. With current rounded numbers in 'How fast is it?', prerequisites
 // in docs/setup.md as a list, where-things-run.svg linked only from docs/architecture.md
 // (at most 250 words), and package.json's description matching the README's first bold line.
+// GY-5668: the owner-approved 'Why not just Claude Code or Codex?' section replaces 'Why a software factory' and links the
+// Why Mainworks exists section of docs/how-mainworks-works.md. To stay inside the 850-word budget the wording elsewhere is
+// trimmed where the README said it twice or in more words: the opening sentence's second half (the new section and 'How it works'
+// say it), 'Writers never approve or prove their own changes.' (the new section and step 3 of 'How it works' say it), the
+// license link (the badge links it), the setup guide link under Learn more (Try it links it), 'with Socket Mode on'
+// (the linked manifest sets it) and 'the … codebase' in the two code map alt texts. No fact or command left the README.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 
@@ -19,37 +25,32 @@ const expectedBeforeTable = `# Mainworks
 
 **An open-source AI software factory: give AI coding agents a goal, get tested, reviewed, deployed code.**
 
-Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your goals, another agent reviews them, every merge is tested on latest main and reverted if it breaks, and bad releases roll back.
+Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your goals.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) [![Node 24+](https://img.shields.io/badge/node-%3E%3D24-green)](package.json)
 
 *One goal, start to live, hands-off.*
 
-## Why a software factory
+## Why not just Claude Code or Codex?
 
-Coding agents write fast but shouldn't merge unchecked, break main, or leave you reviewing midnight pull requests.
+A coding agent is a fast developer with no team. Alone, it grades its own work, tests its branch instead of main, stops at limits and crashes, forgets yesterday, collides with other agents, and stops at the pull request. Run several and you become that team: reviewing, re-running, restarting. Output rises; you become the limit.
 
-Mainworks surrounds the agent:
-
-- **Second opinion.** Writers never approve their own changes; another agent reads the diff and runs the proof.
-- **Nothing merges untested.** Every change is tried on latest main before it lands.
-- **Self-protecting deploys.** Failed release checks revert and reopen automatically.
-- **You decide what matters.** Goals, money, and access; agents settle the rest.
+Mainworks is the team: a software factory line where each change has an owner, passes a second agent's review and a test on latest main, then ships and is watched. It spreads work across Claude, Codex and other accounts, and asks you only for goals, money and access. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
 
 ## What it looks like
 
 **Work** shows every change's stage.
 
-**Each change carries its proof** — requirement, test, and reviewer.
+**Each change carries its proof**: requirement, test and reviewer.
 
 **Lead** summarizes progress and what needs you.
 
 ## How it works
 
-1. **Goal** — you state the goal; Lead writes checkable requirements.
+1. **Goal** — you state it; Lead writes checkable requirements.
 2. **Build** — an agent writes the change and tests in a sandbox.
 3. **Review** — another agent reads the diff and runs the proof.
-4. **Merge** — lands on latest main; the batch gate tests main and reverts a change that breaks it.
+4. **Merge** — lands on latest main; the batch gate tests main and reverts what breaks it.
 5. **Deploy** — verified main runs \`delivery.deploy.uat\`, UAT cases, then \`delivery.deploy.production\` (\`~/.config/mainworks/<install>/deploy.env\`, mode 0600).
 6. **Watch** — failed releases roll back and reopen.
 7. **Goal review** — once a goal is live, a reviewer walks it on your dashboard and files each shortfall.
@@ -60,7 +61,7 @@ Mainworks surrounds the agent:
 
 ## Try it
 
-Requires a Linux server with Docker, Git, Node 24, and a Claude Code, Codex or Gemini account.
+Needs Linux, Docker, Git, Node 24 and a Claude Code, Codex or Gemini account.
 
 \`\`\`sh
 git clone https://github.com/cryptob1/mainworks.git && cd mainworks
@@ -79,15 +80,15 @@ Mainworks building itself:
 | | |
 |---|---|`;
 
-const expectedAfterTable = `These are our own measurements; your tests set your speed.
+const expectedAfterTable = `Our measurements; your tests set your speed.
 
 ## What to run it on
 
 **Use a dedicated server, not a shared virtual one.** Shared CPUs get throttled; our shared 8-core server lost 60 to 75 percent of its CPU.
 
-A good fit is a [Hetzner dedicated server](https://www.hetzner.com/dedicated-rootserver/) from the AX line with 64 GB RAM — roughly 50 to 110 US dollars a month; check the current price. (No affiliation with Hetzner.)
+A good fit: a [Hetzner dedicated server](https://www.hetzner.com/dedicated-rootserver/) from the AX line with 64 GB RAM — roughly 50 to 110 US dollars a month; check the current price. (No affiliation with Hetzner.)
 
-Add more machines with \`mainworks host add\` below.
+Add machines with \`mainworks host add\` below.
 
 ## Run Mainworks on several machines
 
@@ -123,13 +124,12 @@ To keep coordinators from reaching anything but the build machines, tag them in 
 ## Is it safe to let AI coding agents do this?
 
 - Sandboxed agents cannot push to main; only reviewed, tested changes merge.
-- Writers never approve or prove their own changes.
 - Code and secrets stay on your server, reaching only Git and agent providers.
 - Every decision is recorded.
 
 ## Work with a factory from Slack
 
-Create a Slack app from [the manifest](integrations/slack/manifest.json) with Socket Mode on, invite it to a channel, and pipe its app and bot tokens into:
+Create a Slack app from [the manifest](integrations/slack/manifest.json), invite it to a channel and pipe its app and bot tokens into:
 
 \`\`\`sh
 mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
@@ -139,10 +139,9 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 
 ## Learn more
 
-- [Setup guide](docs/setup.md)
 - [How the parts fit together](docs/architecture.md)
 - [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)`;
+- [Contributing](AGENTS.md)`;
 
 test('unit:readme-is-the-approved-text — README.md matches the owner-approved draft text, setup prerequisites live in docs/setup.md, where-things-run.svg is linked only from docs/architecture.md, and package.json description matches the first bold line', () => {
   const readme = read('README.md').replace(/^\[?!\[[^\]]*\]\(docs\/media\/[^\n]*\n\n/gm, '').trim();
@@ -150,9 +149,9 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   assert.equal(before, expectedBeforeTable, 'README text before the speed table matches the approved draft word for word');
   assert.ok(rest, 'README carries the speed table');
 
-  const [tableBody, after] = rest.split('\n\nThese are our own measurements');
+  const [tableBody, after] = rest.split('\n\nOur measurements');
   assert.ok(after !== undefined, 'README carries the text after the speed table');
-  assert.equal(`These are our own measurements${after}`, expectedAfterTable, 'README text after the speed table matches the approved draft word for word');
+  assert.equal(`Our measurements${after}`, expectedAfterTable, 'README text after the speed table matches the approved draft word for word');
 
   const rows = `| Changes merged per day |${tableBody}`.split('\n');
   assert.equal(rows.length, 4, 'the speed table has four rows');
