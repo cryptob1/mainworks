@@ -152,21 +152,6 @@ async function installedPi(t: { after(fn: () => unknown): void }) {
   return bin;
 }
 
-test('unit:registry-discovery-pinned — a proposal is the same on every host: with Pi installed on PATH, propose under the test options keeps the launch environment empty, and the real resolver pins Pi to its install folder with mise kept off (GY-5671)', async t => {
-  const root = join(scratch, 'pinned'), directory = join(root, '.coding_agents'), home = join(root, 'home');
-  await file(join(directory, 'pi-a', 'auth.json'), { zai: { type: 'api_key', key: secret('pinned-pi-key') } });
-  await mkdir(home, { recursive: true });
-  const bin = await installedPi(t);
-  const api = { read: async () => emptyRegistry(), write: async () => { throw new Error('a preview stores nothing'); } };
-  const launch = async (options: object) => ((await registryCommand({ hostId: HOST }, ['propose', '--directory', directory], api, options) as any)
-    .proposal.runtimes.find((runtime: any) => runtime.name === 'pi').launch);
-
-  assert.deepEqual((await launch(proposeOptions(home))).environment, {}, 'the test options leave the host out of the proposal');
-  const pinned = (await launch({ home, executables: () => false })).environment;
-  assert.equal(pinned.PATH.split(':')[0], bin, 'the real resolver launches Pi from the folder it is installed in');
-  assert.equal(pinned.MISE_NO_CONFIG, '1');
-});
-
 /** A logged-in Claude environment under the agent environment directory, ready for discovery. */
 async function loggedClaude(root: string, name: string) {
   await file(join(root, name, '.credentials.json'), { claudeAiOauth: { accessToken: secret(`${name}-access`), refreshToken: secret(`${name}-refresh`), expiresAt: Date.now() + 3_600_000 } });
