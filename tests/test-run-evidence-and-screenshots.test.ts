@@ -23,7 +23,8 @@ import { recordGateE2eRuns } from '../src/daemon/catalog-shards.js';
 // Verifies storing and reading per-step evidence and captured PNG screenshots across e2e record,
 // merge trial, and batch gate runs (each written by its own producer); verifies
 // GET /api/tests/runs/:runId/screenshots/:name returns 200 image/png, 404 for unknown run/name and
-// for a PNG past its retention, 401 when unauthenticated, and GET /api/tests stays lean.
+// for a PNG past its retention, 401 when unauthenticated, and GET /api/tests stays lean: it carries no
+// run (GY-5617), so each run's steps and screenshots are read with its case's runs (tests/ID/runs).
 
 const operator: Principal = { id: 'operator', role: 'admin' };
 const coordinator: Principal = { id: 'coordinator', role: 'coordinator' };
@@ -178,7 +179,7 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
     screenshots: [{ case: 'checkout-ui', after: validPngBase64 }],
   }, 'trial-1');
 
-  // 4. Read GET /api/tests: metadata and URLs only, no image bytes, and each run line true to what ran.
+  // 4. Read GET /api/tests: the list carries no run (GY-5617), no step and no image bytes; each case's runs carry their own steps and screenshots.
   const testsRes = await call(operator, 'tests');
   assert.equal(testsRes.status, 200);
   const rawJson = JSON.stringify(testsRes.body);
@@ -187,23 +188,22 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   const cases = testsRes.body.cases as any[];
   const checkoutCase = cases.find(c => c.id === 'checkout-ui');
   assert.ok(checkoutCase, 'checkout-ui case is listed');
-  assert.equal(checkoutCase.history.length, 3, 'all 3 completed runs (e2e record, batch gate, merge trial) are in history');
+  assert.equal(checkoutCase.runs, 3, 'the list counts the 3 completed runs (e2e record, batch gate, merge trial)');
+  assert.ok(cases.every(entry => !('history' in entry) && !('steps' in entry) && !('screenshots' in entry)), 'no run is in the list');
+  const opened = (await call(operator, 'tests/checkout-ui/runs')).body.runs as any[];
+  assert.equal(opened.length, 3, 'all 3 completed runs are in the case\'s runs');
 
-  const e2eRun = checkoutCase.history.find((r: any) => r.run.id === 'e2e-run-1');
+  const e2eRun = opened.find((r: any) => r.run.id === 'e2e-run-1');
   assert.ok(e2eRun, 'e2e record run present');
   assert.equal(e2eRun.steps?.length, 2, 'e2e run stores both http and command step summaries');
   assert.equal(e2eRun.steps[0].kind, 'http');
   assert.equal(e2eRun.steps[0].outcome, 'pass');
   assert.equal(e2eRun.steps[1].kind, 'command');
-  // GY-5366: the summary lists each step without its output; the run's own read carries it, as the page reads it when opened.
-  assert.equal(e2eRun.steps[1].output, undefined, 'GET /api/tests leaves step output to the run read');
-  const opened = await call(operator, `tests/checkout-ui/runs?before=${e2eRun.seq + 1}&limit=1`);
-  assert.equal(opened.body.runs[0].run.id, 'e2e-run-1');
-  assert.ok(opened.body.runs[0].steps[1].output.some((line: string) => line.includes('rendered checkout total: 42 USD')));
+  assert.ok(e2eRun.steps[1].output.some((line: string) => line.includes('rendered checkout total: 42 USD')), 'the case\'s runs carry each step\'s output, as the page reads it when the run is opened');
   assert.equal(e2eRun.screenshots?.length, 1, 'e2e run has 1 screenshot metadata entry');
   assert.match(e2eRun.screenshots[0].url, /^\/api\/tests\/runs\/e2e-run-1\/screenshots\/.+\.png$/);
 
-  const gateRun = checkoutCase.history.find((r: any) => r.environment === 'batch-gate');
+  const gateRun = opened.find((r: any) => r.environment === 'batch-gate');
   assert.ok(gateRun, 'batch gate run present');
   assert.match(gateRun.run.id, new RegExp(`^gate-${gateCommit.slice(0, 12)}-checkout-ui-\\d+$`));
   assert.equal(gateRun.e2e.baseUrl, target.url, 'a gate run names the target its case ran against');
@@ -214,7 +214,7 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   assert.equal(gateRun.screenshots?.length, 1);
   assert.equal(gateRun.screenshots[0].url, `/api/tests/runs/${gateRun.run.id}/screenshots/checkout-ui.png`);
 
-  const gateFailedRun = (cases.find(c => c.id === 'checkout-total')!.history as any[]).find((r: any) => r.environment === 'batch-gate');
+  const gateFailedRun = ((await call(operator, 'tests/checkout-total/runs')).body.runs as any[]).find((r: any) => r.environment === 'batch-gate');
   assert.ok(gateFailedRun, 'the failing gate run is recorded too');
   assert.equal(gateFailedRun.result, 'fail');
   assert.equal(gateFailedRun.e2e.baseUrl, target.url);
@@ -222,7 +222,7 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   assert.ok(!gateFailedRun.e2e.failingStep.reason.startsWith('step '), gateFailedRun.e2e.failingStep.reason);
   assert.equal(gateFailedRun.screenshots, undefined, 'a case that drove no browser keeps no screenshot');
 
-  const trialRun = checkoutCase.history.find((r: any) => r.environment === 'merge-writer-trial');
+  const trialRun = opened.find((r: any) => r.environment === 'merge-writer-trial');
   assert.ok(trialRun, 'merge trial run present');
   assert.equal(trialRun.steps?.length, 1);
   assert.equal(trialRun.steps[0].name, 'trial browser step');
@@ -296,7 +296,7 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   assert.equal(aged.status, 404, 'a PNG past its retention is served no more');
   const fresh = await fetch(`${url}/api/tests/runs/later-run/screenshots/later.png`, asOperator);
   assert.equal(fresh.status, 200, 'a PNG within its retention is served');
-  const after = ((await call(operator, 'tests')).body.cases as any[]).find(c => c.id === 'checkout-ui')!.history.find((r: any) => r.run.id === 'e2e-run-1');
+  const after = ((await call(operator, 'tests/checkout-ui/runs')).body.runs as any[]).find((r: any) => r.run.id === 'e2e-run-1');
   assert.deepEqual(after.screenshots, [], 'a run lists only the screenshots it can still show');
   const paged = (await apiFor(coordinator)('tests/checkout-ui/runs?limit=50')).runs as any[];
   assert.deepEqual(paged.find((r: any) => r.run.id === 'e2e-run-1')?.screenshots, [], 'the run ledger page lists only the screenshots it can still show too');
