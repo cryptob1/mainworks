@@ -5,10 +5,10 @@ import ReleasesView from '../releases';
 import TestsPage from './tests';
 import ScenarioLibrary from '../scenarios';
 import { formatAge } from '../../src/model/duration';
+import type { CaseVerdict } from '../../src/model/gate-steps';
 
-type CaseResult = 'pass' | 'fail' | { step: { index: number; name: string } | null; reason: string | null; output: string[] };
 /** GY-5600: a failing case names its failing step and why. */
-const caseText = (result: CaseResult) => result === 'pass' ? 'Passed'
+const caseText = (result: CaseVerdict) => result === 'pass' ? 'Passed'
   : typeof result !== 'object' ? 'Failed' : `Failed${result.step ? ` at step ${result.step.index + 1}, ${result.step.name}` : ''}${result.reason ? `: ${result.reason}` : ''}`;
 
 /** The same three facts for every installation; a deploy record never stands in for a health observation. */
@@ -18,7 +18,7 @@ export default function DeliveryPage(dashboard: Dashboard) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at?: string | null) => at ? `${formatAge(at, now)} ago` : '—';
   const short = (sha?: string | null) => sha ? sha.slice(0, 8) : 'Unknown';
-  const results: [string, CaseResult][] = Object.entries(facts?.check?.cases ?? {});
+  const results: [string, CaseVerdict][] = Object.entries(facts?.check?.cases ?? {});
   const branches: Array<{ branch: string; commit: string; url: string | null; endedAt: string; exitCode: number | null; problem: string | null }> = Array.isArray(facts?.branches) ? facts.branches : [];
   const admin = status?.actor?.role === 'admin';
   const tests = <TestsPage compact api={api} token={token} canEdit={admin} setView={setView} openItem={setSelected}/>;
