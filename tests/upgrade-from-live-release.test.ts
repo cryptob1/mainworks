@@ -165,11 +165,12 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   assert.ok(migrated.schema > before.schema, `the database migrated: from generation ${before.schema} to ${migrated.schema}`);
   assert.equal((await fetch(`${url}/api/work/${item}`, { headers: { Authorization: `Bearer ${operator}` } })).status, 200, 'the work created before the upgrade is still there');
 
-  // The new CLI, from the install's launcher, reads the new server with the install's operator credential: the same release and commit on each side.
+  // The new CLI, from the install's launcher, reads the new server with the install's operator credential: the same release on each side.
+  // The server names its commit only where a deploy stamped it; its release names the checkout it serves.
   const status = await cli(['status'], { MAINWORKS_TOKEN: operator }), version = await cli(['version', '--json'], { MAINWORKS_TOKEN: operator });
   assert.equal(status.code, 0, status.stderr);
   assert.equal((JSON.parse(status.stdout) as { repository: string }).repository, repository, 'status answers for the install');
   const releases = JSON.parse(version.stdout) as { cli: { version: string; commit: string }; server: { version: string | null; commit: string | null } | null };
   assert.deepEqual(releases.cli, { version: `unreleased ${short(to)}`, commit: to }, 'the CLI runs the tip');
-  assert.deepEqual(releases.server && { version: releases.server.version, commit: releases.server.commit }, { version: releases.cli.version, commit: to }, `the server runs the CLI's release and commit: ${version.stdout}`);
+  assert.equal(releases.server?.version, releases.cli.version, `the server serves the CLI's release, which names its commit: ${version.stdout}`);
 });
