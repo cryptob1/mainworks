@@ -133,27 +133,45 @@ export function boardApi(path: string, role = 'admin') {
   // GET /api/board (GY-200): the server's own module over this board, which the Work page renders.
   if (route === 'board') return boardFromStatus(work as any, NOW, boardStatus(role));
   if (route === 'work') return work;
-  // The Tests page (GY-162): one flaky case with history, one skipped, one never run.
+  // The Tests page (GY-162, GY-5617): the list carries one flaky case's latest result, one skipped, one never run, and no run; a case's runs come from its own read.
   if (route === 'tests') return testsSummary();
+  if (/^tests\/[^/]+\/runs$/.test(route)) return caseRuns(route.split('/')[1]);
   if (route === 'feature-map') return featureMapSeed();
   if (route === 'agent-registry') return { configured: false, attention: [], roles: [], accounts: [], runtimes: [], models: [], sessions: [], refusals: [] };
   return fixtureApi(path, role);
 }
 
-/** What `GET /api/tests` answers over this board: every case with its latest result and history. */
-function testsSummary() {
+/** The three cases' runs over this board, newest first: the flaky case's failing and passing runs, one skipped, none. */
+function seededRuns(id: string) {
   const sha = (n: number) => `${n}`.repeat(40).slice(0, 40);
   const run = (seq: number, result: 'pass' | 'fail' | 'skipped', commit: number, scenarioId = 'checkout-pays') => ({ seq, scenarioId, proof: `e2e:${scenarioId}`, result, scenarioRevision: 1, environment: 'staging',
     executed: 4, skipped: result === 'skipped' ? 1 : 0, sha: sha(commit), baseSha: sha(9), policyRevision: 1, workId: 'w', workKey: 'GY-16', pr: 40 + commit,
     run: { kind: 'github-actions', id: String(9000 + seq), attempt: 1, url: null }, evidenceId: `e${seq}`, producer: 'e2e-producer', at: at(-seq * hour) });
-  const entry = (id: string, title: string, runs: ReturnType<typeof run>[], extra: Record<string, unknown> = {}) => ({ id, title, purpose: `${title}.`, testPath: `tests/e2e/${id}.spec.ts`, environment: 'staging', revision: 1,
-    changed: { at: at(-72 * hour), by: 'operator' }, links: [{ key: 'GY-16', title: 'Checkout', stage: 'review', criteria: ['AC-1'] }], latest: runs[0] ?? null, staleRevision: false,
-    runs: runs.length, failures: runs.filter(r => r.result === 'fail').length, lastFailure: runs.find(r => r.result === 'fail') ?? null, flaky: false, flakyReason: null, history: runs, ...extra });
+  return { 'checkout-pays': [run(1, 'fail', 3), run(2, 'pass', 3), run(3, 'pass', 2)], 'refund-issued': [run(4, 'skipped', 3, 'refund-issued')], 'login-works': [] }[id];
+}
+
+/** One case's runs as `GET /api/tests/ID/runs` answers them: what the case checks and its runs, newest first. */
+function caseRuns(id: string) {
+  const entry = testsSummary().cases.find(candidate => candidate.id === id);
+  return { purpose: entry && `${entry.title}.`, runs: entry ? seededRuns(entry.id) : [], next: null };
+}
+
+/** What `GET /api/tests` answers over this board (GY-5617): every case with its latest result and no run. */
+function testsSummary() {
+  const sha = (n: number) => `${n}`.repeat(40).slice(0, 40);
+  const entry = (id: string, title: string, extra: Record<string, unknown> = {}) => {
+    const runs = seededRuns(id) ?? [], judged = runs.filter(run => run.result !== 'skipped'), latest = runs[0], lastFailure = runs.find(run => run.result === 'fail');
+    return { id, title, testPath: `tests/e2e/${id}.spec.ts`, environment: 'staging', revision: 1,
+      changed: { at: at(-72 * hour), by: 'operator' }, links: ['GY-16'], staleRevision: false,
+      latest: latest && { result: latest.result, sha: latest.sha, pr: latest.pr, environment: latest.environment, at: latest.at, scenarioRevision: latest.scenarioRevision },
+      runs: runs.length, failures: runs.filter(run => run.result === 'fail').length, lastFailure: lastFailure && { at: lastFailure.at, sha: lastFailure.sha },
+      flaky: false, flakyReason: null, judged: judged.length, passRate: judged.length ? judged.filter(run => run.result === 'pass').length / judged.length : null, ...extra };
+  };
   return { window: 20, cases: [
-    entry('checkout-pays', 'Checkout takes payment', [run(1, 'fail', 3), run(2, 'pass', 3), run(3, 'pass', 2)], { flaky: true, flakyReason: `passed and failed on commit ${sha(3).slice(0, 8)}` }),
-    entry('refund-issued', 'Refunds are issued', [run(4, 'skipped', 3, 'refund-issued')]),
-    entry('login-works', 'Signing in works', [], { links: [] }),
-  ] };
+    entry('checkout-pays', 'Checkout takes payment', { flaky: true, flakyReason: `passed and failed on commit ${sha(3).slice(0, 8)}` }),
+    entry('refund-issued', 'Refunds are issued'),
+    entry('login-works', 'Signing in works', { links: [] }),
+  ], items: { 'GY-16': { id: 'w16', stage: 'review' } } };
 }
 
 /**

@@ -261,23 +261,29 @@ test('unit:e2e-tracking-history — the Tests page lists each E2E case with last
   const summary = (await call('tests', operator)).body;
   const entry = summary.cases.find((c: any) => c.id === 'tracked');
   assert.equal(summary.window, 20);
-  assert.equal(entry.history.length, 20, 'the summary reads at most the window of runs');
-  assert.equal(entry.runs, 25); assert.equal(entry.failures, 6);
+  assert.equal(entry.history, undefined, 'the list carries no run (GY-5617): its pass rate is over the 20 judged runs it counts');
+  assert.equal(entry.runs, 25); assert.equal(entry.failures, 6); assert.equal(entry.judged, 20);
   assert.equal(entry.latest.result, 'pass'); assert.equal(entry.latest.sha, sha(25)); assert.equal(entry.latest.environment, 'staging');
   assert.equal(entry.passRate, 19 / 20);
   assert.equal(entry.flaky, true); assert.match(entry.flakyReason, new RegExp(`passed and failed on commit ${sha(23).slice(0, 8)}`));
   assert.deepEqual(entry.e2e, { tags: ['api', 'tracked'], target: 'uat', required: false });
-  const failed = entry.history.find((run: CaseRun) => run.result === 'fail');
+  // The case's runs come from its own read when it is opened: a page of the newest 20, then the 5 older ones by `next`; the page of 50 the page asks for holds all 25.
+  const opened = (await call('tests/tracked/runs?limit=20', operator)).body;
+  assert.equal(opened.runs.length, 20);
+  assert.equal(opened.purpose, 'Case tracked', 'what the case checks is read with its runs');
+  const failed = opened.runs.find((run: CaseRun) => run.result === 'fail');
   assert.deepEqual(failed.e2e.failingStep, { index: 0, name: 'GET /api/tests', reason: 'expected status 200, got 503' });
-  const older = (await call(`tests/tracked/runs?before=${entry.history.at(-1).seq}&limit=50`, operator)).body;
+  const older = (await call(`tests/tracked/runs?before=${opened.next}&limit=50`, operator)).body;
   assert.equal(older.runs.length, 5); assert.ok(older.runs.every((run: CaseRun) => run.result === 'fail' && run.e2e?.failingStep));
+  assert.equal(older.next, null);
+  assert.equal((await call('tests/tracked/runs', operator)).body.runs.length, 25);
 
   // Recording is an operator's command bound to a registered revision.
   assert.equal((await call('scenarios/tracked/runs', worker, { revision: 1, runId: 'w', baseUrl: 'https://x.test', sha: null, environment: 'uat', durationMs: 1, outcome: 'pass', executed: 1, failingStep: null })).status, 403);
   assert.equal((await call('scenarios/tracked/runs', operator, { revision: 9, runId: 'r9', baseUrl: 'https://x.test', sha: null, environment: 'uat', durationMs: 1, outcome: 'pass', executed: 1, failingStep: null })).status, 404);
   assert.equal((await call('scenarios/tracked/runs', operator, { revision: 1, runId: 'r10', baseUrl: 'https://x.test', sha: null, environment: 'uat', durationMs: 1, outcome: 'fail', executed: 1, failingStep: null })).status, 400, 'a failure names its step');
 
-  // The page renders the case's outcome, commit, environment, pass rate, flaky flag and each failed run's step.
+  // The page renders the case's outcome, commit, environment, pass rate and flaky flag; no run is in it before the case's History opens.
   const html = renderToStaticMarkup(createElement(TestsView, { data: summary, view: 'cases', error: '', loading: false, filter: 'all', setFilter: () => {}, retry: () => {}, api: async () => ({}), canEdit: false }));
   const row = html.slice(html.indexOf('data-case="tracked"'));
   const text = row.slice(0, row.indexOf('</tr>')).replace(/<[^>]+>/g, ' ').replace(/&quot;/g, '"').replace(/\s+/g, ' ');
@@ -285,8 +291,8 @@ test('unit:e2e-tracking-history — the Tests page lists each E2E case with last
   assert.match(text, /passed 55555555 on staging/);
   assert.match(text, /95% of 20 runs/);
   assert.match(text, /flaky: passed and failed on commit 33333333/);
-  assert.match(text, /failed at step 1 GET \/api\/tests: expected status 200, got 503/);
-  assert.match(text, /e2e run run-25 · https:\/\/uat\.example\.test/);
+  assert.match(text, /History · 25 runs/);
+  assert.doesNotMatch(text, /failed at step|e2e run run-\d+/, 'the runs are read when History opens, never listed before');
   assert.match(row, /href="#case-tracked"/);
   assert.ok(scenarioDefinition(tracked).steps.length === 1);
 

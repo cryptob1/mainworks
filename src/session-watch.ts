@@ -381,8 +381,17 @@ export async function supervise(command: string, args: string[], epoch: number, 
               launch(file, words);
               return;
             }
+            // GY-5605: a SIGTERM (or its exit 143) the supervisor did not send takes the same one start more, in the same worktree.
+            const outside = !stopping && !ending && (code === 143 || signal === 'SIGTERM') ? 'terminated from outside Mainworks' : null;
+            if (outside && !reborrowed) {
+              reborrowed = true;
+              if (options.log) appendRunLogLine(options.log, 'stderr', `mainworks: the agent process was ${outside}; starting the session again under the same lease`);
+              launch(file, words);
+              return;
+            }
             // GY-5232: the ending names what the run printed last as its cause, so the flow's endings split by cause.
-            endAttempt(spent ? quotaExhaustedEnding : `the agent process exited (${signal ?? `code ${code}`}) while its lease was live${why ? `: ${why.line}` : ''}`, code ?? 1);
+            const cause = [outside, why?.line].filter(Boolean).join(': ');
+            endAttempt(spent ? quotaExhaustedEnding : `the agent process exited (${signal ?? `code ${code}`}) while its lease was live${cause ? `: ${cause}` : ''}`, code ?? 1);
           });
         };
         launch(containment?.command ?? command, containment?.args ?? args);

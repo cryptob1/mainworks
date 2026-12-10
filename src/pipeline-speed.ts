@@ -95,6 +95,25 @@ export function endLapsedAttempt(work: Work, lease: { epoch: number; expiresAt: 
 }
 
 /**
+ * GY-5621: the refusal three attempts in a row were released with before any session of theirs
+ * started, or null. A refusal like that repeats on every relaunch, so the release that ends the third
+ * blocks the item on it verbatim: dispatch stops and the blocker wakes the Lead once.
+ */
+function launchRefusal(work: Work): string | null {
+  const last = pipelineTimeline(work).attempts.slice(-3), cause = last[2]?.cause;
+  const started = (epoch: number) => (work.sessions ?? []).some(session => session.kind === 'implementation' && (session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1])) === epoch);
+  return last.length === 3 && cause && last.every(attempt => attempt.end === 'released' && attempt.cause === cause && !started(attempt.epoch)) ? cause : null;
+}
+export function stopLaunchRefusals(work: Work, now: Date) {
+  const refusal = work.blocker ? null : launchRefusal(work);
+  if (refusal) { work.blocker = refusal; work.blockedAt = now.toISOString(); }
+}
+/** GY-5621: a requirements revision or a rework decision clears a launch refusal blocker; a new release is the loop's to clear (cycle-close.ts). */
+export function clearLaunchRefusal(work: Work) {
+  if (work.blocker && work.blocker === launchRefusal(work)) { work.blocker = null; work.blockedAt = null; }
+}
+
+/**
  * GY-3510: three claims in a row that each expired within 5 minutes of claiming mean the workers
  * die at startup, so the item is blocked — dispatch stops — naming the last worker's exit reason.
  * A submitted, released or longer attempt among the last three breaks the run.

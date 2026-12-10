@@ -32,7 +32,7 @@ export async function auditInstalls(installs: AuditInstall[]) {
     coverage.push(report);
     if (!install.read) { report.externalBlockers.push(install.unavailable ?? 'No permitted agent credential is configured'); continue; }
     try {
-      const snapshot = await install.read('work-snapshot');
+      const snapshot = await install.read('work-snapshot?view=closed');
       const merged = (snapshot.work as Work[]).filter(w => w.delivery || w.observation?.merged);
       report.enumerated = merged.length;
       for (const key of report.requiredItems) if (!merged.some(w => w.key === key)) report.externalBlockers.push(`${key}: not present among enumerable merged items`);

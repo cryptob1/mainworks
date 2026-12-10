@@ -108,6 +108,19 @@ export const zaiRateLimitEnvelope = /"code"\s*:\s*"?\d+"?\s*,\s*"message"\s*:\s*
 /** The envelope names no reset: the account it spends is held this long (GY-2943). */
 export const zaiRateLimitHoldMs = 15 * 60_000;
 /**
+ * GY-5606: a 1302 that comes back within an hour of the account's last 1302 hold ending holds it 5 hours.
+ * Fifteen minutes send Builders back to a spent account whose one-word live check still passes.
+ */
+export const zaiRateLimitRepeatWindowMs = 3_600_000, zaiRateLimitRepeatHoldMs = 5 * 3_600_000;
+/** The account's last 1302 hold, kept on its registry record past the passing check that frees the account (GY-5606). */
+export interface RateLimitHold { reason: string; resetsAt: string }
+/** GY-5606: whether the last 1302 hold ended within the hour before `now`. */
+export const zaiRateLimitRepeat = (last: Pick<RateLimitHold, 'resetsAt'> | null | undefined, now: number): boolean =>
+  !!last && Date.parse(last.resetsAt) <= now && now - Date.parse(last.resetsAt) < zaiRateLimitRepeatWindowMs;
+/** GY-5606: `quota` is the account's standing 1302 hold — exhausted until the reset its last 1302 hold named. */
+export const zaiRateLimitHold = (quota: { state: string; resetsAt: string | null; lastRateLimit?: RateLimitHold | null }): boolean =>
+  quota.state === 'exhausted' && !!quota.resetsAt && quota.lastRateLimit?.resetsAt === quota.resetsAt;
+/**
  * Claude's own limit banners (GY-2962): `You've hit your session limit · resets 1:30am (America/Los_Angeles)`,
  * `You've reached your Fable limit. Run /usage-credits to continue or switch models with /model.` —
  * the provider speaking, judged by the same lead-of-line rules as every other notice.
@@ -128,14 +141,15 @@ const nextEightLocal = (now: number): string => {
 };
 /**
  * The reset a limit signal carries: the one its notice names, else the wording's own default —
- * the 429 envelope's 15 minutes (GY-2943), Claude's session and usage wordings' 6 hours and the
+ * the 429 envelope's 15 minutes, or 5 hours when it repeats within an hour of the account's last 1302
+ * hold ending (GY-2943, GY-5606), Claude's session and usage wordings' 6 hours and the
  * Fable wording's next 08:00 local (GY-2962), and OpenCode's free-usage wording's 6 hours (GY-5571). Every other notice that names no reset stays
  * unknown, so its account is held by the bounded unknown-reset window instead of a guess this
  * parser did not read (GY-2943).
  */
-export const limitSignalReset = (notice: string, resetsAt: string | null, now: number): string | null => {
+export const limitSignalReset = (notice: string, resetsAt: string | null, now: number, lastRateLimit?: RateLimitHold | null): string | null => {
   if (resetsAt) return resetsAt;
-  if (zaiRateLimitEnvelope.test(notice)) return new Date(now + zaiRateLimitHoldMs).toISOString();
+  if (zaiRateLimitEnvelope.test(notice)) return new Date(now + (zaiRateLimitRepeat(lastRateLimit, now) ? zaiRateLimitRepeatHoldMs : zaiRateLimitHoldMs)).toISOString();
   if (opencodeFreeUsageNotice.test(notice)) return new Date(now + opencodeFreeUsageHoldMs).toISOString();
   const claude = claudeLimitNotice.exec(notice);
   return claude ? (claude[1].toLowerCase() === 'fable' ? nextEightLocal(now) : new Date(now + claudeSessionLimitHoldMs).toISOString()) : null;

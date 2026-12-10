@@ -142,13 +142,16 @@ test('integration:tests-read-indexed — over the realistic seed and a live-size
     const ledgerLinks = new Map<string, { id: string; key: string; title: string; stage: string; criterion: string; text: string }[]>();
     for (const row of (await store.pool.query(`SELECT p AS proof, document->>'id' AS id, document->>'key' AS key, document->>'title' AS title, document->>'stage' AS stage, c->>'id' AS criterion, c->>'text' AS text ${criterionRows}p = ANY($1::text[])) ORDER BY number`, [ids.concat(revokedCase, 'realistic-seed').map(id => `e2e:${id}`)])).rows) ledgerLinks.set(row.proof.slice(4), [...(ledgerLinks.get(row.proof.slice(4)) ?? []), row]);
     const judgedRows = (await store.pool.query(`SELECT p AS proof, document->>'id' AS id, document->>'key' AS key, document->>'title' AS title, document->>'stage' AS stage, c->>'id' AS criterion, c->>'text' AS text, document->'evidence' AS evidence ${criterionRows}p LIKE 'manual:%' OR p IN (SELECT q->>'proof' FROM jsonb_array_elements(COALESCE(document->'closedQuestions', '[]'::jsonb)) q)) ORDER BY number`)).rows;
-    const judged = new Map<string, { proof: string; link: any; record: any }>();
+    const judged = new Map<string, { proof: string; key: string; criteria: string[]; record: any }>();
     for (const row of judgedRows) {
       const existing = judged.get(`${row.key} ${row.proof}`);
-      if (existing) { existing.link.criteria.push({ id: row.criterion, text: row.text }); continue; }
+      if (existing) { existing.criteria.push(row.criterion); continue; }
       const latest = ((row.evidence ?? []) as Work['evidence']).filter(entry => entry.proof === row.proof && entry.trusted && !entry.revocation).at(-1);
-      judged.set(`${row.key} ${row.proof}`, { proof: row.proof, link: { id: row.id, key: row.key, title: row.title, stage: row.stage, criteria: [{ id: row.criterion, text: row.text }] }, record: latest ? { result: latest.result, producer: latest.producer, at: latest.at } : null });
+      judged.set(`${row.key} ${row.proof}`, { proof: row.proof, key: row.key, criteria: [row.criterion], record: latest ? { result: latest.result, producer: latest.producer, at: latest.at } : null });
     }
+    // GY-5617: the list names each item by key, its id and stage once in `items`; its title and criteria's words come with the opened case.
+    const items = tests.body.items as Record<string, { id: string; stage: string }>;
+    const linkFacts = (id: string) => (ledgerLinks.get(id) ?? []).map((row: any) => [row.id, row.key, row.title, row.stage, [{ id: row.criterion, text: row.text }]]);
 
     const byId = new Map<string, any>(tests.body.cases.map((entry: any) => [entry.id, entry]));
     assert.equal(tests.body.cases.filter((entry: any) => ids.includes(entry.id)).length, cases, 'every case of the ledger is listed');
@@ -156,18 +159,29 @@ test('integration:tests-read-indexed — over the realistic seed and a live-size
       const entry = byId.get(id), totals = ledgerTotals.get(id)!;
       assert.deepEqual([entry.runs, entry.failures], [totals.runs, totals.failures], `${id}: runs and failures as the ledger counts them`);
       assert.equal(entry.lastFailure?.at ?? null, ledgerLastFailure.get(id) ?? null, `${id}: the last failure as the ledger holds it`);
-      assert.deepEqual(entry.history.map((run: any) => run.at), ledgerWindow.get(id), `${id}: the newest runs, newest first`);
+      assert.equal(entry.history, undefined, `${id}: the list carries no run (GY-5617)`);
       assert.equal(entry.latest?.at ?? null, ledgerWindow.get(id)![0], `${id}: the latest run is the newest`);
       for (const place of ['trial', 'served']) assert.equal(entry.matrix[place]?.at ?? null, ledgerPlaced.get(`${id}:${place}`) ?? null, `${id}: its newest ${place} run as the ledger holds it`);
-      assert.deepEqual(entry.links.map((link: any) => [link.id, link.key, link.title, link.stage, link.criteria]), (ledgerLinks.get(id) ?? []).map((row: any) => [row.id, row.key, row.title, row.stage, [{ id: row.criterion, text: row.text }]]), `${id}: no item's criterion names it`);
+      assert.deepEqual(entry.links.map((key: string) => [items[key]!.id, key, items[key]!.stage]), (ledgerLinks.get(id) ?? []).map((row: any) => [row.id, row.key, row.stage]), `${id}: no item's criterion names it`);
     }
     const revokedEntry = byId.get(revokedCase);
     assert.deepEqual([revokedEntry.runs, revokedEntry.failures, revokedEntry.latest, revokedEntry.lastFailure], [2, 0, null, null], 'a withdrawn failure is no failure and decides no result');
-    assert.ok(revokedEntry.history.every((run: any) => run.withdrawn), 'closed or not, the item\'s revoked records withdraw their runs');
+    const revokedRuns = (await api(served.url, ownerToken, `tests/${revokedCase}/runs`)).body.runs;
+    assert.deepEqual([revokedRuns.length, revokedRuns.every((run: any) => run.withdrawn)], [2, true], "closed or not, the item's revoked records withdraw its runs, which a case opened reads marked");
+
+    // ── A case opened: its runs page from its own read, the newest first, as the ledger holds them. ──
+    for (let at = 0; at < ids.length; at += 50) await Promise.all(ids.slice(at, at + 50).map(async id => {
+      const page = await api(served.url, ownerToken, `tests/${id}/runs?limit=${runsPerCase}`);
+      assert.equal(page.status, 200, JSON.stringify(page.body).slice(0, 300));
+      assert.deepEqual(page.body.runs.map((run: any) => run.at), ledgerWindow.get(id), `${id}: the newest runs, newest first`);
+      assert.equal(page.body.runs[0].result, byId.get(id).latest.result, `${id}: the newest run is the result the list shows`);
+      assert.deepEqual(page.body.links.map((link: any) => [link.id, link.key, link.title, link.stage, link.criteria]), linkFacts(id), `${id}: the items that need it, in their own words`);
+    }));
     assert.deepEqual(revokedEntry.links, [], 'a closed item links no case');
-    assert.deepEqual(tests.body.manual, [{ proof: manualProof, link: { id: manual.id, key: manual.key, title: manual.title, stage: manual.stage, criteria: [{ id: 'AC-2', text: 'The live page leaves its loading line' }] }, record: { result: 'pass', producer: producer.id, at: manual.evidence.at(-1)!.at } }], 'the manual proof is judged on its record');
+    assert.deepEqual(tests.body.manual, [{ proof: manualProof, key: manual.key, criteria: ['AC-2'], record: { result: 'pass', producer: producer.id, at: manual.evidence.at(-1)!.at } }], 'the manual proof is judged on its record');
+    assert.deepEqual(items[manual.key], { id: manual.id, stage: manual.stage }, "the manual proof's item is in the list's items");
     assert.deepEqual([...judged.values()], tests.body.manual, 'the ledger holds exactly the judged proofs the read answers');
-    assert.deepEqual(byId.get('realistic-seed').links.map((link: any) => link.key), ledgerLinks.get('realistic-seed')!.map((row: any) => row.key), "the seed's delivered items link their case");
+    assert.deepEqual(byId.get('realistic-seed').links, ledgerLinks.get('realistic-seed')!.map((row: any) => row.key), "the seed's delivered items link their case");
 
     // ── What the read touches: no statement opens work_items or scans scenario_runs. ──
     const onLedger = recorded.filter(statement => /\b(work_items|scenario_runs)\b/.test(statement.text));

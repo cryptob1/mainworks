@@ -13,6 +13,7 @@ import type { DispatchRequest } from '../src/model/dispatch.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
+import { settledDeliveries } from '../src/server/work-view.js';
 
 // GY-4353: review p90 is 37 minutes. Lead status splits each review into waiting for a reviewer (request to session
 // start) and the reviewer running (start to verdict), with the three slowest reviews, from the recorded review sessions.
@@ -61,8 +62,9 @@ test('integration:review-time-split — lead status deliverySpeed shows review w
   const directory = await temporaryDirectory('review-time-split');
   const config = loopConfig({ url, credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'review-time-split-root' });
-  const masterApi = (path: string) => apiOk(url, coordinatorToken, path, { headers: { 'X-Mainworks-Command': 'master status' }, signal: AbortSignal.timeout(60_000) });
-  const snapshot = await masterApi('work-snapshot');
+  // GY-5616: master status reads the settled deliveries by naming the view in its header, which a stand-in forwards.
+  const masterApi = (path: string, _credential?: string, _timeout?: number, view: Record<string, string> = {}) => apiOk(url, coordinatorToken, path, { headers: { 'X-Mainworks-Command': 'master status', ...view }, signal: AbortSignal.timeout(60_000) });
+  const snapshot = await masterApi('work-snapshot', undefined, undefined, settledDeliveries);
   assert.equal(snapshot.work.filter((work: { summary?: boolean }) => work.summary).length, 3, 'three of the merged items are served as summaries');
 
   const status = await masterStatusReport(root, config, masterApi, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);

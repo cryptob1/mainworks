@@ -655,7 +655,8 @@ export default function MapPage(dashboard: Dashboard) {
     gateMerges={status?.gateMerges ?? []}
     readTraced={id => Promise.all([api(`work/${encodeURIComponent(id)}`), api(`work/${encodeURIComponent(id)}/timings`)])
       .then(([item, timings]: [Work, { releasedAt?: string | null }]) => ({ item, releasedAt: timings?.releasedAt ?? null }))}
-    canInvestigate={status?.actor?.role !== 'reader' && status?.actor?.role !== 'reporter'}
+    // GY-5631: the Map opens before the status answers; until it names who is signed in, nobody may file an investigation.
+    canInvestigate={!!status?.actor?.role && status.actor.role !== 'reader' && status.actor.role !== 'reporter'}
     source={source}
     openAsk={openAsk}
     investigating={investigating}

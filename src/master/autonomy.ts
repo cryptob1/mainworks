@@ -9,6 +9,7 @@ import { writeHarnessPermissions } from '../harness.js';
 import type { Work } from '../model.js';
 import { type EnvironmentKind, environmentKinds, type MasterConfig, masterConfigSchema, selectReviewerProfile } from './profiles.js';
 import { externalCredential, loadStoredMasterConfig } from './config.js';
+import { settledDeliveries, type PlaneRead } from '../server/work-view.js';
 import { assertOutsideWorktrees, atomicPrivateText, atomicPrivateWrite, readCredentialFile } from '../private-file.js';
 import { setupAgentEnvironments } from './environments.js';
 import { withLaunchedRuntime } from './launch.js';
@@ -133,7 +134,7 @@ export async function registeredReview<T>(config: MasterConfig, args: string[], 
 
 export const autonomySubcommands = ['autonomy', 'create', 'release', 'hold', 'horizon', 'message', 'unblock', 'defer', 'requirements', 'rework', 'attest', 'restart', 'environments'] as const;
 export interface AutonomyDependencies {
-  coordinator: (path: string) => Promise<any>;
+  coordinator: PlaneRead;
   readSecret: () => Promise<string>;
   agents: () => HerdrAgent[] | Promise<HerdrAgent[]>;
   daemonLock: () => Promise<{ pid: number; host: string; heartbeatAt: string } | null>;
@@ -156,7 +157,7 @@ export async function runAutonomyCommand(root: string, config: MasterConfig, id:
   const operator = () => agentToken(root, config, 'operatorAgent');
   const snapshotItem = async (key: string | undefined) => {
     if (!key) throw new Error(`Use master ${id} GY-N …`);
-    const snapshot = await deps.coordinator('work-snapshot'), found = snapshot.work.find((work: Work) => work.id === key || work.key === key);
+    const snapshot = await deps.coordinator('work-snapshot', undefined, undefined, settledDeliveries), found = snapshot.work.find((work: Work) => work.id === key || work.key === key);
     // A settled delivery is a summary in the snapshot (GY-422); intent reads its whole document.
     if (!found) throw new Error(`Unknown work item ${key}`); return wholeDocument(found, deps.coordinator);
   };

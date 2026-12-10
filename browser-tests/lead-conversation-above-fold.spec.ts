@@ -19,7 +19,8 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
   try {
     const [{ url }] = await Promise.race([ready, failed]) as [{ url: string }];
     const doneCount = Math.max(0, Number(process.env.LEAD_VIEWPORT_DONE_COUNT ?? 4000));
-    const snapshot = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: 'Bearer viewport-owner' } }).then(response => response.json());
+    // GY-5616: the workload's settled deliveries are read by naming the view; the snapshot with no view holds the open items alone.
+    const snapshot = await fetch(`${url}/api/work-snapshot?view=bounded`, { headers: { Authorization: 'Bearer viewport-owner' } }).then(response => response.json());
     expect(snapshot.work.filter((item: { stage: string }) => item.stage === 'done')).toHaveLength(doneCount);
     expect(snapshot.work).toHaveLength(30 + doneCount);
     // GY-5134: BROWSER_BURST_LATE_LOAD_MS holds sign-in's first snapshot past expect's 5 s, as a loaded trial host does.

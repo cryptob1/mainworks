@@ -130,7 +130,8 @@ test('e2e:event-stage-stored — after an item changes stage on a running test i
   const directory = await temporaryDirectory('event-stage-stored');
   const config = loopConfig({ url, credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'event-stage-stored-root' });
-  const masterApi = (path: string) => apiOk(url, coordinatorToken, path, { headers: { 'X-Mainworks-Command': 'master status' }, signal: AbortSignal.timeout(60_000) });
+  // GY-5616: master status names the settled deliveries in its view header, which this stand-in forwards.
+  const masterApi = (path: string, _credential?: string, _timeout?: number, view: Record<string, string> = {}) => apiOk(url, coordinatorToken, path, { headers: { 'X-Mainworks-Command': 'master status', ...view }, signal: AbortSignal.timeout(60_000) });
   const status = await masterStatusReport(root, config, masterApi, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
   // Master status reads the newest 50 merged items: the one just merged and 49 seeded ones, every one measured.
   assert.deepEqual(status.deliverySpeed.unmeasured, []);

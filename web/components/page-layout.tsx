@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import { useState, type ReactNode, type Ref } from 'react';
 
 /**
  * The one page shell every dashboard page is built from (GY-3321, GY-3322): the page heading — the
@@ -28,4 +28,11 @@ export function EmptyState({ title, action, children }: { title: ReactNode; acti
 /** Collapsed by default: what the default view leaves out, one click away. */
 export function MoreDetails({ summary, className, children, detailsRef }: { summary: ReactNode; className?: string; children?: ReactNode; detailsRef?: Ref<HTMLDetailsElement> }) {
   return <details className={className ? `${className} more-details` : 'more-details'} ref={detailsRef}><summary>{summary}</summary>{children}</details>;
+}
+
+const pageSize = 50;
+/** GY-3559: a long list shows 50 rows; each press of Show more adds 50. Give it a key that changes with the list's filter, so a new list starts at 50 again. */
+export function Paged({ total, children }: { total: number; children(limit: number): ReactNode }) {
+  const [limit, setLimit] = useState(pageSize);
+  return <>{children(limit)}{total > limit && <button type="button" className="show-more" onClick={() => setLimit(limit + pageSize)}>Show {Math.min(pageSize, total - limit)} more</button>}</>;
 }

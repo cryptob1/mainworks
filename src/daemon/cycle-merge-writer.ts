@@ -23,7 +23,7 @@ import { heavyJobsDirectory, readHeavyDrain, slotsDirectoryVariable, testMergeLa
 import { adoptTrialRun, launchTrialRun, stopTrialRun, trialRunsDirectory, type TrialRunHandle, type TrialRunRequest } from '../merge-writer/trial-run.js';
 import { landingBranchFor } from '../model/project-applications.js';
 import { loadProjectDelivery } from '../model-boundary/project-applications.js';
-import { gateFailedNamingNoTest, gateRecordPath, readGateRecord } from '../batch-gate.js';
+import { gateFailedNamingNoTest, gateRecordPath, mainRed, readGateRecord, waitsForGreenMain } from '../batch-gate.js';
 import { afterGateRevert, gatePushHold, notePushHeld } from './gate-revert-hold.js';
 import { isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, e2eProofsOf, firstParentHolds, keyReusedRefusal, mergeOne, mergeRecordStatus, mergeQueue, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, smokeStepCount, staleLeaseRejection, conflictRefusalHeld, type MergeOutcome, type MergePorts, type MergeRecordEvent } from '../merge-writer/executor.js';
 import { baseRevertAttempt, fileOwedRelands, reconcileServeRevert, reworkOwedCulprits, serveRevertAttempt, settleFlights, syncServeRevertLedger, type Flight } from './cycle-merge-reverts.js';
@@ -232,9 +232,10 @@ async function tipFailureHolds(reads: MergeWriterReads, due: readonly Work[], ex
 }
 const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]): Promise<TipHold> => {
   const record = due.length ? gateRedRecord(reads) : null;
-  return record
-    ? tipFailureHolds(reads, due, work => isHotfix(work) || isGateRepair(work) || isBaseRepair(work), tip => gateFailedNamingNoTest(record, tip) ? (record.lastOutcome?.reason ?? 'the batch gate failed naming no failing test') : null)
-    : Promise.resolve({ red: false, held: new Set<string>(), reason: '' });
+  if (record) return tipFailureHolds(reads, due, work => isHotfix(work) || isGateRepair(work) || isBaseRepair(work), tip => gateFailedNamingNoTest(record, tip) ? (record.lastOutcome?.reason ?? 'the batch gate failed naming no failing test') : null);
+  // GY-5632: stop the line — while main's release check last failed a case (or held), only priority-0 heads land.
+  const red = due.length && reads.gate ? mainRed(readGateRecord(gateRecordPath(reads.gate.root))) : null;
+  return Promise.resolve(red ? { red: true, held: new Set(due.filter(waitsForGreenMain).map(work => work.id)), reason: `main red (${red})` } : { red: false, held: new Set<string>(), reason: '' });
 };
 
 /** A revert running beside the cycle: a serve revert (GY-2990) or a base-failure revert (GY-4779). */
