@@ -3,7 +3,7 @@ import type { Work } from '../model.js';
 import { setting } from '../setting.js';
 
 /** How often the background refresher recomputes, and the oldest answer a read is given without waiting. */
-export const statusRefreshMs = 5_000, statusMaxAgeMs = 10_000;
+const statusRefreshMs = 5_000, statusMaxAgeMs = 10_000;
 /**
  * The test suite (src/cli/test-isolation.ts) sets MAINWORKS_STATUS_REFRESH=off: its tests change the ledger and read
  * status and the board at once, so there each read computes its own answer, as every read did before GY-5660.
@@ -53,10 +53,4 @@ export async function refreshed<T>(key: object, compute: () => Promise<T>, now =
   if (!job.last || now - job.last.at > statusMaxAgeMs) await job.running;
   if (!job.last) throw job.error;
   return job.last;
-}
-/** Drops KEY's stored result and stops its refresher: a test that changes what status reads and reads again at once. */
-export function forgetRefreshed(key: object) {
-  const job = refreshers.get(key);
-  if (job?.timer) clearTimeout(job.timer);
-  refreshers.delete(key);
 }
