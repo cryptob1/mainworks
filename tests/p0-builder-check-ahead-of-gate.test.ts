@@ -187,6 +187,7 @@ test('unit:p0-builder-check-ahead-of-gate — AC-1: with its build machine gone,
   const ordinary = check({ ...trial, key: 'GY-L2', priority: 2 }, droppedMachine);
   stops.push(ordinary.stop);
   await until(() => ordinary.lines.length > 0 || ordinary.ended(), 'the priority-2 run says why it waits', 60_000, 50);
+  if (!ordinary.lines.length) assert.fail(`the priority-2 run ended without waiting: ${String(await ordinary.result)}`);
   assert.deepEqual(ordinary.lines, [gateLine], 'a priority 1-3 item\'s check still waits for the release check');
   assert.deepEqual(heldSlots(slots).map(entry => entry.owner?.step), ['batch gate'], 'a run waiting for this machine holds no slot of its own');
   assert.ok(!existsSync(marker), 'the priority-2 run has not run its check');
