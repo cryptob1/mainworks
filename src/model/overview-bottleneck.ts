@@ -32,7 +32,7 @@ const bottleneckWakeMs = 30 * 60_000;
 
 const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'machine-benched': 'Test machine benched', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
 
-type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number; step?: string | null; failing?: string[]; held?: string; tip?: string; timedOut?: { times: number; step: string | null; next: string } } | null };
+type Status = StatusSnapshot & { mergesPaused?: { red: string; count: number; since: string; line: string } | null } & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number; step?: string | null; failing?: string[]; held?: string; tip?: string; timedOut?: { times: number; step: string | null; next: string } } | null };
 
 /** GY-5250: an in-flight release check that spent most of its run waiting for test slots names that wait, never a fix for main. */
 export function releaseSlotWaitLine(releaseCheck: Status['releaseCheck'], now: number): string | null {
@@ -71,6 +71,9 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   const live = (item: Work | undefined) => item?.lease && Date.parse(item.lease.expiresAt) > now ? item.lease.owner : null;
   const subject = (item: Work | undefined) => item ? { id: item.id, key: item.key, title: item.title } : null;
   const incident = incidentsFromStatus(status, list, now)[0];
+  // GY-5632: approved heads waiting for a red main to verify is the one line, in place of the release delay it causes.
+  const paused = status.mergesPaused;
+  if (paused) return { title: paused.line, at: paused.since, owner: 'Lead', worker: null, count: paused.count, list: 'Queued', item: null, next: `Fix ${paused.red} on main; the waiting heads land once the release check verifies main` };
   if (incident?.kind === 'release-check' && status.releaseCheck?.since) {
     const delay = deployWait ? null : releaseDelayCause(status.releaseCheck, now);
     return { title: delay ? `Release delayed: ${delay.cause}` : 'Release delayed', at: status.releaseCheck.since, owner: 'Lead', worker: null, count: Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0, list: 'Awaiting release', item: null, next: deployWait ?? delay!.next,
