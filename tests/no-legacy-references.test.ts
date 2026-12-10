@@ -6,11 +6,27 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 import { legacyName as legacy } from "../bin/legacy-names.mjs";
-const migration = 'bin/legacy-names.mjs';
+// GY-5674: honour tests/old-names.txt as tests/no-old-name.test.ts does: it, its `path P` files and its allowed names are exempt.
+const allowlist = 'tests/old-names.txt';
+const entries = readFileSync(new URL('old-names.txt', import.meta.url), 'utf8').split('\n').filter(line => line.trim() && !line.startsWith('#'));
+const exempt = new Set([allowlist, ...entries.filter(line => line.startsWith('path ')).map(line => line.slice(5).trim())]);
+const allowed = entries.filter(line => !line.startsWith('path ')).map(line => new RegExp(line, 'g'));
+
+/** Tracked paths whose name or content spells the former product name outside the exempt files. */
+export function legacyReferences(paths: string[]): string[] {
+  const pattern = new RegExp(legacy, 'i');
+  return paths.filter(path => !exempt.has(path) && (pattern.test(path) || pattern.test(allowed.reduce((rest, name) => rest.replace(name, ''), readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')))));
+}
+
+const tracked = () => execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 
 test(`unit:no-legacy-references — tracked paths and content use Mainworks outside the sole migration module`, () => {
-  const paths = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
-  const pattern = new RegExp(legacy, 'i');
-  const matches = paths.filter(path => path !== migration && (pattern.test(path) || pattern.test(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'))));
-  assert.deepEqual(matches, [], 'only the named migration module may contain the former product name');
+  assert.deepEqual(legacyReferences(tracked()), [], 'only the named migration module may contain the former product name');
+});
+
+test(`unit:no-legacy-references-pinned — the allowlist and the historical files it records are exempt; any other path naming the old name is reported`, () => {
+  const paths = tracked();
+  for (const path of ['bin/legacy-names.mjs', allowlist, 'design/map/reference.html']) assert.ok(paths.includes(path), `${path} is tracked`);
+  assert.deepEqual(legacyReferences(paths), []);
+  assert.deepEqual(legacyReferences([...paths, `bin/${legacy}.mjs`]), [`bin/${legacy}.mjs`]);
 });
