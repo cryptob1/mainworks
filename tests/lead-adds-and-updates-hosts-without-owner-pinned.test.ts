@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-// GY-5676: the rename sweep left the stand-in pre-GY-3891 launcher exporting GRAPHYARD_SHIM while its
-// update-shim body read MAINWORKS_SHIM, and left brokenbox's sshd accepting GRAPHYARD_SIGNERS while the
+// GY-5676: the rename sweep left the stand-in pre-GY-3891 launcher exporting the old-name SHIM variable while its
+// update-shim body read MAINWORKS_SHIM, and left brokenbox's sshd accepting the old-name SIGNERS variable while the
 // coordinator sends MAINWORKS_SIGNERS, so every full run failed with KeyError: 'MAINWORKS_SHIM'.
 // The stand-ins must speak the variable names the real launcher and sshd config use.
 
