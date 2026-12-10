@@ -40,7 +40,8 @@ export interface Dashboard {
   editingRequirements: boolean; setEditingRequirements(value: boolean | ((value: boolean) => boolean)): void;
   /** Bumped on sign-out so a stale response never lands in a newer session. */
   sessionEpoch: RefObject<number>;
-  api(path: string, data?: unknown, signal?: AbortSignal): Promise<any>;
+  /** With `etags`, a GET sends the ETag it last got for `path` and answers null when the server says nothing changed (304). */
+  api(path: string, data?: unknown, signal?: AbortSignal, etags?: Map<string, string>): Promise<any>;
   refresh(epoch: number): Promise<void>;
   action(id: string, command: string, data?: unknown): Promise<void>;
   setError(message: string): void;

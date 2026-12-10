@@ -48,11 +48,12 @@ type GoalPace = { day: Partial<Pick<FlowNumbers, 'goalMergesPerDay' | 'merges' |
  * day's merges that were fixes, never the raw merge count. The Lead page's 'Fixes merged' line (GY-5596) adds the fixes' count by source; here both figures are worded short ('Milestones 3/day · 22% fixes')
  * so both fit the phone's row beside the whole fault status. A failed read keeps the last value with its age, which trims first. While the
  * first read is on its way there are no words: the pill shows the snapshot's figures in their place (MainTopBar).
+ * GY-5661: on the Overview the fixes share is left out: its outcome line shows it beside its limit.
  */
-export function goalPaceWords(pace: Exclude<GoalPace, 'loading'>, now: number): string {
+export function goalPaceWords(pace: Exclude<GoalPace, 'loading'>, now: number, withShare = true): string {
   if (pace === 'failed') return 'Milestone merges unavailable';
   const merges = pace.day?.merges ?? 0, reactive = pace.day?.reactiveMerges ?? 0, perDay = Math.round(pace.day?.goalMergesPerDay ?? 0);
-  const share = merges > 0 ? ` · ${Math.round(100 * reactive / merges)}% fixes` : '';
+  const share = withShare && merges > 0 ? ` · ${Math.round(100 * reactive / merges)}% fixes` : '';
   const minutes = Math.max(0, Math.floor((now - pace.at) / 60_000));
   const age = pace.failed ? ` · ${minutes < 1 ? 'just now' : `${formatDuration(minutes)} ago`}` : '';
   return `${perDay ? `Milestones ${perDay}/day` : 'No milestone merges yet'}${share}${age}`;
@@ -329,7 +330,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const { faults, minutesAgo } = caretakerSummary(status, work, now);
   const checking = unread && dashboard.connected;
   // GY-5426: until /api/flow has a report — its first computation over a real ledger is slow — the pill keeps the snapshot's figures in the headline's place, never a Reading line.
-  const pace = useGoalPace(dashboard.api, dashboard.counts), paceWords = pace === 'loading' ? null : goalPaceWords(pace, now);
+  const pace = useGoalPace(dashboard.api, dashboard.counts), paceWords = pace === 'loading' ? null : goalPaceWords(pace, now, dashboard.view !== 'home' || !!dashboard.selected);
 
   const go = (section: Section) => goTo(dashboard, section);
   // The place in view, marked in the menu's places as MainNav marks its links.

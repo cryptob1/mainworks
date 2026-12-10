@@ -20,7 +20,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     const pill = page.locator('header.main-top-bar .caretaker-pill'), pace = pill.locator('.goal-pace-line');
     for (const [id] of pages) {
       await open(page, id);
-      await expect(pace, `${id}: the header pill names goal velocity at ${viewport.width} px`).toHaveText('Milestones 3/day · 22% fixes', { timeout: 15_000 });
+      // GY-5661: Overview's pill leaves the share of fixes to its outcome line, which shows it beside its limit.
+      await expect(pace, `${id}: the header pill names goal velocity at ${viewport.width} px`).toHaveText(id === 'home' ? 'Milestones 3/day' : 'Milestones 3/day · 22% fixes', { timeout: 15_000 });
       await expect(pace, `${id}: the header pill leads with no raw merge count at ${viewport.width} px`).not.toContainText('merged');
       // Both figures read whole on the pill's one line, the phone's included: the line is never cut to an ellipsis.
       const cut = await pace.evaluate(node => node.scrollWidth > node.clientWidth);

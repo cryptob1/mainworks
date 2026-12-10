@@ -8,6 +8,7 @@ import { applyRegistryMutation } from '../../src/model-boundary/registry.js';
 import { emptyRegistry, foldObservation, proposedRuntimes } from '../../src/model/registry';
 import { costSummary } from '../../src/model/token-costs';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../../src/flow-numbers';
+import { outcomeLimits, outcomeReadings } from '../../src/outcome-limits';
 import { NOW, boardWork } from '../ui-board';
 import { knowledgeAt } from '../../src/architecture/knowledge';
 import { knowledgeOf, tangledRepository } from '../map-world';
@@ -34,7 +35,8 @@ export const mergedItems: FlowItem[] = [
   ...Array.from({ length: 14 }, (_, i) => merged(10 + i, (30 + i * 8) * 60, 'Ship checkout')),
 ];
 export const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(mergedItems, hours, NOW)]));
-export const flow = { ...windows, attention: flowAttention(windows['24h']), asOf: iso(-30_000), ageSeconds: 30 };
+// GY-5661: the four outcome numbers beside the default limits, as the server adds them.
+export const flow = { ...windows, attention: flowAttention(windows['24h']), limits: outcomeLimits(), outcomes: outcomeReadings(windows['24h'], outcomeLimits()), asOf: iso(-30_000), ageSeconds: 30 };
 
 export const registry = (() => {
   const document = applyRegistryMutation(emptyRegistry(), 'apply', {

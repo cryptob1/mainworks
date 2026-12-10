@@ -1,4 +1,8 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Services } from './routes.js';
+import { stateDirectory } from '../install/layout.js';
 import { mainworksRepository } from '../scenarios.js';
 import { servingReport } from '../deploy-watch.js';
 import type { ArchitectureDocument } from '../architecture/extract.js';
@@ -18,8 +22,8 @@ export const sameRepository = (a: string, b: string) => a.toLowerCase() === b.to
 const defaultEmptyReason = 'The map appears here once the main branch has been read.';
 const readFailedEmptyReason = 'Could not read the main branch — check that main exists and the loop can fetch it.';
 
-/** What serves and the graph stored for it: the served revision's, else its nearest stored ancestor's. GY-4979's overlays draw on the same graph. */
-export async function shownArchitecture(services: Services, repository: string) {
+/** What serves the repository now and main's tip: the cheap part of every Map read, and the first part of its cache key. */
+async function servingNow(services: Services, repository: string) {
   const { engine } = services;
   const own = sameRepository(repository, services.repository);
   const isMainworks = sameRepository(repository, mainworksRepository);
@@ -29,7 +33,13 @@ export async function shownArchitecture(services: Services, repository: string) 
   const watched = own && isMainworks ? services.production?.status() : null;
   const served = serving?.commit ?? (watched?.observedAt && !watched.error ? watched.serving ?? null : null);
   const target = served ?? serving?.main ?? null;
-  const pool = engine.store.pool;
+  return { own, servingRoot, read, serving, served, target };
+}
+
+/** What serves and the graph stored for it: the served revision's, else its nearest stored ancestor's. GY-4979's overlays draw on the same graph. */
+export async function shownArchitecture(services: Services, repository: string, now?: Awaited<ReturnType<typeof servingNow>>) {
+  const { own, servingRoot, read, serving, served, target } = now ?? await servingNow(services, repository);
+  const pool = services.engine.store.pool;
   // GY-5166: pick the graph by revision alone and load only its document; reading every stored document in the window
   // to pick one made each Map read take seconds per few hundred merges, so on the live install it never answered.
   let row: { revision: string; same_as: string | null } | undefined;
@@ -50,8 +60,8 @@ export async function shownArchitecture(services: Services, repository: string) 
 }
 
 /** What serves, the knowledge base for it, and how the loop's last pass went: the whole of the Map's reply that comes from storage. */
-export async function shownKnowledge(services: Services, repository: string) {
-  const shown = await shownArchitecture(services, repository);
+export async function shownKnowledge(services: Services, repository: string, now?: Awaited<ReturnType<typeof servingNow>>) {
+  const shown = await shownArchitecture(services, repository, now);
   const { read, graph } = shown;
   const stateRows = (await services.engine.store.pool.query(
     "SELECT kind, data FROM loop_state WHERE scope = 'architecture' AND kind IN ('error', 'progress') AND id = $1",
@@ -88,4 +98,57 @@ export async function shownKnowledge(services: Services, repository: string) {
   }
   const knowledge = graph ? knowledgeAt(graph, rulings, asks, briefs, mergesBehind) : null;
   return { ...shown, knowledge, progress, readError, nextRetryAt, emptyReason: graph ? null : (readError ? readFailedEmptyReason : defaultEmptyReason) };
+}
+
+/** The serve history's last commit other than `served` — a rollback when `served` is its ancestor. */
+function previousServed(root: string, served: string): string | null {
+  let lines: string[];
+  try { lines = readFileSync(join(stateDirectory(root), 'serve-history.jsonl'), 'utf8').split('\n'); } catch { return null; }
+  for (const line of lines.reverse()) {
+    try { const commit = (JSON.parse(line) as { commit?: unknown }).commit; if (typeof commit === 'string' && commit !== served) return commit; } catch { /* blank or malformed */ }
+  }
+  return null;
+}
+
+/** One digest of everything stored that the Map's reply is built from: the graphs, asks, rulings, briefs and the loop's last pass. */
+const storedStamp = `SELECT
+  (SELECT count(*) || '/' || coalesce(max(created_at)::text, '') FROM architecture_graphs WHERE repository = $1) AS graphs,
+  (SELECT md5(coalesce(string_agg(t::text, '' ORDER BY t::text), '')) FROM architecture_asks t WHERE repository = $1) AS asks,
+  (SELECT md5(coalesce(string_agg(t::text, '' ORDER BY t::text), '')) FROM architecture_rulings t WHERE repository = $1) AS rulings,
+  (SELECT md5(coalesce(string_agg(t::text, '' ORDER BY t::text), '')) FROM architecture_briefs t WHERE repository = $1) AS briefs,
+  (SELECT md5(coalesce(string_agg(t.data::text, '' ORDER BY t.kind), '')) FROM loop_state t WHERE scope = 'architecture' AND kind IN ('error', 'progress') AND id = $2) AS state`;
+
+type MapEntry = { key: string; shown: Awaited<ReturnType<typeof shownKnowledge>>; body: string; etag: string };
+const cached = new WeakMap<Services, Map<string, MapEntry>>();
+
+/**
+ * GY-5659: the Map's reply (GET /api/architecture), its ETag and the knowledge behind it, built once per revision tuple —
+ * what serves, main, the serve before it, and what is stored — and served from memory until one of them moves.
+ */
+export async function architectureMap(services: Services, repository: string): Promise<MapEntry> {
+  const now = await servingNow(services, repository);
+  const previous = now.served && now.servingRoot ? previousServed(now.servingRoot, now.served) : null;
+  const stamp = (await services.engine.store.pool.query(storedStamp, [repository, repository.toLowerCase()])).rows[0];
+  const key = JSON.stringify([now.serving?.commit, now.serving?.main, now.served, previous, stamp]);
+  const entries = cached.get(services) ?? new Map<string, MapEntry>();
+  cached.set(services, entries);
+  const hit = entries.get(repository);
+  if (hit?.key === key) return hit;
+  const shown = await shownKnowledge(services, repository, now);
+  const { read, serving, served, target, ancestors, row, knowledge, progress, readError, nextRetryAt, emptyReason } = shown;
+  const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
+  const inAncestors = !!row && ancestors.includes(row.revision);
+  const body = JSON.stringify({
+    repository, main: serving?.main ?? null, served, shown: row?.revision ?? null,
+    pending: row && target && row.revision !== target && (served || inAncestors) ? target : null, rolledBackFrom,
+    sameAs: row?.same_as ?? null,
+    knowledge,
+    progress,
+    readError,
+    nextRetryAt,
+    emptyReason,
+  });
+  const entry = { key, shown, body, etag: `"${createHash('sha1').update(body).digest('base64url')}"` };
+  entries.set(repository, entry);
+  return entry;
 }

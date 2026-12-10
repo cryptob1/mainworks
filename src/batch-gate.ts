@@ -30,6 +30,7 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
+import { gatedCases, rerunKey, stepKey } from './model/gate-steps.js';
 import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
@@ -43,6 +44,8 @@ export const gateCeilingMs = 90 * 60_000;
 export const diagnosticsIntervalMs = 24 * 60 * 60_000;
 
 const gateRunsWindow = 5;
+/** GY-5661: release check outcomes kept, more than a week of checks. */
+const releaseOutcomesKept = 500;
 const revertRateWindow = 20;
 const revertRateLimit = 1 / 5;
 const filingNotesWindow = 5;
@@ -52,9 +55,6 @@ export const iso = (ms: number) => new Date(ms).toISOString();
 const minutes = (ms: number) => Math.round(ms / 60_000);
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const pushBounded = <T>(list: readonly T[] | undefined, items: readonly T[], limit: number) => [...(list ?? []), ...items].slice(-limit);
-const stepKey = (commit: string, checks: readonly string[]) => `${commit} ${[...checks].sort().join(' ')}`;
-/** A re-run of every check of the batch on its tip — a batch of build and smoke alone — keeps its own result beside the batch run's. */
-const rerunKey = (tip: string, run: readonly string[], batch: readonly string[]) => { const key = stepKey(tip, run); return key === stepKey(tip, batch) ? `${key} rerun` : key; };
 /** GY-5607: each of `checks`' result on `commit` from the last finished step that ran it there, with the steps read; null unless every check has one. */
 const judgedAt = (finished: Record<string, string[]>, commit: string, checks: readonly string[]) => {
   const failed: string[] = [], from: string[] = [];
@@ -90,6 +90,7 @@ interface GateLastOutcome {
   finishedAt: string;
   cases?: Record<string, 'pass' | 'fail'>;
 }
+interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
 interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
 export interface CatalogShard { host: string; cases: number; ms?: number }
@@ -130,6 +131,8 @@ export interface GateRecord {
   kept?: { tip: string; verified: string; results: Record<string, string[]> };
   catalogMs: number | null;
   verifiedRuns?: { ms: number; at: string }[];
+  /** GY-5661: each release check that verified, reverted or held, oldest first, with the items a revert named; red-main minutes are read from it. */
+  outcomes?: ReleaseOutcome[];
   diagnosticsAt: string | null;
   /** The verified commit the last post-verify sweep (or daily run) covered. */
   swept?: string;
@@ -327,14 +330,6 @@ export function gateOutcomeReason(outcome: GateOutcome): string | null {
   return 'reason' in outcome ? [outcome.reason, reused].filter(Boolean).join('; ') : null;
 }
 
-/** The cases of a flight in progress as its outcome will record them: the first run's verdict, each re-run's where it answered; null before the first run settled. */
-export function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fail'> | null {
-  const first = flight?.checks && flight.results?.[stepKey(flight.tip, flight.checks)];
-  if (!first) return null;
-  const failed = first.length ? flight!.results![rerunKey(flight!.tip, first, flight!.checks!)] ?? first : [];
-  return Object.fromEntries(flight!.checks!.filter(check => check.startsWith('e2e:')).map(check => [check.slice(4), failed.includes(check) ? 'fail' : 'pass']));
-}
-
 /** GY-5592: the steps a run that settled no verdict finished past `verified`, for the next check past it (GY-5607: on any tip); null when it finished none. */
 const keptSteps = (flight: GateRecord['inFlight'], verified: string | null): NonNullable<GateRecord['kept']> | null =>
   flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results } : null;
@@ -354,6 +349,8 @@ export async function runGate(ports: GatePorts, record: GateRecord): Promise<Gat
     const outcome = reused.length ? { ...flight, resumed: reused.join(' and ') } as GateOutcome : flight;
     idle = outcome.outcome === 'idle';
     if (outcome.outcome !== 'idle') settle(outcome.tip, outcome.outcome, gateOutcomeReason(outcome));
+    if (outcome.outcome === 'verified' || outcome.outcome === 'reverted' || outcome.outcome === 'held')
+      record.outcomes = pushBounded(record.outcomes, [{ tip: outcome.tip, outcome: outcome.outcome, at: iso(ports.now()), ...(outcome.outcome === 'reverted' ? { items: outcome.culprit.split(', ') } : {}) }], releaseOutcomesKept);
     return outcome;
   } catch (error) { settle(record.inFlight?.tip ?? null, 'error', errorText(error), null); keepInFlight = false; throw error; }
   finally {
