@@ -30,6 +30,7 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
+import { gatedCases, rerunKey, stepKey } from './model/gate-steps.js';
 import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
@@ -53,9 +54,6 @@ export const iso = (ms: number) => new Date(ms).toISOString();
 const minutes = (ms: number) => Math.round(ms / 60_000);
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const pushBounded = <T>(list: readonly T[] | undefined, items: readonly T[], limit: number) => [...(list ?? []), ...items].slice(-limit);
-const stepKey = (commit: string, checks: readonly string[]) => `${commit} ${[...checks].sort().join(' ')}`;
-/** A re-run of every check of the batch on its tip — a batch of build and smoke alone — keeps its own result beside the batch run's. */
-const rerunKey = (tip: string, run: readonly string[], batch: readonly string[]) => { const key = stepKey(tip, run); return key === stepKey(tip, batch) ? `${key} rerun` : key; };
 /** GY-5607: each of `checks`' result on `commit` from the last finished step that ran it there, with the steps read; null unless every check has one. */
 const judgedAt = (finished: Record<string, string[]>, commit: string, checks: readonly string[]) => {
   const failed: string[] = [], from: string[] = [];
@@ -334,14 +332,6 @@ export function gateOutcomeReason(outcome: GateOutcome): string | null {
   if (outcome.outcome === 'timeout') return `past ${minutes(outcome.boundMs)} minutes${reused ? `; ${reused}` : ''}`;
   if (outcome.outcome === 'verified') return [outcome.knownFlaky?.length ? `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}` : null, outcome.smokeOff ? `${smokeProof} skipped by the owner setting (mainworks lead config gateSmoke=off)` : null, reused].filter(Boolean).join('; ') || null;
   return 'reason' in outcome ? [outcome.reason, reused].filter(Boolean).join('; ') : null;
-}
-
-/** The cases of a flight in progress as its outcome will record them: the first run's verdict, each re-run's where it answered; null before the first run settled. */
-export function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fail'> | null {
-  const first = flight?.checks && flight.results?.[stepKey(flight.tip, flight.checks)];
-  if (!first) return null;
-  const failed = first.length ? flight!.results![rerunKey(flight!.tip, first, flight!.checks!)] ?? first : [];
-  return Object.fromEntries(flight!.checks!.filter(check => check.startsWith('e2e:')).map(check => [check.slice(4), failed.includes(check) ? 'fail' : 'pass']));
 }
 
 /** GY-5592: the steps a run that settled no verdict finished past `verified`, for the next check past it (GY-5607: on any tip); null when it finished none. */
