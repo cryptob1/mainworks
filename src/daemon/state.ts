@@ -114,6 +114,8 @@ const masterSessionRecordSchema = z.object({
   lastReview: z.object({ at: z.string(), cause: z.string().max(2000) }).strict().nullable().default(null),
   /** GY-5233: per goal whose open items none can move, since when (src/daemon/plan-review.ts). */
   planStalls: z.record(z.string().max(200), z.string().max(40)).default({}),
+  /** GY-5661: the day's outcome comparison: the UTC day it ran and each number past its limit, with its wake text (src/daemon/outcome-alarm.ts). */
+  outcomeAlarm: z.object({ day: z.string().max(10), alarms: z.array(z.object({ name: z.string().max(40), detail: z.string().max(1000) }).strict()).max(4) }).strict().nullable().default(null),
   /** GY-4194: consecutive heartbeats with no real wake in between; doubles the heartbeat interval up to 8 hours. */
   heartbeatStreak: z.number().int().min(0).default(0),
   /** GY-4194: open item IDs held or blocked outside the factory on the last cycle, so lifting one wakes the Lead at once. */
