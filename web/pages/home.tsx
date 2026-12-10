@@ -1,5 +1,5 @@
 import './home.css';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { goalName } from '../../src/model/project-memory';
 import { isClosed, type Work } from '../../src/model';
 import type { Dashboard } from './dashboard';
@@ -38,7 +38,7 @@ type State = typeof states[number];
 
 /** GY-5661: the four outcome numbers of the last 24 hours beside their limits on one line, any past its limit marked. */
 export function OutcomeLine({ readings }: { readings: readonly OutcomeReading[] }) {
-  return <p className="overview-outcomes" data-outcomes>Last 24 h: {readings.map((reading, index) => <span key={reading.name} data-outcome={reading.name} data-past={reading.past ? '' : undefined}>{index ? ' · ' : ''}{outcomeText(reading)}</span>)}</p>;
+  return <p className="overview-outcomes" data-outcomes>Last 24 h: {readings.map((reading, index) => <Fragment key={reading.name}>{index ? ' · ' : ''}<span data-outcome={reading.name} data-past={reading.past ? '' : undefined}>{outcomeText(reading)}</span></Fragment>)}</p>;
 }
 
 function OverviewItems({ items, renderItem }: { items: Work[]; renderItem: (item: Work) => ReactNode }) {
