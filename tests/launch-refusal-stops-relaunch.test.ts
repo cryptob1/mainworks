@@ -25,7 +25,7 @@ const coordinator: Principal = { id: 'master-loop', role: 'coordinator', session
 const worker: Principal = { id: 'worker-a', role: 'worker', sessionKind: 'ai' };
 const credentials = [operator, coordinator, worker].map(principal => ({ ...principal, token: `refusal-${principal.id}-${'x'.repeat(32)}` }));
 const token = (id: string) => credentials.find(credential => credential.id === id)!.token;
-const refusal = 'Reserving graphyard/gy-5600-1 or releasing an earlier attempt\'s hold on it failed: {"error":"Invalid input","issues":[{"code":"custom","path":["branch"],"message":"Invalid Mainworks branch name"}]}';
+const refusal = 'Reserving mainworks/gy-5600-1 or releasing an earlier attempt\'s hold on it failed: {"error":"Invalid input","issues":[{"code":"custom","path":["branch"],"message":"Invalid Mainworks branch name"}]}';
 
 let store: Store, url: string;
 const ok = (bearer: string, path: string, body: unknown = {}) => apiOk(url, bearer, path, { body });
