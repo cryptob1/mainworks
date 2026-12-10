@@ -114,6 +114,8 @@ export class Store {
    * `fn` on a fresh transaction (up to `staleWriteAttempts` runs), so `fn` must keep its effects in
    * the database: an external call or in-memory change it makes is repeated by each rerun.
    */
+  /** GY-5660: transactions committed by this process, so a fleet read shared by readers (src/server/status-refresh.ts) is dropped once anything changed. */
+  commits = 0;
   async transaction<T>(fn: (db: pg.PoolClient, now: Date) => Promise<T>, options: StoreTransactionOptions = {}): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try { return await this.transactionOnce(fn, options); } catch (error) {
@@ -146,6 +148,7 @@ export class Store {
       const wakes = pendingWakes.get(db)!; pendingWakes.delete(db);
       await wakeJobs(db, [...wakes.keys()], [...wakes].filter(([, prioritized]) => prioritized).map(([id]) => id));
       await db.query('COMMIT');
+      this.commits++;
       return result;
     } catch (error) { pendingWakes.delete(db); await db.query('ROLLBACK'); throw error; }
     finally { db.release(); permit?.(); }

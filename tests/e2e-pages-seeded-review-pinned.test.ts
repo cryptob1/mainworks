@@ -1,5 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { servingReport } from '../src/deploy-serving.js';
+import { appOnboarding } from '../src/model/onboarding-work.js';
+import { git, gitRepo } from './helpers/git-repo.js';
 import { runTests } from './helpers/run-tests.js';
 
 // GY-5398: the batch gate's e2e:pages-seeded-review failed on 2dd720817044 at the seeded Map at 1440 px
@@ -117,4 +121,24 @@ test('unit:e2e-pages-seeded-review-pinned — the seeded Map states its camera b
   assert.match(output, /the browser failed the 3D Map's first draw/, `seam must be active:\n${output}`);
   assert.equal(suite.code, 0, output);
   assert.match(suite.stdout, /\b1 passed\b/, output);
+});
+
+// GY-5685: the batch gate's e2e:pages-seeded-review failed on the verified commit on omarchypc-compute and vish-msi-compute
+// at GY-5616's Setup check: `expect(page.getByRole('main')).toContainText('Project onboarded')` got `shopfloor/storefront-platform
+// is not onboarded yet`. A build machine's e2e shard works in a fresh clone that is only `git init` and a detached checkout of the
+// commit (scripts/e2e-shard.mjs), so no branch or remote ref names main, and servingReport read no declaration at all. The
+// declaration file is in that checkout: with no base ref, it is now read at the commit the checkout holds, so the seeded project
+// is never called un-onboarded while its serve and feature map are declared. The release readings that need main stay null.
+// The injected condition: the real declaration, in the shard's ref-less detached checkout. Neither the host nor any wait changes.
+test('unit:e2e-pages-seeded-review-pinned — the project reads onboarded in the ref-less detached checkout a shard runs the case in', async () => {
+  const declaration = readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8');
+  const { root } = await gitRepo({ label: 'pages-seeded-review-shard', files: { 'mainworks.json': declaration } });
+  const head = git(root, 'rev-parse', 'HEAD');
+  git(root, 'checkout', '-q', '--detach', head);
+  for (const ref of git(root, 'for-each-ref', '--format=%(refname)').split('\n').filter(Boolean)) git(root, 'update-ref', '-d', ref);
+  assert.equal(git(root, 'for-each-ref', '--format=%(refname)'), '', 'the shard checkout carries no base ref');
+  const report = await servingReport(root, 'shopfloor/storefront-platform', 'main', async args => git(root, ...args));
+  assert.deepEqual(report.onboarding, appOnboarding(JSON.parse(declaration)), 'the checkout\'s own declaration is read');
+  assert.equal(report.onboarding.onboarded, true);
+  assert.deepEqual([report.main, report.pending, report.atMain], [null, null, null], 'no main is invented for the release readings');
 });
