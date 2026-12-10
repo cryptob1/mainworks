@@ -30,6 +30,8 @@ test(`${proof} — the API bound counts a read's CPU work, not the wall clock a 
   const bound = source.slice(input, source.indexOf('} finally {', input));
   assert.ok(input >= 0 && bound.length > 0, 'the API section is found');
   assert.match(bound, /process\.cpuUsage\(/, 'the API bound measures the read\'s CPU work');
+  assert.match(bound, /availableParallelism\(\) \* 3/, 'the load stays three times the host\'s cores');
+  assert.match(bound, /cpuMs < 1_000/, 'the one-second budget is unchanged');
   assert.match(bound, /AbortSignal\.timeout\(30_000\)/, 'a generous guard still stops a hung read');
   assert.doesNotMatch(bound, /statusMs|snapshotMs/, 'the API bound takes no wall-clock figure');
 });
