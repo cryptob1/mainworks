@@ -33,8 +33,17 @@ export async function workerVerification(services: Services, actor: Principal, i
   const job = { host: workspace!.host, branch: workspace!.branch, work, input, baseBranch: services.engine.baseBranch };
   // GY-3283: a declared check's run is the worker's own feedback, not proof: answered, never recorded.
   if (input.mode === 'check') return dispatchWorkerVerification<WorkerCheckResult>(services, job);
-  // GY-4908: a Builder's trial check is answered the same way: no proof, no gate, the merge trial still decides.
-  if (input.mode === 'trial') return dispatchWorkerVerification<BuilderTrialResult>(services, job);
+  // GY-4908: a Builder's trial check records no proof; the merge trial still decides.
+  // GY-5609: a pass is kept for its head: the build gate wants one on the submitted head.
+  if (input.mode === 'trial') {
+    const result = await dispatchWorkerVerification<BuilderTrialResult>(services, job);
+    if (result.passed && result.head === input.head) await services.engine.store.transaction(async (db, now) => {
+      const current = (await itemDocument(db, work.id))!;
+      current.passedTrialCheck = { head: input.head, host: result.host, at: now.toISOString() };
+      await save(db, current, actor.id, 'work.trial-check-passed', now, { epoch: input.epoch, head: input.head, host: result.host });
+    }, { coordinationLock: false, itemLock: work.id });
+    return result;
+  }
   // GY-3543: a head that already passed under this policy revision is answered from that record, not run again.
   const passed = work.passedVerification;
   if (passed?.head === input.head && passed.policyRevision === work.policyRevision) return passed.result as WorkerVerificationResult;

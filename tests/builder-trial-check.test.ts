@@ -215,9 +215,9 @@ test('integration:builder-trial-check — with no build machine added, check tri
     /check trial runs only on a build machine, and this install has none/);
 });
 
-test('integration:builder-trial-check — the Builder brief names check trial in one line as the step before complete for tests, fixtures or trial code', () => {
+test('integration:builder-trial-check — the Builder brief names check trial on the final head in one line as the step before complete', () => {
   const brief = workerPrompt({ cliPath: '/bin/mainworks.mjs', kind: 'claude' }, { key: 'GY-4908', title: 'Example', type: 'feature' }, { principal: 'mainworks-worker-1' }, 1);
-  assert.match(brief, /5\. Changed tests, fixtures or trial code\? Run node \/bin\/mainworks\.mjs check trial GY-4908\. /);
+  assert.match(brief, /5\. Run node \/bin\/mainworks\.mjs check trial GY-4908 on your final head: the item merges only after it passes there\. /);
   assert.ok(brief.indexOf('check trial GY-4908') < brief.indexOf('You decide and act on your own; end with complete'));
 });
 

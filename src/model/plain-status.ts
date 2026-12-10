@@ -50,6 +50,7 @@ export function plainReason(reason: string, gate: string, now: number, work?: Wo
     [/^Worker has not submitted implementation for this attempt$/, () => 'The work has not been handed in yet'],
     [/^Pull request has not been independently observed$/, () => `${PRODUCT_NAME} has not seen the pull request on GitHub yet`],
     [/^No workspace registered$/, () => 'The builder has not said where the code lives yet'],
+    [/^No passing Builder trial check on ([0-9a-f]+)/, m => `No passing trial check on ${m[1]} yet: the builder runs mainworks check trial`],
     [/^Verified clean Codex review/, () => 'Waiting for the Codex reviewer to approve the latest code'],
     [/^Every configured reviewer profile is exhausted/, () => 'No reviewer is available — more reviewers are needed', true],
     [/^Verified approval from reviewer profile (\S+) is required/, m => `Waiting for reviewer ${m[1]} to approve the latest code`],
