@@ -86,7 +86,8 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void; onHost?: (host?: string) => void;
   trialCap?: number | null | (() => number | null); /** GY-5555: aborted when the item closes or its lease ends: the check stops and frees its slots. */ signal?: AbortSignal }): Promise<BuilderTrialResult> {
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
-  if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs only on a build machine, and this install has none');
+  // GY-5609: with no build machine the check runs nothing and passes its head, so the build gate does not refuse every head: the merge trial alone checks it, as before.
+  if (!readMachines(directory)?.some(machine => !machine.local)) return { head, host: '', passed: true, failures: [], output: 'This install has no build machine, so check trial runs nothing: the merge trial alone checks this head.' };
   const deadline = Date.now() + workerVerificationTimeoutMs;
   const readCap = () => typeof input.trialCap === 'function' ? input.trialCap() : (input.trialCap ?? null);
   // GY-5591: a priority-0 item's check (the fix for a red main) does not wait for the release check's first claim on trial slots.

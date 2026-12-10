@@ -208,11 +208,12 @@ test('integration:builder-trial-check — a merge trial run alone still stops at
   assert.deepEqual(verdict.tests.failed, ['lint']);
 });
 
-test('integration:builder-trial-check — with no build machine added, check trial says so in one line', async () => {
+test('integration:builder-trial-check — with no build machine added, check trial runs nothing, says so in one line and passes its head to the merge trial', async () => {
   const slots = await temporaryDirectory('no-build-machine', process.cwd());
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }]);
-  await assert.rejects(runBuilderTrial({ root: slots, base: slots, baseBranch: 'main', head: '0'.repeat(40), work: { key: 'GY-1', criteria: [] }, slots }),
-    /check trial runs only on a build machine, and this install has none/);
+  assert.deepEqual(await runBuilderTrial({ root: slots, base: slots, baseBranch: 'main', head: '0'.repeat(40), work: { key: 'GY-1', criteria: [] }, slots }),
+    { head: '0'.repeat(40), host: '', passed: true, failures: [], output: 'This install has no build machine, so check trial runs nothing: the merge trial alone checks this head.' });
+  assert.equal(heldSlots(slots).length, 0);
 });
 
 test('integration:builder-trial-check — the Builder brief names check trial on the final head in one line as the step before complete', () => {

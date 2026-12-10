@@ -13,7 +13,8 @@ import { workerVerificationPump } from '../src/daemon/worker-verification.js';
 import { mergeQueue } from '../src/model/merge-queue.js';
 import { plainReason } from '../src/model/plain-status.js';
 import { refusalAction } from '../src/model/next-action.js';
-import type { BuilderTrialResult } from '../src/merge-writer/worker-check.js';
+import { runBuilderTrial, type BuilderTrialResult } from '../src/merge-writer/worker-check.js';
+import { writeMachines } from '../src/master/verification-slots.js';
 import type { Engine } from '../src/engine.js';
 import type { Work } from '../src/model.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
@@ -49,8 +50,8 @@ async function assigned(n: number) {
 }
 
 /** The Builder's `check trial` through the real route and the loop's pump, the build machine answering `passed`. */
-async function checkTrial(work: Work, head: string, passed: boolean) {
-  const trial = async (request: { head: string }): Promise<BuilderTrialResult> => ({ head: request.head, host: 'build-a', passed, failures: passed ? [] : ['test tests/app.test.ts'], output: '' });
+async function checkTrial(work: Work, head: string, passed: boolean, trial: (request: Parameters<typeof runBuilderTrial>[0]) => Promise<BuilderTrialResult> =
+  async request => ({ head: request.head, host: 'build-a', passed, failures: passed ? [] : ['test tests/app.test.ts'], output: '' })) {
   const pump = workerVerificationPump(checkout, () => 'test', mutate, () => checkout, undefined, undefined, trial as never);
   const asking = api(url, 'worker-test-token', `work/${work.id}/worker-verification`, { body: { mode: 'trial', head, epoch: work.epoch } });
   const pumping = setInterval(() => { void pump().catch(() => {}); }, 50);
@@ -87,4 +88,20 @@ test('unit:merge-requires-builder-check — a submitted head with no passing Bui
   const passing = await read(other);
   assert.deepEqual(buildReasons(passing), []);
   assert.deepEqual(queued(passing), [passing.key]);
+});
+
+test('unit:merge-requires-builder-check — on an install with no build machine, check trial says the merge trial alone checks the head, and the head queues', { timeout: 120_000 }, async () => {
+  // The real check, reading a machines file that lists only the Lead: it runs nothing and keeps its head as checked.
+  const slots = await temporaryDirectory('no-build-machine');
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }]);
+  const { work, commit } = await assigned(3);
+  const head = await commit('export const app = 6;\n');
+  const reply = (await checkTrial(work, head, true, request => runBuilderTrial({ ...request, slots }))).body;
+  assert.equal(reply.passed, true);
+  assert.equal(reply.output, 'This install has no build machine, so check trial runs nothing: the merge trial alone checks this head.');
+  assert.equal((await read(work)).passedTrialCheck?.head, head);
+  await engine.execute(worker, 'submit', work.id, { epoch: work.epoch, head }, randomUUID());
+  const submitted = await read(work);
+  assert.deepEqual(buildReasons(submitted), []);
+  assert.deepEqual(queued(submitted), [submitted.key]);
 });
