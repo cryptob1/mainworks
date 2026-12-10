@@ -6,3 +6,6 @@ path design/map/reference.html
 https://github\.com/cryptob1/graphyard
 # GY-5542: a test points the legacy settings home at its own, as installs created before the rename still name it
 \bGRAPHYARD_CONFIG_HOME\b
+
+# GY-5620: a branch first submitted before the GY-5025 rename keeps its graphyard/ prefix; the reservation accepts it exactly as mainworks/
+\bgraphyard[/)]
