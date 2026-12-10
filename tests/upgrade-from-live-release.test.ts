@@ -40,11 +40,12 @@ function run(command: string, args: string[], options: { cwd: string; env: NodeJ
 }
 
 /**
- * npm, Docker, gh and systemctl as a trial has them: no registry, daemon, GitHub or user manager. `npm ci` links
- * this checkout's installed dependencies and runs the release's own postinstall, the handover an old CLI's
- * upgrade depends on; the rest answer what the installer asks and touch nothing.
+ * npm, Docker, GitHub, ssh and systemctl as a trial has them: no registry, daemon, GitHub or user manager. `npm ci`
+ * links this checkout's installed dependencies and runs the release's own postinstall, the handover an old CLI's
+ * upgrade depends on; GitHub's ssh answers from `origin`, the managed repository's own bare copy; the rest answer
+ * what the installer asks and touch nothing.
  */
-async function standIns(directory: string, modules: string) {
+async function standIns(directory: string, modules: string, origin: string) {
   const node = dirname(process.execPath), npm = existsSync(join(node, 'npm')) ? join(node, 'npm') : 'npm';
   const log = (name: string) => `echo "${name} $*" >> ${JSON.stringify(join(directory, `${name}.log`))}`;
   await writeFile(join(directory, 'npm'), `#!/bin/sh
@@ -74,6 +75,18 @@ case "$*" in
 esac
 exit 0
 `);
+  // What git asks GitHub over ssh, answered by the repository's bare copy: the checkout's origin stays GitHub's
+  // address, which the CLI reads the install's repository from.
+  await writeFile(join(directory, 'ssh'), `#!/bin/sh
+${log('ssh')}
+for request; do :; done
+case "$request" in
+  git-upload-pack*) verb=upload-pack;;
+  git-receive-pack*) verb=receive-pack;;
+  *) echo "the scratch install answers only git's pack requests, not: $request" >&2; exit 1;;
+esac
+exec git -C ${JSON.stringify(origin)} "$verb" .
+`);
   // No supervisor: the runtime is started detached and never as a unit on this host, whatever this host runs.
   await writeFile(join(directory, 'systemctl'), '#!/bin/sh\necho "no systemd user manager on this host" >&2; exit 1\n');
   for (const name of await readdir(directory)) await chmod(join(directory, name), 0o755);
@@ -94,7 +107,7 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
     await Promise.all([runtime, loopPid].filter(pid => pid).map(pid => stopDetached(pid!)));
   });
   for (const directory of [join(home, 'run'), join(base, 'bin'), join(base, 'locks')]) await mkdir(directory, { recursive: true });
-  await standIns(join(base, 'bin'), join(source, 'node_modules'));
+  await standIns(join(base, 'bin'), join(source, 'node_modules'), appOrigin);
 
   // Mainworks's upstream for the scratch: a bare repository holding the two commits over this checkout's objects,
   // shallow, so the release's clone copies no history.
@@ -110,7 +123,6 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
     files: { 'README.md': '# App\n', 'mainworks.json': JSON.stringify({ e2e: { serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) } });
   git(project, 'push', '-q', appOrigin, 'main');
   git(project, 'remote', 'add', 'origin', `git@github.com:${repository}.git`);
-  for (const remote of [`git@github.com:${repository}.git`, `https://github.com/${repository}.git`]) git(project, 'config', `url.${appOrigin}.insteadOf`, remote);
 
   // Every Mainworks command runs as the install's operator runs it, in a home of its own with no supervisor to reach.
   const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ HOME: home, XDG_RUNTIME_DIR: join(home, 'run'), PATH: `${join(base, 'bin')}:${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
