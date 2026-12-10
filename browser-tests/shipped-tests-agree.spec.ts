@@ -24,13 +24,12 @@ function shipped(now: number) {
 const cell = (result: 'pass' | 'fail', ago: number) => ({ result, at: new Date(Date.now() - ago).toISOString(), link: null, detail: null });
 const run = (result: 'pass' | 'fail') => ({ seq: 1, scenarioId: 'x', proof: 'e2e:x', scenarioRevision: 1, result, executed: 1, skipped: 0, sha: 'c'.repeat(40), baseSha: '', policyRevision: 0, workId: '', workKey: 'GY-1', pr: null,
   evidenceId: '', producer: 'operator', environment: 'trial', run: { kind: 'producer', id: 'r1', attempt: null, url: null }, at: new Date().toISOString() });
-const link = { id: 'i1', key: 'GY-1', title: 'Shipped change number 1', stage: 'done', criteria: [] };
-const tracked = (id: string, fields: Record<string, unknown>) => ({ id, title: `Case ${id}`, revision: 1, runs: 1, failures: 0, flaky: false, flakyReason: null, links: [link], history: [], latest: null, lastFailure: null,
+const tracked = (id: string, fields: Record<string, unknown>) => ({ id, title: `Case ${id}`, revision: 1, runs: 1, failures: 0, flaky: false, flakyReason: null, links: ['GY-1'], history: [], latest: null, lastFailure: null,
   onMain: true, category: 'dashboard', e2e: { tags: ['dashboard'], target: 'any', required: true }, matrix: {}, ...fields });
 // The three counts used to disagree: case A's latest run passed but it failed Served; case B's latest run failed but every place it
 // ran since passed; case C merged without its file. The matrix counts one failing case, A, and so must the headline.
 const testsRead = {
-  window: 20, manual: [], environments: [],
+  window: 20, manual: [], environments: [], items: { 'GY-1': { id: 'i1', stage: 'done' } },
   cases: [
     tracked('case-a', { latest: run('pass'), matrix: { trial: cell('pass', 3_600_000), served: cell('fail', 60_000) } }),
     tracked('case-b', { latest: run('fail'), matrix: { main: cell('pass', 60_000) } }),

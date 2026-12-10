@@ -258,10 +258,15 @@ const caseRunSchema = z.object({
 interface E2eRunDetail { baseUrl: string; durationMs: number; failingStep: { index: number; name: string; reason: string } | null }
 /** A scenario run as the Tests page reads it: a trusted evidence run, or an E2E case run (`run.kind` `e2e`). */
 export type CaseRun = Omit<ScenarioRun, 'run'> & { run: Omit<RunIdentity, 'kind'> & { kind: RunIdentity['kind'] | 'e2e' }; e2e?: E2eRunDetail };
-/** One case as the Tests page reads it: its summary, its pass rate, and whether it is a repository E2E case. */
+/** One case as the Tests page reads it: its summary, its pass rate and whether it is a repository E2E case. */
 export type TrackedCase = Omit<CaseSummary, 'latest' | 'lastFailure' | 'history'> & {
-  latest: CaseRun | null; lastFailure: CaseRun | null; history: CaseRun[];
-  /** Passed runs over judged runs (neither skipped nor withdrawn) in the history window, or null when none was judged. */
+  /** The newest run as a row shows it: its result, commit, pull request, environment, time and the revision it measured. */
+  latest: Pick<CaseRun, 'result' | 'sha' | 'pr' | 'environment' | 'at' | 'scenarioRevision'> | null;
+  /** The newest failure's time and commit. */
+  lastFailure: Pick<CaseRun, 'at' | 'sha'> | null;
+  /** The runs in the window the pass rate is over: neither skipped nor withdrawn. */
+  judged: number;
+  /** Passed runs over judged runs in the history window, or null when none was judged. */
   passRate?: number | null;
   /** A repository E2E case (src/e2e/case.ts): its file's tags, target and whether a release requires it; null for a case defined by hand. */
   e2e?: { tags: string[]; target: string; required: boolean } | null;
@@ -275,13 +280,14 @@ export type TrackedCase = Omit<CaseSummary, 'latest' | 'lastFailure' | 'history'
 /**
  * The Tests page's read (GY-1351): every case's bounded summary, each with its pass rate over the
  * history window and, for a repository E2E case, its tags, target and required mark from the latest
- * revision. An install managing a repository other than Mainworks's own never lists that release's
+ * revision. No run is in the list (GY-5617): a case's runs page from `runHistory` when it is opened.
+ * An install managing a repository other than Mainworks's own never lists that release's
  * seeded built-in scenarios (GY-2964): rows an older release seeded there (by `mainworks`, with no
  * runs of their own) stay in the registry but are not the repository's cases, so they are left out.
  * `mainCases` names the case files on the served main (GY-3278), so a case written there never reads
  * as missing; the read also lists every manual and closed-question proof with its state.
  */
-export async function trackedCases(db: Store['pool'], repository?: string | null, mainCases: Set<string> | null = null, gate: GateRecord | null = null): Promise<{ window: number; cases: TrackedCase[]; manual: JudgedProof[] }> {
+export async function trackedCases(db: Store['pool'], repository?: string | null, mainCases: Set<string> | null = null, gate: GateRecord | null = null): Promise<{ window: number; cases: TrackedCase[]; manual: JudgedProof[]; items: Record<string, { id: string; stage: string }> }> {
   // GY-5439: one read of the work index (the criteria, the judged proofs and the withdrawn evidence) and one of the
   // run ledger's indexes; neither ledger is opened whole.
   const proofs = await proofIndex(db);
@@ -290,13 +296,16 @@ export async function trackedCases(db: Store['pool'], repository?: string | null
   const seededElsewhere = repository?.toLowerCase() !== mainworksRepository;
   // The system actor id is recorded history: a release before GY-5025's rename seeded cases under the former name.
   const seededByMainworks = (by: string | undefined) => by === 'mainworks' || by === legacyName;
-  return { window: summary.window, manual: proofs.manual, cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && seededByMainworks(entry.changed?.by))).map(entry => {
-    const judged = entry.history.filter(run => !run.withdrawn && run.result !== 'skipped');
+  return { window: summary.window, manual: proofs.manual, items: proofs.items, cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && seededByMainworks(entry.changed?.by))).map(entry => {
+    const { latest, lastFailure, history, ...facts } = entry;
+    const judged = history.filter(run => !run.withdrawn && run.result !== 'skipped');
     const definition = summary.definitions.get(entry.id);
     // A run whose target reported no commit is stored on `unknown`; such runs share no commit, so they never make a case flaky together.
-    const unknown = entry.history.some(run => run.sha === 'unknown')
-      && (({ flaky, reason }) => ({ flaky, flakyReason: reason }))(flakiness(entry.history.map(run => run.sha === 'unknown' ? { ...run, sha: `unknown-${run.seq}` } : run) as ScenarioRun[]));
-    return { ...entry, ...(unknown || {}), passRate: judged.length ? judged.filter(run => run.result === 'pass').length / judged.length : null,
+    const unknown = history.some(run => run.sha === 'unknown')
+      && (({ flaky, reason }) => ({ flaky, flakyReason: reason }))(flakiness(history.map(run => run.sha === 'unknown' ? { ...run, sha: `unknown-${run.seq}` } : run) as ScenarioRun[]));
+    return { ...facts, ...(unknown || {}), latest: latest && { result: latest.result, sha: latest.sha, pr: latest.pr, environment: latest.environment, at: latest.at, scenarioRevision: latest.scenarioRevision },
+      lastFailure: lastFailure && { at: lastFailure.at, sha: lastFailure.sha }, judged: judged.length,
+      passRate: judged.length ? judged.filter(run => run.result === 'pass').length / judged.length : null,
       e2e: definition?.runner === caseRunner ? { tags: definition.tags ?? [], target: definition.environment, required: definition.required ?? false } : null,
       onMain: mainCases ? mainCases.has(entry.id) : !!definition || entry.runs > 0, category: caseCategory(definition?.tags),
       // The nightly run covers the whole catalog on main: a case it did not fail passed, when its file was there and registered before that run.
