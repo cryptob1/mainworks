@@ -414,9 +414,11 @@ export const heavyRunLabel = (mode: 'test' | 'browser' | 'typecheck', args: stri
 /**
  * `tsc --noEmit` under the caller's environment, marked as holding the slot this process took. The check
  * needs ~1.5 GB of heap; in a trial container Node's default heap stops at half its ~2.6 GB memory (GY-3627).
+ * GY-5615: the check needs ~2.3 GB at main's tip, so a 2048 MB cap kills it in a trial image's Node, in every
+ * trial and the batch gate's build. A trial container carries no memory cap of its own (GY-4348), so the cap is 4096 MB.
  */
 export async function typecheck(cwd = process.cwd(), args: string[] = []) {
-  const child = spawn(process.execPath, ['--max-old-space-size=2048', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '--noEmit', ...args], { cwd, stdio: 'inherit', env: { ...process.env, [heldVariable]: '1' } });
+  const child = spawn(process.execPath, ['--max-old-space-size=4096', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '--noEmit', ...args], { cwd, stdio: 'inherit', env: { ...process.env, [heldVariable]: '1' } });
   return await new Promise<number>(done => child.on('close', (status, signal) => done(status ?? (signal ? 1 : 0))));
 }
 
