@@ -108,7 +108,8 @@ export async function answerLaneRequest(directory: string, id: string, step: (co
 }
 export const serialStepsVariable = 'MAINWORKS_E2E_SERIAL';
 const orderedStep = (step: E2eStep) => step.kind !== 'command' || step.serial === true || step.slotBound === true || /\{\{/.test(step.run) || /\bTARGET_URL\b/.test(step.run);
-const commandStepFiles = (step: Extract<E2eStep, { kind: 'command' }>) => [...step.run.matchAll(/(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g)].map(match => match[0]);
+/** The test files a command step runs, as its command names them. */
+export const commandStepFiles = (step: Extract<E2eStep, { kind: 'command' }>) => [...step.run.matchAll(/(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g)].map(match => match[0]);
 /** GY-5471: a step that names anything under browser-tests/ (a spec file, or the directory a case runs whole), Playwright or Chromium, launches a browser. */
 const browserStep = (step: Extract<E2eStep, { kind: 'command' }>) => /\bbrowser-tests\/|\bplaywright\b|\bchromium\b/.test(step.run);
 export interface RunOptions {
@@ -318,7 +319,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       return page;
     } };
   let executed = 0, failingStep: FailingStep | null = null, hostFailure = false;
-  // GY-4908: a Builder's trial check runs every step and names each that failed; every other run stops at the first.
+  // GY-4908: a Builder's trial check runs every step and names each that failed, as does a batch gate trial (GY-5608); every other run stops at the first.
   const keepGoing = options.hostEnvironment[keepGoingVariable] === '1', failures: FailingStep[] = [];
   const name = (step: E2eStep) => { let ran = step; try { ran = substitute(step, vars); } catch { /* the failure names the missing value */ } return describeStep(redactValues(ran, secrets)); };
   const closeOnCancel = () => { if (browser) (browser as E2eBrowser).close().catch(() => {}); };
