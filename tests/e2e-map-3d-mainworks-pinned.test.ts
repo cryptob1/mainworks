@@ -38,7 +38,7 @@ test('unit:e2e-map-3d-mainworks-pinned — the 3D Map draws while the status rea
     stdio: 'pipe',
   });
   const output = `${suite.stdout}\n${suite.stderr}`;
-  assert.match(output, /map-3d-mainworks: the 3D scene came with [1-9]\d* status read\(s\) held via MAP_3D_STATUS_HELD/, `seam must be active:\n${output}`);
   assert.equal(suite.code, 0, output);
+  assert.match(output, /map-3d-mainworks: the 3D scene came with [1-9]\d* status read\(s\) held via MAP_3D_STATUS_HELD/, `seam must be active:\n${output}`);
   assert.match(suite.stdout, /\b1 passed\b/, output);
 });
