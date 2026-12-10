@@ -164,13 +164,14 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   // The upgrade, run by the old release's own CLI from the install's launcher.
   const upgrade = await cli(['upgrade', '--skip-checks', skipReason]);
   const output = `${upgrade.stdout}\n${upgrade.stderr}`;
+  // Read before anything can fail, so the loop the restart step started is stopped however the upgrade ended.
+  loopPid = Number(/"started":\s*(\d+)/.exec(upgrade.stdout)?.[1]) || null;
   // A failed upgrade names its step and its cause: the code the step's process exited with or the health verdict, and
   // the server's own last words when it did not come up.
   const stopped = /^upgrade stopped at (\w+)/m.exec(output)?.[1], cause = /code: '(\w+)'/.exec(output)?.[1] ?? output.split('\n').find(line => /did not become healthy|^\s*\w*Error:/.test(line))?.trim();
   const serverLog = (await readFile(join(install, 'local-server.log'), 'utf8').catch(() => '')).trim().split('\n').slice(-15).join('\n');
   assert.equal(upgrade.code, 0, `upgrade from ${short(from)} to ${short(to)} ${stopped ? `stopped at ${stopped}${cause ? ` (${cause})` : ''}` : 'failed'}\n${output.split('\n').slice(-40).join('\n')}${serverLog ? `\nthe server's log:\n${serverLog}` : ''}`);
   assert.ok(upgrade.stdout.includes(`upgraded to unreleased ${short(to)}`), upgrade.stdout.split('\n').slice(-5).join('\n'));
-  loopPid = Number(/"started":\s*(\d+)/.exec(upgrade.stdout)?.[1]) || null;
 
   // Every step passed: the backup was taken by the old release, the CLI checkout moved, and the new server migrated the database.
   const [backupFile] = await readdir(join(install, 'backups'));
