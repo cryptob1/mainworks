@@ -24,7 +24,7 @@ test('unit:e2e-typecheck-memory-headroom-pinned — a usage the build reads over
   await writeFile(project, JSON.stringify({ compilerOptions: { noEmit: true, types: [] }, files: ['pin.ts'] }));
   // The build's type check (`npm run typecheck`) on one small project, the way `npm run build` runs it.
   const typecheck = (cap?: number, garbage = false) => {
-    const env = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''}${garbage ? ` --import=${seam}` : ''}`.trim() };
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''}${garbage ? ` --import=${seam}` : ''}`.trim() };
     delete env.TYPECHECK_HEAP_MB;
     if (cap) env.TYPECHECK_HEAP_MB = String(cap);
     const run = spawnSync(process.execPath, ['--import', 'tsx', 'tests/helpers/run-tests.ts', '--typecheck', '--project', project], { cwd: root, env, encoding: 'utf8' });
