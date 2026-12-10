@@ -267,8 +267,8 @@ test('unit:e2e-tracking-history — the Tests page lists each E2E case with last
   assert.equal(entry.passRate, 19 / 20);
   assert.equal(entry.flaky, true); assert.match(entry.flakyReason, new RegExp(`passed and failed on commit ${sha(23).slice(0, 8)}`));
   assert.deepEqual(entry.e2e, { tags: ['api', 'tracked'], target: 'uat', required: false });
-  // The case's runs come from its own read when it is opened: the newest 20, then the 5 older ones by `next`.
-  const opened = (await call('tests/tracked/runs', operator)).body;
+  // The case's runs come from its own read when it is opened: a page of the newest 20, then the 5 older ones by `next`; the page of 50 the page asks for holds all 25.
+  const opened = (await call('tests/tracked/runs?limit=20', operator)).body;
   assert.equal(opened.runs.length, 20);
   assert.equal(opened.purpose, 'Case tracked', 'what the case checks is read with its runs');
   const failed = opened.runs.find((run: CaseRun) => run.result === 'fail');
@@ -276,6 +276,7 @@ test('unit:e2e-tracking-history — the Tests page lists each E2E case with last
   const older = (await call(`tests/tracked/runs?before=${opened.next}&limit=50`, operator)).body;
   assert.equal(older.runs.length, 5); assert.ok(older.runs.every((run: CaseRun) => run.result === 'fail' && run.e2e?.failingStep));
   assert.equal(older.next, null);
+  assert.equal((await call('tests/tracked/runs', operator)).body.runs.length, 25);
 
   // Recording is an operator's command bound to a registered revision.
   assert.equal((await call('scenarios/tracked/runs', worker, { revision: 1, runId: 'w', baseUrl: 'https://x.test', sha: null, environment: 'uat', durationMs: 1, outcome: 'pass', executed: 1, failingStep: null })).status, 403);
