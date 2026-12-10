@@ -8,7 +8,7 @@ if (/typescript[\\/]bin[\\/]tsc$/.test(process.argv[1] ?? '')) {
   const release = () => {
     if (!held) return;
     held = null;
-    process.stderr.write('mainworks: the garbage seam released its 512 MB as the type check read its memory\n');
+    process.stderr.write('[garbage seam] released its 512 MB as the type check read its memory\n');
   };
   if (global.gc) { const collect = global.gc; global.gc = () => { release(); collect(); }; }
   const memoryUsage = process.memoryUsage;

@@ -17,7 +17,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const seam = new URL('./helpers/typecheck-garbage-seam.mjs', import.meta.url).href;
 
-test('unit:e2e-typecheck-memory-headroom-pinned — a usage the build reads over uncollected garbage does not lift the lowered cap off the type check', async () => {
+test('unit:e2e-typecheck-memory-headroom-pinned — uncollected garbage in the type check\'s heap at its reading does not move the usage the e2e case lowers the cap from', async () => {
   const directory = await temporaryDirectory('typecheck-garbage');
   await writeFile(join(directory, 'pin.ts'), 'export const answer: number = 42;\n');
   const project = join(directory, 'tsconfig.json');
@@ -32,7 +32,7 @@ test('unit:e2e-typecheck-memory-headroom-pinned — a usage the build reads over
   };
   const first = typecheck(undefined, true);
   assert.equal(first.status, 0, first.output);
-  assert.match(first.output, /the garbage seam released its 512 MB as the type check read its memory/, `the seam holds garbage in the type check's heap until it reads:\n${first.output}`);
+  assert.match(first.output, /\[garbage seam\] released its 512 MB as the type check read its memory/, `the seam holds garbage in the type check's heap until it reads:\n${first.output}`);
   const usage = first.output.match(/Type check used (\d+) MB of its 6144 MB memory cap\./);
   assert.ok(usage, `the build names the type check's usage and its 6144 MB cap:\n${first.output}`);
 
