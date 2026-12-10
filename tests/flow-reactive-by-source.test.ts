@@ -40,25 +40,27 @@ test('unit:flow-reactive-by-source — over the realistic seed, reactiveMerges s
 
     // Merged items long settled in the seed, refiled as each filer files its item, merged 30 minutes ago.
     const old = (await store.pool.query(`SELECT w.id FROM work_items w JOIN work_index i USING (id)
-      WHERE i.stage = 'done' AND w.document->'delivery'->>'mergedAt' < $1 AND (w.document->>'priority')::int > 0 ORDER BY i.number LIMIT 10`, [new Date(now - 9 * day).toISOString()])).rows.map(row => row.id as string);
-    assert.equal(old.length, 10, 'the seed holds ten merges older than its 7-day window');
+      WHERE i.stage = 'done' AND w.document->'delivery'->>'mergedAt' < $1 AND (w.document->>'priority')::int > 0 ORDER BY i.number LIMIT 11`, [new Date(now - 9 * day).toISOString()])).rows.map(row => row.id as string);
+    assert.equal(old.length, 11, 'the seed holds eleven merges older than its 7-day window');
     const gate = (kind: 'flake' | 'diagnostic', check: string) => gateFiledItem(checkFailure(kind, check, `The scheduled full run failed ${check}.`), 'main', 'shopfloor/storefront-platform');
     const shortfall = goalShortfallItem('Calm storefront', { id: old[0]!, key: 'GY-1' }, { text: 'The cart total overlaps the checkout button at 390 px', screenshot: 'cart.png' });
     const burst = flakeBurstFiling({ trial: 'the merge trial of GY-9', checks: ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'], machines: [] });
     const refiled: Record<string, unknown>[] = [
       // The Lead raised this goal-review finding to priority 0, which marks it reactive.
       { title: shortfall.title, priority: 0 },
-      { title: gate('diagnostic', 'test:tests/cart.test.ts').title, faultKey: gate('diagnostic', 'test:tests/cart.test.ts').faultKey },
+      // The batch gate's filings whole: each carries the gate-repair criterion, which must not decide its source.
+      { ...gate('diagnostic', 'test:tests/cart.test.ts') },
       { title: 'Hotfix: checkout answers 500 on an empty cart', priority: 1 },
       { title: 'Base branch main fails test test: tests/cart.test.ts', priority: 1 },
-      { title: gate('flake', 'test:tests/stock.test.ts').title, faultKey: gate('flake', 'test:tests/stock.test.ts').faultKey },
+      { ...gate('flake', 'test:tests/stock.test.ts') },
       { ...gateFiledItem(burst, 'main', 'shopfloor/storefront-platform') },
       { ...sreFaultItem({ title: 'The stock sync stopped answering', description: 'Seen by the loop.', reason: 'Filed by the SRE' }) },
+      { ...gateFiledItem({ key: 'host-cause:disk-full', title: 'Host cause: disk-full', description: 'next: operator — free the disk' }, 'main', 'shopfloor/storefront-platform') },
       { title: 'Repair the nightly export', priority: 0 },
       // Not reactive: a goal-review finding at its filed priority 1, and an ordinary change.
       { title: shortfall.title, priority: 1 },
       { title: 'Show the order history', priority: 2 },
-    ].map(({ title, priority, faultKey }) => ({ title, priority: priority ?? 1, ...(faultKey ? { faultKey } : {}) }));
+    ].map(({ title, priority, faultKey, criteria }: Record<string, any>) => ({ title, priority: priority ?? 1, ...(faultKey ? { faultKey } : {}), ...(criteria ? { criteria } : {}) }));
     const merge = (id: string, fields: Record<string, unknown>, at: number) => store!.pool.query(
       `UPDATE work_items SET document = document || $2::jsonb || jsonb_build_object('stageEnteredAt', $3::text, 'delivery', document->'delivery' || jsonb_build_object('mergedAt', $3::text)) WHERE id = $1`,
       [id, JSON.stringify(fields), new Date(at).toISOString()]);
@@ -66,10 +68,10 @@ test('unit:flow-reactive-by-source — over the realistic seed, reactiveMerges s
 
     const after = await read(now);
     addsUp(after);
-    const added = { 'goal review': 1, 'diagnostic failure': 1, 'main red or hotfix': 2, 'flaky check': 2, fault: 1, other: 1 };
+    const added = { 'goal review': 1, 'diagnostic failure': 1, 'main red or hotfix': 2, 'flaky check': 2, fault: 2, other: 1 };
     for (const window of ['6h', '24h', '7d']) {
-      assert.equal(after[window]!.merges, before[window]!.merges + 10, `${window}: ten more merges`);
-      assert.equal(after[window]!.reactiveMerges, before[window]!.reactiveMerges! + 8, `${window}: eight of them reactive`);
+      assert.equal(after[window]!.merges, before[window]!.merges + 11, `${window}: eleven more merges`);
+      assert.equal(after[window]!.reactiveMerges, before[window]!.reactiveMerges! + 9, `${window}: nine of them reactive`);
       assert.deepEqual(after[window]!.reactiveBySource, Object.fromEntries(reactiveSources.flatMap(source => {
         const count = (before[window]!.reactiveBySource?.[source] ?? 0) + added[source];
         return count ? [[source, count]] : [];

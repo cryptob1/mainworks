@@ -136,14 +136,18 @@ function ledgerEvents(ledger: readonly any[]): Map<string, FlowEvent[]> {
   return events;
 }
 
-/** GY-5596: a reactive item's source, by the prefix its filer puts on its title or fault key. */
+/**
+ * GY-5596: a reactive item's source, by the prefix its filer puts on its title or fault key. Every item the batch gate
+ * files carries the gate-repair criterion, so that criterion decides only for an item with no fault key.
+ */
 export function reactiveSource(item: Pick<Work, 'title' | 'criteria' | 'faultKey'>): ReactiveSource {
   const title = item.title ?? '', key = item.faultKey ?? '';
   if (title.startsWith(goalReviewPrefix)) return 'goal review';
   if (title.startsWith('Diagnostic failure on main: ') || key.startsWith('diagnostic:')) return 'diagnostic failure';
-  if (isHotfix(item) || isBaseRepair(item) || isGateRepair(item) || title.startsWith('Known red on main: ') || key.startsWith('known-red:')) return 'main red or hotfix';
   if (/^(?:Flaky check on main: |Flake burst in )/.test(title) || /^flake(?:-burst)?:/.test(key)) return 'flaky check';
-  return key ? 'fault' : 'other';
+  if (isHotfix(item) || isBaseRepair(item) || title.startsWith('Known red on main: ') || key.startsWith('known-red:')) return 'main red or hotfix';
+  if (key) return 'fault';
+  return isGateRepair(item) ? 'main red or hotfix' : 'other';
 }
 
 export function flowItems(work: readonly Flowed[], ledger: readonly any[], attempts: Attempts = new Map(), deployed: ReadonlyMap<string, string | null> = new Map(), now = Date.now()): FlowItem[] {
