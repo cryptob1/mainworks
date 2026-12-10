@@ -190,4 +190,13 @@ test('unit:zai-repeat-limit-long-hold — a 1302 holds a Z.AI account 15 minutes
   const liveRepeat = await piB();
   assert.equal(liveRepeat.quota.resetsAt, iso(clock + 5 * hour), 'the live request\'s 1302 again within an hour of the hold ending holds it 5 hours');
   assert.equal(await statusLine(clock), `pi-b: held 5 hours, back ${back(clock + 5 * hour, clock)}`);
+
+  // A different limit notice during that hold replaces it, as before: Z.AI's 1310 names its own reset, two days out.
+  const later = clock + 3 * minute, weeklyReset = iso(later + 2 * 24 * hour);
+  const weekly = await recordObservedExhaustion(config, 'pi-b', { at: iso(later), reason: 'Weekly/Monthly Limit Exhausted. Reset at 2026-12-17 08:27:35 (beijing time)', resetsAt: weeklyReset, role: 'worker', profile: 'builder', work: 'GY-5606' }, later, { smoke });
+  assert.equal(weekly.until, weeklyReset, 'a notice that names its own reset is held until it, whatever stood before');
+  const replaced = await piB();
+  assert.equal(replaced.quota.resetsAt, weeklyReset);
+  assert.deepEqual(replaced.quota.lastRateLimit, { reason: 'Rate limit reached for requests', resetsAt: iso(clock + 5 * hour) }, 'the last 1302 hold stays on record beneath it');
+  assert.equal(await statusLine(later), `pi-b: held 2 days, back ${back(weeklyReset, later)}`);
 });
