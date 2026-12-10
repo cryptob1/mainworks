@@ -23,7 +23,7 @@ async function watchedPage(browser: Browser) {
     window.__tokenCheckText = seen;
     const sample = () => {
       const text = document.body ? document.body.innerText : '';
-      for (const phrase of ['Verifying connection', 'Access token']) if (text.includes(phrase) && !seen.includes(phrase)) seen.push(phrase);
+      for (const phrase of ['Verifying connection', 'Access token', 'Reconnecting']) if (text.includes(phrase) && !seen.includes(phrase)) seen.push(phrase);
     };
     new MutationObserver(sample).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   })();` });
@@ -59,7 +59,8 @@ test('e2e:dashboard-opens-without-token — a tokenless local dashboard opens at
       await page.locator('header.main-top-bar').waitFor({ state: 'visible', timeout: 5_000 });
       await page.getByRole('navigation', { name: 'Main' }).waitFor({ state: 'visible', timeout: 5_000 });
       await snapshots.state.reached;
-      assert.deepEqual(await page.evaluate(() => (window as any).__tokenCheckText), [], 'no token-check wording is ever painted');
+      assert.deepEqual(await page.evaluate(() => (window as any).__tokenCheckText), [], 'no token-check wording and no Reconnecting is ever painted');
+      assert.match(await page.locator('.caretaker-count').innerText(), /checking/, 'the caretaker pill says it is checking, not that the connection was lost');
       assert.equal(await page.getByLabel('Access token').count(), 0, 'no token field');
       assert.doesNotMatch(await page.locator('body').innerText(), tokenWording, 'no token wording before the first read answers');
 
