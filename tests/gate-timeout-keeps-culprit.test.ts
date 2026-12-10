@@ -283,10 +283,12 @@ test('integration:gate-timeout-keeps-culprit — a loop restart during the kept 
 });
 
 test('integration:gate-timeout-keeps-culprit — a revert that times out twice keeps its culprit both times: each retry starts with the revert again, and the third lands it', { timeout: 60_000 }, async () => {
-  /** The kept culprit on the record at the start of each revert trial after the first. */
-  const kept: unknown[] = [];
+  /** The kept culprit, and the timeouts counted so far, on the record at the start of each revert trial. */
+  const kept: unknown[] = [], timeouts: (number | undefined)[] = [];
   const yard = await world('gate-timeout-keeps-culprit-twice', async (revert, _culpritSha, yard) => {
-    if (revert > 1) kept.push(readGateRecord(yard.file)?.culprit);
+    const record = readGateRecord(yard.file);
+    timeouts.push(record?.attempt.timeouts);
+    if (revert > 1) kept.push(record?.culprit);
     if (revert < 3) throw timedOut();
     return passingTrial;
   });
@@ -298,6 +300,7 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out twice k
   assert.deepEqual(yard.calls.slice(first.length), [{ revert: 'GY-2' }, { revert: 'GY-2' }], `both retries started with the revert: no check and no bisect step ran: ${JSON.stringify(yard.calls)}`);
   const verdict = { sha: yard.culpritSha, check };
   assert.deepEqual(kept, [verdict, verdict], 'each retry found the culprit on the record: the second timeout kept it too');
+  assert.deepEqual(timeouts, [0, 1, 2], 'each timed-out run left one more timeout on the record for its retry');
   const record = readGateRecord(yard.file)!;
   // GY-5610: a run that ends in a verdict (verified, reverted or held) also ends the run of timeouts, so the count starts again from zero.
   assert.deepEqual([record.lastOutcome?.outcome, record.attempt.timeouts, record.culprit, gatePushHold(yard.state)], ['reverted', 0, undefined, null], 'the third run landed the revert, which ends the verdict, clears the two timeouts and lifts the push hold');
@@ -338,9 +341,9 @@ test('integration:gate-timeout-keeps-culprit — a hold ends the kept verdict: a
 });
 
 test('integration:gate-timeout-keeps-culprit — a timeout anywhere else names no culprit: a batch run that times out is retried from its checks, which bisect once', { timeout: 60_000 }, async () => {
-  /** The record's kept culprit at each revert trial. */
-  const kept: unknown[] = [];
-  const yard = await world('gate-timeout-names-no-culprit', async (_revert, _culpritSha, yard) => { kept.push(readGateRecord(yard.file)?.culprit); return passingTrial; },
+  /** The record's kept culprit, and the timeouts counted so far, at each revert trial. */
+  const kept: unknown[] = [], timeouts: (number | undefined)[] = [];
+  const yard = await world('gate-timeout-names-no-culprit', async (_revert, _culpritSha, yard) => { const record = readGateRecord(yard.file); kept.push(record?.culprit); timeouts.push(record?.attempt.timeouts); return passingTrial; },
     { answer: run => { if (run === 1) throw timedOut(); return null; } });
 
   await yard.gate();
@@ -350,6 +353,7 @@ test('integration:gate-timeout-keeps-culprit — a timeout anywhere else names n
     { check: yard.tip }, { check: yard.tip }, { check: yard.tip }, { check: yard.verified }, { check: first }, { check: yard.culpritSha }, { revert: 'GY-2' },
   ], 'the retry ran the batch, its re-run and the probe, then bisected to GY-2 before its revert');
   assert.deepEqual(kept, [undefined], 'no culprit was kept for a timeout outside a revert');
+  assert.deepEqual(timeouts, [1], 'the one timeout was still counted when the bisected revert began');
   const record = readGateRecord(yard.file)!;
   assert.deepEqual([record.lastOutcome?.outcome, record.culprit, record.attempt.timeouts], ['reverted', undefined, 0], 'the revert that ends the verdict also clears its one timeout (GY-5610)');
 });
