@@ -35,6 +35,9 @@ const refreshers = new WeakMap<object, Refresher<any>>();
  * GY-5660: one computation per KEY every 5 s while anyone reads, however many read. A read answers the
  * last result with when it was computed; only a read finding none, or one older than 10 s (the first
  * read after the refresher went idle), waits for the computation in flight.
+ * GY-5716: a result's time is when its computation finished, not when it started. A slow computation
+ * overran the 10 s age on arrival, so the reads after it waited for the next one; the answer's own
+ * age was overstated by the computation's duration too.
  */
 export async function refreshed<T>(key: object, compute: () => Promise<T>, now = Date.now()): Promise<{ value: T; at: number }> {
   let job = refreshers.get(key) as Refresher<T> | undefined;
@@ -43,7 +46,7 @@ export async function refreshed<T>(key: object, compute: () => Promise<T>, now =
   const run = (own: Refresher<T>) => {
     const started = Date.now();
     own.timer = undefined;
-    own.running = compute().then(value => { own.last = { at: started, value }; own.error = undefined; }, error => { own.error = error; console.error(`status refresh failed: ${error instanceof Error ? error.message : String(error)}`); })
+    own.running = compute().then(value => { own.last = { at: Date.now(), value }; own.error = undefined; }, error => { own.error = error; console.error(`status refresh failed: ${error instanceof Error ? error.message : String(error)}`); })
       .finally(() => {
         own.running = undefined;
         if (refreshers.get(key) === own && Date.now() - own.readAt < idleMs) (own.timer = setTimeout(() => run(own), Math.max(0, started + statusRefreshMs - Date.now()))).unref();
