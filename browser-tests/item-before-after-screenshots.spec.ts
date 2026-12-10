@@ -10,6 +10,7 @@ import { trialShotServer } from '../tests/helpers/trial-shot-server';
 import { runTrialE2eGroup } from '../src/merge-writer/e2e-trial';
 import { commandApplication } from '../src/merge-writer/serve-head';
 import { mergeTrialShots } from '../src/merge-writer/executor';
+import { holdStatus } from './signed-in';
 
 // GY-3267: an item that changes the dashboard shows before and after screenshots of the changed
 // page. The merge trial's e2e group runs a fixture browser case — a command step driving a real
@@ -113,6 +114,9 @@ test('e2e:item-before-after-screenshots — the item page shows a browser case\'
       if (!response) return route.abort('connectionrefused').catch(() => {});
       await route.fulfill({ response }).catch(() => {});
     });
+    // Proof seam (GY-5706): under ITEM_SHOTS_STATUS_HELD every read of /api/status waits at a gate until the
+    // item's screenshots are on the page, as the slow read on a loaded plane does.
+    const held = process.env.ITEM_SHOTS_STATUS_HELD ? await holdStatus(page) : null;
     const { code } = await (await fetch(`${plane.url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } })).json() as { code: string };
     await page.goto('/#sign-in=' + code + '&work');
     await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
@@ -131,6 +135,13 @@ test('e2e:item-before-after-screenshots — the item page shows a browser case\'
     expect(loaded.length).toBe(2);
     expect(loaded.every(([width]) => width > 0)).toBe(true);
     expect(loaded[0]![1]).not.toBe(loaded[1]![1]);
+    if (held) {
+      console.log(`item-before-after-screenshots: the screenshots came with ${held.held} status read(s) held via ITEM_SHOTS_STATUS_HELD`);
+      // The rest of the spec runs as it does unheld: once the released status read has answered.
+      const answered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/status', { timeout: 60_000 });
+      held.release();
+      await answered;
+    }
 
     // An item whose trial ran no browser case: its page shows no screenshots at all.
     await page.getByRole('button', { name: '← Back' }).click();
