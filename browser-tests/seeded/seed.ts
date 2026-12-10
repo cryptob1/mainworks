@@ -102,6 +102,17 @@ export async function expectSummaryWhole(review: Locator, viewport: { width: num
   return new Set(layout.text.map(line => Math.round(line.top))).size;
 }
 
+/**
+ * Proof seam (GY-5623): under PAGES_SEEDED_REVIEW_POLLS_HELD the page's clock stops, so none of its polls fires on its own
+ * while the spec waits for a live change: only a poll the spec fires on the page clock reads it, as on a host so loaded
+ * that the page's next real 15 s poll comes after the spec's wait.
+ */
+export async function leadPollsHeld(page: Page) {
+  if (!process.env.PAGES_SEEDED_REVIEW_POLLS_HELD) return;
+  await page.clock.pauseAt(new Date(NOW));
+  console.log("pages-seeded-review: the page's own polls never fired while the spec waited");
+}
+
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 export const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],

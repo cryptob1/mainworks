@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { NOW } from '../ui-board';
 import { openSignedIn } from '../signed-in';
 import { serveXterm } from '../xterm';
-import { iso, operatorLine, leadTyped, itemId } from './seed';
+import { iso, operatorLine, leadTyped, itemId, leadPollsHeld } from './seed';
 
 // GY-5421: while the Lead's events load, the latest update says it is loading, never a false 'Nothing yet'; with no
 // decision and no plan review it says so in a sentence. A filing that arrives shows once, its title left-aligned under the heading.
@@ -28,7 +28,10 @@ test('e2e:pages-seeded-review — GY-5421: the Lead page at 390 px loads, names 
   release();
   await expect(latest).toHaveText("Nothing yet: the Lead's decisions and plan reviews show here.");
   await expect(page.locator('[data-plan-review]')).toHaveCount(0);
+  await leadPollsHeld(page);
   ledger.push({ seq: '43', work_id: itemId(title), actor: 'lead', kind: 'create', created_at: iso(-3 * 60_000), details: {} });
+  // GY-5623: the page's next 15 s poll reads the filing; the spec fires it on the page clock, never waiting on a real 15 s.
+  await page.clock.fastForward(15_000);
   const filed = latest.getByRole('button', { name: title });
   await expect(filed).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(title, { exact: true })).toHaveCount(1);
