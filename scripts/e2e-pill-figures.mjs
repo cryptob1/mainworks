@@ -16,5 +16,6 @@ export async function figures(bar) {
   await fold.locator('summary').click();
   await expect(bar.locator('.activity-strip')).toBeVisible();
   await fold.locator('summary').click();
+  await expect(bar.locator('.goal-pace-panel')).toBeHidden();
   console.log('activity figures read from the fold');
 }

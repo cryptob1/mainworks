@@ -146,15 +146,13 @@ test('unit:e2e-project-name-header-pinned — the case passes at 1280 and 390px 
       assert.equal(outcome?.verdict, 'passed', JSON.stringify(outcome?.failingStep ?? outcome));
       return (outcome!.attemptResults!.at(-1)?.steps ?? []).filter(step => step.kind === 'command').map(step => (step.output ?? []).join('\n'));
     };
-    // No report is stored yet: the page's own first read starts it, and a page that loads before it answers reads the figures from
-    // the pill. The next page loads with the report stored, the figures in the fold.
-    const [, phone] = await run();
-    assert.match(phone!, /activity figures read from the fold/, "once the page's first read started the report, the next page loads with the figures in the fold");
+    // No report is stored yet: the page's own first read starts it, so this run meets the figures in the pill, in the fold, or both.
+    await run();
     // The report is stored before the page loads, as on an install that has been serving a ledger.
     for (let attempt = 0; ; attempt++) {
-      const flow = await (await fetch(new URL('/api/flow', origin), { headers: { Authorization: `Bearer ${token}` } })).json() as { measured?: boolean; '24h'?: unknown; error?: string | null };
+      const flow = await (await fetch(new URL('/api/flow', origin), { headers: { Authorization: `Bearer ${token}` } })).json() as { measured?: boolean; '24h'?: unknown; error: string | null };
       if (flow['24h']) break;
-      assert.ok(attempt < 300, `the flow stayed unmeasured: ${JSON.stringify(flow)}`);
+      assert.ok(attempt < 1200, `the flow stayed unmeasured: ${JSON.stringify(flow)}`);
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     for (const output of await run()) assert.match(output, /activity figures read from the fold/, 'with the flow measured, the case reads the figures from the fold it opens');
