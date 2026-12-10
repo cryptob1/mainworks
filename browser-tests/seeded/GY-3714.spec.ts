@@ -175,6 +175,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         // A newer decision arrives mid-view: the latest update becomes that decision in full, and the plan review steps below the composer.
         if (viewport.width === 390 || viewport.width === 1440) {
           ledger.push(newerDecision);
+          // GY-5623: the Lead page's next 15 s poll reads the decision; the spec fires it on the page clock, never waiting on a real 15 s.
+          await page.clock.fastForward(15_000);
           await expect(latest, `lead's latest update follows a live decision at ${viewport.width} px`).toContainText('Priority for “Cut the documentation to a short set” moved to P0', { timeout: 20_000 });
           await expect(latest).toHaveCount(1);
           await expect(latest).not.toHaveAttribute('data-plan-review');
