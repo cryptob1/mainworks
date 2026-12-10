@@ -68,7 +68,7 @@ test('unit:zai-repeat-limit-long-hold — a 1302 holds a Z.AI account 15 minutes
     await mkdir(homes[name]!, { recursive: true });
     await writeFile(join(homes[name]!, 'auth.json'), JSON.stringify({ zai: { key: `${name}-zai-key` } }), { mode: 0o600 });
   }
-  await apiOk(url, token(operator), 'agent-registry/apply', registryApplyFixture({ host: HOST, roles: { worker: 4 }, reason: 'Two Pi accounts on Z.AI, pi-b first', accounts: [{ name: 'pi-b', runtime: 'pi', home: homes['pi-b'] }, { name: 'pi-a', runtime: 'pi', home: homes['pi-a'] }] }));
+  await apiOk(url, token(operator), 'agent-registry/apply', { body: registryApplyFixture({ host: HOST, roles: { worker: 4 }, reason: 'Two Pi accounts on Z.AI, pi-b first', accounts: [{ name: 'pi-b', runtime: 'pi', home: homes['pi-b'] }, { name: 'pi-a', runtime: 'pi', home: homes['pi-a'] }] }) });
   const config = loopConfig({ url, credentialFile: join(root, 'coordinator.token'), hostId: HOST, repository,
     workers: [{ name: 'builder', principal: 'worker-a', agentName: 'agent-builder', mode: 'launch', kind: 'pi', credentialFile: join(root, 'builder.token') }] });
   await writeFile(config.credentialFile, token(coordinator), { mode: 0o600 });
