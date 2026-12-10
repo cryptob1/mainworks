@@ -14,15 +14,16 @@ const idleMs = 60_000;
 
 /**
  * GY-5660: the fleet (store.fleet()) read once per tick and shared by status, the board, the flow and
- * the not-moving alarm: a read within the tick, or while one is in flight, gets that read.
+ * the not-moving alarm: a read within the tick, or while one is in flight, gets that read, unless this
+ * process has committed a write since it was taken, so an item just created is on the next board read.
  */
-const fleets = new WeakMap<object, { at: number; work: Promise<Work[]> }>();
-export function tickFleet(store: { fleet(): Promise<Work[]> }, now = Date.now()): Promise<Work[]> {
+const fleets = new WeakMap<object, { at: number; commits: number; work: Promise<Work[]> }>();
+export function tickFleet(store: { fleet(): Promise<Work[]>; commits: number }, now = Date.now()): Promise<Work[]> {
   if (statusRefreshOff()) return store.fleet();
   const held = fleets.get(store);
-  if (held && now - held.at < statusRefreshMs) return held.work;
+  if (held && now - held.at < statusRefreshMs && held.commits === store.commits) return held.work;
   const work = store.fleet();
-  fleets.set(store, { at: now, work });
+  fleets.set(store, { at: now, commits: store.commits, work });
   work.catch(() => { if (fleets.get(store)?.work === work) fleets.delete(store); });
   return work;
 }
