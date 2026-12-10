@@ -14,7 +14,7 @@ import { parseEventHistoryQuery, readEventHistory } from '../../events-history.j
 import { delegationSnapshot } from '../../delegation.js';
 import { loopAlerts, loopAlertsHeader, loopBuildersWaitHeader, loopCheckoutTrust, loopCheckoutTrustHeader, loopCpu, loopCpuHeader, loopCycleFailureHeader, loopLastReview, loopLastReviewHeader, loopPinnedCliHeader, loopHosts, loopHostsHeader, loopSessions, loopSessionsHeader, loopFetchRefusalHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervision, loopSupervisionHeader, loopWorkerGrowthHeader, loopPresenceHeader, loopPresenceInterval, loopPanes, loopPanesHeader, loopPanesRegistry, loopRegistry, reportedLoopMerger } from '../../model/loop-presence.js';
 import { loopWhere, loopWhereHeader, loopWhereRegistry } from '../../model/where-things-run.js';
-import { releaseInfo, schemaVersion } from '../../release.js';
+import { releaseInfoRead, schemaVersion } from '../../release.js';
 import { databaseBoundWarning, databaseSizeLine, readDatabaseCapacity } from '../plane-health.js';
 import { compactionLine, lastCompaction } from '../../store/compaction.js';
 import { largestEventKindsLine, lastLargestEventKinds } from '../../store/event-kind-sizes.js';
@@ -219,7 +219,7 @@ async function statusAnswer(services: any, actor: Principal, facts: Awaited<Retu
       where: loop ? loopWhereRegistry(engine).latest : null },
     // GY-4490: the server's last reconciliation tick time, so status flags CPU starvation past 10 s.
     lastReconcile: (tick => tick ? { at: tick.at, ms: tick.ms } : null)(engine.reconcileTicks.at(-1)),
-    now: observedAt.toISOString(), release: releaseInfo(), schema: schemaVersion,
+    now: observedAt.toISOString(), release: await releaseInfoRead(), schema: schemaVersion,
     // GY-5660: when the database and git reads above were made, and how long ago.
     asOf: new Date(at).toISOString(), ageSeconds: Math.max(0, Math.round((now - at) / 1000)) };
   // GY-5123: the Overview's bottleneck, the same one the loop wakes the Lead with once it has stood 30 minutes.

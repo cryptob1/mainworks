@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { setting } from './setting.js';
@@ -56,9 +56,16 @@ export function checkoutRelease(cwd: string, fallbackRevision = 'unknown'): Rele
     const run = spawnSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 });
     return run.status === 0 ? run.stdout.trim() : null;
   };
-  const revision = git('rev-parse', 'HEAD') ?? fallbackRevision;
-  const tags = (git('tag', '-l', datedTagGlob, '--points-at', 'HEAD') ?? '').split('\n').filter(tag => datedVersionPattern.test(tag)).sort(compareDateVersions);
-  const version = tags.at(-1);
+  return releaseOf(git('rev-parse', 'HEAD') ?? fallbackRevision, git('tag', '-l', datedTagGlob, '--points-at', 'HEAD'));
+}
+/** GY-5706: the same release, read off the event loop, for the control plane: its spawnSync froze every request behind the tag listing. */
+async function checkoutReleaseRead(cwd: string, fallbackRevision: string): Promise<Release> {
+  const git = (...args: string[]) => new Promise<string | null>(resolve =>
+    execFile('git', args, { cwd, encoding: 'utf8', timeout: 5_000 }, (error, stdout) => resolve(error ? null : String(stdout).trim())));
+  return releaseOf(await git('rev-parse', 'HEAD') ?? fallbackRevision, await git('tag', '-l', datedTagGlob, '--points-at', 'HEAD'));
+}
+function releaseOf(revision: string, tagListing: string | null): Release {
+  const version = (tagListing ?? '').split('\n').filter(tag => datedVersionPattern.test(tag)).sort(compareDateVersions).at(-1);
   return version ? { version, revision, released: true } : { version: `unreleased ${revision.slice(0, 12)}`, revision, released: false };
 }
 
@@ -93,8 +100,9 @@ export const recordCommit = (root: string, commit: string) => {
   writeFileSync(file, commit.toLowerCase());
   return file;
 };
-let ownCheckout: Release | undefined;
-const checkout = () => ownCheckout ??= checkoutRelease(installationRoot, recordedCommit(installationRoot) || setting('BUILD_REVISION') || 'unknown');
+let ownCheckout: Release | undefined, ownCheckoutRead: Promise<Release> | undefined;
+const ownFallback = () => recordedCommit(installationRoot) || setting('BUILD_REVISION') || 'unknown';
+const checkout = () => ownCheckout ??= checkoutRelease(installationRoot, ownFallback());
 /**
  * This process's release, which `mainworks version`, `/healthz` and the install defaults all report:
  * the build's stamp when it has one, else the checkout's dated tag or `unreleased <sha>` (read once).
@@ -109,6 +117,11 @@ export const cliRelease = (): Release => stampedRelease(process.env, () => check
 export const releaseInfo = () => {
   const stamped = stampedRelease(process.env, () => 'unknown');
   return { version: (stamped ?? cliRelease()).version, revision: stamped?.revision ?? (setting('BUILD_REVISION') || 'unknown') };
+};
+/** `releaseInfo` for a request the control plane answers (GY-5706): the checkout's release is read once, without blocking other requests. */
+export const releaseInfoRead = async () => {
+  if (!ownCheckout && !stampedRelease(process.env, () => 'unknown')) ownCheckout = await (ownCheckoutRead ??= checkoutReleaseRead(installationRoot, ownFallback()));
+  return releaseInfo();
 };
 
 export {  schemaVersion } from './store/schema-lineage.js';
