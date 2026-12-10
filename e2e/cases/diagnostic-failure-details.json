@@ -1,7 +1,7 @@
 {
   "id": "diagnostic-failure-details",
-  "title": "A scheduled diagnostic keeps the failing step it saw",
-  "description": "Runs the real batchGatePorts diagnose path into runDiagnostics with a trial result whose failed e2e case names its failing step: the filed item's description carries the proof, the exact tested commit and that step, the gate record keeps the latest details across a reload, a repeated failure reuses its item and master status batchGate shows its newer commit and step.",
+  "title": "A scheduled diagnostic keeps the failing step it saw and files a test's copies as one item",
+  "description": "Runs the real batchGatePorts diagnose path into runDiagnostics with a trial result whose failed e2e case names its failing step: the filed item's description carries the proof, the exact tested commit and that step, the gate record keeps the latest details across a reload, a repeated failure reuses its item and master status batchGate shows its newer commit and step. A failing test, its -pinned and -pinned-pinned copies and its e2e case file one item naming all four; master status links each check to it, and a repeat after a reload files nothing new.",
   "target": "any",
   "required": false,
   "steps": [

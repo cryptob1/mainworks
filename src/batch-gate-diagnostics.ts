@@ -7,8 +7,8 @@ import { trialAssertionBound } from './model/merge-ledger.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
 import {
-  checkFailure, diagnosticsIntervalMs, fileWithHostCauses, gateLimitMs, isDiagnosticNote, iso, partitionChecks, pushBounded,
-  sharedAssertionKey, sharedBuildKey, sharedBuildStep, type CatalogShard, type GatePorts, type GateRecord,
+  checkBase, checkFailure, diagnosticsIntervalMs, fileWithHostCauses, gateLimitMs, isDiagnosticNote, iso, partitionChecks, pushBounded,
+  sharedAssertionKey, sharedBuildKey, sharedBuildStep, sharedTestKey, type CatalogShard, type GatePorts, type GateRecord,
 } from './batch-gate.js';
 
 const onboardingCheck = 'onboarding:first-merge';
@@ -87,12 +87,21 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   await fileWithHostCauses(ports, record, () => at, failed, check => [detailOf(check) ?? '', ...(outputs[check] ?? [])].join('\n'), context,
     rest => {
       const { groups, rest: individual } = partitionChecks(rest, check => { const step = sharedBuildStep(detailOf(check)); return step ? { key: step, value: step } : null; }, 2);
+      // GY-5594: a test, its -pinned copies and its e2e case are one item, whatever each of them reported.
+      const { groups: tests, rest: unalike } = partitionChecks(individual, check => { const base = checkBase(check); return base ? { key: base, value: base } : null; }, 2);
       // GY-5101: cases failing on the same assertion share one item.
-      const { groups: shared, rest: alone } = partitionChecks(individual, check => detailOf(check) ? { key: detailOf(check)!, value: detailOf(check)! } : null, 2);
+      const { groups: shared, rest: alone } = partitionChecks(unalike, check => detailOf(check) ? { key: detailOf(check)!, value: detailOf(check)! } : null, 2);
       return alone.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}`)).concat(groups.map(({ value: step, checks: hit }) => ({
           key: sharedBuildKey(step), title: `Diagnostic failure on main: ${step} (${hit.length} cases)`,
           description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
-        })), shared.map(({ value: assertion, checks: hit }) => {
+        })), tests.map(({ value: base, checks: hit }) => {
+          const key = sharedTestKey(base);
+          for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
+          return {
+            key, title: `Diagnostic failure on main: ${base} (${hit.length} checks)`,
+            description: `${context} failed ${hit.length} checks of one test, ${base}: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; one fix at its cause repairs them all.${loadLine(hit)}${formatOutput(hit[0]!)}`,
+          };
+        }), shared.map(({ value: assertion, checks: hit }) => {
           const key = sharedAssertionKey(assertion);
           for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
           return {
