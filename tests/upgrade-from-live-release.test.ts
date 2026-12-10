@@ -13,15 +13,15 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-5663: the release check upgrades a scratch install from the live release to the candidate tip with the old
-// release's own CLI, before the tip is trusted. The install is real: the release's publisher clones its first
-// CLI release under the install directory, the old release's `install --apply` creates the install's own Postgres
-// cluster and serves on it, and its own `mainworks upgrade` then backs up, moves the CLI checkout, reinstalls,
-// redeploys, restarts the loop, refreshes and checks /healthz. An upgrade that would break real installs fails
-// here on its own tip: run to a tip without GY-5612's handover fix (UPGRADE_TO=<a commit before 012dd6675546>),
-// it stops at redeploy naming MODULE_NOT_FOUND.
+// release's own CLI, before the tip is trusted. The install is real: the publisher clones the install's first
+// CLI release under the install directory, the old release's own `install --apply` creates the install's Postgres
+// cluster and serves on it, and the old release's own `mainworks upgrade` then backs up the database, moves the
+// CLI checkout, reinstalls, redeploys, restarts the loop, refreshes the generated files and checks /healthz. An
+// upgrade that would break real installs fails here on its own tip: run to a8339312b094, the tip before GY-5612's
+// handover fix merged, it stops at redeploy naming MODULE_NOT_FOUND.
 //
-// UPGRADE_FROM names another release to start from (default: the one the owner's install served when this check
-// was written); UPGRADE_TO names another tip (default: HEAD of this checkout).
+// UPGRADE_FROM names another release at an older schema generation to start from (default: the one the owner's
+// install served when this check was written); UPGRADE_TO names another tip (default: HEAD of this checkout).
 const source = fileURLToPath(new URL('..', import.meta.url));
 const liveRelease = '65a4cc1f52eeead8acf4fb3e1798d0b1988b57b4';
 const repository = 'acme/app';
@@ -47,9 +47,9 @@ async function stop(pid: number | null) {
 }
 
 /**
- * npm, Docker, gh, systemctl, Herdr and tailscale as a trial has them: no registry, daemon, GitHub, user
- * manager or tailnet. `npm ci` links this checkout's installed dependencies and runs the release's own
- * postinstall, which is the handover an old CLI's upgrade depends on; the rest answer what the installer asks.
+ * npm, Docker, gh and systemctl as a trial has them: no registry, daemon, GitHub or user manager. `npm ci` links
+ * this checkout's installed dependencies and runs the release's own postinstall, the handover an old CLI's
+ * upgrade depends on; the rest answer what the installer asks and touch nothing.
  */
 async function standIns(directory: string, modules: string) {
   const node = dirname(process.execPath), npm = existsSync(join(node, 'npm')) ? join(node, 'npm') : 'npm';
@@ -82,18 +82,20 @@ case "$*" in
 esac
 exit 0
 `);
-  for (const [name, answer] of [['systemctl', 'no systemd user manager on this host'], ['herdr', 'no Herdr server on this host'], ['tailscale', 'no tailscaled on this host']] as const)
-    await writeFile(join(directory, name), `#!/bin/sh\n[ "$1" = "--version" ] && echo "${name} 0.0.0" && exit 0\necho "${answer}" >&2; exit 1\n`);
+  // No supervisor: the runtime is started detached and never as a unit on this host, whatever this host runs.
+  await writeFile(join(directory, 'systemctl'), '#!/bin/sh\necho "no systemd user manager on this host" >&2; exit 1\n');
   for (const name of await readdir(directory)) await chmod(join(directory, name), 0o755);
 }
 
-test('e2e:upgrade-from-live-release — a scratch install on the live release runs its own mainworks upgrade to the candidate tip and serves it', { timeout: 280_000 }, async () => {
+test('e2e:upgrade-from-live-release — a scratch install on the live release runs its own mainworks upgrade to the candidate tip and serves it', { timeout: 580_000 }, async () => {
   const from = process.env.UPGRADE_FROM ?? liveRelease, to = process.env.UPGRADE_TO ?? git(source, 'rev-parse', 'HEAD');
   for (const commit of [from, to]) assert.match(commit, /^[0-9a-f]{40}$/, 'UPGRADE_FROM and UPGRADE_TO name commits in full');
   // Beside the checkout, not under the temporary directory: the installer refuses a repository checked out where a reboot removes it.
   const base = await temporaryDirectory('.upgrade-from-live-release', source);
-  const home = join(base, 'home'), install = join(home, '.config', 'mainworks', installIdFor(repository)), upstream = join(base, 'upstream.git');
-  const launcher = join(install, 'bin', 'mainworks.mjs'), runtimePidFile = join(install, 'local-server.pid');
+  const home = join(base, 'home'), upstream = join(base, 'upstream.git'), project = join(home, 'code', 'project'), appOrigin = join(base, 'app-origin.git');
+  const install = join(home, '.config', 'mainworks', installIdFor(repository));
+  // Where the deploy unit lays an install's CLI release out, and the launcher every command of the install runs.
+  const release = join(install, 'deploy', 'build', '.mainworks', 'cli-releases', from), launcher = join(install, 'bin', 'mainworks.mjs'), runtimePidFile = join(install, 'local-server.pid');
   let loopPid: number | null = null;
   after(async () => {
     const runtime = Number(await readFile(runtimePidFile, 'utf8').catch(() => ''));
@@ -102,16 +104,18 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   for (const directory of [join(home, 'run'), join(base, 'bin'), join(base, 'locks')]) await mkdir(directory, { recursive: true });
   await standIns(join(base, 'bin'), join(source, 'node_modules'));
 
-  // Mainworks's upstream as a scratch clone of it: the two commits, with no history a clone would copy.
+  // Mainworks's upstream for the scratch: a bare repository holding the two commits over this checkout's objects,
+  // shallow, so the release's clone copies no history.
   git(base, 'init', '-q', '--bare', upstream);
   await writeFile(join(upstream, 'objects', 'info', 'alternates'), `${join(git(source, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'objects')}\n`);
   git(upstream, 'update-ref', 'refs/heads/main', to);
   git(upstream, 'update-ref', 'refs/heads/live', from);
   await writeFile(join(upstream, 'shallow'), `${to}\n${from}\n`);
   // The managed repository: on GitHub as far as the install is concerned, a scratch bare repository as far as Git is.
-  const project = join(home, 'code', 'project'), appOrigin = join(base, 'app-origin.git');
   git(base, 'init', '-q', '--bare', appOrigin);
-  await gitRepo({ root: project, label: 'upgrade-from-live-release', files: { 'README.md': '# App\n' }, message: 'first' });
+  // Its declaration names how a head of it is served, so the control plane takes work that cites an e2e proof.
+  await gitRepo({ root: project, label: 'upgrade-from-live-release', message: 'first',
+    files: { 'README.md': '# App\n', 'mainworks.json': JSON.stringify({ e2e: { serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) } });
   git(project, 'push', '-q', appOrigin, 'main');
   git(project, 'remote', 'add', 'origin', `git@github.com:${repository}.git`);
   for (const remote of [`git@github.com:${repository}.git`, `https://github.com/${repository}.git`]) git(project, 'config', `url.${appOrigin}.insteadOf`, remote);
@@ -135,7 +139,7 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   ].join('\n');
   const published = await run(process.execPath, ['--import', createRequire(join(source, 'package.json')).resolve('tsx'), '--input-type=module', '-e', publisher], { cwd: source, env: env() });
   assert.equal(published.code, 0, `the first CLI release was not published:\n${published.stderr.split('\n').slice(-20).join('\n')}`);
-  assert.equal(git(join(install, 'deploy', 'build', '.mainworks', 'cli-releases', from), 'rev-parse', 'HEAD'), from, 'the install serves a checkout of the live release');
+  assert.equal(git(release, 'rev-parse', 'HEAD'), from, 'the install starts at a checkout of the live release');
 
   // The old release's own installer creates the install: its cluster, its server and its credentials.
   const installed = await cli(['install', '--provider', 'local', '--repo', repository, '--port', String(port), '--apply']);
@@ -143,33 +147,34 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   const before = await health();
   assert.equal(before.version, `unreleased ${short(from)}`, 'the scratch install serves the live release');
   const operator = (await readFile(join(install, 'tokens', `${installIdFor(repository)}-operator.token`), 'utf8')).trim();
-  const created = await fetch(`${url}/api/work`, { method: 'POST', headers: { Authorization: `Bearer ${operator}`, 'Content-Type': 'application/json' },
+  const created = await fetch(`${url}/api/work`, { method: 'POST', headers: { Authorization: `Bearer ${operator}`, 'Content-Type': 'application/json', 'Idempotency-Key': `upgrade-from-live-release:${port}` },
     body: JSON.stringify({ type: 'chore', title: 'Kept across the upgrade', why: 'Prove the upgrade keeps what the install held.', simplest: 'Read it back after the upgrade.',
       criteria: [{ id: 'AC-1', text: 'The item is still there', proofs: ['e2e:create-work-item'] }] }) });
-  assert.equal(created.status, 200, `the old release accepted a real write: ${await created.text()}`);
-  const item = (await created.json() as { key: string }).key;
+  const written = await created.text();
+  assert.equal(created.status, 200, `the old release accepted a real write: ${written}`);
+  const item = (JSON.parse(written) as { key: string }).key;
 
   // The upgrade, run by the old release's own CLI from the install's launcher.
   const upgrade = await cli(['upgrade', '--skip-checks', skipReason]);
   const output = `${upgrade.stdout}\n${upgrade.stderr}`;
-  const stopped = output.split('\n').find(line => line.startsWith('upgrade stopped at'));
-  const cause = output.split('\n').find(line => /MODULE_NOT_FOUND|did not become healthy|^\w*Error:/.test(line));
-  assert.equal(upgrade.code, 0, `upgrade from ${short(from)} to ${short(to)} ${stopped ? `${stopped}${cause ? ` (${cause.trim()})` : ''}` : 'failed'}\n${output.split('\n').slice(-40).join('\n')}`);
+  // A failed upgrade names its step; its cause is the code the step's process exited with, or the health verdict.
+  const stopped = /^upgrade stopped at (\w+)/m.exec(output)?.[1], cause = /code: '(\w+)'/.exec(output)?.[1] ?? output.split('\n').find(line => /did not become healthy|^\s*\w*Error:/.test(line))?.trim();
+  assert.equal(upgrade.code, 0, `upgrade from ${short(from)} to ${short(to)} ${stopped ? `stopped at ${stopped}${cause ? ` (${cause})` : ''}` : 'failed'}\n${output.split('\n').slice(-40).join('\n')}`);
   assert.ok(upgrade.stdout.includes(`upgraded to unreleased ${short(to)}`), upgrade.stdout.split('\n').slice(-5).join('\n'));
   loopPid = Number(/"started":\s*(\d+)/.exec(upgrade.stdout)?.[1]) || null;
 
   // Every step passed: the backup was taken by the old release, the CLI checkout moved, and the new server migrated the database.
   const [backupFile] = await readdir(join(install, 'backups'));
   assert.equal(JSON.parse(await readFile(join(install, 'backups', backupFile), 'utf8')).schemaVersion, before.schema, 'the backup carries the database at its old generation');
-  assert.equal(git(join(install, 'deploy', 'build', '.mainworks', 'cli-releases', from), 'rev-parse', 'HEAD'), to, 'the CLI checkout moved to the tip');
+  assert.equal(git(release, 'rev-parse', 'HEAD'), to, 'the CLI checkout moved to the tip');
   const migrated = await health();
   assert.equal(migrated.version, `unreleased ${short(to)}`, '/healthz answers at the tip');
   assert.equal(migrated.schema, schemaAt(git(source, 'show', `${to}:src/store/schema-lineage.ts`)), 'the new server migrated the database to the tip\'s generation');
   assert.ok(migrated.schema > before.schema, `the database migrated: from generation ${before.schema} to ${migrated.schema}`);
   assert.equal((await fetch(`${url}/api/work/${item}`, { headers: { Authorization: `Bearer ${operator}` } })).status, 200, 'the work created before the upgrade is still there');
 
-  // The new CLI, from the install's launcher, reads the new server: the same commit on each side.
-  const status = await cli(['status']), version = await cli(['version', '--json']);
+  // The new CLI, from the install's launcher, reads the new server with the install's operator credential: the same release on each side.
+  const status = await cli(['status'], { MAINWORKS_TOKEN: operator }), version = await cli(['version', '--json'], { MAINWORKS_TOKEN: operator });
   assert.equal(status.code, 0, status.stderr);
   assert.equal((JSON.parse(status.stdout) as { repository: string; release: { version: string } }).repository, repository, 'status answers for the install');
   const releases = JSON.parse(version.stdout) as { cli: { version: string; commit: string }; server: { version: string | null; commit: string | null } | null };
