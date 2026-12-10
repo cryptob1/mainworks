@@ -18,6 +18,7 @@ import { serveXterm } from './xterm';
 import { expectBaseClearOfBrief, noSideScroll } from './map-scene';
 import { encodeLoopCheckoutTrust, loopPresenceHeader, loopStallAlarmHeader } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
+import { gitRunnerFor } from '../src/merge-writer/local-observation';
 
 // e2e:home-is-map — GY-5120 / GY-5389. A real control plane maps this repository's own checkout (the loop's
 // architecture pass, then the real serve pass). A worker blocks one item (the bottleneck) and parks
@@ -41,7 +42,12 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
   const scratch = await temporaryDirectory('home-is-map');
   const { clone, served } = await servedClone(process.cwd(), scratch);
 
-  const plane = await openLivePlane(context, `home_is_map_${Date.now()}`, { repository, gitRunner: 'default', principals: [
+  // GY-5705: the plane reads git through the runner servingCheckout() builds on its first status read and keeps for
+  // the whole plane: 'default' pinned that to this process's working directory, the full checkout with its
+  // node_modules and months of refs, for every status read the sign-in page verifies with — 30-36 s of servingReport
+  // on the trial host, past the page's 30 s verify deadline. Root it at the clone this spec prepared instead, the one
+  // the loop maps and the serve pass serves below.
+  const plane = await openLivePlane(context, `home_is_map_${Date.now()}`, { repository, gitRunner: gitRunnerFor(clone), principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
     { id: 'builder-1', role: 'worker', token: workerToken },

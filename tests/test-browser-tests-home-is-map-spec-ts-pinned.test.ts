@@ -9,9 +9,10 @@ import { join } from 'node:path';
 // over 10 s old (statusRefreshMs/statusMaxAgeMs in src/server/status-refresh.ts), and the first compute after this
 // checkout was mapped and served took 30-36 s on the trial host (status.ts: servingReport and liveRelease read git).
 // The link's own read therefore ran past the deadline and the page stayed on "Verifying connection…", never reaching
-// the Map: the spec raced the computation its own fixture had to finish. The spec now reads status itself until an
-// answer comes at once, before each sign-in, so the page's read is answered from the plane's computation; the
-// landing assertions themselves are unchanged.
+// the Map: the spec raced the computation its own fixture had to finish. servingCheckout() builds the git runner on
+// the plane's first status read and keeps it, so 'default' rooted every later read at this process's full checkout;
+// the spec now roots it at the clone the spec prepared, which answers rev-parse/show/rev-list at once, and reads
+// status itself until an answer comes at once before each sign-in. The landing assertions are unchanged.
 const spec = () => readFileSync(join(process.cwd(), 'browser-tests/home-is-map.spec.ts'), 'utf8');
 
 test('unit:test-browser-tests-home-is-map-spec-ts-pinned — the spec warms the plane\'s status read before each sign-in, so a sign-in link is never verified against a cold computation', () => {
@@ -20,6 +21,13 @@ test('unit:test-browser-tests-home-is-map-spec-ts-pinned — the spec warms the 
   assert.match(source, /const warmStatus = async \(\) => \{\n\s+for \(let attempt = 0; attempt < 40; attempt\+\+\) \{/, 'the spec reads the plane status until one answer comes at once');
   assert.match(source, /await call\(adminToken, 'status'\);\n\s+if \(Date\.now\(\) - at < 1_000\) return;/, 'warm only when one answer comes at once, so the page\'s own read is answered from the computed answer');
   assert.match(source, /throw new Error\('the plane never answered a status read at once'\)/, 'a plane that never answers at once fails the spec instead of verifying a cold read');
+});
+
+test('unit:test-browser-tests-home-is-map-spec-ts-pinned — the plane reads git in the clone the spec prepared, never in the full checkout the spec runs from', () => {
+  const source = spec();
+  assert.match(source, /import \{ gitRunnerFor \} from '\.\.\/src\/merge-writer\/local-observation';/, 'the spec builds a runner rooted where it means');
+  assert.match(source, /gitRunner: gitRunnerFor\(clone\)/, 'the plane status reads run git in the prepared clone');
+  assert.doesNotMatch(source, /gitRunner: 'default'/, "the plane never reads git through servingCheckout()'s working-directory default");
 });
 
 test('unit:test-browser-tests-home-is-map-spec-ts-pinned — every sign-in in the spec (two links with no page named, and the token after signing out) warms first and still lands on the Map', () => {
