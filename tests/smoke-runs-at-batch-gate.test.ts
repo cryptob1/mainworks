@@ -55,7 +55,7 @@ test('integration:smoke-runs-at-batch-gate — an approved head lands with no tr
     loop.gating(true);
     await cycleUntil(loop, 'the gate reverts the change that broke smoke', () => gate().lastOutcome?.outcome === 'reverted');
     const record = gate();
-    assert.equal(record.lastOutcome!.reason, `reverted ${breaker.key} for failing e2e:smoke`);
+    assert.equal(record.lastOutcome!.reason, `reverted ${breaker.key} for failing e2e:smoke (step 1 smoke-health)`);
     assert.deepEqual(record.merges.map(merge => [merge.item, merge.reverted]), [[breaker.key, true]], 'only the breaker is reverted; a landing is recorded as kept when its batch verifies');
     const ran = new Set(await ranAt()), landings = [cleanItem.mergeLedger!.mergeSha!, breakerItem.mergeLedger!.mergeSha!];
     assert.ok(ran.has(world.base), 'smoke ran on the verified commit to judge the failure against it');
@@ -109,7 +109,7 @@ test('integration:smoke-runs-at-batch-gate — a smoke step already failing on t
     // A step the batch breaks, here one ahead of the known one, is new: the culprit is reverted, and the open flaky item keeps nothing.
     const breaking = await world.submit('A change that breaks the first smoke step', { broken: 'yes\n' }, { proofs: ['e2e:smoke'] });
     await cycleUntil(loop, 'the gate reverts the change that broke a new smoke step', () => gate().lastOutcome?.outcome === 'reverted');
-    assert.equal(gate().lastOutcome!.reason, `reverted ${breaking.key} for failing e2e:smoke`);
+    assert.equal(gate().lastOutcome!.reason, `reverted ${breaking.key} for failing e2e:smoke (step 1 smoke-health; step 2 smoke-second)`);
     assert.equal(revertsOf(world).length, 1, 'one revert lands on main');
     assert.deepEqual(gate().merges.map(merge => [merge.item, merge.reverted]), [[first.key, false], [second.key, false], [breaking.key, true]], 'only the breaker is reverted');
 
