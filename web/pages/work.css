@@ -56,7 +56,8 @@
 .caretaker-lines{list-style:none;padding:0;margin:0 0 var(--space-3);display:grid;gap:var(--space-2);font-size:var(--type-small)}
 /* GY-3600, GY-4763, GY-5361: Work is one compact toolbar row over a high-density single-line desktop table (2-line cards on <=650px). */
 .work-console .page-heading{margin:8px 0 8px}
-.work-console .page-heading h1{font-size:22px;margin:0 0 2px;line-height:1.2}
+/* Its type is the shell's, the same as a work item page's title (GY-5686); only the box is tightened. */
+.work-console .page-heading h1{margin:0 0 2px;line-height:1.2}
 /* One row from 1140 px up; narrower windows wrap rather than scroll sideways. */
 .work-toolbar{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap;min-width:0}
 .work-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0;flex:0 0 auto}
