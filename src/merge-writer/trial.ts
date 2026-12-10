@@ -282,7 +282,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         // GY-5712: a busy Lead's lane holds one of a build machine's heavy-job slots while its cases run there; a machine with none free (the
         // catalog's other lanes fill it) is not sent this lane's cases, which stay here.
         const laneSlots = input.slotsDirectory ?? setting(slotsDirectoryVariable), label = input.localSlot ?? testMergeLabel(input.key ?? input.mergeSha.slice(0, 12));
-        const held = named.length || overlay.length || !laneSlots ? [] : await Promise.all(busy.map(async host => ({ host, slot: await takeHostLaneSlot(laneSlots, host, label, setting(projectVariable)) })));
+        const held = named.length || overlay.length || !laneSlots ? [] : await Promise.all(busy.map(async host => ({ host, slot: await takeHostLaneSlot(laneSlots, host, label, setting(projectVariable)).catch(() => null) })));
         try {
           const hosts = named.length || overlay.length ? [...named] : laneSlots ? held.filter(entry => entry.slot).map(entry => entry.host) : [...busy];
           if (held.some(entry => !entry.slot)) log.push(`[remote] no free heavy-job slot on ${held.filter(entry => !entry.slot).map(entry => machineName(entry.host)).join(', ')}; its share of the e2e cases stays on this machine`);
