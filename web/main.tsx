@@ -148,6 +148,17 @@ function App() {
     keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setOpened(true); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
   }
   async function refresh(epoch: number) { const version = ++refreshVersion.current; const [items, system, served] = await Promise.all([api('work-snapshot'), api('status'), api('board').catch(() => null)]); if (epoch !== sessionEpoch.current || version !== refreshVersion.current) return; keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); }
+  // GY-5657: a browser holding no token has nothing to verify, so the shell renders at once and its first read runs beside it.
+  useEffect(() => {
+    if (token || signingIn || opened) return;
+    const controller = new AbortController();
+    void firstLoad(controller.signal).catch((error: any) => {
+      if (controller.signal.aborted) return;
+      if (error?.unauthorized) { setSigningIn(true); return; }
+      setAwaitingStatus(true);
+    });
+    return () => controller.abort();
+  }, [token, signingIn, opened]);
   // The sign-in page verifies the token first (web/pages/login.tsx); polling starts once the page is open.
   const live = opened;
   useEffect(() => {
@@ -347,7 +358,8 @@ function App() {
   const { features, operatorAgents, operatorAgentsError } = useFeatures(token, !!status, api, status?.actor?.role === 'admin', work.some(w => w.scenarioRequirements?.length > 0));
   const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, goalFilter, setGoalFilter, selected, setSelected,
     creating: creation !== null, setCreating: (open: boolean, goal?: string) => setCreation(open ? goal ?? '' : null), creatingGoal: creation ?? '', delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
-  if (!opened) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onOpened={firstLoad} onStatus={setStatus}/>;
+  // GY-5657: no token and no sign-in asked for is the local owner's dashboard, which never holds on a token check.
+  if (!opened && (token || signingIn)) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onOpened={firstLoad} onStatus={setStatus}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>
     <div className="shell-body"><MainNav {...dashboard}/>
