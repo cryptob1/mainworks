@@ -33,7 +33,7 @@ import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type Cod
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
 
-export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeout, gateTimeoutAttention } from './batch-gate-status.js';
+export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeoutAttention } from './batch-gate-status.js';
 export { hostLoadFor, runDiagnostics, type DiagnosePort, type HostLoad } from './batch-gate-diagnostics.js';
 
 export const gateLimitMs = 45 * 60_000;
