@@ -60,10 +60,10 @@ const mapSlowLabel = `Reading the map… The control plane has not answered in $
  * answer and false when the read ends; a read still unanswered at `mapReadGiveUpMs` fails as 'no answer
  * in N seconds', so the page never sits on one read forever. A slow answer is kept: it still draws.
  */
-async function mapRead<T>(api: Dashboard['api'], path: string, waiting: (value: boolean) => void = () => {}): Promise<T> {
+async function mapRead<T>(api: Dashboard['api'], path: string, waiting: (value: boolean) => void = () => {}, etags?: Map<string, string>): Promise<T> {
   const controller = new AbortController();
   const slow = setTimeout(() => waiting(true), mapReadSlowMs), giveUp = setTimeout(() => controller.abort(), mapReadGiveUpMs);
-  try { const body: T = await api(path, undefined, controller.signal); return body; }
+  try { const body: T = await api(path, undefined, controller.signal, etags); return body; }
   catch (error) {
     if (controller.signal.aborted) throw new Error(`no answer in ${mapReadGiveUpMs / 1000} seconds`);
     throw error;
@@ -149,6 +149,14 @@ let sceneFailedAt = '', sceneRetries = 0;
 const loadScene = (): Promise<{ default: ComponentType<Scene3DProps> }> =>
   sceneFailedAt ? import(/* @vite-ignore */ `${sceneFailedAt}?retry=${++sceneRetries}`) : import('./map-3d');
 
+/** GY-5700: whether the server now serves another release than this page's: its index names another entry script, so this page's chunks are gone. */
+async function released(): Promise<boolean> {
+  const own = document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src;
+  const html = await fetch('/', { cache: 'no-store' }).then(reply => reply.ok ? reply.text() : '', () => '');
+  const served = /<script type="module"[^>]*\ssrc="([^"]+)"/.exec(html)?.[1];
+  return Boolean(own && served && new URL(served, location.href).href !== own);
+}
+
 /** The side card's width on a wide screen, which the scene keeps the base clear of. */
 export const CARD_WIDTH = 356;
 
@@ -185,8 +193,9 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
 
   const [webgl, setWebgl] = useState<'available' | 'pending'>(() => webglAvailable() ? 'available' : 'pending');
   // The view as this browser can draw it: without WebGL every choice is seen from above.
-  const view: MapView = webgl === 'available' && chosen === '3d' ? '3d' : '2d';
   const [Scene3D, setScene3D] = useState<ComponentType<Scene3DProps> | null>(null);
+  const drawable = webgl === 'available' && Scene3D !== null;
+  const view: MapView = drawable && chosen === '3d' ? '3d' : '2d';
   const [note, setNote] = useState('');
   const [wide, setWide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
   const [focus, setFocus] = useState(0);
@@ -194,18 +203,25 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   const minimap = useMemo<{ current: SVGSVGElement | null }>(() => ({ current: null }), []);
 
   // The 3D scene is a chunk of the dashboard's own bundle: it loads from the same server, only when a browser can draw it.
+  // GY-5700: the view switches only once the scene's code has loaded; a failed load is asked again 2, 4, 8… up to 60 seconds
+  // later, and a page whose release was replaced by a deploy says so once, with a reload, instead of asking for code that is gone.
+  const [updated, setUpdated] = useState(false);
   useEffect(() => {
     if (webgl !== 'available') { setNote(current => current || 'This browser cannot draw 3D, so the map is shown from above.'); return; }
-    let alive = true;
-    loadScene().then(
-      module => { if (alive) setScene3D(() => module.default); },
-      // GY-5508: code that failed to load (a fetch dropped on a loaded host) is asked for again with the next ask, as a refused WebGL is.
-      (error: unknown) => {
+    if (Scene3D || updated) return;
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = (wait: number) => loadScene().then(
+      module => { if (alive) { setNote(''); setScene3D(() => module.default); } },
+      async (error: unknown) => {
         sceneFailedAt = /https?:\/\/\S+?\.js/.exec(String(error))?.[0] ?? sceneFailedAt;
-        if (alive) { setWebgl('pending'); setNote('The 3D view could not load yet, so the map is shown from above.'); }
+        if (await released()) { if (alive) setUpdated(true); return; }
+        if (!alive) return;
+        setNote('The 3D view could not load yet, so the map is shown from above.');
+        timer = setTimeout(() => attempt(Math.min(wait * 2, 60_000)), wait);
       });
-    return () => { alive = false; };
-  }, [webgl]);
+    void attempt(2000);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [webgl, Scene3D, updated]);
   // GY-5293: the browser is asked for WebGL the moment the Map opens, while the page is at its busiest. A browser whose 3D
   // is not ready at that one ask (its GPU process still starting, on a loaded machine) can draw it a moment later, so a
   // refused ask is asked again each second until one is answered, and the 2D view shown meanwhile gives way to 3D.
@@ -425,7 +441,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
         </div>
         <div className="map-switch" role="group" aria-label="View">
           <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => onPreference({ theme, view: '2d' })}>2D</button>
-          <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={webgl !== 'available'} title={webgl === 'available' ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => onPreference({ theme, view: '3d' })}>3D</button>
+          <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={!drawable} title={drawable ? 'The base in 3D' : webgl === 'available' ? 'The 3D view has not loaded yet' : 'This browser cannot draw 3D'} onClick={() => onPreference({ theme, view: '3d' })}>3D</button>
         </div>
         <button type="button" data-map-pause aria-pressed={!motion} disabled={reduced} title={reduced ? 'Nothing moves: this device asks for reduced motion' : undefined} onClick={onPause}>{reduced ? 'Motion off' : motion ? 'Pause motion' : 'Resume motion'}</button>
         <button type="button" data-map-trace-button disabled={!traced} title={traced ? undefined : 'Nothing has merged yet'} onClick={() => { void stepTrace(); }}>
@@ -437,7 +453,9 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     {saveError && <p className="map-note error" role="alert" data-map-save-error>{saveError}</p>}
     {trace && <p className="map-trace" data-map-trace={trace.item.key} data-trace-station={trace.steps[trace.index]!.station} data-trace-place={trace.steps[trace.index]!.place}
       data-trace-reached={trace.steps[trace.index]!.reached ? 'true' : 'false'}>{traceLine(trace.item, trace.steps, trace.index)}</p>}
-    {view === '2d' && note && <p className="map-note" data-map-fallback>{note}</p>}
+    {/* GY-5700: the note keeps its height while the 3D view loads, fails or comes back, so the map below it never moves. */}
+    {view === '2d' && (note || updated || chosen === '3d') && <p className="map-note map-fallback" data-map-fallback>
+      {updated ? <>Mainworks was updated, <button type="button" className="text-button" data-map-reload onClick={() => location.reload()}>reload</button> to draw 3D.</> : note}</p>}
     <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
       {reply && !knowledge && reply.progress && <EmptyState title="Reading repository">
         <p data-map-progress-text>The map appears here automatically once all files are read.</p>
@@ -564,15 +582,19 @@ export default function MapPage(dashboard: Dashboard) {
 
   // GY-5166: each read is asked again 5 seconds after its last run began, never on top of one still waiting (web/poll),
   // so a busy control plane is not buried under the reads queued behind the first; each read's wait and failure show on the page.
+  // GY-5659: the map's read sends back the ETag it last got, so with no new revision the server answers 304 and nothing is downloaded.
   useEffect(() => {
     let active = true;
-    const read = <T,>(path: string, keep: (body: T) => void, fail: (message: string) => void = () => {}, waitFor: (value: boolean) => void = () => {}) => () =>
-      mapRead<T>(api, path, value => { if (active) waitFor(value); }).then(
+    const etags = new Map<string, string>();
+    const read = <T,>(path: string, keep: (body: T) => void, fail: (message: string) => void = () => {}, waitFor: (value: boolean) => void = () => {}, conditional = false) => () =>
+      mapRead<T>(api, path, value => { if (active) waitFor(value); }, conditional ? etags : undefined).then(
         body => { if (active) keep(body); },
         (err: Error) => { if (active) fail(err.message); },
       );
-    const map = poll(read<ArchitectureReply>('architecture', body => { if (body && !Array.isArray(body) && typeof body === 'object') { setReply(body); setError(''); } },
-      message => setError(`The map could not be read (${message}); it retries every 5 seconds.`), setWaiting), 5000);
+    const map = poll(read<ArchitectureReply | null>('architecture', body => {
+      if (body === null) setError('');
+      else if (!Array.isArray(body) && typeof body === 'object') { setReply(body); setError(''); }
+    }, message => setError(`The map could not be read (${message}); it retries every 5 seconds.`), setWaiting, true), 5000);
     const who = poll(read<Overlays>('architecture/overlays', body => {
       if (body && Array.isArray(body.figures) && Array.isArray(body.lobby) && Array.isArray(body.changed) && Array.isArray(body.buildings)) setOverlays(body);
       setOverlaysError('');

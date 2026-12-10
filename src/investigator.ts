@@ -1,11 +1,14 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { accessSync, constants, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { accessSync, constants, mkdirSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { claudeKnownTools } from './harness.js';
 import { setting } from './setting.js';
 import { acceptedFlags, accountHomeEnvironment, runtimeAdapter } from './master/runtimes.js';
 import { onSearchPath, realRuntimeBinary } from './runtime-binary.js';
+import { sessionNice } from './session-share.js';
 
 /**
  * GY-3530 / GY-4033 / GY-4206 / GY-4336: one throwaway read-only investigator on an exported copy
@@ -145,7 +148,10 @@ function lastLines(stderr: string, stdout: string): string {
 function investigate(kind: string, program: string, args: string[], request: string, cwd: string, boundSeconds: number, env: NodeJS.ProcessEnv): Promise<{ stdout: string; failure?: string; exitFailure?: string; startFailure?: string }> {
   return new Promise(resolve => {
     const onArgv = promptOnArgv.has(kind);
-    const child = spawn(program, onArgv ? [...args, request] : args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    // GY-5698: an investigator is a process the loop starts, so it takes the same low CPU and I/O priority as a session.
+    const words = onArgv ? [...args, request] : args;
+    const [file, rest] = process.platform === 'linux' ? ['ionice', ['-c', '3', 'nice', '-n', String(sessionNice), program, ...words]] : [program, words];
+    const child = spawn(file, rest, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     child.stdin.on('error', () => {});
     child.stdin.end(onArgv ? '' : request);
     let stdout = '', stderr = '', timedOut = false;
@@ -161,6 +167,8 @@ function investigate(kind: string, program: string, args: string[], request: str
     });
   });
 }
+
+const execute = promisify(execFile);
 
 export async function runInvestigator(input: {
   /** The item the ask is about, or null with `repository` for an architecture map's inferred link (GY-4980). */
@@ -191,11 +199,12 @@ export async function runInvestigator(input: {
   const subject = input.repository ? `repository ${input.repository}` : input.work ? `${input.work.key} (${input.work.title})` : 'the repository';
   const digest = input.knowledgeDigest?.trim() ? `Repository map:\n${input.knowledgeDigest.trim()}\n\n` : '';
   const request = `${digest}You are a read-only investigator on a copy of ${subject} at ${input.head}. Read the files here to answer one question; change nothing. Question: ${input.question}\nEnd with one JSON object: {"summary": "the plain answer in at most five sentences", "evidence": ["path/file.ts:LINE"]}.`;
-  const checkout = mkdtempSync(join(tmpdir(), 'mainworks-ask-'));
-  const runDir = mkdtempSync(join(tmpdir(), 'mainworks-ask-run-'));
+  const checkout = await mkdtemp(join(tmpdir(), 'mainworks-ask-'));
+  const runDir = await mkdtemp(join(tmpdir(), 'mainworks-ask-run-'));
   try {
-    execFileSync('tar', ['-x', '-C', checkout], { input: execFileSync('git', ['archive', input.head], { cwd: repoDir, maxBuffer: 1 << 30 }) });
-    execFileSync('chmod', ['-R', 'a-w', checkout]);
+    // GY-5707: the export runs beside the event loop, so a whole-tree copy never freezes the host process.
+    await execute('bash', ['-o', 'pipefail', '-c', 'git -C "$1" archive "$2" | tar -x -C "$3"', 'export', repoDir, input.head, checkout]);
+    await execute('chmod', ['-R', 'a-w', checkout]);
     const startFailures: string[] = [];
     const exitFailures: { label: string; hasAccount: boolean; detail: string }[] = [];
     let run: { stdout: string; failure?: string } | null = null;
@@ -239,8 +248,8 @@ export async function runInvestigator(input: {
     try { return jsonAnswer(run.stdout, answerSchema); }
     catch (error) { return { failure: formatFailureLine(`The investigator's answer could not be read: ${(error as Error).message}.`) }; }
   } finally {
-    execFileSync('chmod', ['-R', 'u+w', checkout]);
-    rmSync(checkout, { recursive: true, force: true });
-    rmSync(runDir, { recursive: true, force: true });
+    await execute('chmod', ['-R', 'u+w', checkout]);
+    await rm(checkout, { recursive: true, force: true });
+    await rm(runDir, { recursive: true, force: true });
   }
 }

@@ -1,4 +1,5 @@
 // Concern: `mainworks master status` — one page: the managed repository's served commit against its base tip (only what a deployment provider records; unconfigured when none does), each open item, the merge writer, live sessions and free worker profiles.
+import { outcomeLine } from '../outcome-limits.js';
 import { leadSandboxLine } from '../master/launch.js';
 import type { pendingWorkerVerifications } from '../server/worker-verification-queue.js';
 import { settledDeliveries, type PlaneRead } from '../server/work-view.js';
@@ -407,6 +408,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   return {
     // GY-3778: the empty-board alarm, when standing.
     stallAlarm: state?.actions[stallAlarmKey]?.detail ?? null,
+    // GY-5661: the four outcome numbers of the last 24 hours beside their limits, any past its limit marked.
+    outcomes: flow?.outcomes ? outcomeLine(flow.outcomes) : null,
     pinnedCli: pinnedCliLine(state),
     // GY-4000: open items that have stopped moving, oldest first, at most five plus rest count; omitted when none.
     ...(notMoving.length ? { notMoving } : {}),

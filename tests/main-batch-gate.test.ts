@@ -202,8 +202,8 @@ test('integration:main-batch-gate — at rollout the served commit is the first 
   assert.equal(record.verified, tip, 'a passing gate records the tip verified');
   assert.deepEqual(record.merges.map(merge => merge.item), ['GY-1', 'GY-2', 'GY-3']);
   assert.equal(record.inFlight, null);
-  // Mainworks's own mainworks.json names the core set.
-  assert.deepEqual(checkoutRepositoryPolicy(process.cwd()).gate.core, ['create-work-item', 'smoke']);
+  // Mainworks's own mainworks.json names the core set: the smoke and the upgrade from the live release (GY-5663).
+  assert.deepEqual(checkoutRepositoryPolicy(process.cwd()).gate.core, ['create-work-item', 'smoke', 'upgrade-from-live-release']);
 
 
   // The deploy watch serves the verified commit, never the fetched main tip.

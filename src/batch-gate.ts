@@ -45,6 +45,8 @@ export const gateCeilingMs = 90 * 60_000;
 export const diagnosticsIntervalMs = 24 * 60 * 60_000;
 
 const gateRunsWindow = 5;
+/** GY-5661: release check outcomes kept, more than a week of checks. */
+const releaseOutcomesKept = 500;
 const revertRateWindow = 20;
 const revertRateLimit = 1 / 5;
 const filingNotesWindow = 5;
@@ -89,6 +91,7 @@ interface GateLastOutcome {
   finishedAt: string;
   cases?: Record<string, 'pass' | 'fail'>;
 }
+interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
 interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
 export interface CatalogShard { host: string; cases: number; ms?: number }
@@ -129,6 +132,8 @@ export interface GateRecord {
   kept?: { tip: string; verified: string; results: Record<string, string[]> };
   catalogMs: number | null;
   verifiedRuns?: { ms: number; at: string }[];
+  /** GY-5661: each release check that verified, reverted or held, oldest first, with the items a revert named; red-main minutes are read from it. */
+  outcomes?: ReleaseOutcome[];
   diagnosticsAt: string | null;
   /** The verified commit the last post-verify sweep (or daily run) covered. */
   swept?: string;
@@ -142,6 +147,8 @@ export interface GateRecord {
   filed?: Record<string, { item: string | null; at: string }>;
   notes?: string[];
   flaky?: Record<string, { check: string; tip: string; at: string }[]>;
+  /** GY-5699: each case's failing step on the tip over consecutive rounds (`tip` the last round's); a round that passes it ends the run. */
+  repeats?: Record<string, { step: string; tip: string; rounds: number }>;
   flakes?: ReleaseFlake[];
   sweeps?: ReleaseSweep[];
   codeSize?: CodeSizeReading[];
@@ -292,7 +299,8 @@ export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null,
 }
 
 /** `resumed` (GY-5592): the finished steps of the previous run past the same verified commit that this run read instead of running, named in its outcome. */
-interface Resumed { resumed?: string }
+/** `repeats` (GY-5699): a case that failed the same way twice on the tip or three rounds running, named in the outcome. */
+interface Resumed { resumed?: string; repeats?: string[] }
 export type GateOutcome =
   | ({ outcome: 'idle' } & Resumed)
   | ({ outcome: 'verified'; tip: string; checks: string[]; flakes: string[]; knownRed: string[]; knownFlaky?: { check: string; item: string }[]; smokeOff?: true } & Resumed)
@@ -327,13 +335,15 @@ export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, rec
 
 export function gateOutcomeReason(outcome: GateOutcome): string | null {
   // GY-5592: a run that read the previous check's finished steps names them.
-  const reused = outcome.resumed ? `reused ${outcome.resumed} from the previous check` : null;
+  const reused = [...outcome.repeats ?? [], ...outcome.resumed ? [`reused ${outcome.resumed} from the previous check`] : []].join('; ') || null;
   if (outcome.outcome === 'reverted') return `reverted ${outcome.culprit} for failing ${outcome.check}${outcome.steps?.length ? ` (${outcome.steps.join('; ')})` : ''}${outcome.fallback ? ` (${outcome.fallback})` : ''}${outcome.knownRed?.length ? `; ${outcome.knownRed.join(', ')} ${outcome.knownRed.length === 1 ? 'fails' : 'fail'} on the verified commit too` : ''}${reused ? `; ${reused}` : ''}`;
   if (outcome.outcome === 'timeout') return `past ${minutes(outcome.boundMs)} minutes${reused ? `; ${reused}` : ''}`;
   if (outcome.outcome === 'verified') return [outcome.knownFlaky?.length ? `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}` : null, outcome.smokeOff ? `${smokeProof} skipped by the owner setting (mainworks lead config gateSmoke=off)` : null, reused].filter(Boolean).join('; ') || null;
   return 'reason' in outcome ? [outcome.reason, reused].filter(Boolean).join('; ') : null;
 }
 
+/** GY-5699: the step a case's failure names, `step N NAME`, or null when it names none. */
+const stepLabel = (detail: string | null | undefined) => /^(step \d+ .+?)(?:: |$)/.exec(detail ?? '')?.[1] ?? null;
 /** GY-5592: the steps a run that settled no verdict finished past `verified`, for the next check past it (GY-5607: on any tip); null when it finished none. */
 const keptSteps = (flight: GateRecord['inFlight'], verified: string | null): NonNullable<GateRecord['kept']> | null =>
   flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results } : null;
@@ -353,6 +363,8 @@ export async function runGate(ports: GatePorts, record: GateRecord): Promise<Gat
     const outcome = reused.length ? { ...flight, resumed: reused.join(' and ') } as GateOutcome : flight;
     idle = outcome.outcome === 'idle';
     if (outcome.outcome !== 'idle') settle(outcome.tip, outcome.outcome, gateOutcomeReason(outcome));
+    if (outcome.outcome === 'verified' || outcome.outcome === 'reverted' || outcome.outcome === 'held')
+      record.outcomes = pushBounded(record.outcomes, [{ tip: outcome.tip, outcome: outcome.outcome, at: iso(ports.now()), ...(outcome.outcome === 'reverted' ? { items: outcome.culprit.split(', ') } : {}) }], releaseOutcomesKept);
     return outcome;
   } catch (error) { settle(record.inFlight?.tip ?? null, 'error', errorText(error), null); keepInFlight = false; throw error; }
   finally {
@@ -459,7 +471,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     }
     return result;
   };
-  const hold = (reason: string): GateOutcome => { record.held = { tip, reason, at: at() }; return { outcome: 'held', tip, reason }; };
+  // GY-5699: why the round ended early or blamed a flaky case, named in its outcome.
+  const repeats: string[] = [];
+  const hold = (held: string): GateOutcome => { const reason = [held, ...repeats].join('; '); record.held = { tip, reason, at: at() }; return { outcome: 'held', tip, reason }; };
   const knownFlaky: { check: string; item: string }[] = [];
   const recordFlaky = (check: string, flakyItem: string) => {
     const { [flakyItem]: earlier = [], ...others } = record.flaky ?? {};
@@ -477,8 +491,16 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   };
   try {
     const failed = named ? [] : await inStep(`running ${checks.length} check(s) on ${short(tip)}`, () => run(tip, checks, false, true));
+    // GY-5699: a case failing at one step round after round; a round that passes it ends the run, one whose step is unknown (an adopted batch) leaves it.
+    if (!named) for (const check of checks.filter(id => id.startsWith('e2e:'))) {
+      const step = failed.includes(check) ? stepLabel(stepAt(tip, check)) : null, last = record.repeats?.[check];
+      if (failed.includes(check) && stepAt(tip, check) === undefined) continue;
+      if (!step) { if (last) delete record.repeats![check]; continue; }
+      (record.repeats ??= {})[check] = { step, tip, rounds: last?.step !== step ? 1 : last.tip === tip ? last.rounds : last.rounds + 1 };
+    }
     const confirmed: string[] = named ? [named.check] : [], knownRed: string[] = [];
     let flakes: string[] = [];
+    const skipped: string[] = [];
     const probe = async (probed: readonly string[]) => {
       const needed = probed.filter(check => record.results[verified]?.[check] === undefined);
       if (!needed.length) return;
@@ -494,16 +516,37 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       if (smokeItem) recordFlaky(smokeProof, smokeItem);
       // GY-5592: a case whose probe already failed on the verified commit is known red at once: not re-run on the tip, not probed again and not bisected. Smoke keeps its own rule by failing step (GY-4900).
       const knownAlready = failed.filter(check => check !== smokeProof && record.results[verified]?.[check] === true);
-      const rerun = failed.filter(check => check === smokeProof ? !skipSmoke : !knownAlready.includes(check) && !noteFlaky(check, ports.flaky?.(check)));
+      // GY-5699: an open flaky item no longer excuses a case that failed at the same step three rounds running; it is judged as any failing case.
+      const stuck = (check: string, item: string | null | undefined) => {
+        const repeat = record.repeats?.[check];
+        if (!item || !repeat || repeat.tip !== tip || repeat.rounds < 3) return false;
+        repeats.push(`${check} failed the same way three rounds running (${repeat.step}) despite its open flaky item ${item}`);
+        return true;
+      };
+      const rerun = failed.filter(check => check === smokeProof ? !skipSmoke : !knownAlready.includes(check) && (stuck(check, ports.flaky?.(check)) || !noteFlaky(check, ports.flaky?.(check))));
+      // GY-5699: each case re-runs alone; one failing at its batch-run step again ends the round, and the rest wait for the next.
+      const batchSteps = new Map(rerun.map(check => [check, stepLabel(stepAt(tip, check))]));
+      const reran: string[] = [];
+      let repeated: string | null = null;
       // GY-3620: test files rerun in a step of their own, so a hanging one never takes other checks' results with it.
       const again = [...skipSmoke ? [smokeProof] : [], ...rerun.length ? await inStep(`re-running ${rerun.join(', ')}`, async () => {
-        const testChecks = rerun.filter(check => check.startsWith('test:')), others = rerun.filter(check => !check.startsWith('test:'));
-        return [...others.length ? await run(tip, others) : [], ...testChecks.length ? await run(tip, testChecks, true) : []];
+        const testChecks = rerun.filter(check => check.startsWith('test:')), failedAgain: string[] = [];
+        for (const check of rerun.filter(check => !check.startsWith('test:'))) {
+          reran.push(check);
+          if (!(await run(tip, [check])).includes(check)) continue;
+          failedAgain.push(check);
+          const step = batchSteps.get(check);
+          if (step && step === stepLabel(stepAt(tip, check))) { repeated = `${check} failed twice at ${step}, so the round ended early`; return failedAgain; }
+        }
+        reran.push(...testChecks);
+        return [...failedAgain, ...testChecks.length ? await run(tip, testChecks, true) : []];
       }) : []];
+      skipped.push(...rerun.filter(check => !reran.includes(check)));
+      if (repeated && skipped.length) repeats.unshift(repeated);
       // A test file's assertion, else an E2E case's failing step on the tip (GY-5085), is the text that names a failure the host's.
       const seenAssertion = (check: string) => ports.seen?.assertions[check] ?? (check.startsWith('test:') ? ports.seen?.assertions[check.slice(5)] : stepAt(tip, check)) ?? '';
       // GY-5301: a case the first run never started (its budget ran out, or another required case stopped it) failed nothing of its own, so passing its re-run is no flake.
-      flakes = rerun.filter(check => !again.includes(check) && !neverRan(ports.seen?.failures?.[`${tip} ${check}`]?.detail));
+      flakes = reran.filter(check => !again.includes(check) && !neverRan(ports.seen?.failures?.[`${tip} ${check}`]?.detail));
       for (const check of flakes) if (check.startsWith('test:')) noteFlake(check.slice(5));
       await fileWithHostCauses(ports, record, at, flakes, seenAssertion, `The batch gate on ${short(tip)}`, rest => {
         const machines = rest.length >= flakeBurstThreshold ? ports.machines?.() : undefined;
@@ -696,9 +739,11 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
               check, step: failing?.label ?? null, tests: check.startsWith('test:') ? [check.slice(5)] : failing?.files ?? [], at: when, via: 'release check revert' });
           }
         });
-        return { outcome: 'reverted', tip, check, culprit: revertedAll.map(entry => entry.item.key).join(', '), revertSha: revertedOut.revertSha, ...(fallback ? { fallback } : {}), ...(reported.length ? { knownRed: reported } : {}), ...(steps.length ? { steps } : {}) };
+        return { outcome: 'reverted', tip, check, culprit: revertedAll.map(entry => entry.item.key).join(', '), revertSha: revertedOut.revertSha, ...(fallback ? { fallback } : {}), ...(reported.length ? { knownRed: reported } : {}), ...(steps.length ? { steps } : {}), ...(repeats.length ? { repeats } : {}) };
       }
     }
+    // GY-5699: a round that ended early with nothing to revert left failures unjudged; the next round re-runs them.
+    if (skipped.length) return { outcome: 'retry', tip, reason: [...repeats, `nothing was reverted, so the next round re-runs ${skipped.join(', ')}`].join('; ') };
     // Publish before the record names the commit verified: a mid-flight checkpoint writes the shared record, so readers never see a verified commit the ref does not yet carry.
     await noteFailure(record, 'verified-ref', async () => { await ports.publish?.(tip); record.published = tip; });
     const reverted = revertedShas(record);

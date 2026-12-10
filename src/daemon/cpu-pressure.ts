@@ -19,6 +19,7 @@
 // anything starts, and comparing that instant to the limit held nearly every launch on a 60C host.
 // GY-3532: the window is 120 s, and the mean decides only once it holds 4 samples (the latest
 // before that): turbo spikes are normal on a CPU with a 105C limit.
+import { availableParallelism } from 'node:os';
 import type { DaemonState } from './state.js';
 import type { DaemonEffects } from './effects.js';
 import { heatReading, heatWindowMs, trialHotCelsius } from '../merge-writer/trial-load.js';
@@ -36,8 +37,42 @@ const launchHotCelsius = trialHotCelsius;
 /** GY-3446: the trial heat limit now — a temporary `launchHotCelsius` the master set while it stands, else the default. */
 const hotLimit = (state: Pick<DaemonState, 'cpuPressure'>) => state.cpuPressure?.hotCelsius ?? launchHotCelsius;
 
-/** The one status line master status carries while launches wait — PSI pressure alone (GY-3501) — or null when nothing holds them. */
+/** GY-5698: how much swap use may change over this window before it holds new sessions. */
+export const swapWindowMs = 5 * 60_000;
+/** GY-5698: the 5-minute load average a clean launch is under, as a multiple of the host's cores. */
+export const loadHoldFactor = 2;
+
+/** GY-5698: the second field of /proc/loadavg — the k2 5-minute average — or null when it cannot be read. */
+export function load5(text: string): number | null {
+  const value = Number(text.trim().split(/\s+/)[1]);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** GY-5698: swap in use from /proc/meminfo's SwapTotal and SwapFree, in kB; null when either is missing. */
+export function swapUsedKb(text: string): number | null {
+  const total = Number(/^SwapTotal:\s+(\d+)\s+kB/m.exec(text)?.[1]), free = Number(/^SwapFree:\s+(\d+)\s+kB/m.exec(text)?.[1]);
+  return Number.isFinite(total) && Number.isFinite(free) ? Math.max(0, total - free) : null;
+}
+
+const loadFigure = (load: number) => String(Math.round(load * 10) / 10);
+/**
+ * GY-5698: the host condition that holds every new session, beside PSI pressure — a 5-minute load
+ * average above twice the host's cores, or swap in use higher than the earliest reading in the last
+ * five minutes — or null when neither stands.
+ */
+export function hostWaiting(state: Pick<DaemonState, 'cpuPressure'>): string | null {
+  const cpu = state.cpuPressure;
+  if (!cpu) return null;
+  if (cpu.load != null && cpu.cores != null && cpu.cores > 0 && cpu.load > cpu.cores * loadHoldFactor) return `New sessions held: load ${loadFigure(cpu.load)} on ${cpu.cores} cores`;
+  const samples = cpu.swapSamples ?? [], earliest = samples.length > 1 ? samples[0]![1] : null;
+  if (cpu.swapUsedKb != null && earliest != null && cpu.swapUsedKb > earliest) return 'New sessions held: swap growing';
+  return null;
+}
+
+/** The one status line master status carries while launches wait — the host's load or growing swap (GY-5698), else PSI pressure (GY-3501) — or null when nothing holds them. */
 export function cpuWaiting(state: Pick<DaemonState, 'cpuPressure'>): string | null {
+  const host = hostWaiting(state);
+  if (host) return host;
   const cpu = state.cpuPressure;
   if (cpu?.avg60 != null && cpu.avg60 > cpuPressureCeiling) return `launches waiting: CPU pressure ${Math.round(cpu.avg60)} percent`;
   return null;
@@ -122,12 +157,22 @@ export async function cpuPressureStep(cycle: { config?: { run: Pick<MasterRun, '
   const samples = reading?.celsius == null ? [] : [...(previous?.samples ?? []).filter(([when]) => at - when < heatWindowMs && when <= at), [at, reading.celsius] as [number, number]];
   const celsius = heatReading(samples)?.celsius ?? null;
   const stat = avg60 !== null && reading?.stat ? cpuStatTotals(reading.stat) : null, hot = standingLimit(cycle.config?.run.launchHotCelsius, at);
+  // GY-5698: the host's 5-minute load and swap in use, kept with the swap readings of the last five
+  // minutes so a growth inside that window holds new sessions until it leaves it.
+  const load = reading?.loadavg ? load5(reading.loadavg) : null, cores = load === null ? null : reading?.cores ?? availableParallelism();
+  const swap = reading?.meminfo ? swapUsedKb(reading.meminfo) : null;
+  const swapSamples = swap === null ? [] : [...(previous?.swapSamples ?? []).filter(([when]) => at - when < swapWindowMs && when <= at), [at, swap] as [number, number]];
   tallyCpuSeconds((state.cpuSeconds ??= { days: {} }).days, previous?.stat ?? null, stat, now());
-  state.cpuPressure = avg60 === null && celsius === null ? null
+  state.cpuPressure = avg60 === null && celsius === null && load === null && swap === null ? null
     : { at: new Date(at).toISOString(), avg60, steal: stealPercent(previous?.stat ?? null, stat), stat, celsius, samples, testBudget: sessionTestBudget(), trialCap: previous?.trialCap ?? null,
+      load, cores, swapUsedKb: swap, swapSamples,
       ...(hot === undefined ? {} : { hotCelsius: hot }) };
   const waiting = cpuWaiting(state);
-  if (waiting?.split(':')[0] !== was?.split(':')[0]) log(`[mainworks-master] cycle ${state.cycle}: ${!waiting ? 'launches resume' : `${waiting}; no new worker, reviewer or trial starts until it falls`}`);
+  if (waiting?.split(':')[0] !== was?.split(':')[0]) {
+    // GY-5698: the load and swap hold stops sessions; the pressure hold stops trials too.
+    const stops = waiting?.startsWith('New sessions held:') ? 'no new worker or reviewer starts' : 'no new worker, reviewer or trial starts';
+    log(`[mainworks-master] cycle ${state.cycle}: ${!waiting ? 'launches resume' : `${waiting}; ${stops} until it falls`}`);
+  }
 }
 
 /**

@@ -19,6 +19,10 @@ export type ReactiveSource = typeof reactiveSources[number];
  * base); a `merge.serve-revert` whether it reverted.
  */
 export interface FlowEvent { kind: string; at: string; stage?: string | null; reason?: string | null; cause?: string | null; binding?: string | null; head?: string | null; base?: string | null; durationMs?: number | null; flaky?: boolean; unchangedBaseFailure?: boolean; flakes?: FlakeEvent[]; failures?: FlakeEvent[]; reverted?: boolean }
+/** GY-5661: one release check on main that verified, reverted or held, as main-gate.json keeps it. */
+export interface ReleaseCheckOutcome { tip: string; outcome: string; at: string; items?: string[] }
+/** GY-5661: a span main was red: from the first release check that failed or held on a tip until a later tip passed (`to` null while it stands). */
+interface RedSpell { from: string; to: string | null; minutes: number; tip: string; items: string[] }
 /** GY-3849: one test file that failed a trial or release check then passed on its rerun, with its first failing assertion line when the run named one. */
 export interface FlakeEvent { file: string; at: string; assertion: string | null }
 export interface FlowItem {
@@ -87,6 +91,26 @@ export interface FlowNumbers {
   starvedShare?: number | null;
   /** GY-5574: the Lead machine's median and peak 1-minute load beside its core count, from the dispatcher's readings in the window; null when none fall in it. */
   leadLoad?: LeadLoad | null;
+  /** GY-5661: minutes main was red inside the window, and its longest red spells there (at most three); null until a release check outcome is recorded. */
+  redMainMinutes?: number | null;
+  redSpells?: RedSpell[];
+  /** GY-5661: p90 minutes from merge to live over the window's merges, a merge not yet live counting until now; null when nothing ever went live. */
+  mergeToLiveP90?: number | null;
+  /** GY-5661: the three slowest merges to go live (or still waiting), the reverted items and the reactive merges with the most attempts in the window. */
+  worst?: { mergeToLive: string[]; reverts: string[]; reactive: string[] };
+}
+
+/** GY-5661: main's red spells over the release checks, oldest first; one still standing runs to `now`. */
+function redSpells(outcomes: readonly ReleaseCheckOutcome[], now: number): { from: number; to: number; open: boolean; tip: string; items: string[] }[] {
+  const spells: { from: number; to: number; open: boolean; tip: string; items: string[] }[] = [];
+  let red: (typeof spells)[number] | null = null;
+  for (const check of [...outcomes].sort((a, b) => ms(a.at) - ms(b.at))) {
+    if (check.outcome === 'verified') { if (red) { red.to = ms(check.at); red.open = false; spells.push(red); red = null; } }
+    else if (!red) red = { from: ms(check.at), to: now, open: true, tip: check.tip, items: [...check.items ?? []] };
+    else { red.items.push(...(check.items ?? []).filter(item => !red!.items.includes(item))); }
+  }
+  if (red) spells.push(red);
+  return spells;
 }
 
 /** GY-5574: one reading of the Lead machine's 1-minute load and core count, as the dispatcher takes it. */
@@ -224,7 +248,7 @@ function attemptOutcomes(item: FlowItem) {
 }
 
 /** The flow over the `hours` before `now`; `releaseFlakes` are the release checks' own flakes, which no item's history holds. */
-export function flowNumbers(items: readonly FlowItem[], hours: number, now: number, releaseFlakes: readonly FlakeEvent[] = [], leadLoadReadings: readonly LeadLoadReading[] = []): FlowNumbers {
+export function flowNumbers(items: readonly FlowItem[], hours: number, now: number, releaseFlakes: readonly FlakeEvent[] = [], leadLoadReadings: readonly LeadLoadReading[] = [], releaseOutcomes?: readonly ReleaseCheckOutcome[]): FlowNumbers {
   const from = now - hours * 3_600_000, inWindow = (at: number) => at > from && at <= now;
   const ended = items.flatMap(attemptOutcomes).filter(outcome => inWindow(outcome.at));
   const merged = items.filter(item => inWindow(ms(item.mergedAt))), merges = merged.length;
@@ -310,6 +334,18 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   }).length;
   const trials = events.filter(event => event.kind === 'merge.trial'), flaky = trials.filter(event => event.flaky).length;
   const reverts = events.filter(event => event.kind === 'merge.serve-revert' && event.reverted).length;
+  const red = releaseOutcomes ? redSpells(releaseOutcomes, now).map(spell => ({ ...spell, inside: Math.max(0, Math.min(spell.to, now) - Math.max(spell.from, from)) })).filter(spell => spell.inside > 0) : null;
+  // GY-5661: each merge of the window until it went live, or until now while it waits; unmeasured where nothing ever went live.
+  const deploysRecorded = items.some(item => Number.isFinite(ms(item.deployedAt)));
+  const slowest = deploysRecorded ? merged.map(item => {
+    const deployed = ms(item.deployedAt);
+    return { key: item.key, ms: Math.max(0, (Number.isFinite(deployed) && deployed <= now ? deployed : now) - ms(item.mergedAt)) };
+  }).sort((a, b) => b.ms - a.ms) : [];
+  const worst = {
+    mergeToLive: slowest.slice(0, 3).map(entry => entry.key),
+    reverts: [...new Set(items.filter(item => item.events.some(event => event.kind === 'merge.serve-revert' && event.reverted && inWindow(ms(event.at)))).map(item => item.key))].slice(0, 3),
+    reactive: [...reactiveMerged].sort((a, b) => b.attempts.length - a.attempts.length || ms(b.mergedAt) - ms(a.mergedAt)).slice(0, 3).map(item => item.key),
+  };
   const ratio = (part: number, whole: number) => whole ? part / whole : null;
   return {
     goalMergesPerDay: goalMerged.length / (hours / 24), goalChainLeadMinutes,
@@ -319,6 +355,10 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
     filingToLive, mergeToLive, smallFixToLive, notYetLive,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
     leadLoad: leadLoad(leadLoadReadings, hours, now),
+    redMainMinutes: red ? Math.round(red.reduce((sum, spell) => sum + spell.inside, 0) / 60_000) : null,
+    ...(red?.length ? { redSpells: [...red].sort((a, b) => b.inside - a.inside).slice(0, 3).map(spell => ({ from: new Date(spell.from).toISOString(), to: spell.open ? null : new Date(spell.to).toISOString(), minutes: Math.round(spell.inside / 60_000), tip: spell.tip, items: spell.items })) } : {}),
+    mergeToLiveP90: spread(slowest.map(entry => entry.ms))?.p90 ?? null,
+    worst,
   };
 }
 
