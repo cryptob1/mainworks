@@ -27,3 +27,8 @@ test("unit:e2e-ui-shell-work-pages-pinned — the Work page and a work item page
   const override = '.work-console .page-heading h1{font-size:22px;margin:0 0 2px;line-height:1.2}';
   assert.deepEqual(titleRestyles(`@media(max-width:650px){.work-row{padding:0}}\n${override}\n`), [override]);
 });
+
+test("unit:e2e-ui-shell-work-pages-pinned — Work's table card leads with a section heading, as a work item page's cards do", () => {
+  // GY-5361 dropped <h2>Tasks</h2>, so the case read no section heading on Work (GY-5686).
+  assert.match(readFileSync('web/pages/work.tsx', 'utf8'), /<section className="panel work-table-panel"><h2>/);
+});
