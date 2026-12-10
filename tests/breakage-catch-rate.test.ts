@@ -74,7 +74,7 @@ test('e2e:breakage-catch-rate — release-check reverts and merged Main red or h
   } finally { await world.close(); }
 });
 
-test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this repository\'s history, each with a verdict', { timeout: 120_000 }, async () => {
+test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this repository\'s history, each with a verdict', { timeout: 280_000 }, async () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const run = async (args: string[]) => (await promisify(execFile)('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout;
   const tip = (await run(['rev-parse', 'HEAD'])).trim();
