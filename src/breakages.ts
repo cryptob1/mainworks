@@ -2,7 +2,7 @@
 // Builder check's selection (a failing step's tests and every file the dependency map links to them, as the
 // gate's `testScope` follows them): caught when that scope reaches a file the culprit changed, missed when not.
 import type { Work } from './model.js';
-import { isBaseRepair, isGateRepair, isHotfix } from './model/merge-queue.js';
+import { isHotfix } from './model/merge-queue.js';
 import { parseCase, parseStepFile } from './e2e/case.js';
 import { commandStepFiles } from './e2e/runner.js';
 import { relandTitle } from './merge-writer/serve-revert.js';
@@ -18,7 +18,7 @@ export interface Breakage {
   relanded?: boolean;
 }
 
-export interface BreakagePorts {
+interface BreakagePorts {
   git(args: string[]): Promise<string>;
   files(from: string, to: string): Promise<string[]>;
   testScope?(commit: string, test: string): Promise<ReadonlySet<string>>;
@@ -27,14 +27,14 @@ export interface BreakagePorts {
 }
 
 /** The culprit as it landed: its merge, the tip before it, and its head. */
-export interface CulpritLanding { item: string; sha: string; before: string; head: string }
+interface CulpritLanding { item: string; sha: string; before: string; head: string }
 
 const days30 = 30 * 24 * 60 * 60 * 1000;
 const kept = 200;
 const testPath = /(?:tests|browser-tests)\/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?/g;
 
 /** The newest first-parent `Merge KEY` landing at or before `tip`, else the landing its merge ledger names (a fast-forward), or null. */
-export async function culpritLanding(ports: Pick<BreakagePorts, 'git' | 'item'>, key: string, tip: string): Promise<CulpritLanding | null> {
+async function culpritLanding(ports: Pick<BreakagePorts, 'git' | 'item'>, key: string, tip: string): Promise<CulpritLanding | null> {
   const line = (await ports.git(['log', '--first-parent', '-1', '--format=%H %P', '-E', `--grep=^Merge ${key}\\b`, tip]).catch(() => '')).trim();
   const [sha, before, head] = line.split(/\s+/);
   if (sha && before) return { item: key, sha, before, head: head ?? sha };
@@ -86,11 +86,11 @@ export function noteRelanded(record: { breakages?: Breakage[] }, landed: readonl
   for (const entry of record.breakages ?? []) if (landed.some(item => item.key === entry.item || item.title?.startsWith(relandTitle({ key: entry.item })))) entry.relanded = true;
 }
 
-/** What a 'Main red' or hotfix item names: the culprit (another item's key), the failing case, its step and any test files. Null unless it names a culprit and a case. */
-export function namedBreakage(item: Pick<Work, 'key' | 'title' | 'description' | 'criteria'>) {
-  const title = item.title ?? '';
-  if (!/^main red\b/i.test(title) && !isHotfix(item) && !isBaseRepair(item) && !isGateRepair(item)) return null;
-  const text = `${title}\n${item.description ?? ''}`;
+/** What a 'Main red' or hotfix item's title names: the culprit (another item's key), the failing case, its step and any test files. Null unless it names a culprit and a case.
+ * Only the title is read: a description quotes failing output, whose item keys are no culprit. */
+function namedBreakage(item: Pick<Work, 'key' | 'title'>) {
+  const text = item.title ?? '';
+  if (!/^main red\b/i.test(text) && !isHotfix(item)) return null;
   const culprit = [...text.matchAll(/\bGY-\d+\b/g)].map(match => match[0]).find(key => key !== item.key);
   const tests = [...new Set([...text.matchAll(testPath)].map(match => match[0]))];
   const check = /\b(e2e:[\w-]+|test:\S+)/.exec(text)?.[1] ?? (tests[0] ? `test:${tests[0]}` : null);
@@ -100,7 +100,7 @@ export function namedBreakage(item: Pick<Work, 'key' | 'title' | 'description' |
 }
 
 /** Records the breakage a merged fix names, judged at the culprit's landing. */
-export async function recordNamedBreakage(ports: BreakagePorts, record: { breakages?: Breakage[]; verifiedAt: string | null }, fix: Pick<Work, 'key' | 'title' | 'description' | 'criteria'>, tip: string, at: string) {
+export async function recordNamedBreakage(ports: BreakagePorts, record: { breakages?: Breakage[]; verifiedAt: string | null }, fix: Pick<Work, 'key' | 'title'>, tip: string, at: string) {
   const named = namedBreakage(fix);
   const landing = named && await culpritLanding(ports, named.culprit, tip);
   if (!named || !landing) return;
@@ -109,7 +109,7 @@ export async function recordNamedBreakage(ports: BreakagePorts, record: { breaka
 }
 
 /** GY-5662 AC-3: the 12-10 breakages, found by hand before the release check recorded them; the gate judges them on its first verified commit after the upgrade. */
-export const backfilledBreakages = [
+const backfilledBreakages = [
   { culprit: 'GY-5608', check: 'e2e:pipeline-gate-known-red', step: 'step 1', tests: ['tests/pipeline-gate-known-red.test.ts'], at: '2026-12-10T10:03:28Z', via: 'GY-5633' },
   { culprit: 'GY-5025', check: 'e2e:create-work-item', step: 'step 61 (sre-report-fault)', tests: ['tests/sre-report-fault.test.ts'], at: '2026-12-10T07:14:47Z', via: 'GY-5615' },
 ] as const;
