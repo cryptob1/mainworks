@@ -107,6 +107,16 @@ test('e2e:breakage-catch-rate — release-check reverts and merged Main red or h
     await cycleUntil(loop, `${relanded.key} and ${repeat.key} land and verify`, async () => await done(relanded.id) && await done(repeat.id) && await verified(), 150_000);
     assert.deepEqual(breakages(), [kept[0], kept[1], constantRecord, otherRecord], 'a change that landed again unchanged and verified never broke main: its record goes, and the culprit named twice is recorded once');
 
+    // AC-1: a fix item's record names the culprit's head and merge, the case, its step and the step's tests, as a revert's does, and once.
+    for (const [culprit, via] of [[constant, naming], [other, mainRed]] as const) {
+      const named = gate().breakages!.filter(entry => entry.item === culprit.key);
+      assert.equal(named.length, 1, `${culprit.key} is recorded once`);
+      assert.equal(named[0]!.via, via.key);
+      assert.equal(named[0]!.head, (await item(culprit.id)).mergeLedger!.head, `${culprit.key}'s record names its head`);
+      assert.equal(named[0]!.mergeSha, (await item(culprit.id)).mergeLedger!.mergeSha);
+      assert.deepEqual([named[0]!.check, named[0]!.step, named[0]!.tests], ['e2e:lib-core', 'step 1', ['tests/lib.test.cjs']]);
+    }
+
     // AC-1: each record names the culprit as it landed.
     for (const entry of gate().breakages!) assert.equal(entry.before, git(world.checkout, 'rev-parse', `${entry.mergeSha}^1`), `${entry.item}'s record names the tip before its landing`);
 
