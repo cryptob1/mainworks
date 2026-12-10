@@ -8,8 +8,12 @@ import { bootstrapGate, gateRecordPath, readGateRecord, runGate, writeGateRecord
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
+import { gateTrialKey } from '../src/merge-writer/trial-load.js';
+import { TrialTimeoutError } from '../src/merge-writer/trial-log.js';
 import { git, gitRepo } from './helpers/git-repo.js';
-import { gatePortsFixture } from './helpers/gate-world.js';
+import { gatePortsFixture, gateWorld, passingTrial } from './helpers/gate-world.js';
+import type { Work } from '../src/model.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 const start = Date.parse('2030-01-01T00:00:00Z'), short = 464_165;
 const repository = 'owner/project', verified = 'a'.repeat(40), tip = 'b'.repeat(40);
@@ -67,4 +71,47 @@ test('e2e:release-check-timeout-recovers — on a running test install a release
   assert.equal(record.verified, head);
   assert.equal(record.lastOutcome?.outcome, 'verified');
   assert.equal(record.attempt.timeouts, 0);
+});
+
+// GY-5592: from 10:25Z on 12-09 every release check finished its batch run and re-run, ran past its
+// bound at a later step and lost both, and the next check ran them again until main went 11 hours
+// without a release. A run that settles no verdict now keeps its finished steps on the gate record,
+// keyed by tip and verified commit; the next check on that tip starts at the first unfinished step.
+test('e2e:release-check-timeout-recovers — a release check that times out after its batch run and re-run finished keeps both on the record: the next check on the same tip starts at the probe and verifies, naming what it reused', { timeout: 60_000 }, async () => {
+  const journey = 'e2e:journey';
+  const yard = await gateWorld('release-check-timeout-recovers', {
+    files: { 'mainworks.json': '{"gate":{"core":["journey"]}}', 'e2e/cases/journey.json': '{"id":"journey","title":"Journey","steps":[]}' },
+    change: async land => { await land.merge('gy-1', 'one.ts', 'one\n', 'GY-1: change', 'Merge GY-1: change'); return land.merge('gy-2', 'two.ts', 'two\n', 'GY-2: change', 'Merge GY-2: change'); },
+  });
+  const item = (key: string): Work => workFixture({ key, title: `${key} change`, description: `${key} change`, criteria: [{ id: 'AC-1', text: 'works', proofs: ['unit:works'] }], mergeLedger: null });
+  const calls: { sha: string; proofs: readonly string[] }[] = [];
+  /** The record on disk when the retry's probe began. */
+  let keptBeforeRetry: unknown;
+  let probes = 0;
+  const reads = yard.reads({
+    trial: async (sha, _files, trialled, _base, onStep) => {
+      onStep?.('install');
+      if (trialled.key !== gateTrialKey) throw new Error('no revert is expected');
+      const proofs = trialled.criteria.flatMap(criterion => criterion.proofs);
+      calls.push({ sha, proofs });
+      // journey is red on the tip; the first probe on the verified commit outruns the bound, and each later one finds it red there.
+      if (sha !== yard.verified) return { ...passingTrial, e2e: [{ proof: journey, case: 'journey', executed: 1, failed: 1, failingStep: 'step 1 journey: exit 1' }] } as MergeTrialRun;
+      if (++probes === 1) throw new TrialTimeoutError('tests', 45 * 60_000, '');
+      keptBeforeRetry = readGateRecord(yard.file)?.kept;
+      return { ...passingTrial, e2e: [{ proof: journey, case: 'journey', executed: 1, failed: 1, failingStep: 'step 1 journey: exit 1' }] } as MergeTrialRun;
+    },
+  });
+  const cycle = yard.cycle(reads);
+  cycle.snapshot.work = [item('GY-1'), item('GY-2')];
+  const flight = (await batchGateStep(cycle))!;
+  await flight.gate; await flight.diagnostics;
+
+  assert.deepEqual(calls, [[yard.tip], [yard.tip], [yard.verified], [yard.verified]].map(([sha]) => ({ sha, proofs: [journey] })),
+    'the batch run and the re-run finished on the tip, the probe ran past the bound, and the retry ran the probe alone');
+  assert.deepEqual(keptBeforeRetry, { tip: yard.tip, verified: yard.verified, results: { [`${yard.tip} build ${journey}`]: [journey], [`${yard.tip} ${journey}`]: [journey] } },
+    'the record on disk held the finished steps, keyed by tip and verified commit, when the retry began');
+  const record = readGateRecord(yard.file)!;
+  const reused = 'reused the batch run and the re-run from the previous run on this tip';
+  assert.deepEqual([record.verified, record.lastOutcome?.outcome, record.lastOutcome?.reason, record.kept, record.inFlight], [yard.tip, 'verified', reused, undefined, null], 'the retry verified the tip, named what it reused, and ended the kept steps');
+  assert.deepEqual(Object.values(cycle.state.actions).map(action => action.detail), [`Batch gate on ${yard.tip.slice(0, 12)}: verified: ${reused}`], 'the loop said what the check came to');
 });
