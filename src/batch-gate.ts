@@ -150,6 +150,8 @@ export interface GateRecord {
   deploy?: import('./deploy-commands.js').DeployAttempt;
   /** GY-5662: main's breakages, each with its culprit, failing case and whether the culprit's own Builder check would have caught it. */
   breakages?: Breakage[];
+  /** GY-5662: the 12-10 breakages were judged; a revert recorded before that verified commit does not skip them. */
+  breakagesBackfilled?: boolean;
   at: string;
 }
 
@@ -714,10 +716,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     const git = ports.git;
     if (git) await noteFailure(record, 'breakages', async () => {
       const landed = landings.filter(landing => landing.item && !reverted.has(landing.sha)).map(landing => landing.item!);
-      const fresh = !record.breakages;
       noteRelanded(record, landed);
       for (const item of landed) await recordNamedBreakage({ ...ports, git }, record, item, tip, at());
-      if (fresh) await backfillBreakages({ ...ports, git }, record, tip);
+      await backfillBreakages({ ...ports, git }, record, tip);
     });
     record.merges = pushBounded(record.merges, landings.filter(landing => landing.item && !reverted.has(landing.sha) && !record.merges.some(merge => merge.sha === landing.sha))
       .map(landing => ({ sha: landing.sha, item: landing.item!.key, reverted: false })), revertRateWindow);

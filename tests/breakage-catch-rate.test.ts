@@ -51,6 +51,7 @@ test('e2e:breakage-catch-rate — release-check reverts and merged Main red or h
     assert.ok(filed, `the loop filed ${changed.key}'s re-land`);
     const reland = await world.submit(filed.title!, { 'src/lib.cjs': 'module.exports = 1; // again\n' }, { item: filed });
     await cycleUntil(loop, `${reland.key} lands and verifies`, async () => await done(reland.id) && gate().verified === world.main(), 150_000);
+    assert.equal(gate().breakagesBackfilled, true, 'the first verified commit after reverts already recorded breakages still judges the 12-10 breakages');
     assert.ok(gate().breakages!.find(entry => entry.item === changed.key)?.relanded, 'the re-landed culprit\'s record is marked');
     const edit = await world.submit('Tidy the library', { 'src/lib.cjs': 'module.exports = 1; // tidied\n' });
     await cycleUntil(loop, `${edit.key} lands and verifies`, async () => await done(edit.id) && gate().verified === world.main(), 150_000);
@@ -79,8 +80,12 @@ test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this rep
   const run = async (args: string[]) => (await promisify(execFile)('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout;
   const tip = (await run(['rev-parse', 'HEAD'])).trim();
   const ports = { git: run, files: async (from: string, to: string) => (await run(['diff', '--name-only', from, to])).split('\n').filter(Boolean), testScope: (commit: string, file: string) => scopeOf(run, commit, [file]) };
-  const record: Pick<GateRecord, 'breakages' | 'verifiedAt'> = { verifiedAt: new Date().toISOString() };
+  // A release-check revert recorded before the first verified commit after the upgrade does not skip the backfill.
+  const reverted = { item: 'GY-1', head: tip, mergeSha: tip, check: 'e2e:smoke', step: null, tests: [], at: '2026-12-10T17:00:00Z', via: 'release check revert', reached: [] };
+  const record: Pick<GateRecord, 'breakages' | 'verifiedAt' | 'breakagesBackfilled'> = { verifiedAt: new Date().toISOString(), breakages: [reverted] };
   await backfillBreakages(ports, record, tip);
+  assert.equal(record.breakagesBackfilled, true);
+  assert.deepEqual(record.breakages![0], reverted, 'the revert\'s record stays');
   const byItem = Object.fromEntries(record.breakages!.map(entry => [entry.item, entry]));
   assert.equal(byItem['GY-5608']?.check, 'e2e:pipeline-gate-known-red');
   assert.equal(byItem['GY-5608']?.mergeSha, 'f1e4f08810f4a97ecbe3fb124ddd8c3011b75f29');
@@ -93,4 +98,8 @@ test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this rep
   for (const key of ['GY-5608', 'GY-5025']) assert.equal(verdicts.filter(line => line.startsWith(`${key} broke `)).length, 1, `the report gives ${key} one verdict`);
   assert.match(verdicts.find(line => line.startsWith('GY-5608'))!, /^GY-5608 broke e2e:pipeline-gate-known-red at step 1: (caught, its test reaches .+|missed, its test reaches no file GY-5608 changed)$/);
   assert.match(verdicts.find(line => line.startsWith('GY-5025'))!, /^GY-5025 broke e2e:create-work-item at step 61 \(sre-report-fault\): (caught, its test reaches .+|missed, its test reaches no file GY-5025 changed)$/);
+  // Once judged, the backfill does not run again: a backfilled record later replaced stays replaced.
+  record.breakages = [reverted];
+  await backfillBreakages(ports, record, tip);
+  assert.deepEqual(record.breakages, [reverted]);
 });

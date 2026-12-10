@@ -108,18 +108,20 @@ export async function recordNamedBreakage(ports: BreakagePorts, record: { breaka
   await recordBreakage(ports, record, { landing, check: named.check, step: named.step ? `step ${named.step}` : null, tests, at, via: fix.key });
 }
 
-/** GY-5662 AC-3: the 12-10 breakages, found by hand before the release check recorded them; the gate judges them on its first verified commit after the upgrade. */
+/** GY-5662 AC-3: the 12-10 breakages, found by hand before the release check recorded them; the gate judges them once, on its first verified commit after the upgrade. */
 const backfilledBreakages = [
   { culprit: 'GY-5608', check: 'e2e:pipeline-gate-known-red', step: 'step 1', tests: ['tests/pipeline-gate-known-red.test.ts'], at: '2026-12-10T10:03:28Z', via: 'GY-5633' },
   { culprit: 'GY-5025', check: 'e2e:create-work-item', step: 'step 61 (sre-report-fault)', tests: ['tests/sre-report-fault.test.ts'], at: '2026-12-10T07:14:47Z', via: 'GY-5615' },
 ] as const;
 
-export async function backfillBreakages(ports: BreakagePorts, record: { breakages?: Breakage[]; verifiedAt: string | null }, tip: string) {
+export async function backfillBreakages(ports: BreakagePorts, record: { breakages?: Breakage[]; verifiedAt: string | null; breakagesBackfilled?: boolean }, tip: string) {
+  if (record.breakagesBackfilled) return;
   record.breakages ??= [];
   for (const entry of backfilledBreakages) {
     const landing = await culpritLanding(ports, entry.culprit, tip);
     if (landing) await recordBreakage(ports, record, { landing, check: entry.check, step: entry.step, tests: entry.tests, at: entry.at, via: entry.via });
   }
+  record.breakagesBackfilled = true;
 }
 
 const verdict = (entry: Breakage) => `${entry.item} broke ${entry.check}${entry.step ? ` at ${entry.step}` : ''}: `
