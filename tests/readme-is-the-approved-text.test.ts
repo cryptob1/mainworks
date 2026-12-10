@@ -14,11 +14,13 @@ import { fileURLToPath } from 'node:url';
 // (at most 250 words), and package.json's description matching the README's first bold line.
 // GY-5668: the owner-approved 'Why not just Claude Code or Codex?' section (the robot-arm text the owner chose on 12-10) replaces
 // 'Why a software factory' and links the Why Mainworks exists section of docs/how-mainworks-works.md. To stay inside the
-// README's 846-word pin the opening sentence loses its second half, which the new section and 'How it works' already say
-// (another agent reviews, every merge is tested on latest main and reverted, bad releases roll back), and five wordings are
-// shorter: 'carries its proof — requirement, test, and reviewer' to 'carries its proof: requirement, test and reviewer',
-// 'you state the goal' to 'you state it', 'reverts a change that breaks it' to 'reverts what breaks it', 'A good fit is a' to
-// 'A good fit: a' and 'Add more machines' to 'Add machines'. No fact, link or command left the README.
+// README's 846-word pin the opening sentence loses its second half, which 'How it works' steps 3, 4 and 6 already say
+// (another agent reviews, every merge is tested on latest main and reverted, bad releases roll back); Learn more drops its
+// setup guide link (Try it links it) and its license link (the badge links it); and seven wordings are shorter: 'Requires a
+// Linux server with' to 'Needs', 'These are our own measurements' to 'Our measurements', 'carries its proof — requirement,
+// test, and reviewer' to 'carries its proof: requirement, test and reviewer', 'you state the goal' to 'you state it', 'reverts
+// a change that breaks it' to 'reverts what breaks it', 'A good fit is a' to 'A good fit: a' and 'Add more machines' to
+// 'Add machines'. No fact, link or command left the README.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 
@@ -34,9 +36,9 @@ Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your 
 
 ## Why not just Claude Code or Codex?
 
-A coding agent is a robot arm: fast and precise, but someone has to feed it, watch it and check its work. Run several and that someone is you.
+A coding agent is a robot arm: fast and precise, but it can't pick its next job, judge its own work, or recover when it stops. Run several and you end up doing all three for every one of them.
 
-Mainworks is the factory around it: it feeds each agent its next job, inspects every change, stops the line on a defect, moves work when an agent jams, and ships only what passed. You decide what to build; you don't stand on the floor. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
+Mainworks is the factory around it: it hands each agent its next job, inspects every change, stops the line on a defect, moves work when an agent jams, and ships only what passed. You decide what to build; you don't stand on the floor. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
 
 ## What it looks like
 
@@ -62,7 +64,7 @@ Mainworks is the factory around it: it feeds each agent its next job, inspects e
 
 ## Try it
 
-Requires a Linux server with Docker, Git, Node 24, and a Claude Code, Codex or Gemini account.
+Needs Linux, Docker, Git, Node 24 and a Claude Code, Codex or Gemini account.
 
 \`\`\`sh
 git clone https://github.com/cryptob1/mainworks.git && cd mainworks
@@ -81,7 +83,7 @@ Mainworks building itself:
 | | |
 |---|---|`;
 
-const expectedAfterTable = `These are our own measurements; your tests set your speed.
+const expectedAfterTable = `Our measurements; your tests set your speed.
 
 ## What to run it on
 
@@ -141,10 +143,9 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 
 ## Learn more
 
-- [Setup guide](docs/setup.md)
 - [How the parts fit together](docs/architecture.md)
 - [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)`;
+- [Contributing](AGENTS.md)`;
 
 test('unit:readme-is-the-approved-text — README.md matches the owner-approved draft text, setup prerequisites live in docs/setup.md, where-things-run.svg is linked only from docs/architecture.md, and package.json description matches the first bold line', () => {
   const readme = read('README.md').replace(/^\[?!\[[^\]]*\]\(docs\/media\/[^\n]*\n\n/gm, '').trim();
@@ -152,9 +153,9 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   assert.equal(before, expectedBeforeTable, 'README text before the speed table matches the approved draft word for word');
   assert.ok(rest, 'README carries the speed table');
 
-  const [tableBody, after] = rest.split('\n\nThese are our own measurements');
+  const [tableBody, after] = rest.split('\n\nOur measurements');
   assert.ok(after !== undefined, 'README carries the text after the speed table');
-  assert.equal(`These are our own measurements${after}`, expectedAfterTable, 'README text after the speed table matches the approved draft word for word');
+  assert.equal(`Our measurements${after}`, expectedAfterTable, 'README text after the speed table matches the approved draft word for word');
 
   const rows = `| Changes merged per day |${tableBody}`.split('\n');
   assert.equal(rows.length, 4, 'the speed table has four rows');

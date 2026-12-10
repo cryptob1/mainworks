@@ -12,9 +12,9 @@ Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your 
 
 ## Why not just Claude Code or Codex?
 
-A coding agent is a robot arm: fast and precise, but someone has to feed it, watch it and check its work. Run several and that someone is you.
+A coding agent is a robot arm: fast and precise, but it can't pick its next job, judge its own work, or recover when it stops. Run several and you end up doing all three for every one of them.
 
-Mainworks is the factory around it: it feeds each agent its next job, inspects every change, stops the line on a defect, moves work when an agent jams, and ships only what passed. You decide what to build; you don't stand on the floor. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
+Mainworks is the factory around it: it hands each agent its next job, inspects every change, stops the line on a defect, moves work when an agent jams, and ships only what passed. You decide what to build; you don't stand on the floor. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
 
 ## What it looks like
 
@@ -58,7 +58,7 @@ Mainworks is the factory around it: it feeds each agent its next job, inspects e
 
 ## Try it
 
-Requires a Linux server with Docker, Git, Node 24, and a Claude Code, Codex or Gemini account.
+Needs Linux, Docker, Git, Node 24 and a Claude Code, Codex or Gemini account.
 
 ```sh
 git clone https://github.com/cryptob1/mainworks.git && cd mainworks
@@ -81,7 +81,7 @@ Mainworks building itself:
 | Merged on the first attempt | about 7 in 10 |
 | Machines | one 24-core coordinator and two test machines |
 
-These are our own measurements; your tests set your speed.
+Our measurements; your tests set your speed.
 
 ## What to run it on
 
@@ -141,8 +141,7 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 
 ## Learn more
 
-- [Setup guide](docs/setup.md)
 - [How the parts fit together](docs/architecture.md)
 - [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)
+- [Contributing](AGENTS.md)
 
