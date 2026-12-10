@@ -91,8 +91,22 @@ export function systemdSupervisor(): LocalSupervisor {
       child.unref();
       return child.pid!;
     },
-    kill: async pid => { try { process.kill(pid, 'SIGTERM'); } catch (error: any) { if (error.code !== 'ESRCH') throw error; } },
+    kill: stopDetached,
   };
+}
+
+/** Whether a process is still running (a signal-0 probe: ESRCH means it is gone). */
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/**
+ * Stops the runtime the last apply started, and waits: it closes its store and stops its cluster (about two
+ * seconds), and the runtime started in its place opens the same cluster, so as a systemd restart waits for the
+ * stop (TimeoutStopSec=60), the stop is waited out here. Without the wait the new postmaster found the old one's
+ * lock file and exited, and nothing served after the redeploy (GY-5663).
+ */
+async function stopDetached(pid: number, timeoutMs = 60_000) {
+  try { process.kill(pid, 'SIGTERM'); } catch (error: any) { if (error.code !== 'ESRCH') throw error; return; }
+  for (const deadline = Date.now() + timeoutMs; alive(pid) && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 100));
 }
 
 /** The install's local settings: its recorded Postgres port, or a free one the apply records. */
@@ -174,7 +188,7 @@ const sourceRevision = (root: string) => { try { return execFileSync('git', ['-C
 
 /** Whether the process the last apply started without systemd is still alive. */
 function detachedAlive(paths: LocalPaths) {
-  try { const pid = Number(readFileSync(paths.pid, 'utf8').trim()); if (!pid) return null; process.kill(pid, 0); return pid; }
+  try { const pid = Number(readFileSync(paths.pid, 'utf8').trim()); return pid && alive(pid) ? pid : null; }
   catch { return null; }
 }
 
