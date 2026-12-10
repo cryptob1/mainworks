@@ -415,10 +415,13 @@ export const heavyRunLabel = (mode: 'test' | 'browser' | 'typecheck', args: stri
  * `tsc --noEmit` under the caller's environment, marked as holding the slot this process took. The check
  * outgrew a 2048 MB heap (GY-5622); in a trial container Node's default heap stops at half its ~2.6 GB memory (GY-3627).
  * GY-5647: it fails once tsc's own "Memory used" line passes 80% of the cap, so growth shows on the change that causes it.
+ * GY-5655: tsc runs with --expose-gc, so it collects the heap before it measures. Without it the line samples heapUsed
+ * with whatever garbage is uncollected at the end, which moves from run to run and with the cap: the e2e case lowered the
+ * cap to about 10% above one reading and the next reading fell under 80% of it.
  */
 export async function typecheck(cwd = process.cwd(), args: string[] = []) {
   const capMb = Number(process.env.TYPECHECK_HEAP_MB || 6144);
-  const child = spawn(process.execPath, [`--max-old-space-size=${capMb}`, fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '--noEmit', '--diagnostics', ...args], { cwd, stdio: ['inherit', 'pipe', 'inherit'], env: { ...process.env, [heldVariable]: '1' } });
+  const child = spawn(process.execPath, [`--max-old-space-size=${capMb}`, '--expose-gc', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '--noEmit', '--diagnostics', ...args], { cwd, stdio: ['inherit', 'pipe', 'inherit'], env: { ...process.env, [heldVariable]: '1' } });
   let output = '';
   child.stdout.on('data', chunk => { output += chunk; });
   const status = await new Promise<number>(done => child.on('close', (code, signal) => done(code ?? (signal ? 1 : 0))));
