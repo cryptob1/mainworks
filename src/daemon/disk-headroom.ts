@@ -8,7 +8,7 @@ import type { MasterConfig } from '../master/profiles.js';
 import { freeBytes } from '../master/worktrees.js';
 import { trialContainerImage, trialImage } from '../merge-writer/trial-container.js';
 import { diskFloorBytes } from '../merge-writer/trial-load.js';
-import { reclaimTrialCheckouts } from '../merge-writer/trial-checkouts.js';
+import { reclaimTrialCheckouts, sweepTrialCheckouts as sweepTrialCheckoutRoot } from '../merge-writer/trial-checkouts.js';
 import { trialCheckoutRoots, trialTemporaryPrefix, trialTemporaryRoots } from '../merge-writer/trial-environment.js';
 import { dockerBytes, pathsBytes, tallyLeftovers } from './leftovers.js';
 import type { DaemonEffects } from './effects.js';
@@ -306,6 +306,14 @@ async function pruneTrialBuildCache(run: ChildRun, all: boolean): Promise<{ remo
     const size = total?.replace(/^Total(?: reclaimed space)?:\s*/i, '');
     if (size && dockerBytes(size) > 0) { removed.push(`${builder.label} older than 12 hours (${size})`); bytes += dockerBytes(size); }
   } catch { /* absent builder or failed prune: never report it removed; retry on the next sweep */ }
+  return { removed, bytes };
+}
+
+/** GY-5750: every pass, the trials folders' checkouts no trial holds — a dead owner's, an unowned hour-old one, a kept build a day unused: what went and the bytes it held. */
+export async function sweepTrialCheckouts(roots: readonly string[] = trialCheckoutRoots()): Promise<{ removed: string[]; bytes: number }> {
+  const removed: string[] = [];
+  let bytes = 0;
+  for (const root of roots) { const swept = await sweepTrialCheckoutRoot(root); removed.push(...swept.removed); bytes += swept.bytes; }
   return { removed, bytes };
 }
 

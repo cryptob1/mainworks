@@ -17,13 +17,13 @@ import { mainworksRepository } from '../src/release.js';
 
 // GY-3160: an item the batch gate files binds a pinning test named from its check, so its bug trial reproduces the defect on base.
 
-test('unit:gate-filed-item-pins-cause — a flake, known red or diagnostic filing binds a pinning-test proof named from its check, and create-work-item in a separate criterion', () => {
+test('unit:gate-filed-item-pins-cause — a flake, known red or diagnostic filing binds a pinning-test proof named from its check, and work-item-intake in a separate criterion', () => {
   assert.equal(pinningProof('known-red:test:tests/board-queue.test.ts'), 'unit:board-queue-pinned');
   assert.equal(pinningProof('flake:e2e:sign-in'), 'unit:e2e-sign-in-pinned');
   assert.equal(pinningProof('diagnostic:build'), 'unit:build-pinned');
   const item = gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'd' }, 'main', mainworksRepository);
   assert.equal(item.type, 'bug');
-  assert.deepEqual(item.criteria.map(criterion => criterion.proofs), [['unit:e2e-sign-in-pinned'], ['manual:batch-gate-repaired', 'e2e:create-work-item']]);
+  assert.deepEqual(item.criteria.map(criterion => criterion.proofs), [['unit:e2e-sign-in-pinned'], ['manual:batch-gate-repaired', 'e2e:work-item-intake']]);
 });
 
 const identity = { GIT_AUTHOR_NAME: 'Someone', GIT_AUTHOR_EMAIL: 'someone@example.com', GIT_COMMITTER_NAME: 'Someone', GIT_COMMITTER_EMAIL: 'someone@example.com', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
@@ -33,7 +33,7 @@ const policy = { mode: 'local', mergeGate: { preMerge: [{ check: 'test', command
 const filing = { key: 'known-red:test:tests/board.test.ts', title: 'Known red on main: test:tests/board.test.ts', description: 'The test fails on main.' };
 const proof = pinningProof(filing.key);
 
-/** A repository whose create-work-item case passes on any commit; the head fixes the defect and adds the pinning test. */
+/** A repository whose work-item-intake case passes on any commit; the head fixes the defect and adds the pinning test. */
 async function repository() {
   const root = await temporaryDirectory('gate-filed-repo', tmpdir());
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
@@ -41,7 +41,7 @@ async function repository() {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
     'mainworks.json': JSON.stringify({ delivery: policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 10 } } }),
     'serve.js': `require('node:http').createServer((q, r) => { r.writeHead(200, {'Content-Type':'application/json'}); r.end(JSON.stringify({ created: true })); }).listen(${servePort}, '127.0.0.1');\n`,
-    'e2e/cases/create-work-item.json': JSON.stringify({ id: 'create-work-item', title: 'Create a work item', target: 'any', required: false,
+    'e2e/cases/work-item-intake.json': JSON.stringify({ id: 'work-item-intake', title: 'Create a work item', target: 'any', required: false,
       steps: [{ kind: 'http', method: 'GET', path: '/', status: 200, expect: [{ path: 'created', equals: true }] }] }),
     'test.js': `const fs = require('node:fs');\nif (fs.existsSync('tests/board.test.ts')) console.log((fs.existsSync('src/fixed') ? 'ok' : 'not ok') + ' 1 - ${proof} the board renders');\nelse console.log('ok 1 - other');\n` } });
   git(root, 'checkout', '-q', '--detach');
