@@ -63,10 +63,15 @@ export function buildFamily(work: Work, all: Work[], now: Date): LandabilityReas
     ...(!candidate ? ['Pull request has not been independently observed'] : []),
     ...(!work.workspaces.length ? ['No workspace registered'] : []),
     ...(conflict ? [conflict] : []),
+    // GY-5609: a control-plane head merges only after a Builder trial check passed on exactly it.
+    ...(candidate && controlPlaneObserved(work) && work.submission && !work.reworkRequested && work.passedTrialCheck?.head !== candidate.sha ? [builderCheckRefusal(candidate.sha)] : []),
   ].map(reason => ({ gate: 'build' as const, reason }));
   reasons.push(...mechanical.map(reason => ({ gate: 'build' as const, reason })));
   return reasons;
 }
+
+/** GY-5609: the build gate's refusal of a head no Builder trial check has passed on. */
+export const builderCheckRefusal = (head: string) => `No passing Builder trial check on ${head.slice(0, 12)}: the Builder runs check trial on this head`;
 
 /** Whether the candidate is the control plane's own observation (GY-1523): the retired gates are off for it (GY-1528). */
 export const controlPlaneObserved = (work: Pick<Work, 'observation'>) => work.observation?.source === 'control-plane';

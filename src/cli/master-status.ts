@@ -36,6 +36,7 @@ import { baseFailureName } from '../merge-writer/base-failure-revert.js';
 import { leadRepairAttention } from '../daemon/lead-repair.js';
 import { servingReport, controlPlaneRecordPath, controlPlaneSummary, controlPlaneUpdateAttention, deployWatchStatus, readControlPlaneRecord } from '../deploy-watch.js';
 import { deployLines } from '../deploy-commands.js';
+import { breakageReport } from '../breakages.js';
 import { codeSizeSummary, diagnosticsAttention, gateRecordPath, gateHoldAttention, gateSummary, gateTimeoutAttention, mergesPaused, readGateRecord } from '../batch-gate.js';
 import { readLoopBehind } from '../daemon/host-diagnostics.js';
 import { thisWeekReport } from '../project-memory.js';
@@ -539,6 +540,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-3119: the batch gate on main — the verified commit that serves, the gate in flight with its current step, the last run's outcome with its reason or failing check (GY-3141), a held batch and the revert rate over the last 20 merges.
     // GY-4960: and whether the release check runs the shared smoke (the install's gateSmoke setting), with who last changed it and when.
     batchGate: gateSummary(gateRecord, master.run.gateSmoke),
+    // GY-5662: how many of the last 30 days' main breakages the culprit's own Builder check would have caught, and each miss.
+    breakages: breakageReport(gateRecord?.breakages, now),
     // GY-4116: the deploy commands run for the latest verified commit: each run's commit, times, exit and masked output tail, or the line naming what to add.
     deploys: gateRecord?.deploy ? { lines: deployLines(gateRecord.deploy), runs: gateRecord.deploy.runs } : null,
     // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change.

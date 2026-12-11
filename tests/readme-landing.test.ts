@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 // GY-3925: README is the owner-approved front door; the walkthrough re-render steps stay in docs/walkthrough.md.
+// GY-5668: its first section is the owner-approved answer to 'Why not just Claude Code or Codex?'.
 const root = new URL('..', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
 
@@ -17,7 +18,8 @@ test('unit:tests/readme-landing.test.ts — README is the approved landing page 
   for (const name of ['AI coding agents', 'Claude Code', 'Codex']) assert.ok(intro.includes(name), `the opening names ${name}`);
 
   const sections = [...readme.matchAll(/^## (.+)$/gm)].map(match => match[1]);
-  assert.deepEqual(sections, ['Why a software factory', 'What it looks like', 'How it works', 'Release check without smoke', 'Try it', 'How fast is it?', 'What to run it on', 'Run Mainworks on several machines', 'Is it safe to let AI coding agents do this?', 'Work with a factory from Slack', 'Learn more']);
+  assert.deepEqual(sections, ['Why not just Claude Code or Codex?', 'What it looks like', 'How it works', 'Release check without smoke', 'Try it', 'How fast is it?', 'What to run it on', 'Run Mainworks on several machines', 'Is it safe to let AI coding agents do this?', 'Work with a factory from Slack', 'Learn more']);
+  assert.match(readme, /\[Why Mainworks exists\]\(docs\/how-mainworks-works\.md#why-mainworks-exists\)/, 'the first section links the Why Mainworks exists section');
 
   assert.doesNotMatch(readme, /render\.mjs|ffmpeg|makegif/, 'README carries no re-render commands');
   assert.ok(existsSync(new URL('docs/walkthrough.md', root)));

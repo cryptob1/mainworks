@@ -35,6 +35,7 @@ import { admin,cloneDatabase,cloneFixtureRepo,closeTemplate,config,coordinator,c
 import { repositoryPolicy,setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { api } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
+import { checkedSubmissions } from './helpers/builder-check.js';
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 const restoreVersionEnv = patchEnv({ MAINWORKS_VERSION: 'unreleased 000000000000' });
 after(async () => { await closeTemplate(); restoreVersionEnv(); });
@@ -540,6 +541,7 @@ before(async () => {
   const gitCache = new Map<string, ReturnType<GitRunner>>();
   sharedInvalidateGitCache = () => gitCache.clear();
   engine = new Engine(store, 120, repository);
+  checkedSubmissions(engine);
   engine.gitRunner = (args, options) => {
     const key = args.join('\0');
     let hit = gitCache.get(key);

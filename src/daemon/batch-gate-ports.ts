@@ -24,7 +24,7 @@ import { holdingMergePushes } from './gate-revert-hold.js';
 import { message, type DaemonState } from './state.js';
 
 /** Run checks under the gate deadline, retaining failing case details and output (GY-3142, GY-3265). */
-async function trialFailures(reads: MergeWriterReads, commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, trusted: () => string | null = () => null, skipFaults = false, signal?: AbortSignal, onStep?: (step: string) => void, localOnly = false, rerun = false, machines?: () => readonly FlakeBurstMachine[]): Promise<{ failed: string[]; passed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; assertions: Record<string, string>; flaked: string[]; loads: Record<string, HostLoad>; steps: Record<string, NonNullable<CheckFailure['steps']>> }> {
+async function trialFailures(reads: MergeWriterReads, commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, trusted: () => string | null = () => null, skipFaults = false, signal?: AbortSignal, onStep?: (step: string) => void, localOnly = false, rerun = false, machines?: () => readonly FlakeBurstMachine[]): Promise<{ failed: string[]; passed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; step: Record<string, NonNullable<CheckFailure['step']>>; assertions: Record<string, string>; flaked: string[]; loads: Record<string, HostLoad>; steps: Record<string, NonNullable<CheckFailure['steps']>> }> {
   const cases = checks.filter(check => check.startsWith('e2e:'));
   const tests = checks.includes('affected') ? files : checks.filter(check => check.startsWith('test:')).map(check => check.slice(5));
   const environments = await gateEnvironments(reads, commit, cases, trusted());
@@ -60,9 +60,11 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
   // GY-5289: the cases and test files this run executed and passed; a crashed test group names none.
   const passed = [...(run.build === 'pass' && checks.includes('build') ? ['build'] : []), ...(run.e2e ?? []).filter(entry => !caseFailed(entry)).map(entry => entry.proof),
     ...(run.groups ?? []).filter(group => group.status === 0 || (group.failed.length && !group.signal)).flatMap(group => group.files).filter(file => !run.tests.failed.includes(file)).map(file => `test:${file}`)];
+  // GY-5600: each failing case's failing step as its runner named it, for the gate's outcome.
+  const step = Object.fromEntries((run.e2e ?? []).flatMap(entry => caseFailed(entry) && entry.failedStep ? [[entry.proof, entry.failedStep]] : []));
   // GY-5608: each failing case's failing steps with the test files they run.
   const steps = Object.fromEntries((run.e2e ?? []).filter(entry => caseFailed(entry) && entry.failedSteps?.length).map(entry => [entry.proof, entry.failedSteps!]));
-  return { failed: matchingFailed, passed: passed.filter(check => !failed.includes(check)), details, outputs,
+  return { failed: matchingFailed, passed: passed.filter(check => !failed.includes(check)), details, outputs, step,
     assertions: run.assertions ?? {}, flaked: run.flaked?.files ?? [], loads, steps };
 }
 
@@ -215,6 +217,8 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     landings: async (from, to) => serveLandings(await serveRangeCommits(git, from, to), work),
     files: async (from, to) => lines(await git(['diff', '--name-only', from, to])),
     testScope: (commit, test) => scopeOf(git, commit, [test]),
+    git,
+    item: key => work.find(entry => entry.key === key),
     catalog,
     core: async commit => {
       try {
@@ -228,7 +232,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       Object.assign(seen.assertions, ran.assertions);
       Object.assign(seen.loads, ran.loads);
       for (const file of ran.flaked) seen.flaked.add(file); for (const check of checks) if (check.startsWith('e2e:')) seen.steps[`${commit} ${check}`] = ran.details[check] ?? null; // GY-4900: each e2e check's failing step at its commit, so the gate tells a smoke step already failing on the verified commit from one the batch introduced
-      for (const check of ran.failed) seen.failures[`${commit} ${check}`] = { detail: ran.details[check] ?? null, output: ran.outputs[check] ?? [], ...(ran.steps[check] ? { steps: ran.steps[check] } : {}) };
+      for (const check of ran.failed) seen.failures[`${commit} ${check}`] = { detail: ran.details[check] ?? null, output: ran.outputs[check] ?? [], ...(ran.step[check] ? { step: ran.step[check] } : {}), ...(ran.steps[check] ? { steps: ran.steps[check] } : {}) };
       return ran.failed;
     },
     without: async (commit, reverted) => {

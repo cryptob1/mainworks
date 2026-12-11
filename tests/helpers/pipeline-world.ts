@@ -31,6 +31,7 @@ import { withDatabase } from './postgres.js';
 import { temporaryDirectory } from './temp-dirs.js';
 import { git, gitRepo } from './git-repo.js';
 import { freePort } from '../../src/cli/test-isolation.js';
+import { checkedSubmissions } from './builder-check.js';
 
 export const repository = 'owner/pipeline';
 const operator: Principal = { id: 'operator', role: 'admin' };
@@ -69,7 +70,7 @@ export interface World {
   /** Every item the loops in this process filed, with main-gate.json as it stood on disk at that moment. */
   filings: { key: string; gate: GateRecord | null }[];
   /** Commits a branch from main's tip writing `files` (null deletes) and submits it as a reviewed item (`unreviewed`: a sensitive delta whose review gate holds). */
-  submit(title: string, files: Record<string, string | null>, options?: { unreviewed?: boolean; proofs?: string[]; goal?: string; type?: Work['type']; priority?: number }): Promise<Work>;
+  submit(title: string, files: Record<string, string | null>, options?: { unreviewed?: boolean; proofs?: string[]; goal?: string; type?: Work['type']; priority?: number; /** An item already filed (a re-land the loop filed): its head is submitted instead of a new item's. */ item?: Work }): Promise<Work>;
   /** Every item's current document. */
   work(): Promise<Work[]>;
   /** main's tip on the remote. */
@@ -95,6 +96,7 @@ export async function pipelineWorld(label: string, extra: Record<string, string>
   ]);
   const database = store.pool.options.connectionString!;
   const engine = new Engine(store, 120, repo);
+  checkedSubmissions(engine);
   const { url, close: closeHttp } = await listen(server(engine, [{ id: 'coordinator', role: 'coordinator', token: coordinatorToken }, { ...operator, token: adminToken }]));
   const base = git(origin, 'rev-parse', 'main');
   git(checkout, 'checkout', '-q', '--detach');
@@ -107,7 +109,7 @@ export async function pipelineWorld(label: string, extra: Record<string, string>
     root, origin, checkout, trials, url, database, config, store, engine, base, trialLog: [], filings: [],
     work,
     main: () => git(origin, 'rev-parse', 'main'),
-    submit: async (title, files, options: { unreviewed?: boolean; proofs?: string[]; goal?: string; type?: Work['type']; priority?: number } = {}) => {
+    submit: async (title, files, options: { unreviewed?: boolean; proofs?: string[]; goal?: string; type?: Work['type']; priority?: number; item?: Work } = {}) => {
       const branch = `mainworks/pipeline-${++branches}-1`;
       git(checkout, 'fetch', '-q', 'origin', 'main');
       git(checkout, 'checkout', '-qb', branch, 'origin/main');
@@ -115,8 +117,8 @@ export async function pipelineWorld(label: string, extra: Record<string, string>
       git(checkout, 'add', '-A'); git(checkout, 'commit', '-qm', title);
       const head = git(checkout, 'rev-parse', 'HEAD');
       git(checkout, 'checkout', '-q', '--detach');
-      let item = await engine.execute(operator, 'create', null, { type: options.type ?? 'chore', title, ...(options.goal ? { goal: options.goal } : {}), ...(options.priority === undefined ? {} : { priority: options.priority }), criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:declared', 'e2e:fixture', ...(options.proofs ?? [])] }, { id: 'AC-2', text: 'Observe after deployment', proofs: ['manual:post-deploy/observed'] }] }, randomUUID());
-      item = await engine.execute(operator, 'ready', item.id, {}, randomUUID());
+      let item = options.item ?? await engine.execute(operator, 'create', null, { type: options.type ?? 'chore', title, ...(options.goal ? { goal: options.goal } : {}), ...(options.priority === undefined ? {} : { priority: options.priority }), criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:declared', 'e2e:fixture', ...(options.proofs ?? [])] }, { id: 'AC-2', text: 'Observe after deployment', proofs: ['manual:post-deploy/observed'] }] }, randomUUID());
+      if (item.stage === 'backlog') item = await engine.execute(operator, 'ready', item.id, {}, randomUUID());
       item = await engine.execute(worker, 'claim', item.id, {}, randomUUID());
       await engine.execute(worker, 'workspace', item.id, { epoch: item.epoch, host: 'fixture', path: join(root, branch), branch }, randomUUID());
       item = await engine.execute(worker, 'submit', item.id, { epoch: item.epoch, head }, randomUUID());

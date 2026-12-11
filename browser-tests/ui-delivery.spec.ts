@@ -514,3 +514,31 @@ async function releaseFixture(url: string, head: string) {
   expect(state.environments[0].history).toHaveLength(3);
   expect(state.environments[0].incidents.length).toBeGreaterThan(0);
 }
+
+test('e2e:ui-delivery — GY-5600: a failing release check case names its failing step, why and its last output lines, at 1280 and 390 px with no horizontal scroll', async ({ page, context }, info) => {
+  test.setTimeout(120_000); page.setDefaultTimeout(15_000);
+  const repo = await gitRepo({ label: 'ui-delivery-failing-step', origin: true, files: { 'check.mjs': 'process.exit(0);\n' } });
+  const gate = bootstrapGate('owner/project', repo.head);
+  const output = [...Array.from({ length: 19 }, (_, index) => `red line ${index + 1}`), `expected 200, received 500 ${'x'.repeat(300)}`];
+  gate.lastOutcome = { tip: repo.head, outcome: 'held', reason: 'the batch fails e2e:create-work-item', finishedAt: new Date().toISOString(), cases: {
+    'create-work-item': { step: { index: 4, name: 'release the item' }, reason: 'expected status 200, got 500', output }, smoke: 'pass' } };
+  await writeGateRecord(gateRecordPath(repo.root), gate);
+  const restore = pointRepositoryRoot(repo.root);
+  const plane = await openLivePlane(context, `ui_delivery_failing_step_${Date.now()}`, { repository: 'owner/project', gitRunner: gitRunnerFor(repo.root) });
+  try {
+    const loaded = firstDashboardLoad(page);
+    await signInWithLink(page, plane.url, 'delivery');
+    await loaded;
+    await openFold(page, 'Candidate evidence');
+    const failing = page.locator('[data-case="create-work-item"]');
+    await expect(failing).toContainText('create-work-item · Failed at step 5, release the item: expected status 200, got 500');
+    await expect(failing.locator('pre')).toContainText('red line 1');
+    await expect(failing.locator('pre')).toContainText('expected 200, received 500');
+    await expect(page.locator('[data-case="smoke"]')).toHaveText('smoke · Passed');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`delivery-failing-step-${width}.png`), fullPage: true });
+    }
+  } finally { await plane.close(); restore(); }
+});
