@@ -5,7 +5,7 @@ import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'nod
 import { availableParallelism } from 'node:os';
 import { delimiter, dirname, join, matchesGlob, resolve } from 'node:path';
 import { inheritedVariables } from '../child-runner.js';
-import { allocateSessionCheckout, removeTree } from '../install/worktree-root.js';
+import { allocateSessionCheckout, removeTree, sharedBuildCaches } from '../install/worktree-root.js';
 import { npmCiEnvironment } from '../cli/test-isolation.js';
 import { affectedPackages, affectedPackagesFrom, buildArgv, buildStepFailure, declaredBuildArgvFromText, installArgv, packageManager, packageManagerFrom } from '../package-manager.js';
 import { pinnedNodePath } from '../node-pin.js';
@@ -111,7 +111,7 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
     a.temporary = await mkdtemp(join(root, trialTemporaryPrefix)); await chmod(a.temporary, trialTemporaryMode); await writeTempOwner(a.temporary);
     a.home = await mkdtemp(join(root, 'gy-h')); await writeTempOwner(a.home);
     const { XDG_RUNTIME_DIR: _runtime, DBUS_SESSION_BUS_ADDRESS: _bus, ...hostEnv } = trialEnvironment(a.input.environment);
-    a.env = { ...hostEnv, ...trialTemporaryVariables(a.temporary!), ...trialHomeVariables(a.home, a.input.environment, true) };
+    a.env = { ...hostEnv, ...trialTemporaryVariables(a.temporary!), ...trialHomeVariables(a.home, a.input.environment, true), ...sharedBuildCaches().variables };
     assertIsolatableHostControlEndpoints({ ...process.env, ...a.input.environment });
     if (!a.keptEntry || !await enterKeptTree()) {
       const near = await a.nearCheckoutRoot();
@@ -149,7 +149,7 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
     // GY-4226: give concurrent local trials sharing a kept tree their own private .mainworks bind mount.
     const keptOverlays: [string, string][] = a.kept ? [[await mkdtemp(join(a.checkout!.directory, 'state-')), join(a.kept, '.mainworks')]] : [];
     if (a.kept) await mkdir(join(a.kept, '.mainworks'), { recursive: true });
-    a.boundary = trialContainerBoundary([a.checkout!.directory, a.place, a.kept, a.temporary, a.home], [...trialContainerDependencies(a.input.root), ...(a.warm ? [a.warm] : [])], Date.now() + a.remaining(), { ...await trialLoad(a.input.root, a.input.key === gateTrialKey ? 'gate' : 'merge', a.cpu.cores(), a.input.cores ?? availableParallelism()), owner: trialStartOwner(a.input.root, a.input.mergeSha) }, chosen ?? undefined, keptOverlays);
+    a.boundary = trialContainerBoundary([a.checkout!.directory, a.place, a.kept, a.temporary, a.home, sharedBuildCaches().directory], [...trialContainerDependencies(a.input.root), ...(a.warm ? [a.warm] : [])], Date.now() + a.remaining(), { ...await trialLoad(a.input.root, a.input.key === gateTrialKey ? 'gate' : 'merge', a.cpu.cores(), a.input.cores ?? availableParallelism()), owner: trialStartOwner(a.input.root, a.input.mergeSha) }, chosen ?? undefined, keptOverlays);
     a.wrapper = a.boundary(); a.unqueued = a.boundary(undefined, false); a.runImage = chosen ?? undefined;
   };
   const prepareRemote = async (): Promise<TrialRun | boolean> => {

@@ -1,5 +1,5 @@
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
-import { existsSync, statfsSync, type Dirent } from 'node:fs';
+import { existsSync, mkdirSync, statfsSync, type Dirent } from 'node:fs';
 import { chmod, lstat, mkdir, readdir, readFile, rm, rmdir, statfs } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -32,6 +32,16 @@ export function dataDirectory(environment: Environment = process.env) {
   const configured = setting('DATA_HOME', environment);
   if (configured && !isAbsolute(configured)) throw new Error('MAINWORKS_DATA_HOME must be an absolute path');
   return resolve(configured || resolve(homedir(), '.local/share/mainworks'));
+}
+/**
+ * The toolchain caches every trial, reviewer build and confined session of this user shares (Go's build and module
+ * caches, pip's and uv's): each is content-addressed and safe for concurrent processes, so a package compiles once per
+ * host, not once per trial and worktree. Cargo is left out: its CARGO_HOME also holds the user's registry credentials.
+ */
+export function sharedBuildCaches(environment: Environment = process.env) {
+  const directory = resolve(dataDirectory(environment), 'build-caches');
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return { directory, variables: { GOCACHE: join(directory, 'go-build'), GOMODCACHE: join(directory, 'go-mod'), PIP_CACHE_DIR: join(directory, 'pip'), UV_CACHE_DIR: join(directory, 'uv') } };
 }
 /** Two checkouts of one repository on one host are two installations: each reclaims only its own root. */
 export function defaultWorktreeRoot(root: string, repository: string, environment: Environment = process.env) {
