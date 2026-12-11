@@ -32,6 +32,8 @@ const marker = '\u001emainworks-';
 export interface RemoteSession {
   target: string; worktree: string; hostsFile?: string; account?: string; startupTimeoutMs?: number;
   localArgv?: string[]; noLocal?: boolean; onLocal?: () => void;
+  /** GY-5749: whether the lead host has room for this session under its cap; without room a failed preparation ends with remoteFallbackExit instead of running here. */
+  leadRoom?: () => boolean;
   homes?: string[];
   loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; kind?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
@@ -98,6 +100,7 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
         (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
       }
     }
+    if (!input.noLocal && input.leadRoom?.() === false) { (input.errors ?? process.stderr).write('The lead host is full, so this attempt waits for room on a compute host.\n'); return remoteFallbackExit; }
     input.onLocal?.();
     if (input.noLocal) return remoteFallbackExit;
     const [command, ...args] = input.localArgv ?? [...input.confine ?? [], ...input.argv];
@@ -366,26 +369,31 @@ async function runOnHost(input: RemoteSession): Promise<number> {
   }
 }
 
-/** GY-5074: no new Builder on a machine whose one-minute load is at or over its core count (added hosts keep their stricter shard-room rule); the wait names each machine and its load. */
-export const overCores = (load: number, cores: number) => load >= cores;
-export const hostLoadLine = (host: string, load: number, cores: number) => `${host} load ${Math.floor(load)} on ${cores} cores`;
 /** GY-5074: the loop's own phrase for a load wait, never a worker slot wait (src/daemon/master-stalled-delivery.ts isSlotWait). */
 export const loadWaitPhrase = 'waits for machine load headroom, retried next cycle';
 /** GY-5434: what a load wait's record names beyond its phrase — the machines and each account's refusal — as lead status's Builders line and the Overview's wait read it. */
 export const loadWaitDetailOf = (detail: string) => detail.slice(detail.indexOf(loadWaitPhrase) + loadWaitPhrase.length + 2);
 export const loadRefusal = (error: unknown): string | null => { const tag = error instanceof Error ? (error as Error & { loadWait?: unknown }).loadWait : null; return typeof tag === 'string' ? tag : null; };
 
-/** A ready, cool added host open to sessions (or any ready compute host serving this factory with free slots when the Lead is saturated) with room for one more of `kind` and shard room left; null keeps the session on this machine. */
+/** GY-5749: the builders and reviews the lead host takes at once, only when no compute host has room (`lead config leadSessions=N`). */
+export const defaultLeadSessions = 2;
+export const leadSessionsOf = (run: { leadSessions?: number } | undefined) => run?.leadSessions ?? defaultLeadSessions;
+/** GY-5749: why a session may not start on the lead host — its cap reached, or its load hold (GY-5698) standing — or null when it may. */
+export const leadRoomRefusal = (running: number, limit: number, hold?: string | null): string | null =>
+  hold ? `no compute host has room and the lead host is held (${hold.replace(/^New sessions held: /, '')})`
+    : running >= limit ? `no compute host has room and the lead host runs ${running} of ${limit} builders and reviews` : null;
+/** GY-5749: the wait a launch records when only the lead host could take it and it may not (cycle-dispatch.ts reads `loadWait`). */
+export const leadRoomWait = (reason: string) => Object.assign(new Error(`${loadWaitPhrase}: ${reason}`), { loadWait: reason });
+
+/** GY-5749: a ready, cool compute host serving this factory with session room for one more of `kind`, whatever its load; null leaves the session to the lead host's cap. */
 export async function remoteSessionHost(
   kind: string,
   live: () => readonly string[],
   run: ChildRun = defaultChildRun,
   file?: string,
   options?: RemoteSessionHostOptions & {
-    loaded?: string[];
     considered?: string[];
     factory?: string;
-    leadSaturated?: boolean;
     failedHosts?: ReadonlySet<string>;
   },
 ): Promise<string | null> {
@@ -402,22 +410,14 @@ export async function remoteSessionHost(
     const cooldown = await sessionCooldown(host.target, file);
     if (cooldown) { note(`${host.target} cooldown until ${cooldown.until}`); continue; }
     const mine = liveTargets.filter(target => target === host.target).length;
-    if (host.sessions === 0 || (!options?.leadSaturated && !host.sessions)) { note(`${host.target} slots (0 configured)`); continue; }
+    if (host.sessions === 0) { note(`${host.target} slots (0 configured)`); continue; }
     if (typeof host.sessions === 'number' && mine >= host.sessions) { note(`${host.target} slots (${mine}/${host.sessions} used)`); continue; }
     const probe = await probeHost(host.target, run);
     if (!probe.ok) { note(`${host.target} away`); continue; }
     if (!probe.verbs?.includes('run-session:1')) { note(`${host.target} away (old helper)`); continue; }
-    const cores = probe.cores ?? 0, load = probe.load ?? 0;
+    const cores = probe.cores ?? 0;
     const limit = typeof host.hotCelsius === 'number' && Number.isFinite(host.hotCelsius) ? host.hotCelsius : probe.limit;
     if (probe.celsius !== null && probe.celsius >= limit) { note(`${host.target} hot (${Math.round(probe.celsius)}°C/${Math.round(limit)}°C)`); continue; }
-    if (cores && overCores(load, cores)) {
-      const line = hostLoadLine(host.target, load, cores);
-      options?.loaded?.push(line);
-      note(line);
-      continue;
-    }
-    const shardRoom = cores ? cores - 2 - load : 0;
-    if (shardRoom <= 0) { note(cores ? `${host.target} load ${Math.floor(load)} on ${cores} cores (no shard room)` : `${host.target} load (cores unknown)`); continue; }
     const capacity = typeof host.sessions === 'number' ? host.sessions : Math.max(1, machineSlots(cores));
     const used = typeof host.sessions === 'number' ? mine : Math.max(mine, probe.runs ?? 0);
     if (used >= capacity) { note(`${host.target} slots (${used}/${capacity} used)`); continue; }

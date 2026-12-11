@@ -11,6 +11,7 @@ import { boundedLaunch, launchBoundMs } from '../master/launch-bound.js';
 import { capacityRefusal } from '../fleet.js';
 import { WorkerSandboxError } from '../worker-sandbox.js';
 import { ServeTurnTakenError } from '../review-serve.js';
+import { loadRefusal, loadWaitPhrase } from '../remote-session.js';
 import { answeredByPendingReview, LauncherUnavailableError, UnknownReviewerProfileError, unpostedVerdict } from '../reviewer.js';
 import { launchRefusalProbeDue, owedPostMergeReviews, postMergeRefusalProbeMs } from '../model/post-merge-review.js';
 import { answeredByPendingSession, independentProducerProfiles, sessionRetry } from '../producer.js';
@@ -381,7 +382,9 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
       }
     } catch (error) {
       const answered = answeredByPendingReview(error, request);
-      if (product && error instanceof ServeTurnTakenError) { delete cursor.failures[request.id]; wait('review', item, request, `the product review of ${item.key} takes its turn: ${message(error)}`); }
+      const lead = loadRefusal(error);
+      if (lead) { delete cursor.failures[request.id]; wait('review', item, request, `the ${product ? 'product ' : ''}review of ${item.key} ${loadWaitPhrase}: ${lead}`); }
+      else if (product && error instanceof ServeTurnTakenError) { delete cursor.failures[request.id]; wait('review', item, request, `the product review of ${item.key} takes its turn: ${message(error)}`); }
       else if (answered?.answered && !postMerge) {
         wakeSettlement(item, answered.answered.at);
         wait('review', item, request, product
