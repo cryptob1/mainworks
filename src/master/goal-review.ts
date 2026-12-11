@@ -45,11 +45,11 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
         try {
           // One registry name per goal, so two reviews never collide as runs of one name.
           const name = `goal-review-${input.anchor.key}`;
-          const { ended, captured } = await headlessRun(root, config, selected, { name, work: 'goal-review', subject: `Goal review: ${input.goal}`, prompt, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot });
+          const { ended, captured } = await headlessRun(root, config, selected, { name, work: 'goal-review', subject: `Milestone review: ${input.goal}`, prompt, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot });
           const output = captured || ended.output;
-          if (!ended.ok) throw new Error(`the goal reviewer's run failed: ${ended.containedStep?.error ?? output.slice(-300)}`);
+          if (!ended.ok) throw new Error(`the milestone reviewer's run failed: ${ended.containedStep?.error ?? output.slice(-300)}`);
           return runtimeReport(output).reply ?? output;
-        } finally { await selected.release?.('the goal review ended').catch(() => false); }
+        } finally { await selected.release?.('the milestone review ended').catch(() => false); }
       },
       createWork: deps.createWork,
       served: deps.served,

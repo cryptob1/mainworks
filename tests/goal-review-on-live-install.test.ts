@@ -112,7 +112,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
     return JSON.stringify({ shots, notes });
   };
   const headless: HeadlessExec = async (_command, args, options) => {
-    const prompt = options.stdin ?? args.find(arg => arg.includes('You are the goal reviewer')) ?? args.at(-1) ?? '';
+    const prompt = options.stdin ?? args.find(arg => arg.includes('You are the milestone reviewer')) ?? args.at(-1) ?? '';
     prompts.push(prompt);
     if (judgeDown) throw new Error('the runtime exited');
     return answer(prompt);
@@ -185,7 +185,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   assert.deepEqual(launched, ['Quiet alerts', 'Clear deploys', goal], 'one goal review launch');
   assert.deepEqual(captures.at(-1), { url, pages: ['goals', 'map'], viewports: ['1280x800', '390x844'] }, 'the goal on the Goals page and the page its outcome names, on the install\'s running dashboard, at both viewports');
   const prompt = prompts.at(-1)!, escapedUrl = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  assert.match(prompt, new RegExp(`The goal's stated outcome: ${outcome}`), 'judged against the goal\'s stated outcome');
+  assert.match(prompt, new RegExp(`The milestone's stated outcome: ${outcome}`), 'judged against the goal\'s stated outcome');
   assert.match(prompt, new RegExp(`running dashboard at ${escapedUrl}`), 'on the install\'s running dashboard, with its own repository and data');
   assert.doesNotMatch(prompt, /Item criterion of/, 'not against any item\'s criteria');
   const names = ['goals', 'map'].flatMap(page => [1280, 390].map(width => goalShotName(page, width)));
@@ -210,7 +210,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const filed = (await all()).find(work => work.key === reviewed.shortfalls[0]!.key)!;
   assert.ok(filed, 'the shortfall names the item it filed');
   assert.equal(filed.goal, goal, 'filed under the goal');
-  assert.equal(filed.title, `Goal review: ${finding}`);
+  assert.equal(filed.title, `Milestone review: ${finding}`);
   assert.match(filed.description, new RegExp(`Screenshot: ${goalShotName('map', 1280)}`), 'with its screenshot');
   assert.deepEqual([filed.stage, filed.ready, filed.criteria], ['backlog', false, []], 'a draft the Lead writes criteria for');
   assert.deepEqual((await events(filed.id)).map(event => [event.actor, event.kind]), [['master-operator-agent', 'create']], 'filed as the master\'s operator-agent identity, which states its reason');
@@ -273,7 +273,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   await insert(again);
   skew = 0;
   answer = (prompt: string) => /"Quiet releases"/.test(prompt) ? `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding: againFinding, screenshot: goalShotName('releases', 390) }] })}` : JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
-  const titled = async () => (await all()).filter(work => work.title === `Goal review: ${againFinding}`);
+  const titled = async () => (await all()).filter(work => work.title === `Milestone review: ${againFinding}`);
   refuseVerdict = true;
   await cycle(again.delivery!.mergeSha);
   assert.deepEqual(launched.slice(7), ['Quiet releases'], 'one launch for the deploy that made it live');
@@ -340,7 +340,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   assert.deepEqual(launched.slice(10), ['Broken judge'], "the cycle launches the goal's review for the deploy that made it live");
   await inFlight;
   const notJudged = (await stored(broken.id)).goalReview!;
-  assert.deepEqual([notJudged.state, notJudged.shortfalls, notJudged.screenshots, notJudged.reason], ['could-not-run', [], [], 'the goal reviewer\'s run failed: the runtime exited'], 'a judge whose run fails is said with why, and nothing is filed or kept');
+  assert.deepEqual([notJudged.state, notJudged.shortfalls, notJudged.screenshots, notJudged.reason], ['could-not-run', [], [], 'the milestone reviewer\'s run failed: the runtime exited'], 'a judge whose run fails is said with why, and nothing is filed or kept');
   assert.deepEqual(install.goalReview.pending, ['Broken judge'], 'the goal stays owed on the cursor');
   await runCycle(config, install, loop(), () => Date.now(), undefined, line => loopLines.push(line));
   assert.equal(launched.length, 11, 'and it is not run again within the hour');
@@ -419,9 +419,9 @@ test(`unit:goal-review-on-live-install — GY-5455: over the loop's own open-onl
 });
 
 test('unit:goal-review-on-live-install — a judge that answers no JSON fails its review, one that names a screenshot never taken gets the first, and a goal naming no page is reviewed on the Goals page alone', () => {
-  assert.throws(() => parseGoalReviewAnswer('The Map looks cramped at 1280 px.', ['goal-review-goals-1280.png']), /the goal reviewer's answer has no shortfalls list/);
-  assert.throws(() => parseGoalReviewAnswer('{"verdict": "approve"}', ['goal-review-goals-1280.png']), /the goal reviewer's answer has no shortfalls list/);
-  assert.throws(() => parseGoalReviewAnswer('{"shortfalls": [{"finding": "Cramped.", ', ['goal-review-goals-1280.png']), /the goal reviewer answered no \{"shortfalls": \[\.\.\.\]\} JSON object/);
+  assert.throws(() => parseGoalReviewAnswer('The Map looks cramped at 1280 px.', ['goal-review-goals-1280.png']), /the milestone reviewer's answer has no shortfalls list/);
+  assert.throws(() => parseGoalReviewAnswer('{"verdict": "approve"}', ['goal-review-goals-1280.png']), /the milestone reviewer's answer has no shortfalls list/);
+  assert.throws(() => parseGoalReviewAnswer('{"shortfalls": [{"finding": "Cramped.", ', ['goal-review-goals-1280.png']), /the milestone reviewer answered no \{"shortfalls": \[\.\.\.\]\} JSON object/);
   assert.deepEqual(parseGoalReviewAnswer('I read all four.\n{"shortfalls": [{"finding": " Cramped. ", "screenshot": "goal-review-map-390.png"}, {"finding": "Unreadable.", "screenshot": "never-taken.png"}]}\nDone.', ['goal-review-goals-1280.png', 'goal-review-map-390.png']),
     [{ text: 'Cramped.', screenshot: 'goal-review-map-390.png' }, { text: 'Unreadable.', screenshot: 'goal-review-goals-1280.png' }], 'the last answer counts, a blank finding is dropped, and a screenshot never taken falls back to the first');
   assert.deepEqual(goalPages('Quiet deploys', 'Ship without noise', [{ title: 'Ship it' }]), ['goals']);

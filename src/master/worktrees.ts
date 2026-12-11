@@ -10,6 +10,7 @@ import type { MasterConfig } from './profiles.js';
 import { assertOutsideWorktrees } from '../private-file.js';
 import { stopProcessesUnder } from '../session-processes.js';
 import { stateDirectory } from '../install/layout.js';
+import { clearStaleMaintenanceLock } from './stale-maintenance-lock.js';
 
 /*
  * Assignment worktrees are the loop's largest consumer of disk: every attempt checks the
@@ -216,6 +217,8 @@ const lockRace = /cannot lock ref|Unable to create '.*\.lock'/;
 export function cycleBaseTip(root: string, baseBranch: string, cycle: string | undefined, run: PrepareRun, env?: NodeJS.ProcessEnv): Promise<string> {
   const fetchOnce = () => Promise.resolve(run('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] }));
   const fetch = () => oneFetchPerCheckout(resolve(root), async () => {
+    // GY-5709: the fetch starts git's auto-maintenance, which a lock left by a killed maintenance stops for good.
+    await clearStaleMaintenanceLock(run, root, env);
     for (let attempt = 1; ; attempt += 1) {
       try { await fetchOnce(); break; }
       catch (error) {

@@ -105,13 +105,13 @@ test('unit:goal-review-rechecks-served-commit — a served commit that advanced 
   const { captures, judged, created, recorded, named } = await review('recheck-drops', true, [lasting]);
   assert.deepEqual(captures, [['goals', 'map', 'releases'], ['map', 'releases']], 'the pages the findings name are captured again on the commit now served');
   assert.equal(judged, 2, 'the fresh screenshots are judged again');
-  assert.deepEqual(created, [`Goal review: ${named(lasting)}`], 'only the finding that persists is filed');
+  assert.deepEqual(created, [`Milestone review: ${named(lasting)}`], 'only the finding that persists is filed');
   assert.deepEqual(recorded.shortfalls.map(shortfall => shortfall.text), [named(lasting)], 'the recorded verdict holds only what the fresh screenshot shows');
 });
 
 test('unit:goal-review-rechecks-served-commit — every finding the fresh screenshot still shows is filed; a fixed page leaves the goal delivered', { timeout: 120_000 }, async () => {
   const persists = await review('recheck-keeps', true, [stale, lasting]);
-  assert.deepEqual(persists.created, [stale, lasting].map(finding => `Goal review: ${persists.named(finding)}`));
+  assert.deepEqual(persists.created, [stale, lasting].map(finding => `Milestone review: ${persists.named(finding)}`));
   const fixed = await review('recheck-clears', true, []);
   assert.deepEqual(fixed.created, [], 'nothing is filed when the fresh check passes');
   assert.equal(fixed.recorded.state, 'delivered');
@@ -121,5 +121,5 @@ test('unit:goal-review-rechecks-served-commit — an unchanged served commit fil
   const { captures, judged, created, named } = await review('recheck-same', false, []);
   assert.equal(captures.length, 1);
   assert.equal(judged, 1);
-  assert.deepEqual(created, [stale, lasting].map(finding => `Goal review: ${named(finding)}`));
+  assert.deepEqual(created, [stale, lasting].map(finding => `Milestone review: ${named(finding)}`));
 });
