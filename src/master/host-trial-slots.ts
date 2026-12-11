@@ -287,9 +287,16 @@ function builderRoom(directory: string, entries: readonly HeldEntry[], candidate
 const builderWaitsDirectory = (directory: string) => join(directory, 'builder-waits');
 const builderWaitFile = (directory: string, label: string) => join(builderWaitsDirectory(directory), label.replace(/[^\w.-]/g, '_'));
 const builderWaitMs = 60_000;
+/** Whether a Builder check waits now; a check that ended without a slot (its lease lost) leaves a stale file, removed here. */
 const builderWaiting = (directory: string) => {
-  try { return readdirSync(builderWaitsDirectory(directory)).some(name => { try { return Date.now() - statSync(join(builderWaitsDirectory(directory), name)).mtimeMs < builderWaitMs; } catch { return false; } }); }
-  catch { return false; }
+  let waiting = false;
+  try {
+    for (const name of readdirSync(builderWaitsDirectory(directory))) {
+      const path = join(builderWaitsDirectory(directory), name);
+      try { if (Date.now() - statSync(path).mtimeMs < builderWaitMs) waiting = true; else rmSync(path, { force: true }); } catch { /* taken meanwhile */ }
+    }
+  } catch { /* no check has waited */ }
+  return waiting;
 };
 /** GY-5795: the diagnostics sweep's label on the slots it holds. */
 export const sweepLabel = 'diagnostics sweep';
