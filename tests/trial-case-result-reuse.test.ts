@@ -5,6 +5,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
+import { runMergeTrial } from '../src/merge-writer/executor.js';
+import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
+import { writeMachines } from '../src/master/verification-slots.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { trialHarness } from '../src/merge-writer/trial-container.js';
 import { caseResultKeysFromGit } from '../src/merge-writer/trial-caches.js';
@@ -30,7 +33,8 @@ const realCase = (id: string) => readFileSync(join(repository, 'e2e/cases', `${i
 const proofs = ['e2e:case-a', 'e2e:case-b', 'e2e:case-c', 'e2e:case-d'];
 
 /** The repository's cases: a and b reach their own web module; c fails once, then passes with the same content;
- * d runs a test and a script that is not a test file, whose reach no import names, so it runs every time. */
+ * d runs a test and a script that is not a test file, whose reach no import names, so it runs every time;
+ * e's test starts web/e.mjs in a child node, which no import names, so it runs every time too. */
 async function fixture() {
   const log = join(await temporaryDirectory('trial-case-reuse-log'), 'ran.log'), marker = join(dirname(log), 'c-failed');
   const base = await temporaryDirectory('trial-case-reuse-managed');
@@ -54,6 +58,9 @@ async function fixture() {
       'tests/case-d.test.mjs': 'export {};\n',
       'scripts/d.mjs': `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, 'd\\n');\n`,
       'e2e/cases/case-d.json': caseFile('case-d', 'node tests/case-d.test.mjs', 'node scripts/d.mjs'),
+      'web/e.mjs': 'process.exit(0);\n',
+      'tests/case-e.test.mjs': `import { appendFileSync } from 'node:fs';\nimport { execFileSync } from 'node:child_process';\nappendFileSync(${JSON.stringify(log)}, 'e\\n');\nexecFileSync(process.execPath, [new URL('../web/e.mjs', import.meta.url).pathname]);\n`,
+      'e2e/cases/case-e.json': caseFile('case-e', 'node tests/case-e.test.mjs'),
       // This repository's own sign-in (browser steps) and smoke (HTTP steps) cases, beside their command steps.
       'e2e/cases/sign-in.json': realCase('sign-in'),
       'e2e/cases/smoke.json': realCase('smoke'),
@@ -109,9 +116,9 @@ test(`${proof} — a changed module runs only the cases reaching it, while a las
   const warm = await trial(f, run, 'warm', { 'src/unrelated.mjs': 'export {};\n' });
   assert.deepEqual([...new Set(warm.ran)], ['a', 'b', 'c', 'd'], warm.verdict.logTail);
 
-  // Only a case whose every step runs test files is keyed: not one with a script step, nor this
-  // repository's sign-in and smoke cases, whose browser and HTTP steps reach the served application.
-  assert.deepEqual([...caseResultKeysFromGit(f.root, warm.mergeSha, ['case-a', 'case-d', 'sign-in', 'smoke'], 'dependencies').keys()], ['case-a']);
+  // Only a case whose every step runs test files is keyed: not one with a script step, not one whose test starts
+  // a child node, nor this repository's sign-in and smoke cases, whose browser and HTTP steps reach the served application.
+  assert.deepEqual([...caseResultKeysFromGit(f.root, warm.mergeSha, ['case-a', 'case-d', 'case-e', 'sign-in', 'smoke'], 'dependencies').keys()], ['case-a']);
   assert.equal(warm.verdict.e2e?.find(entry => entry.case === 'case-c')?.failed, 1, warm.verdict.logTail);
 
   // One web module changes: only its case runs; case-b is reused from the merge that passed it, and
@@ -157,4 +164,50 @@ test(`${proof} — a changed module runs only the cases reaching it, while a las
   assert.ok(probe.ran.includes('a'), probe.verdict.logTail);
   assert.doesNotMatch(probe.verdict.logTail, /reused pass from/);
   assert.equal(probe.verdict.e2e?.find(entry => entry.case === 'case-a')?.failed, 1, probe.verdict.logTail);
+});
+
+test(`${proof} — a Builder check of a change to one web/ file reuses every unreached case's pass and runs fewer cases in less time than with the cache off`, { timeout: 300_000 }, async () => {
+  const f = await fixture(), { run } = runner(), slots = await temporaryDirectory('trial-case-reuse-slots');
+  // One build machine: the Builder check takes its trial slot, and the run placed there runs here, unwrapped.
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: 'gy-compute@build-a', away: false, cores: 6, busy: 0, celsius: 40 }]);
+  const work = { key: 'GY-5753', criteria: [{ id: 'AC-1', text: 'reuse', proofs: ['e2e:case-a', 'e2e:case-b', 'e2e:case-e'] }] };
+  /** `mainworks check trial` on a head off main changing `files`; main never moves. */
+  const check = async (name: string, files: Record<string, string>, cacheOff = false) => {
+    git(f.root, 'checkout', '-q', '-b', `check-${name}`, 'main');
+    write(f.root, files);
+    git(f.root, 'add', '-A'); git(f.root, 'commit', '-qm', name);
+    const head = git(f.root, 'rev-parse', 'HEAD');
+    git(f.root, 'checkout', '-q', 'main');
+    writeFileSync(f.log, '');
+    let caches: unknown;
+    const started = Date.now();
+    const result = await runBuilderTrial({ root: f.root, base: f.base, baseBranch: 'main', head, work, slots, pollMs: 20,
+      trial: input => { caches = input.caches; return runMergeTrial({ ...input, ...(cacheOff ? { caches: false } : {}), trialHost: undefined, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] } }); } });
+    return { result, head, caches, ms: Date.now() - started, ran: readFileSync(f.log, 'utf8').split('\n').filter(Boolean).sort() };
+  };
+
+  // The fixture declares no test check, which the check reports beside its cases; these are its case failures.
+  const caseFailures = (checked: Awaited<ReturnType<typeof check>>) => checked.result.failures.filter(line => line.startsWith('e2e case'));
+
+  const first = await check('warm', { 'src/unrelated.mjs': 'export {};\n' });
+  assert.equal(first.caches, 'results', 'the Builder check turns the result caches on');
+  assert.deepEqual(first.ran, ['a', 'b', 'e'], first.result.output);
+  assert.deepEqual(caseFailures(first), [], first.result.output);
+
+  // One web/ file changes: its case and the child-process case run; case-b is reported reused from the first check's head.
+  const changed = await check('web-a', { 'web/a.mjs': 'export const a = 2;\n' });
+  assert.deepEqual(changed.ran, ['a', 'e'], changed.result.output);
+  assert.match(changed.result.output, new RegExp(`reused pass from ${first.head.slice(0, 12)}: e2e:case-b`));
+  assert.deepEqual(caseFailures(changed), [], changed.result.output);
+
+  // The same change with the cache off runs every case and takes case-b's 2.5 s again.
+  const off = await check('web-a-off', { 'web/a.mjs': 'export const a = 3;\n' }, true);
+  assert.deepEqual(off.ran, ['a', 'b', 'e'], off.result.output);
+  assert.doesNotMatch(off.result.output, /reused pass from/);
+  assert.ok(off.ms > changed.ms + 1_000, `cached ${changed.ms} ms, cache off ${off.ms} ms`);
+
+  // A change to the file case-e's child node runs breaks it: the case runs and the check fails, never a reused pass.
+  const broken = await check('web-e', { 'web/e.mjs': 'process.exit(1);\n' });
+  assert.ok(broken.ran.includes('e'), broken.result.output);
+  assert.deepEqual(caseFailures(broken).map(line => line.split(':')[0]), ['e2e case case-e'], broken.result.output);
 });

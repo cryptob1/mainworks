@@ -3,7 +3,7 @@
 // The warm dependency image: the node_modules an `npm ci` installed, committed in the repository's
 // git directory by the trial image and the lockfile, so a later trial of another head with the same two
 // reuses it read-only instead of installing again. The test-result cache: a test file that passed
-// in a trial (a merge trial or the batch gate, never a worker's own run) is not run again while
+// in a trial (a merge trial, a Builder check or the batch gate, never a worker's own run) is not run again while
 // its own content, the local sources it imports (transitively), the files it reads as data and the
 // dependency key are the same. GY-3639: every trial consults it, whatever else the change touches.
 // GY-5753: a case that passed is reused while the case files, the tests it runs and what they reach,
@@ -62,7 +62,11 @@ interface TreeReader {
   listDir(relPath: string): { name: string; isDir: boolean }[];
 }
 
-function computeTestResultKeys(reader: TreeReader, files: readonly string[], dependencies: string): Map<string, string> {
+// GY-5753: a test that launches node, a shell or a bin/ script from its own directory runs code no import names.
+const launches = (text: string) => /child_process/.test(text) && /process\.execPath|['"`](?:node|tsx|npx|npm|pnpm|sh|bash)['"`]|\bbin\//.test(text);
+
+/** `launching`, when given, collects each file whose reach in its own top-level directory starts such a process. */
+function computeTestResultKeys(reader: TreeReader, files: readonly string[], dependencies: string, launching?: Set<string>): Map<string, string> {
   const contents = new Map<string, string | null>(), trees = new Map<string, string>();
   const norm = (relPath: string) => {
     const normalized = posix.normalize(relPath).replace(/^\.\/+/, '').replace(/\/+$/, '');
@@ -151,6 +155,7 @@ function computeTestResultKeys(reader: TreeReader, files: readonly string[], dep
       const { digest: content, imports } = parse(relPath);
       hash.update(`\0${relPath}\0${content}`);
       if (text === null) continue;
+      if (launching && relPath.startsWith(own) && launches(text)) launching.add(file);
       for (const found of imports) if (!seen.has(found)) { seen.add(found); queue.push(found); }
       if (tops.length && (relPath === start || relPath.startsWith(own))) for (const [name, content] of data(relPath, text)) reads.set(name, content);
     }
@@ -190,7 +195,7 @@ export function testResultKeys(worktree: string, files: readonly string[], depen
  * trial placed whole on a build machine consults and updates the exact same cache without checking
  * out a local worktree on the Lead machine.
  */
-export function testResultKeysFromGit(root: string, sha: string, files: readonly string[], dependencies: string): Map<string, string> {
+export function testResultKeysFromGit(root: string, sha: string, files: readonly string[], dependencies: string, launching?: Set<string>): Map<string, string> {
   const blobs = new Map<string, string>();
   const dirs = new Map<string, Map<string, boolean>>();
   const ensureDir = (dir: string) => {
@@ -231,7 +236,7 @@ export function testResultKeysFromGit(root: string, sha: string, files: readonly
       const entries = dirs.get(relPath);
       return entries ? [...entries.entries()].map(([name, isDir]) => ({ name, isDir })) : [];
     },
-  }, files, dependencies);
+  }, files, dependencies, launching);
 }
 
 /** Where passing results live: one directory per UTC day, the last seven read and kept. */
@@ -258,7 +263,8 @@ export async function recordPasses(cacheRoot: string, keys: readonly string[], n
 // step (its file's and its `<case>.d/` step files') is a command running node test files has a reach the
 // import map can vouch for: the case files, those test files and runner scripts with what they import and
 // read, the lockfile's dependency key and the runtime version. A browser, HTTP or other command step reaches
-// served or application code no import names, so such a case runs every time rather than pass stale.
+// served or application code no import names, and so does a test that launches node, a shell or a bin/ script
+// in a child process (`src/cli.ts guide`, `bin/mainworks.mjs init`): such a case runs every time rather than pass stale.
 const testFile = /^tests\/[\w./-]+\.test\.[cm]?[jt]sx?$/, runner = /^tests\/helpers\/[\w.-]+\.[cm]?[jt]s$/;
 const runtimeFiles = ['package.json', '.nvmrc', '.node-version', 'mise.toml', '.tool-versions'];
 const runtimeKey = (read: (file: string) => string | null) =>
@@ -297,9 +303,9 @@ const caseText = (id: string, read: (path: string) => string | null, stepFiles: 
   } catch { return { id, text, tests: null }; }
 };
 
-function computeCaseResultKeys(cases: readonly CaseText[], testKeys: ReadonlyMap<string, string>, dependencies: string, runtime: string): Map<string, string> {
+function computeCaseResultKeys(cases: readonly CaseText[], testKeys: ReadonlyMap<string, string>, launching: ReadonlySet<string>, dependencies: string, runtime: string): Map<string, string> {
   return new Map(cases.flatMap(entry => {
-    if (!entry.tests) return [];
+    if (!entry.tests || entry.tests.some(file => testFile.test(file) && launching.has(file))) return [];
     const hash = createHash('sha256').update(dependencies).update('\0runtime\0').update(runtime).update(entry.text);
     for (const file of [...entry.tests].sort()) hash.update(`\0test\0${file}\0${testKeys.get(file) ?? ''}`);
     return [[entry.id, hash.digest('hex').slice(0, 40)] as const];
@@ -312,8 +318,8 @@ export function caseResultKeysFromGit(root: string, sha: string, ids: readonly s
   const listed = (() => { try { return git('ls-tree', '-r', '--name-only', sha, '--', 'e2e/cases/').split('\n').filter(Boolean); } catch { return []; } })();
   const read = (path: string) => { try { return git('show', `${sha}:${path}`); } catch { return null; } };
   const cases = ids.map(id => caseText(id, read, listed.filter(path => path.startsWith(`e2e/cases/${id}.d/`) && path.endsWith('.json')).sort()));
-  const tests = [...new Set(cases.flatMap(entry => entry.tests ?? []))];
-  return computeCaseResultKeys(cases, testResultKeysFromGit(root, sha, tests, dependencies), dependencies, runtimeKey(read));
+  const tests = [...new Set(cases.flatMap(entry => entry.tests ?? []))], launching = new Set<string>();
+  return computeCaseResultKeys(cases, testResultKeysFromGit(root, sha, tests, dependencies, launching), launching, dependencies, runtimeKey(read));
 }
 
 /** Where case results live: one directory per UTC day, as the test-result cache does. */

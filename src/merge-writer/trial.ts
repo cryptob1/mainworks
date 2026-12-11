@@ -67,7 +67,8 @@ export interface RunTrialInput {
   changedFiles: readonly string[];
   timeoutMs: number;
   selectorApproved?: boolean;
-  caches?: boolean;
+  /** GY-5753: 'results' reads and records the result caches without keeping this commit's built tree (a Builder check's head is never trialled again). */
+  caches?: boolean | 'results';
   key?: string;
   rerun?: boolean;
   boundOnly?: boolean | 'tests';
@@ -233,7 +234,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const resultKeys = (targetFiles: readonly string[]) =>
     localPrepared ? testResultKeys(worktree, targetFiles, dependencies!) : testResultKeysFromGit(input.root, input.mergeSha, targetFiles, dependencies!);
   // GY-3640: a caching trial runs in its commit's kept built tree (keptBaseBuild), reused by later passes.
-  const keptSha = input.caches ? input.mergeSha.toLowerCase() : null;
+  const keptSha = input.caches === true ? input.mergeSha.toLowerCase() : null;
   const keptEntry = keptSha ? keptBaseBuild(input.base, keptSha) : null;
   let kept: string | null = null, reused = false, releaseKeptLock = async () => {}, releaseKeptUse = async () => {};
   let e2eOverlay: string[] = [], proofOverlay: string[] = [], needsExclusive = false;
