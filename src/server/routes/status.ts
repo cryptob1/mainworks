@@ -119,8 +119,10 @@ async function statusFacts(services: any, actor: Principal, operatorVisible: Vis
   const timed = pipelineItems(visibleWork);
   const gate = servingRoot ? readGateRecord(gateRecordPath(servingRoot)) : null;
   const released = new Map<string, number>((await engine.store.pool.query("SELECT work_id, min(created_at) AS at FROM events WHERE kind='ready' AND work_id = ANY($1::uuid[]) GROUP BY work_id", [timed.map(item => item.id)])).rows.map((row: any) => [row.work_id, (row.at as Date).getTime()]));
+  // GY-5716: who merges, read with the facts so a polled status answer reads nothing from the database.
+  const merger = await reportedLoopMerger(loopRegistry(engine), (text, values) => engine.store.pool.query(text, values), observedAt);
   const hidden = actor.role === 'operator-agent' || actor.role === 'reporter';
-  return { visibleWork, gate, starvedJobs, jobs, deploy, serving,
+  return { visibleWork, gate, starvedJobs, jobs, deploy, serving, merger,
     deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(deliveryMain, observed, gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null, servingRoot ? readBranchDeploys(servingRoot) : null),
     live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()), app,
     // GY-3399: the week's batch-gate reverts beside the week's gates removed, each naming its items, for the header.
@@ -144,13 +146,12 @@ async function statusFacts(services: any, actor: Principal, operatorVisible: Vis
 /** GY-5660: the status answer: FACTS as computed AT, and what this process holds in memory as of NOW. */
 async function statusAnswer(services: any, actor: Principal, facts: Awaited<ReturnType<typeof statusFacts>>, at: number, now: number) {
   const { engine, repository, principals, limits, build, production } = services;
-  const { visibleWork, gate, deployWait, ...read } = facts;
+  const { visibleWork, gate, deployWait, merger, ...read } = facts;
   const observedAt = new Date(now), loop = loopRegistry(engine).live(observedAt);
   // What waits on the operator, derived from the human-only rule table (model/human-request.ts)
   // on the read every client polls, so the Needs you page renders that table (GY-102).
   // GY-4345: and each build machine whose helper cannot self-update, with the exact host add command, so the Lead and the page read it here.
   const humanOnly = humanOnlyRows(await humanOnlySubjects(services, visibleWork), loop?.hosts, now);
-  const merger = await reportedLoopMerger(loopRegistry(engine), (text, values) => engine.store.pool.query(text, values), observedAt);
   const status = { ...read, workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, delegation: delegationSnapshot(principals.map((p: any) => p.actor), visibleWork, now, limits), repository: repository || null,
     baseBranch: engine.baseBranch,
     // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change, for Home's status line.
