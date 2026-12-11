@@ -74,11 +74,11 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
     update({ invitedTailnetUsers: [...access.invitedTailnetUsers, login] });
   };
 
-  // GY-5743: the toggle, its note and the invited list show only a setting that was read. Until the read answers the panel says
-  // it is reading, and a read that fails shows its failure, so a toggle a browser can see always shows the saved setting.
+  // GY-5743: the toggle, its note and the invited list show only a setting that was read, so a toggle a browser can see always
+  // shows the saved setting. Until the read answers the panel shows no state; a read that fails shows its failure.
   if (!loaded) return <section className="panel" aria-label="Browser sign-in" data-browser-access>
     <h2>Browser sign-in</h2>
-    {error ? <p role="alert" className="amber">{error}</p> : <p className="muted">Reading…</p>}
+    {error && <p role="alert" className="amber">{error}</p>}
   </section>;
   return <section className="panel" aria-label="Browser sign-in" data-browser-access>
     <h2>Browser sign-in</h2>
