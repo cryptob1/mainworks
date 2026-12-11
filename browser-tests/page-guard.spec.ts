@@ -43,7 +43,8 @@ interface Failure {
   screenshot?: string;
 }
 
-function checkLayoutInPage(): LayoutReport {
+async function checkLayoutInPage(): Promise<LayoutReport> {
+  await new Promise<void>(done => requestAnimationFrame(() => done()));
   const describe = (el: Element): string => {
     const tag = el.tagName.toLowerCase();
     const id = el.id ? `#${el.id}` : '';
@@ -323,22 +324,27 @@ function largestUnpagedCollection(body: unknown): { field: string; count: number
   return null;
 }
 
+// GY-5710: the cold seed is built in its own hook, outside the walk's budget. A trial's seed template is built from
+// nothing, and on a loaded host that took 40-70 s of the test's 120 s, so a walk that held its own 60 s bound still
+// ended as a bare "Test timeout". The hook's bound is the e2e case step's own, set with test.setTimeout inside the hook
+// (beforeAll takes no timeout argument); the walk keeps its 60 s.
+const SEED_TIMEOUT_MS = 180_000;
+let seeded!: Awaited<ReturnType<typeof serveSeed>>, seedMs = 0;
+test.beforeAll(async () => {
+  test.setTimeout(SEED_TIMEOUT_MS);
+  const repoRoot = resolve('.'), seedStarted = Date.now();
+  if (!existsSync(join(repoRoot, 'dist', 'index.html'))) await ensureDashboardBuilt(repoRoot);
+  seeded = await serveSeed(join(repoRoot, 'dist'));
+  seedMs = Date.now() - seedStarted;
+});
+
 test('e2e:page-guard — every dashboard route holds across widths, disclosures, loading, errors, paging and merge events on the realistic seed', async ({ browser }, testInfo) => {
   test.setTimeout(120_000);
-  const seedStarted = Date.now();
-  const repoRoot = resolve('.');
-  const distDir = resolve(repoRoot, 'dist');
-  if (!existsSync(join(distDir, 'index.html'))) await ensureDashboardBuilt(repoRoot);
-
   const shotDir = resolve(process.env.E2E_SCREENSHOTS_DIR || testInfo.outputDir);
   await mkdir(shotDir, { recursive: true });
 
-  const originalCwd = process.cwd();
-  const seeded = await serveSeed(distDir);
-  const seedMs = Date.now() - seedStarted;
   const started = Date.now();
   try {
-    process.chdir(originalCwd);
     const context = await browser.newContext({
       viewport: { width: 1280, height: VIEWPORT_HEIGHT },
       colorScheme: 'light',
@@ -434,10 +440,18 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
         }
 
         const contentType = response.headers()['content-type'] ?? '';
+        const hasPaging = PAGING_PARAMS.some(p => url.searchParams.has(p));
+        // GY-5710: a paged collection is never an unbounded fetch, and only a poll is rewritten after a merge, so a paged
+        // answer that is not a poll passes through untouched. Reading and re-serializing every answer (67 MB per walk, 52 MB
+        // of it the closed ledger's pages) ran on the one thread that serves the control plane and drives the browser, and a
+        // loaded host spent more than half the walk there.
+        if (hasPaging && !isPollingSnapshot) {
+          await route.fulfill({ response }).catch(() => {});
+          return;
+        }
         if (contentType.includes('application/json')) {
           const body = await response.json().catch(() => null);
           if (body !== null) {
-            const hasPaging = PAGING_PARAMS.some(p => url.searchParams.has(p));
             if (!hasPaging) {
               const big = largestUnpagedCollection(body);
               if (big) {
@@ -510,7 +524,6 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
       for (const width of WIDTHS) {
         currentWidth = width;
         await page.setViewportSize({ width, height: VIEWPORT_HEIGHT });
-        await page.evaluate(() => new Promise(r => requestAnimationFrame(r)));
         const report = await page.evaluate(checkLayoutInPage);
         for (const opt of report.optOuts) allOptOuts.add(`${currentRoute} @ ${width}px: ${opt}`);
         if (report.violations.length) {
@@ -631,7 +644,6 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
     }
     expect(elapsedMs, `page-guard must finish in under 60 seconds (took ${(elapsedMs / 1000).toFixed(1)}s)`).toBeLessThan(60_000);
   } finally {
-    process.chdir(originalCwd);
-    await seeded.close();
+    await seeded?.close();
   }
 });

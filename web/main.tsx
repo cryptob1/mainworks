@@ -128,9 +128,10 @@ function App() {
     }
     forget();
   }
-  /** Drop this browser's stored session and return to the sign-in page, without asking the server. */
+  /** Drop this browser's stored session and return to the sign-in page, without asking the server. An open item closes first,
+   * so its address returns to the page it was opened from and signing back in lands there (GY-5702). */
   function forget() {
-    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); keepSelected(null); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
+    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setSelected(null); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
   /**
    * The dashboard's first read: the open snapshot and the board together, whose answer opens the page (GY-5423).
@@ -150,6 +151,34 @@ function App() {
     keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setOpened(true); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
   }
   async function refresh(epoch: number) { const version = ++refreshVersion.current; const [items, system, served] = await Promise.all([api('work-snapshot'), api('status'), api('board').catch(() => null)]); if (epoch !== sessionEpoch.current || version !== refreshVersion.current) return; keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); }
+  // GY-5657: a browser holding no token has nothing to verify, so the shell renders at once and its first read runs beside it.
+  useEffect(() => {
+    if (token || signingIn || opened) return;
+    const controller = new AbortController();
+    void firstLoad(controller.signal).catch((error: any) => {
+      if (controller.signal.aborted) return;
+      if (error?.unauthorized) { setSigningIn(true); return; }
+      setAwaitingStatus(true);
+    });
+    return () => controller.abort();
+  }, [token, signingIn, opened]);
+  // GY-5657: a tokenless first read that failed (the control plane starting after a deploy, or the network)
+  // has nothing else reading /api/status, so the page could never open; read it here, retrying until it answers.
+  useEffect(() => {
+    if (token || !awaitingStatus) return;
+    const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined, active = true;
+    const read = async () => {
+      try {
+        const response = await fetch('/api/status', { headers: { 'X-Mainworks-View': 'dashboard' }, signal: controller.signal });
+        if (await endedSession(response)) { forget(); setError(SESSION_ENDED); return; }
+        if (response.status === 401) { setAwaitingStatus(false); setSigningIn(true); return; }
+        if (!response.ok) throw new Error(RECONNECTING);
+        setStatus(await response.json());
+      } catch { if (active) timer = setTimeout(read, 5000); }
+    };
+    void read();
+    return () => { active = false; controller.abort(); clearTimeout(timer); };
+  }, [token, awaitingStatus]);
   // The sign-in page verifies the token first (web/pages/login.tsx); polling starts once the page is open.
   const live = opened;
   useEffect(() => {
@@ -349,7 +378,8 @@ function App() {
   const { features, operatorAgents, operatorAgentsError } = useFeatures(token, !!status, api, status?.actor?.role === 'admin', work.some(w => w.scenarioRequirements?.length > 0));
   const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, goalFilter, setGoalFilter, selected, setSelected,
     creating: creation !== null, setCreating: (open: boolean, goal?: string) => setCreation(open ? goal ?? '' : null), creatingGoal: creation ?? '', delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
-  if (!opened) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onOpened={firstLoad} onStatus={setStatus}/>;
+  // GY-5657: no token and no sign-in asked for is the local owner's dashboard, which never holds on a token check.
+  if (!opened && (token || signingIn)) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onOpened={firstLoad} onStatus={setStatus}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>
     <div className="shell-body"><MainNav {...dashboard}/>

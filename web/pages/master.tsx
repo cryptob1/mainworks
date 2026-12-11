@@ -118,8 +118,8 @@ export function planReviewSummary(cause: string): string {
     if (stalled) return `Milestone "${stalled[1]}" stalled (${stalled[2]} open)`;
     const reactive = /^Reactive fixes are (\d+) of (\d+) merges in the last 24 hours \((\d+)%/.exec(line);
     if (reactive) return `Reactive fixes ${reactive[3]}% (${reactive[1]} of ${reactive[2]})`;
-    const first = line.split(/\. Review the plan:|\.\s+/)[0]!.replace(/\.$/, '').trim();
-    return first.length > 80 ? `${first.slice(0, 77)}…` : first;
+    // GY-5640: the first sentence whole; it wraps at word boundaries, never cut mid-word.
+    return line.split(/\. Review the plan:|\.\s+/)[0]!.replace(/\.$/, '').trim();
   };
   const head = summarize(lines[0]!);
   return lines.length > 1 ? `${head} (+${lines.length - 1} more)` : head;

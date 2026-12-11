@@ -11,8 +11,8 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { type PromptDelivery, type StartBounds, type RequestDelivery } from './master/launch.js';
-import { accountLaunch, NoHealthyAccountError, profileAccount, recordObservedExhaustion, onSelectedSession, registrySessionOf, selectAccount } from './master/environments.js';
-import { piKeyEnvironment } from './runner/roles.js';
+import { accountLaunch, NoHealthyAccountError, profileAccount, recordEnvironmentLog, recordObservedExhaustion, onSelectedSession, registrySessionOf, selectAccount, type AccountSkip, type LaunchAccount } from './master/environments.js';
+import { piLaunchKeyEnvironment } from './runner/roles.js';
 import { mergeSubject, trialMerge } from './merge-writer/trial.js';
 import { allocateManagedCheckout, lockfiles, shareDependencies } from './master/worktrees.js';
 import { containedInstall, npmCiEnvironment } from './cli/test-isolation.js';
@@ -57,6 +57,12 @@ async function reviewBuildArgv(worktree: string): Promise<string[] | null> {
   const manager = packageManager(worktree), declaredBuild = declaredBuildArgv(worktree, manager), build = declaredBuild ?? buildArgv(manager, null);
   const scripts = await readFile(join(worktree, 'package.json'), 'utf8').then(text => JSON.parse(text)?.scripts, () => undefined);
   return build && (declaredBuild || scripts?.build || (manager.name === 'pnpm' && manager.workspace)) ? build : null;
+}
+
+/** GY-5738: why a Pi account cannot run a review (no key for its model), or null when it can. */
+async function keyRefusal(account: LaunchAccount | null): Promise<string | null> {
+  if (account?.kind !== 'pi' || !('fleet' in account)) return null;
+  return piLaunchKeyEnvironment(account, account.fleet.modelId, account.fleet.contract.environment ?? {}).then(() => null, (error: unknown) => errorMessage(error));
 }
 
 export async function launchReview(root: string, work: Work, profileName: string | undefined, agents: { name?: string }[], observedAt: string, dependencies: {
@@ -171,10 +177,23 @@ export async function launchReview(root: string, work: Work, profileName: string
       throw new Error(`${work.key}'s last reviewer sessions each ended on one account's limit notice, and the hold that keeps the next launch off it could not be placed: ${errorMessage(error)}`.slice(0, 500), { cause: error });
     });
     const pickAccount = (exclude?: string[]) => selectAccount(config, 'reviewer', profile, { ...dependencies.probe, ...(exclude?.length ? { exclude } : {}), work: work.key, ...(spec.group ? { group: spec.group } : {}) });
-    const selected = await pickAccount(excludeAccounts).catch(error => {
+    let selected = await pickAccount(excludeAccounts).catch(error => {
       if (!reservation.failedAccounts.length || !(error instanceof NoHealthyAccountError)) throw error;
       return pickAccount();
     });
+    // GY-5738: a Pi account with no key for the review's model is skipped before launch, naming why, and the next eligible account is used.
+    const keySkips: AccountSkip[] = [];
+    for (let refusal = await keyRefusal(selected.account); refusal; refusal = await keyRefusal(selected.account)) {
+      const name = selected.account!.name;
+      await selected.release?.(refusal);
+      keySkips.push({ at: now().toISOString(), role: 'reviewer', profile: profile.name, environment: name, reason: refusal, work: work.key, cause: 'unconfigured' });
+      excludeAccounts.push(name);
+      selected = await pickAccount(excludeAccounts);
+    }
+    if (keySkips.length) {
+      selected = { ...selected, skipped: [...keySkips, ...selected.skipped] };
+      await recordEnvironmentLog(config, [], keySkips).catch(() => {});
+    }
     return await onSelectedSession(selected, `reviewer launch for ${work.key} failed`, async () => {
       const cliRefusal = cliUnreachableRefusal(config, credentialMaskFor(config, {}));
       if (cliRefusal) throw new LauncherUnavailableError(cliRefusal);
@@ -207,8 +226,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         const launch = accountLaunch(profile, account, { writable, headless: true });
         // GY-5464: resolve a Pi auth.json `!` key command on the host into ZAI_API_KEY, as workerSessionLaunch
         // and smokeRegistryAccount already do, so a confined reviewer does not start keyless while the live probe passes.
-        const modelId = account && 'fleet' in account ? account.fleet.modelId : null;
-        const environment = { ...launch.environment, ...(launch.kind === 'pi' ? await piKeyEnvironment(launch.home, modelId) : {}) };
+        const environment = { ...launch.environment, ...(launch.kind === 'pi' && account && 'fleet' in account ? await piLaunchKeyEnvironment({ ...account, home: launch.home }, account.fleet.modelId, launch.environment) : {}) };
         const harness = await prepareSessionHarness(root, config, { role: 'reviewer', kind: launch.kind, profile: profile.name, pr: binding.pr, checkout: checkout.worktree });
         return {
           kind: launch.kind!, account: account?.name ?? null, args: [...launch.args, ...harness.args],

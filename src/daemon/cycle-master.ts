@@ -19,7 +19,7 @@ import { normalizeFailureReason } from './repeated-failure.js';
 import { captureConversation } from '../master/conversation.js';
 import { masterHandover } from '../master/master-session.js';
 import { stableCliPath } from '../install/cli-release.js';
-import { herdrWorkspaceOf } from '../master/herdr.js';
+import { herdrNameTaken, herdrWorkspaceOf } from '../master/herdr.js';
 import { launchGraceMs } from '../model/registry-sessions.js';
 import { paneAlreadyGone } from '../request-settlement.js';
 import { quietedBaseFailures } from './cycle-merge-writer.js';
@@ -252,6 +252,8 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
   launcher.submit(launchKey, [], async sink => {
     const signedOut = new Set<string>();
     let pendingFailover: { account: string; count: number; error: unknown; detail: string } | null = null, clearedHolds = false;
+    /** GY-5625: the stale pane closed after Herdr's agent_name_taken refusal and that refusal; one close and one retry a cycle. */
+    let nameTaken: { pane: string; refusal: string } | null = null;
     const flushFailover = async () => {
       if (!pendingFailover) return;
       sink.push(await recordAction(cycle, failoverKey, 'failover', null, 'done', pendingFailover.detail, { attempts: pendingFailover.count }));
@@ -292,7 +294,7 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
           lastReview: state.master.lastReview, planStalls: state.master.planStalls };
         recordPlanReview(state.master, causes.filter(cause => !cause.quiet), at);
         await flushFailover();
-        sink.push(await recordAction(cycle, launchKey, 'session', null, 'done', `Launched the master session ${launched.agentName} in pane ${launched.pane}`, { attempts: 1 }));
+        sink.push(await recordAction(cycle, launchKey, 'session', null, 'done', `Launched the master session ${launched.agentName} in pane ${launched.pane}${nameTaken ? ` after closing the stale pane ${nameTaken.pane} that held its name` : ''}`, { attempts: 1 }));
         return;
       } catch (error) {
         // GY-5246: a folder-trust prompt that would load a settings file fails the same way on every
@@ -305,6 +307,14 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
           sink.push(await recordAction(cycle, launchKey, 'session', null, 'failed', trustHoldLine(settingsFile).slice(0, actionDetailMax), { attempts: 1 }));
           return;
         }
+        // GY-5625: a stale pane in this install's Herdr scope still holds the master's own name: close it and retry once.
+        if (!nameTaken && herdrNameTaken(error)) {
+          const name = config.masterAgentName, holder = (await Promise.resolve().then(() => effects.agents()).catch(() => [])).find(agent => agent.name === name)?.pane_id;
+          const closeError = holder ? await closePane(effects, holder).then(() => null, (failure: unknown) => failure) : null;
+          if (holder && !closeError) { nameTaken = { pane: holder, refusal: message(error) }; continue; }
+          if (closeError && error instanceof Error) error.message = `${error.message}; closing the stale pane ${holder} that held the name failed: ${message(closeError)}`;
+        }
+        if (nameTaken && error instanceof Error) error.message = `${nameTaken.refusal}; the loop closed the stale pane ${nameTaken.pane} that held the name and retried once; the retry failed: ${error.message}`;
         const login = (error as { signedOutAccount?: string })?.signedOutAccount;
         if (login && !signedOut.has(login)) { signedOut.add(login); continue; }
         const exhausted = exclude.length > 0 && (error as { accountsExhausted?: unknown })?.accountsExhausted === true && !capacityRefusal(error);

@@ -54,7 +54,7 @@ export async function runGoalReview(input: GoalReviewInput, ports: GoalReviewPor
       shots = [...shots.filter(shot => !fresh.some(again => again.name === shot.name)), ...fresh];
     }
     // GY-5430: a review that names no reading of the outcome on the served build does not deliver the goal.
-    if (!shortfalls.length && !reading) throw new Error('the goal reviewer named no reading of the outcome on the live pages');
+    if (!shortfalls.length && !reading) throw new Error('the milestone reviewer named no reading of the outcome on the live pages');
     const evidence: GoalEvidence | undefined = reading ? { reading, at: takenAt, served: servedAt } : undefined;
     const screenshots = await Promise.all(shots.map(async shot => ({ name: shot.name, mediaType: 'image/png', bytes: (await readFile(shot.path)).toString('base64') })));
     // The verdict stands with its screenshots before anything is filed: a run cut off before this filed nothing, and is simply run again.
