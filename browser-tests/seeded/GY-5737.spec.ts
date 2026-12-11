@@ -15,24 +15,26 @@ import { costs, flow, registry } from './seed';
 
 const commit = '355416b0c0ffee355416b0c0ffee355416b0c0';
 
+type Box = { left: number; top: number; right: number; bottom: number };
+
 /**
  * Evaluated in the page, at the top of the page where the walk's screenshot starts: each control and line of text on
- * screen that is drawn under something else. A box is read at its centre and a quarter in from each of its four edges; at
- * any of them the topmost element must be the box's own content, its own container, its label, or a bar that stays put
- * while the page scrolls.
+ * screen that is drawn under something else. A box is read on a 4 × 4 grid of points across it; at every point the topmost
+ * element must be the box's own content, its own container, its label, or a bar that stays put while the page scrolls.
  */
 const coveredOnScreen = () => {
   window.scrollTo(0, 0);
   const describe = (node: Element) => `${node.tagName.toLowerCase()}${typeof node.className === 'string' && node.className.trim() ? `.${node.className.trim().split(/\s+/).slice(0, 2).join('.')}` : ''}("${(node.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)}")`;
+  const srOnly = (node: Element) => { const box = node.getBoundingClientRect(); return box.width < 2 && box.height < 2 && getComputedStyle(node).position === 'absolute'; };
   const painted = (node: Element) => {
     const closed = node.closest('details:not([open])');
     if (closed && !closed.querySelector(':scope > summary')?.contains(node)) return false;
     return node.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
   };
-  // The boxes that cut what a node paints, each an ancestor that hides overflow: text past a cut is not on screen.
-  const cuts = (node: Element) => {
-    const boxes: { left: number; top: number; right: number; bottom: number }[] = [];
-    for (let at = node.parentElement; at && at !== document.body; at = at.parentElement) {
+  // What `from` and its ancestors that hide overflow cut off is not on screen: a box is read inside their client boxes.
+  const cuts = (from: Element | null): Box[] => {
+    const boxes: Box[] = [];
+    for (let at = from; at && at !== document.body; at = at.parentElement) {
       const style = getComputedStyle(at);
       if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
       const box = at.getBoundingClientRect();
@@ -40,8 +42,7 @@ const coveredOnScreen = () => {
     }
     return boxes;
   };
-  const shown = (box: { left: number; top: number; right: number; bottom: number }, nodes: Element[]) =>
-    nodes.reduce((inside, cut) => ({ left: Math.max(inside.left, cut.left), top: Math.max(inside.top, cut.top), right: Math.min(inside.right, cut.right), bottom: Math.min(inside.bottom, cut.bottom) }), box);
+  const inside = (box: Box, clipping: Box[]) => clipping.reduce((kept, cut) => ({ left: Math.max(kept.left, cut.left), top: Math.max(kept.top, cut.top), right: Math.min(kept.right, cut.right), bottom: Math.min(kept.bottom, cut.bottom) }), box);
   const staysPut = (node: Element) => {
     for (let at = node; at && at !== document.body; at = at.parentElement) {
       const position = getComputedStyle(at).position;
@@ -49,35 +50,33 @@ const coveredOnScreen = () => {
     }
     return false;
   };
-  const over = (node: Element, x: number, y: number): Element | null => {
+  const onTop = (node: Element, x: number, y: number): Element | null => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
     const hit = document.elementFromPoint(x, y);
-    if (!hit || hit.contains(node) || node.contains(hit) || (hit instanceof HTMLLabelElement && hit.control === node) || staysPut(hit)) return null;
-    return hit;
+    return !hit || hit.contains(node) || node.contains(hit) || (hit instanceof HTMLLabelElement && hit.control === node) || staysPut(hit) ? null : hit;
   };
   const covered: string[] = [], seen = new Set<Element>();
-  const read = (node: Element, text: string, box: { left: number; top: number; right: number; bottom: number }) => {
+  const read = (node: Element, text: string, box: Box) => {
     if (seen.has(node) || box.right - box.left < 2 || box.bottom - box.top < 2) return;
-    const mid = (box.left + box.right) / 2, middle = (box.top + box.bottom) / 2, across = (box.right - box.left) / 4, down = (box.bottom - box.top) / 4;
-    const hit = [[mid, middle], [box.left + across, middle], [box.right - across, middle], [mid, box.top + down], [mid, box.bottom - down]]
-      .map(([x, y]) => over(node, x, y)).find(Boolean);
+    const fifths = [1, 2, 3, 4];
+    const hit = fifths.flatMap(i => fifths.map(j => onTop(node, box.left + (box.right - box.left) * i / 5, box.top + (box.bottom - box.top) * j / 5))).find(Boolean);
     if (hit) { seen.add(node); covered.push(`${describe(node)}${text ? ` "${text}"` : ''} is drawn under ${describe(hit)}`); }
   };
   for (const node of document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="tab"], [role="link"]')) {
     if (!painted(node)) continue;
     const box = node.getBoundingClientRect();
-    if (box.width < 2 || box.height < 2) continue;
-    read(node, '', shown({ left: box.left, top: box.top, right: box.right, bottom: box.bottom }, cuts(node)));
+    if (box.width < 2 || box.height < 2 || srOnly(node)) continue;
+    read(node, '', inside({ left: box.left, top: box.top, right: box.right, bottom: box.bottom }, cuts(node.parentElement)));
   }
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = (node.textContent ?? '').trim(), node_ = node.parentElement;
-    if (!text || !node_ || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(node_.tagName) || !painted(node_)) continue;
+    if (!text || !node_ || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(node_.tagName) || !painted(node_) || srOnly(node_)) continue;
     const range = document.createRange();
     range.selectNodeContents(node);
     for (const line of range.getClientRects()) {
       if (line.width < 2 || line.height < 2) continue;
-      read(node_, text.slice(0, 40), shown({ left: line.left, top: line.top, right: line.right, bottom: line.bottom }, cuts(node_)));
+      read(node_, text.slice(0, 40), inside({ left: line.left, top: line.top, right: line.right, bottom: line.bottom }, cuts(node_)));
     }
   }
   return covered;
