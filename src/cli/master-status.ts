@@ -28,7 +28,8 @@ import { profileHealth, repeatedLaunchFailures } from '../daemon/sessions.js';
 import { workersAllowed } from '../master/worker-pool.js';
 import { fixedHeavyJobLimit, heavyDrainLine, heavyJobBudget, heavyJobLimit, heavyJobsDirectory, imbalanceLine, liveSlots, readHeavyDrain, readMachines, readStrictCap, shardsOnHost, slotHolders, trialPlacementLines } from '../master/verification-slots.js';
 import { budgetLine, fallbackLine, machineLine, machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
-import { lastHostFallbacks } from '../merge-writer/trial-run.js';
+import { lastHostFallbacks, trialRunsDirectory } from '../merge-writer/trial-run.js';
+import { trialCostSummary } from '../merge-writer/trial-cost.js';
 import { schedulesPaused, standingLimit } from '../master/profiles.js';
 import { attemptBoundSummary } from '../master/attempt-bound.js';
 import { mergeWriterSummary, quietedBaseFailures, trialImageKey, unconfirmedWriteAttention } from '../daemon/cycle-merge-writer.js';
@@ -544,6 +545,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       // GY-4779: the last base failure this writer answered itself: the revert it landed and whether its item went back to rework, or why none landed.
       baseRevert: baseRevert?.answered.at(-1) ?? null }))(mergeWriterSummary(state?.mergeWriter, now)),
     trialTests,
+    // GY-5752: the last 24 h of trial compute — core-hours per merged item, cases per trial at the median and p90, and the five costliest cases beside why they were selected.
+    trialCost: trialCostSummary(trialRunsDirectory(root), mergedAt, now),
     // GY-3412: test shards run on other hosts over the last 20 trials — the share run remotely, trial
     // wall time, waits while a host idled, this machine's peak CPU temperature and each host's latest probe (GY-3517).
     remoteShards: remoteShardSummary(remoteRuns, stateHosts.length ? stateHosts : undefined, listedMachines, factoriesByMachine, now),
