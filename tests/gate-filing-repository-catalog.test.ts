@@ -30,11 +30,11 @@ test('unit:gate-filing-repository-catalog — a filing outside Mainworks binds t
   assert.equal(filing('known-red:e2e:sign-in').criteria[1]!.text, 'The batch gate passes again and the E2E case sign-in passes again');
   // Mainworks's own filings stay unchanged.
   const own = gateFiledItem({ key: 'known-red:test:tests/board-queue.test.ts', title: 'Known red on main: test:tests/board-queue.test.ts', description: 'Red.' }, 'main', 'cryptob1/Mainworks');
-  assert.deepEqual(own.criteria[1]!.proofs, [repaired, 'e2e:create-work-item']);
+  assert.deepEqual(own.criteria[1]!.proofs, [repaired, 'e2e:work-item-intake']);
   assert.equal(own.criteria[1]!.text, 'The batch gate passes again and creating a work item still works');
   // The control plane's own faults are filed to Mainworks and keep create-work-item.
   const record = { failedStep: 'health', verified: 'a'.repeat(40) } as Parameters<typeof controlPlaneUpgradeItem>[0];
-  assert.deepEqual(controlPlaneUpgradeItem(record).criteria[1]!.proofs, ['manual:control-plane-current', 'e2e:create-work-item']);
+  assert.deepEqual(controlPlaneUpgradeItem(record).criteria[1]!.proofs, ['manual:control-plane-current', 'e2e:work-item-intake']);
   // The gate's own port passes the gated repository through.
   const filed: { criteria: { proofs: string[] }[] }[] = [];
   const reads = mergeWriterReadsFixture({
