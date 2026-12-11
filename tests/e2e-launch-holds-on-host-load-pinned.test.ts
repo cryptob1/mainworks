@@ -8,14 +8,20 @@ import { readFileSync } from 'node:fs';
 // was already busy (the case's first two steps ran 10 to 17 times slower than on an idle host), so a read waited
 // for the CPU with or without the load. The case now takes each read with the load paused and running,
 // alternated, and bounds the wall-clock delay the load adds by one second: a busy host slows both alike, a
-// control plane the load starves still fails.
+// control plane the load starves still fails. The trial then showed the load itself adding 2 s (2409 ms against
+// 384 ms paused): its container has a hard CPU quota that availableParallelism() does not see, so 72 niced threads
+// on all 24 host CPUs spent the quota and throttled the control plane with them. The load and the control plane
+// now share as many CPUs as the quota grants, three threads to each, where nice decides who runs.
 const source = readFileSync(new URL('./launch-holds-on-host-load.test.ts', import.meta.url), 'utf8');
 
 test('unit:e2e-launch-holds-on-host-load-pinned — the case bounds by one second the wall-clock delay three times the cores of load adds to each API read, against the same read with the load paused', () => {
   const start = source.indexOf('const admin = harness.token');
   assert.ok(start > 0, 'the case reads its control plane under the load');
   const bound = source.slice(start, source.indexOf('} finally {', start));
-  assert.match(bound, /availableParallelism\(\) \* 3/, 'the load stays three times the cores');
+  assert.match(bound, /\/sys\/fs\/cgroup\/cpu\.max/, 'the cores are the CPUs the quota grants');
+  assert.match(bound, /taskset', \['-a', '-p', '-c', shared, String\(process\.pid\)\]/, 'the control plane runs on those CPUs');
+  assert.match(bound, /spawn\('taskset', \['-c', shared, 'ionice', '-c', '3', 'nice', '-n', '10'/, 'the niced load runs on the same CPUs');
+  assert.match(bound, /const burners = cores \* 3/, 'the load stays three times the cores');
   assert.match(bound, /performance\.now\(\) - start/, 'a read is measured by the wall clock');
   assert.doesNotMatch(bound, /cpuUsage/, 'a read is not measured by the CPU it costs');
   assert.match(bound, /load\('SIGSTOP'\);\s*paused\[path\] = Math\.min\(paused\[path\], await timed\(path\)\);\s*load\('SIGCONT'\);\s*loaded\[path\] = Math\.min\(loaded\[path\], await timed\(path\)\);/,
