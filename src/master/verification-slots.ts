@@ -22,7 +22,7 @@ export {
 import { hostSlot, hostTrialSlot, readHostActivity, tryTakeHostTrialSlot, tryTakeOffloadHostTrialSlot } from './host-trial-slots.js';
 export {
   hostShardRoom, hostSlot, hostTrialSlot, hostTrialSteps, readyTrialHosts, reclaimIdleHostSlots, remoteTrialSlots, shardsOnHost,
-  takeHostLaneSlot, takeHostSlot, takeIdleSlot, totalTrialBudget, trialsOnHost, tryTakeHeavySlot, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot,
+  sweepLabel, takeHostLaneSlot, takeHostSlot, takeIdleSlot, takeSweepSlot, totalTrialBudget, trialsOnHost, tryTakeHeavySlot, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot,
   type IdleTrialSlotOptions,
 } from './host-trial-slots.js';
 
@@ -237,7 +237,8 @@ export const waitStep = (directory: string) => `waiting for a host heavy-job slo
 /** GY-3460 / GY-3487: shared FIFO/fair queue of kernel-locked tickets in `queue/` (deploy path tier `0-`, ordinary `1-`; a deploy's ends `-deploy`, GY-4834). */
 export const queueDirectory = (directory: string) => join(directory, 'queue');
 async function enqueue(directory: string, options: AcquireOptions) {
-  const name = `${options.reserved ? 0 : 1}-${String(Date.now()).padStart(15, '0')}-${randomUUID()}${options.drainable ? '-drainable' : ''}${options.reserved === 'deploy' ? '-deploy' : ''}`;
+  // GY-5795: `-host` marks a job that takes a build machine's slot first (a merge trial), so the diagnostics sweep yields it that slot.
+  const name = `${options.reserved ? 0 : 1}-${String(Date.now()).padStart(15, '0')}-${randomUUID()}${options.preferHost && !options.reserved ? '-host' : ''}${options.drainable ? '-drainable' : ''}${options.reserved === 'deploy' ? '-deploy' : ''}`;
   const pending = join(directory, `.ticket-${name}`), path = join(queueDirectory(directory), name);
   mkdirSync(queueDirectory(directory), { recursive: true });
   const fd = await placeLocked(pending, pending, path, options.project ?? '', 'heavy-job ticket');

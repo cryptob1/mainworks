@@ -7,6 +7,7 @@ import { declaredServeFromText, type TrialE2eCase } from '../merge-writer/e2e-tr
 import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, servedApplication, type HostReading } from '../merge-writer/remote-shards.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
 import { message } from './state.js';
+import { machineName } from '../model/machine-load.js';
 
 /** `passed`: the checks the run executed and passed (GY-5289). */
 export type CatalogRun = { failed: string[]; passed?: string[]; details: Record<string, string>; outputs: Record<string, string[]>; loads?: Record<string, HostLoad> };
@@ -72,9 +73,18 @@ function dealCases(cases: readonly string[], lanes: number, weighs: Record<strin
   return shards;
 }
 
-/** The catalog's `cases` at `commit` over the test machines and this one; `runHere` runs a group of cases on this machine. */
+const joinDetails = (ran: readonly CatalogRun[]) => ran.reduce<Record<string, string>>((all, shard) => {
+  for (const [check, detail] of Object.entries(shard.details)) all[check] = all[check] ? `${all[check]}; ${detail}` : detail;
+  return all;
+}, {});
+/** GY-5795: the build-machine slot the diagnostics sweep holds, and one more free slot when nothing waits for it (`more`). */
+export interface SweepSlots { host: string; more(): Promise<{ host: string; release(): void } | null> }
+/** GY-5795: the length of one part of the sweep's catalog, by the cases' timing weights. */
+const sweepPartMs = 5 * 60_000;
+
+/** The catalog's `cases` at `commit` over the test machines and this one; `runHere` runs a group of cases on this machine; `sweep`: the diagnostics sweep's slots (GY-5795). */
 export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> }, commit: string, cases: readonly string[], deadline: number,
-  runHere: (group: readonly string[]) => Promise<CatalogRun>, machines: () => readonly FlakeBurstMachine[] = () => reads.machines?.() ?? []): Promise<CatalogRun & { shards: CatalogShard[] }> {
+  runHere: (group: readonly string[]) => Promise<CatalogRun>, machines: () => readonly FlakeBurstMachine[] = () => reads.machines?.() ?? [], sweep?: SweepSlots): Promise<CatalogRun & { shards: CatalogShard[] }> {
   const remote = await reads.gate?.catalogHosts?.(commit, deadline).catch(() => undefined);
   try {
     const ready = [...remote?.hosts ?? []].sort((a, b) => realFreeCores(b) - realFreeCores(a));
@@ -136,12 +146,57 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     if (!lanes.length) { here.push(...roaming); roaming.length = 0; }
     const sandboxLanes = lanes.flatMap((host, index) => host.sandbox ? [index] : []);
     if (!sandboxLanes.length) here.push(...sandboxed);
-    const local = dealCases(here, Math.min(lanesHere, Math.max(1, Math.ceil(here.length / laneCases))), weighs, provisioned).filter(group => group.length);
-    const shards = dealCases(roaming, lanes.length, weighs);
-    if (sandboxLanes.length) dealCases(sandboxed, sandboxLanes.length, weighs).forEach((group, index) => shards[sandboxLanes[index]!]!.push(...group));
     const dropped = new Set<string>(), started = reads.now();
     const shard = (host: string, group: readonly string[], run: CatalogRun) => ({ host, cases: group.length, ms: reads.now() - started, ...run });
     const failure = (detail: string): CatalogRun => ({ failed: ['e2e-catalog'], details: { 'e2e-catalog': detail }, outputs: {} });
+    const remoteRun = async (host: HostReading, index: number, group: readonly string[]) => {
+      const results = await remote!.run(host.name, index, group), failing = results.filter(caseFailed);
+      const current = machines();
+      const loads = Object.fromEntries(failing.map(entry => [entry.proof, hostLoadFor(entry.host ?? host.name, current, { cores: host.cores, load: host.busy })]));
+      return shard(host.name, group, { failed: failing.map(entry => entry.proof), passed: results.filter(entry => !caseFailed(entry)).map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing), loads });
+    };
+    const lanesOf = (cases: readonly string[]) => dealCases(cases, Math.min(lanesHere, Math.max(1, Math.ceil(cases.length / laneCases))), weighs, provisioned).filter(group => group.length);
+    if (sweep && lanes.length) {
+      // GY-5795: the sweep's cases run in parts of about five minutes on the build-machine slot it holds; between parts it takes one more free
+      // slot for one part only while nothing waits for it, so a Builder check or merge trial takes each freed slot first.
+      const weight = (group: readonly string[]) => group.reduce((sum, proof) => sum + weighs[proof]!, 0);
+      const parts = [...dealCases(roaming, Math.ceil(weight(roaming) / sweepPartMs), weighs), ...sandboxLanes.length ? dealCases(sandboxed, Math.ceil(weight(sandboxed) / sweepPartMs), weighs) : []]
+        .filter(group => group.length), ran: Awaited<ReturnType<typeof remoteRun>>[] = [], left: string[] = [], running: Promise<void>[] = [];
+      let index = 0, extras = 0;
+      const work = async (slot: { host: string; release?(): void }, held: boolean) => {
+        try {
+          for (;;) {
+            const host = ready.find(entry => machineName(entry.name) === machineName(slot.host)), at = host && !dropped.has(host.name) && reads.now() < deadline ? parts.findIndex(group => host.sandbox || !group.some(proof => sandboxed.includes(proof))) : -1;
+            if (at < 0) return;
+            const [group] = parts.splice(at, 1);
+            await grow();
+            try { ran.push(await remoteRun(host!, ++index, group!)); }
+            catch (error) {
+              if (!(error instanceof HostDroppedError)) ran.push(shard(host!.name, group!, failure(`part ${index} on ${host!.name}: ${message(error)}`)));
+              else { dropped.add(host!.name); left.push(...group!); }
+            }
+            if (!held) return;
+          }
+        } finally { if (!held) { slot.release?.(); extras--; } }
+      };
+      const grow = async () => {
+        while (parts.length > extras) {
+          const extra = await sweep.more().catch(() => null);
+          if (!extra) return;
+          extras++; running.push(work(extra, false).then(grow));
+        }
+      };
+      running.push(work(sweep, true));
+      const local = Promise.all(lanesOf(here).map(async group => shard('local', group, await runHere(group))));
+      while (running.length) await Promise.all(running.splice(0));
+      // A part no held slot could run (its host dropped it) runs here, as a dropped shard does; one past the deadline is not started.
+      const after = await Promise.all(lanesOf([...left, ...reads.now() < deadline ? parts.flat() : []]).map(async group => shard('local', group, await runHere(group))));
+      const all = [...ran, ...await local, ...after];
+      return { failed: [...new Set(all.flatMap(entry => entry.failed))], passed: all.flatMap(entry => entry.passed ?? []), outputs: Object.assign({}, ...all.map(entry => entry.outputs)),
+        loads: Object.assign({}, ...all.map(entry => entry.loads ?? {})), details: joinDetails(all), shards: all.filter(entry => entry.cases).map(({ host, cases, ms }) => ({ host, cases, ms })) };
+    }
+    const shards = dealCases(roaming, lanes.length, weighs);
+    if (sandboxLanes.length) dealCases(sandboxed, sandboxLanes.length, weighs).forEach((group, index) => shards[sandboxLanes[index]!]!.push(...group));
     const onHost = async (index: number) => {
       const group = shards[index]!, unresolved: string[] = [];
       const sandbox = group.some(proof => sandboxed.includes(proof));
@@ -151,10 +206,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
         try {
           // A case the trial leaves out (a Compose preview or the fixture's own application) returns no
           // result, here as on this machine; the daily served run proves it.
-          const results = await remote!.run(host.name, index + 1, group), failing = results.filter(caseFailed);
-          const current = machines();
-          const loads = Object.fromEntries(failing.map(entry => [entry.proof, hostLoadFor(entry.host ?? host.name, current, { cores: host.cores, load: host.busy })]));
-          return shard(host.name, group, { failed: failing.map(entry => entry.proof), passed: results.filter(entry => !caseFailed(entry)).map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing), loads });
+          return await remoteRun(host, index + 1, group);
         } catch (error) {
           if (!(error instanceof HostDroppedError)) return shard(host.name, group, failure(`shard ${index + 1} on ${host.name}: ${message(error)}`));
           dropped.add(host.name);
@@ -168,14 +220,10 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     };
     const ran = await Promise.all([
       ...shards.map((group, index) => group.length ? onHost(index) : shard('none', group, { failed: [], details: {}, outputs: {} })),
-      ...local.map(async group => shard('local', group, await runHere(group))),
+      ...lanesOf(here).map(async group => shard('local', group, await runHere(group))),
     ]);
     return { failed: [...new Set(ran.flatMap(shard => shard.failed))], passed: ran.flatMap(shard => shard.passed ?? []), outputs: Object.assign({}, ...ran.map(shard => shard.outputs)),
-      loads: Object.assign({}, ...ran.map(shard => shard.loads ?? {})),
-      details: ran.reduce<Record<string, string>>((all, shard) => {
-        for (const [check, detail] of Object.entries(shard.details)) all[check] = all[check] ? `${all[check]}; ${detail}` : detail;
-        return all;
-      }, {}),
+      loads: Object.assign({}, ...ran.map(shard => shard.loads ?? {})), details: joinDetails(ran),
       shards: ran.filter(shard => shard.cases).map(({ host, cases, ms }) => ({ host, cases, ms })) };
   } finally { await remote?.close().catch(() => undefined); }
 }
