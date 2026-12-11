@@ -435,9 +435,11 @@ export async function remoteSessionHost(
   return null;
 }
 
-export function builderSessionCounts(running: readonly (string | null)[], hosts: readonly (Pick<HostRecord, 'target' | 'sessions'> & { sessionCooldown?: SessionCooldown | null; takesNone?: string })[]) {
+/** GY-4004, GY-5749: builders on the lead host and its cap for builders and reviews, and each compute host open to sessions with its builders and room (null: as many as its cores allow). */
+export function builderSessionCounts(running: readonly (string | null)[], lead: { running: number; limit: number }, hosts: readonly (Pick<HostRecord, 'target' | 'sessions'> & { sessionCooldown?: SessionCooldown | null; takesNone?: string })[]) {
   return {
     coordinator: running.filter(host => !host).length,
-    hosts: hosts.filter(host => host.sessions).map(host => ({ host: host.target, running: running.filter(entry => entry === host.target).length, room: host.sessions!, ...(host.takesNone ? { takesNone: host.takesNone } : {}), ...(host.sessionCooldown ? { sessionCooldown: host.sessionCooldown } : {}) })),
+    lead,
+    hosts: hosts.filter(host => host.sessions !== 0).map(host => ({ host: host.target, running: running.filter(entry => entry === host.target).length, room: host.sessions ?? null, ...(host.takesNone ? { takesNone: host.takesNone } : {}), ...(host.sessionCooldown ? { sessionCooldown: host.sessionCooldown } : {}) })),
   };
 }

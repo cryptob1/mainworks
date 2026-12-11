@@ -72,9 +72,9 @@ import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/pro
 import { readConfigWithName } from '../model/repository-policy.js';
 import { currentConfigName } from '../model-boundary/repository-policy.js';
 import { backedOffProfiles, readDispatchCursor } from '../dispatch/cursor.js';
-import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
+import { leadSessionsRunning, remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
 import { configuredHostReadings, readHosts, sessionCooldown } from '../hosts.js';
-import { builderSessionCounts, loadWaitDetailOf, loadWaitPhrase } from '../remote-session.js';
+import { builderSessionCounts, leadSessionsOf, loadWaitDetailOf, loadWaitPhrase } from '../remote-session.js';
 import { readReviewLedger } from '../reviewer.js';
 import { benchResultsPath, benchStatus, readBenchResults } from '../bench.js';
 import { repeatedFailureAttention } from '../model/incidents.js';
@@ -566,7 +566,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-3405: the latest sessions that ran on an added host, running or ended: which item, where, and how it stands.
     remoteSessions: remoteWorkerRuns(root).slice(0, 10),
     // GY-4004: builder sessions running on each host open to sessions, of its room, and on this machine; GY-4062: why one opened to sessions takes none, as the loop last read it; GY-4245: drop host add prompts for listed machines.
-    builderSessions: builderSessionCounts(runningWorkerPlaces(root), await Promise.all(listedHosts.map(async host => {
+    // GY-5749: `lead` is the builders and reviews the lead host runs against its cap.
+    builderSessions: builderSessionCounts(runningWorkerPlaces(root), { running: leadSessionsRunning(root), limit: leadSessionsOf(master.run) }, await Promise.all(listedHosts.map(async host => {
       const rawTakesNone = stateHosts.find(reading => machineName(reading.host) === machineName(host.target))?.takesNone;
       const takesNone = rawTakesNone ? stripHostAdd(rawTakesNone) : undefined;
       return { ...host, sessionCooldown: await sessionCooldown(host.target), ...(takesNone ? { takesNone } : {}) };
