@@ -79,7 +79,7 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     await crash.click();
     await expect(list).toBeHidden();
     await expect(page).toHaveURL(/#tests$/);
-    await expect(page.getByRole('heading', { name: 'Tests', exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Tests', exact: true }), 'the fault opens the page it names').toBeVisible();
 
     // Six faults of the dashboard's own, four more filed through the route: at 1280 and 390 px the list keeps five rows and folds the sixth, fits the page, and a line opens its page.
     for (const [route, kind, detail] of [['work', 'error', 'TypeError: board is undefined'], ['goals', 'stuck_loading', 'Loading goals…'], ['map', 'failed_request', 'GET /api/flow answered 503'], ['item', 'stuck_loading', 'Loading…']])
