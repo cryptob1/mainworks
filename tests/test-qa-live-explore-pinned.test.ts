@@ -56,3 +56,18 @@ test('unit:test-qa-live-explore-pinned — the walk test\'s stand-in for the mas
   // The fourth reaches the plane call as a value (a shorthand or `headers: name`), never only as a key.
   assert.match(standIn.slice(standIn.indexOf('=>')), new RegExp(`\\b${names[3]}\\b(?!\\s*:)`), 'and passes those headers to the plane');
 });
+
+// GY-5780: GY-5725 took "Loading work…" out of Overview's Awaiting release, so the walk test's seeded stall left no
+// loading line to name and the walk filed the other disclosure the same stall held ("Reading recent changes…").
+// The walk test stalls the read of "Activity since last visit" and names the line that panel prints while it waits.
+test('unit:e2e-qa-live-explore-pinned — the walk test stalls the read of "Activity since last visit" and names the loading line that panel prints while the read waits', async () => {
+  const fixture = await readFile(new URL('./qa-live-explore.test.ts', import.meta.url), 'utf8');
+  const brief = await readFile(new URL('../web/components/home-brief.tsx', import.meta.url), 'utf8');
+  const home = await readFile(new URL('../web/pages/home.tsx', import.meta.url), 'utf8');
+  const stalled = /req\.url\?\.startsWith\('([^']+)'\)\) \{ stalled\.push/.exec(fixture)?.[1];
+  assert.equal(stalled, '/api/work-snapshot?view=closed&after=', 'the walk test stalls the read of what closed since the last visit');
+  assert.ok(brief.includes('`work-snapshot?view=closed&after='), 'which is the read home-brief.tsx makes for "Since you last looked"');
+  assert.match(home, /<div hidden=\{detail !== 'Activity'\}><HomeBrief /, 'and the panel the walk opens as "Activity since last visit"');
+  const named = /leaves "([^"]+)" showing at/.exec(fixture)?.[1];
+  assert.ok(named && brief.includes(`>${named}</p>`), `the line the walk test names (${named}) is the one that panel prints while its read waits`);
+});
