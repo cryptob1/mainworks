@@ -14,7 +14,7 @@ import { type ChildRun, defaultChildRun } from '../child-runner.js';
 import { daemonSummary, pinnedCliLine } from '../daemon/run.js';
 import { cycleFailureIncident } from '../daemon/liveness.js';
 import { diskHeadroomSummary } from '../daemon/disk-headroom.js';
-import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction } from '../daemon/state.js';
+import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction, type DaemonState } from '../daemon/state.js';
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures } from '../daemon/cycle.js';
 import { latestLoadWait, workerGrowthKey } from '../daemon/cycle-dispatch.js';
@@ -155,6 +155,12 @@ const startingStatus = (controlPlane?: unknown) => ({
   ...(controlPlane ? { controlPlane } : {}),
 });
 
+/** GY-3593: when the caretaker last ran and its result; GY-5750: with the day's trial checkout sweep, when there was one. */
+export function caretakerLine(state: Pick<DaemonState, 'caretaker' | 'leftovers'> | null | undefined, now: number) {
+  const ran = state?.caretaker ? `Last ran ${formatAge(Date.parse(state.caretaker.at), now)} ago: ${state.caretaker.result}` : 'Not run yet';
+  const { trialCheckouts, trialCheckoutBytes } = state?.leftovers.counts ?? { trialCheckouts: 0, trialCheckoutBytes: 0 };
+  return trialCheckouts ? `${ran}. Swept ${trialCheckouts} trial checkout${trialCheckouts === 1 ? '' : 's'} today (${Math.round(trialCheckoutBytes / 1e6)} MB)` : ran;
+}
 /** GY-4001, GY-4065: `master status` — while the control plane restarts or starts up (including when unreachable / health returns nothing), it answers that it is starting with no board or worker counts, never an empty board. */
 export const masterStatus = (root: string, master: MasterConfig, masterApi: (path: string) => Promise<any>, run: ChildRun = defaultChildRun) =>
   masterStatusReport(root, master, masterApi, run).then(report =>
@@ -426,7 +432,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     ...(databaseRead?.largestEventKinds ? { largestEventKinds: databaseRead.largestEventKinds } : {}),
     // GY-4080: the last compaction run, with the rows and bytes it removed by kind.
     ...(databaseRead?.compaction ? { compaction: databaseRead.compaction } : {}),
-    caretaker: state?.caretaker ? `Last ran ${formatAge(Date.parse(state.caretaker.at), now)} ago: ${state.caretaker.result}` : 'Not run yet',
+    caretaker: caretakerLine(state, now),
     // GY-4332: when the deploy watch's last pass ran, what it saw, and whether it is stale (>10m).
     deployWatch: deployWatchStatus(controlRecord, now),
     // GY-3890, GY-4396, GY-4585, GY-5043: whether the planner is on (or off with who turned it off), how many open planner drafts await criteria, the waiting drafts+ready buffer count against its minimum, and the loop's planner record (at, filedAt, result, failures, nextAt).
