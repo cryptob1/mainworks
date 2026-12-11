@@ -254,28 +254,55 @@ export async function recordPasses(cacheRoot: string, keys: readonly string[], n
   for (const day of await readdir(directory)) if (!recent.includes(day)) await rm(join(directory, day), { recursive: true, force: true });
 }
 
-// GY-5753: a case's own passing result is reused when nothing it reaches changed. A case reaches its
-// file and `<case>.d/` step files, the test files its command steps run (with their imports and data
-// reads), the lockfile's dependency key and the runtime version.
-const caseTestPattern = /(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g;
+// GY-5753: a case's own passing result is reused when nothing it reaches changed. Only a case whose every
+// step (its file's and its `<case>.d/` step files') is a command running node test files has a reach the
+// import map can vouch for: the case files, those test files and runner scripts with what they import and
+// read, the lockfile's dependency key and the runtime version. A browser, HTTP or other command step reaches
+// served or application code no import names, so such a case runs every time rather than pass stale.
+const testFile = /^tests\/[\w./-]+\.test\.[cm]?[jt]sx?$/, runner = /^tests\/helpers\/[\w.-]+\.[cm]?[jt]s$/;
 const runtimeFiles = ['package.json', '.nvmrc', '.node-version', 'mise.toml', '.tool-versions'];
 const runtimeKey = (read: (file: string) => string | null) =>
   [process.versions.node, ...runtimeFiles.map(file => `${file}\0${read(file) ?? ''}`)].join('\0');
 
-interface CaseText { id: string; text: string; tests: string[] }
-const caseText = (id: string, read: (path: string) => string | null, stepFiles: readonly string[]) => {
-  const paths = [`e2e/cases/${id}.json`, ...stepFiles];
-  const text = paths.map(path => `\0${path}\0${read(path) ?? ''}`).join('');
-  return { id, text, tests: [...new Set(text.match(caseTestPattern) ?? [])] };
+/** The files a step's `node … tests/x.test.ts` commands run, or null when the step does anything else. */
+function stepTestFiles(step: unknown): string[] | null {
+  const run = (step as { kind?: unknown; run?: unknown } | null)?.kind === 'command' ? (step as { run?: unknown }).run : undefined;
+  if (typeof run !== 'string') return null;
+  const files: string[] = [];
+  for (const command of run.split('&&')) {
+    const [node, ...words] = command.trim().split(/\s+/);
+    if (node !== 'node') return null;
+    let tests = 0;
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      if (word === '--import' && words[i + 1] === 'tsx') i++;
+      else if (word === '--test' || /^--test-name-pattern=[\w:^$.-]+$/.test(word)) continue;
+      else if (testFile.test(word)) { files.push(word); tests++; }
+      else if (runner.test(word)) files.push(word);
+      else return null;
+    }
+    if (!tests) return null;
+  }
+  return files;
+}
+
+interface CaseText { id: string; text: string; tests: string[] | null }
+const caseText = (id: string, read: (path: string) => string | null, stepFiles: readonly string[]): CaseText => {
+  const paths = [`e2e/cases/${id}.json`, ...stepFiles], texts = paths.map(path => read(path));
+  const text = paths.map((path, index) => `\0${path}\0${texts[index] ?? ''}`).join('');
+  try {
+    const steps = texts.flatMap((body, index) => { const parsed = JSON.parse(body ?? 'null'); return index ? [parsed].flat() : parsed.steps; });
+    const files = steps.length ? steps.map(stepTestFiles) : [null];
+    return { id, text, tests: files.some(entry => !entry) ? null : [...new Set(files.flat() as string[])] };
+  } catch { return { id, text, tests: null }; }
 };
 
 function computeCaseResultKeys(cases: readonly CaseText[], testKeys: ReadonlyMap<string, string>, dependencies: string, runtime: string): Map<string, string> {
-  // Only a case that runs test files has a reach the dependency map can vouch for. A browser or HTTP
-  // case reaches application code no import names, so it runs every time rather than pass stale.
-  return new Map(cases.filter(entry => entry.tests.length).map(entry => {
+  return new Map(cases.flatMap(entry => {
+    if (!entry.tests) return [];
     const hash = createHash('sha256').update(dependencies).update('\0runtime\0').update(runtime).update(entry.text);
     for (const file of [...entry.tests].sort()) hash.update(`\0test\0${file}\0${testKeys.get(file) ?? ''}`);
-    return [entry.id, hash.digest('hex').slice(0, 40)];
+    return [[entry.id, hash.digest('hex').slice(0, 40)] as const];
   }));
 }
 
@@ -285,7 +312,7 @@ export function caseResultKeysFromGit(root: string, sha: string, ids: readonly s
   const listed = (() => { try { return git('ls-tree', '-r', '--name-only', sha, '--', 'e2e/cases/').split('\n').filter(Boolean); } catch { return []; } })();
   const read = (path: string) => { try { return git('show', `${sha}:${path}`); } catch { return null; } };
   const cases = ids.map(id => caseText(id, read, listed.filter(path => path.startsWith(`e2e/cases/${id}.d/`) && path.endsWith('.json')).sort()));
-  const tests = [...new Set(cases.flatMap(entry => entry.tests))];
+  const tests = [...new Set(cases.flatMap(entry => entry.tests ?? []))];
   return computeCaseResultKeys(cases, testResultKeysFromGit(root, sha, tests, dependencies), dependencies, runtimeKey(read));
 }
 

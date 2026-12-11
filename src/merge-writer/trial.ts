@@ -253,7 +253,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       // GY-5144: reserve shardReportMs on long gate e2e lanes so cases stop and report inside the trial deadline instead of getting killed with no verdict.
       const e2eBudgetMs = () => Math.max(1_000, remaining() - (input.key === gateTrialKey && input.timeoutMs >= 3 * shardReportMs ? shardReportMs : 0));
       // GY-5753: a case whose reached files, lockfile and runtime are unchanged since a run that passed it is not run again.
-      const allProofs = input.e2eProofs!, cacheOn = !!input.caches && input.key !== gateTrialKey && !!dependencies;
+      // The reproduce-on-base probe runs another commit's cases and tests over the base, so it neither reads nor records.
+      const allProofs = input.e2eProofs!, cacheOn = !!input.caches && input.key !== gateTrialKey && !input.e2eFrom && !!dependencies;
       let caseKeys = new Map<string, string>();
       if (cacheOn) try { caseKeys = caseResultKeysFromGit(input.root, input.mergeSha, allProofs.map(proof => proof.slice(4)), dependencies!); } catch { /* an unreadable tree caches nothing */ }
       const earlier = caseKeys.size ? cachedCasePasses(caches, caseKeys) : new Map<string, string>();
