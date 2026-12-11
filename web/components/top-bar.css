@@ -144,6 +144,16 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   header.main-top-bar>*{order:1}
   header.main-top-bar .brand-link,header.main-top-bar .repo-pill,header.main-top-bar .account-menu{order:0}
   header.main-top-bar .repo-pill{flex-basis:calc(100% - 88px)}
+  /* GY-5737: ☰ stays at the end of the brand's row and its menu unfolds on a row of its own in the header's flow, so an
+     open menu covers no control or text of the page (it hung over the Settings tabs). With ☰ out of the brand's row the row
+     keeps its height, and the repository pill neither grows nor slides under ☰. */
+  header.main-top-bar .brand-link{min-height:32px}
+  header.main-top-bar .account-menu{position:static}
+  header.main-top-bar .account-menu[open]{flex-basis:100%}
+  header.main-top-bar .account-menu[open]>summary{position:absolute;right:10px;top:8px}
+  header.main-top-bar .account-menu-panel{position:static;min-width:0}
+  header.main-top-bar:has(.account-menu[open]){justify-content:flex-start}
+  header.main-top-bar:has(.account-menu[open]) .repo-pill{flex-grow:0}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
   /* GY-5437: a phone keeps the whole fault status, 'Caretaker:' included, on one line; a wider day trims goal velocity with an ellipsis rather than wrapping. */
   header.main-top-bar .caretaker-dot{margin-right:3px}
