@@ -28,7 +28,7 @@ const faultCooldownMs = 24 * 60 * 60_000;
  * known reds and diagnostics, and the control plane's own faults. AC-1 binds a new pinning test,
  * which fails on the base, so the bug trial reproduces the defect there; AC-2 binds an E2E case,
  * so the item meets the filing rule that every bug owes an e2e proof. Mainworks's own filings bind
- * create-work-item, an existing case that passes on any base; a gate filing in any other repository
+ * work-item-intake, an existing case that passes on any base; a gate filing in any other repository
  * binds that repository's own case instead (GY-3568). Every item carries a `faultKey` so repeats
  * add an observation note to the existing item instead of filing duplicates.
  */
@@ -37,7 +37,7 @@ const defaultPinText = 'The fault is fixed at its cause, not skipped or weakened
 const flakyPinText = 'The fault is fixed at its cause, not skipped or weakened; a new test pins it and reproduces the race by injecting the one condition the test waits on through a test seam, never by loading the host or lengthening a wait, timeout or poll bound, and fails on the base tip on every run';
 
 const faultItem = (input: { faultKey: string; title: string; description: string; proof: string; reason: string; type?: 'bug' | 'chore'; priority?: number; ac1Text?: string; plannedFiles?: string[]; repaired?: { text: string; proof: string }; e2e?: { proof: string; clause: string } }) => {
-  const e2e = input.e2e ?? { proof: 'e2e:create-work-item', clause: 'creating a work item still works' };
+  const e2e = input.e2e ?? { proof: 'e2e:work-item-intake', clause: 'creating a work item still works' };
   return {
   faultKey: input.faultKey,
   title: input.title.slice(0, 200), type: input.type ?? ('bug' as const), priority: input.priority ?? 1, description: input.description, dependencies: [],
@@ -329,12 +329,12 @@ export async function readProjectCapabilities(git: (args: string[]) => Promise<s
 const sanitizeCheckProof = (name: string) => `check:${name.replace(/[^a-zA-Z0-9._/-]+/g, '-').replace(/^-+|-+$/g, '') || 'premerge'}`;
 
 /**
- * The E2E proof a gate filing binds (GY-3568, GY-3837): Mainworks's own filings keep create-work-item, the
+ * The E2E proof a gate filing binds (GY-3568, GY-3837): Mainworks's own filings keep work-item-intake, the
  * case its install has always run; every other repository binds its own — the failing case itself
  * when the check is one, else its declared core case when known, else a new case named like the pinning proof.
  */
 const gateFiledE2e = (key: string, repository: string, capabilities?: ProjectProofCapabilities): { proof: string; clause: string } => {
-  if (repository.toLowerCase() === mainworksRepository) return { proof: 'e2e:create-work-item', clause: 'creating a work item still works' };
+  if (repository.toLowerCase() === mainworksRepository) return { proof: 'e2e:work-item-intake', clause: 'creating a work item still works' };
   const check = key.slice(key.indexOf(':') + 1);
   if (check.startsWith('e2e:')) return { proof: check, clause: `the E2E case ${check.slice(4)} passes again` };
   if (capabilities?.coreCase) return { proof: `e2e:${capabilities.coreCase}`, clause: `the E2E case ${capabilities.coreCase} passes` };

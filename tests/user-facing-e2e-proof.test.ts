@@ -51,11 +51,11 @@ test('unit:every-item-owes-e2e-proof — the shipped E2E cases exercise filing a
   const { url, close } = await listen(server(engine, [{ ...operator, token }]));
   const root = await temporaryDirectory('user-facing-e2e-proof');
   try {
-    const cases = ['every-item-owes-e2e', 'create-work-item'].map(name => {
+    const cases = ['every-item-owes-e2e', 'work-item-intake'].map(name => {
       const file = `e2e/cases/${name}.json`;
       return { file, definition: parseCase(file, readFileSync(file, 'utf8')) };
     });
-    // Run in a scratch root so create-work-item exercises its HTTP filing steps against this server
+    // Run in a scratch root so work-item-intake exercises its HTTP filing steps against this server
     // without re-running checkout-local test files that already run in the suite (GY-4173).
     const report = await runCases(cases, { url: url, token, root, withholdSecrets: true });
     assert.equal(report.failed, 0, JSON.stringify(report.cases));

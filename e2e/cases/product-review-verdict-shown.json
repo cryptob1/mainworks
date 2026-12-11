@@ -26,7 +26,7 @@
             "text": "The feature is product-reviewed before it merges",
             "proofs": [
               "manual:product-review-recorded",
-              "e2e:create-work-item"
+              "e2e:work-item-intake"
             ]
           }
         ],

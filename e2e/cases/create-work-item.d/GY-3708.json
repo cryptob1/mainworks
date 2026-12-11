@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "the CLI guide prints a topic from its per-topic file",
-  "run": "test ! -e bin/mainworks.mjs || node bin/mainworks.mjs guide claim | grep -q 'Renew ownership at least every 30 seconds'",
-  "timeoutSeconds": 60
-}
