@@ -84,6 +84,8 @@
 .lead-summary>summary{cursor:pointer;font-weight:600}
 /* GY-5422: the plan review's summary wraps on a phone, never sideways, so its stalled count stays on screen where an ellipsis cut it. */
 .lead-plan-review>summary{overflow-wrap:anywhere}
+/* GY-5640: the plan review as the latest update shows its whole title and text, never clipped by the summaries' scroll box. */
+.lead-conversation>.lead-plan-review[data-latest-update]{max-height:none;overflow:visible}
 .lead-plan-review-cause{margin:6px 0 0;color:var(--text-2);display:flex;flex-direction:column;gap:4px}
 .lead-plan-review-cause p{margin:0;overflow-wrap:anywhere}
 /* GY-5170: the SRE's latest actions in the Conversation — a ruled section like the summaries, brief lines that wrap
