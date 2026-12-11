@@ -92,11 +92,11 @@ export function diagnosticsAttention(record: Pick<GateRecord, 'diagnosticsAt' | 
   }];
 }
 
-/** GY-5632: what main's release check last failed (its failing cases, else `release check held`) while it has not verified main since; null on a verified main. */
+/** GY-5632: what main's release check last failed (its failing cases, else `release check held`) while it has not verified main since; null on a verified main. A failing case carries its failing-step detail (GY-5600), so anything but a pass is a failure. */
 export function mainRed(record: Pick<GateRecord, 'lastOutcome'> | null): string | null {
   const last = record?.lastOutcome;
   if (!last || last.outcome === 'verified') return null;
-  const failing = Object.entries(last.cases ?? {}).filter(([, result]) => result === 'fail').map(([id]) => id);
+  const failing = Object.entries(last.cases ?? {}).filter(([, result]) => result !== 'pass').map(([id]) => id);
   return failing.length ? failing.join(', ') : last.outcome === 'held' ? 'release check held' : null;
 }
 

@@ -25,7 +25,9 @@ export async function readMainAndPending(root: string | null | undefined, baseBr
     const sha = await safeRead(quiet ? ['rev-parse', '--verify', '--quiet', ref] : ['rev-parse', '--verify', ref]);
     if (sha && shaRe.test(sha)) { main = sha; break; }
   }
-  if (commit && main) {
+  // GY-5708: a checkout serving main has nothing pending; on a loaded host each git spawn took seconds.
+  if (commit && main && commit === main) pending = 0;
+  else if (commit && main) {
     const count = await safeRead(['rev-list', '--count', `${commit}..${main}`]);
     pending = count && /^\d+$/.test(count) ? Number(count) : null;
   }
@@ -142,6 +144,8 @@ export async function liveRelease(root: string | null | undefined, served: strin
   const url = healthUrlIn(root);
   const answered = url ? await healthCommit(url, options.now ?? Date.now(), options.fetcher ?? fetch) : null;
   if (!git || !main || !(answered ?? served)) return null;
+  // GY-5708: serving main, nothing waits, and main's tip is already a commit: no git spawn.
+  if ((answered ?? served) === main) return { commit: main, waiting: [] };
   try {
     const commit = (await git(['rev-parse', '--verify', `${answered ?? served}^{commit}`])).trim();
     const notLive = new Set((await git(['rev-list', `${commit}..${main}`])).split('\n').map(line => line.trim()).filter(Boolean));
