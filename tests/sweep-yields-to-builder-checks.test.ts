@@ -9,6 +9,8 @@ import { until } from './helpers/until.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { batchGatePorts } from '../src/daemon/batch-gate-ports.js';
+import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
+import { loopConfig } from './helpers/loop-fixture.js';
 import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
 import { acquireVerificationSlot, heldSlots, slotHolders, slotsDirectoryVariable, sweepLabel, testMergeLabel, writeMachines, type HeldSlot } from '../src/master/verification-slots.js';
 import type { MergeTrialRun, runMergeTrial } from '../src/merge-writer/executor.js';
@@ -42,11 +44,13 @@ async function world(label: string) {
       if (path === 'tests/slow.test.ts') return 'export const ok = true;\n';
       return '';
     },
-    trial: async (_sha, files, item) => {
-      const proofs = item.criteria.flatMap(criterion => criterion.proofs);
-      if (proofs.length) here.push(...proofs); else suites.push({ ...(item.trialHost ? { trialHost: item.trialHost } : {}), files });
-      return mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: files.length }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
-    },
+    // The loop's own merge-writer trial, its runMergeTrial substituted: a trial on this machine queues for a heavy-job slot there.
+    trial: mergeWriterReads(loopConfig({ repository: 'o/r' }), root, async () => '', { base: `${root}/managed`, record: async () => ({}),
+      trial: async input => {
+        const proofs = input.e2eProofs ?? [];
+        if (proofs.length) here.push(...proofs); else suites.push({ ...(input.trialHost ? { trialHost: input.trialHost } : {}), files: input.changedFiles });
+        return mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: input.changedFiles.length }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
+      } }).trial,
     gate: {
       root, repository: 'o/r',
       catalogHosts: async () => ({ hosts: [reading], close: async () => {},
