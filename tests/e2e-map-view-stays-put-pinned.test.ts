@@ -11,7 +11,7 @@ import { runTests } from './helpers/run-tests.js';
 // the case describes had not begun. The spec now waits for the code's first ask, which is the browser's grant, before it
 // reads the line; every window and bound after it is as it was.
 // The injected condition, through a seam in the spec: the browser refuses the page's asks for WebGL for its first
-// 20 seconds. Neither the host nor any wait bound changes.
+// 20 seconds. Neither the host nor any existing wait bound changes; the grant's wait is the one addition, bounded at 60 s.
 test('unit:e2e-map-view-stays-put-pinned — the Map stays put behind a browser that grants WebGL 20 seconds late', async () => {
   const suite = await runTests({
     browser: true,
