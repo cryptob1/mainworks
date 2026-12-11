@@ -130,7 +130,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
-      root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
+      root, base: input.base, mergeSha: head, baseTip, changedFiles, caches: 'results', timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
       hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, ahead, yieldHost, attribute: false,
       // GY-5609: beside the item's own cases, the release cases its change reaches.
       proofs, e2eProofs: [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])], checkProofs: checkProofsOf(work), proofFiles: [],
