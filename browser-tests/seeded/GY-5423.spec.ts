@@ -28,15 +28,17 @@ test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the 
   await expect(page.locator('.repo-pill')).toHaveCount(0);
   expect(status.held, 'the status read is still held').toBeGreaterThan(0);
   // Every seeded page stands without its status: opened by its address, each shows its heading and none faults on the
-  // status's absence. Overview, Work and Goals read true without it; every other page, and an opened item, states facts only
-  // the status knows (who is signed in, what is live, which settings apply), so it reads 'Loading…' under its heading
-  // and never the refusal, 'You are watching', 'Not verified' or a settings count the status has not said.
+  // status's absence. Overview, Work and Goals read true without it, and so does an opened open item (GY-5706); every
+  // other page states facts only the status knows (who is signed in, what is live, which settings apply), so it reads
+  // 'Loading…' under its heading. None says the refusal, 'You are watching', 'Not verified' or a settings count the
+  // status has not said.
   const held = [...pages.map(([id]) => id), 'needs-you', 'releases', 'settings'];
   for (const id of held) {
     await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
     await expect(page.locator('main.main h1').first(), `${id} shows its heading while the status is held`).toBeVisible({ timeout: 15_000 });
     if (!['home', 'work', 'goals'].includes(id)) {
-      await expect(fact, `${id} says it is loading while the status is held`).toHaveText('Loading…');
+      if (id !== 'item') await expect(fact, `${id} says it is loading while the status is held`).toHaveText('Loading…');
+      else await expect(fact, 'the open item shows where it is now while the status is held').toHaveText(/^Now: /);
       await expect(page.getByRole('main'), `${id} states nothing the status has not said`).not.toContainText(/sign in as|You are watching|Not verified|reverts|answer/i);
     }
     await expect(page.locator('.caretaker-pill'), `${id}'s top bar shows no all-clear while the status is held`).toContainText('Caretaker: checking…');
