@@ -6,7 +6,7 @@ import { pathScopesOverlap, pathScope } from './documentation-glob.js';
 /** An account's model tier from the registry (GY-5796): the tier it records, `strong` where one names no model. */
 const modelTier = (registry: AgentRegistry, name: string): string => {
   const account = registry.accounts.find(entry => entry.name === name);
-  return registry.models.find(entry => entry.name === account?.model)?.capability.tier ?? 'strong';
+  return registry.models.find(entry => entry.name === account?.model)?.capability?.tier ?? 'strong';
 };
 const isFast = (registry: AgentRegistry, name: string) => modelTier(registry, name) === 'fast';
 /**
