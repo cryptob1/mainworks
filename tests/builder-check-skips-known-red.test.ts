@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { writeMachines } from '../src/master/verification-slots.js';
+import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
+import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
+import type { MergeTrialInput, MergeTrialRun } from '../src/merge-writer/executor.js';
+
+// GY-5799: a Builder trial check does not fail a head for a check that is already known red on
+// main's latest batch gate. runBuilderTrial already lists each failure; the ones whose check is
+// in the gate's latest knownRed list are dropped and named as already red on main.
+const build = 'gy-compute@build-a';
+const red = 'tests/red.test.ts';
+const fresh = 'tests/fresh.test.ts';
+
+async function world(label: string, knownRed: string[] = []) {
+  const root = await temporaryDirectory(label, process.cwd());
+  const slots = await temporaryDirectory('slots', root), base = await temporaryDirectory('trials', root);
+  writeMachines(slots, [
+    { name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 },
+    { name: build, away: false, cores: 6, busy: 0, celsius: 40 },
+  ]);
+  const repo = await gitRepo({ root: join(root, 'repo'), files: { 'mainworks.json': JSON.stringify({ gate: { core: [] } }) } });
+  const head = repo.head;
+  // The release check's latest verified batch: `results[verified]` is true for each check that failed on main's tip too.
+  await writeGateRecord(gateRecordPath(repo.root), {
+    ...bootstrapGate('cryptob1/graphyard', head), verified: head, verifiedAt: new Date().toISOString(),
+    results: { [head]: Object.fromEntries(knownRed.map(check => [check, true])) },
+  });
+  const run = (failing: string[]) => runBuilderTrial({
+    root: repo.root, base, baseBranch: 'main', head, slots, pollMs: 10,
+    work: { key: 'GY-5799', criteria: [] },
+    trial: async (_input: MergeTrialInput): Promise<MergeTrialRun> => ({
+      build: 'pass', tests: { passed: 0, failed: failing, files: failing.length }, durationMs: 5,
+      logTail: 'the trial ran the two test files', files: [], proofs: {},
+      assertions: { [red]: 'AssertionError: the heading is empty', [fresh]: 'AssertionError: 1 !== 2' },
+    }),
+  });
+  return { repo, head, run };
+}
+
+test('unit:builder-check-skips-known-red — AC-1: a Builder check whose only failure is a check known red on main passes and names it as already red on main', async () => {
+  const { head, run } = await world('builder-known-red-only', [`test:${red}`]);
+  const result = await run([red]);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(result.failures, [], 'the known-red check is not a failure of the Builder check');
+  assert.match(result.output, new RegExp(`already red on main: test ${red}`), 'the output names the check and that it is already red on main');
+  assert.equal(result.head, head);
+});
+
+test('unit:builder-check-skips-known-red — AC-2: a failure in a check that is not known red on main still fails the Builder check as today', async () => {
+  const known = await world('builder-known-red-mixed', [`test:${red}`]);
+  const mixed = await known.run([red, fresh]);
+  assert.equal(mixed.passed, false, 'the unrelated failure still fails the check');
+  assert.deepEqual(mixed.failures, [`test ${fresh}: AssertionError: 1 !== 2`], 'only the unrelated failure is reported as a failure');
+  assert.match(mixed.output, new RegExp(`already red on main: test ${red}: AssertionError: the heading is empty`), 'the known-red check is named beside it');
+
+  // With nothing in the gate's latest knownRed list, both failures fail the check as before.
+  const plain = await world('builder-known-red-none');
+  const all = await plain.run([red, fresh]);
+  assert.equal(all.passed, false);
+  assert.deepEqual(all.failures, [`test ${red}: AssertionError: the heading is empty`, `test ${fresh}: AssertionError: 1 !== 2`]);
+  assert.doesNotMatch(all.output, /already red on main/);
+});

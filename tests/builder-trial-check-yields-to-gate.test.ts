@@ -28,6 +28,7 @@ import { lifecycle } from './helpers/work-lifecycle.js';
 import { useTestStore } from './helpers/test-store.js';
 import { apiOk } from './helpers/api.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
 import type { Engine } from '../src/engine.js';
 
 const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
@@ -274,6 +275,83 @@ test('integration:builder-trial-check-yields-to-gate — AC-2: builder trial che
   assert.equal(await tryTakeIdleHostTrialSlot(slots, 'builder trial check GY-INV-2', undefined, { trialCap: 1 }), null,
     'second builder trial check waits under trialCap=1');
   heldBuilder.release();
+  assert.equal(heldSlots(slots).length, 0);
+});
+
+// GY-5799: main's latest batch gate already knows a case red. A Builder trial check must not fail a head
+// for it: the run still reports the failing case, and the check names it as already red on main instead.
+test('integration:builder-trial-check-yields-to-gate — AC-3: a head whose check fails only a case known red on main is submitted, and the output names that case as already red on main', { timeout: 180_000 }, async t => {
+  const root = await temporaryDirectory('builder-known-red', process.cwd());
+  const slots = await temporaryDirectory('slots', root), base = await temporaryDirectory('trials', root);
+  writeMachines(slots, [
+    { name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 },
+    { name: buildA, away: false, cores: 6, busy: 0, celsius: 40 },
+  ]);
+  let work = await lifecycle(engine, operator, {
+    type: 'bug', title: 'Known red case', criteria: [{ id: 'AC-1', text: 'The change lands', proofs: ['e2e:known-red'] }],
+  }, { claim: worker });
+  const coordinator = await temporaryDirectory('coordinator', root);
+  const branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
+  await gitRepo({ root: coordinator, files: {} });
+  git(coordinator, 'worktree', 'add', '-qb', branch, repository);
+  writeFileSync(join(repository, '.gitignore'), '.mainworks/\n');
+  writeFileSync(join(repository, 'mainworks.json'), mergeGateConfigFixture([{ check: 'ok', command: 'node -e "0"' }]));
+  mkdirSync(join(repository, 'e2e', 'cases'), { recursive: true });
+  writeFileSync(join(repository, 'e2e', 'cases', 'known-red.json'), JSON.stringify({
+    id: 'known-red', title: 'Known red', tags: ['api'], target: 'any', required: false,
+    steps: [{ kind: 'command', name: 'the case fails on main too', run: 'node -e "process.exit(1)"', timeoutSeconds: 30 }],
+  }));
+  git(repository, 'add', '-A');
+  git(repository, 'commit', '-qm', 'a head whose only failure is a known-red case');
+  const head = git(repository, 'rev-parse', 'HEAD');
+  work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: repository, branch }, randomUUID());
+
+  const run: ChildRun = async (command, args, options = {}) => {
+    if (command === 'git') return defaultChildRun(command, args, options);
+    const script = args.find(arg => arg.endsWith('.mjs') && !arg.includes('loader'));
+    if (script?.includes('/e2e-')) writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, process.cwd()));
+    return defaultChildRun(command, args.map(arg => arg.replaceAll(trialHarness, process.cwd())), { ...options, wrapper: undefined });
+  };
+  const onBuildMachine = (input: MergeTrialInput) => runMergeTrial({ ...input, trialHost: undefined, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, e2eOrigins: { 'known-red': 'http://127.0.0.1:1' } });
+  const mutate = (path: string, data: unknown) => apiOk(url, 'host-test-token', path, { method: 'POST', body: data });
+  const pump = workerVerificationPump(
+    coordinator,
+    () => 'test',
+    mutate,
+    () => base,
+    undefined,
+    undefined,
+    request => runBuilderTrial({ ...request, slots, pollMs: 20, trial: onBuildMachine }),
+  );
+  const pumping = setInterval(() => { void pump().catch(() => {}); }, 50);
+  t.after(() => clearInterval(pumping));
+
+  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-test-token' };
+  const checkTrial = () => new Promise<{ code: number; out: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, 'check', 'trial'], { cwd: repository, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.stderr.on('data', chunk => { out += chunk; });
+    child.once('error', reject);
+    child.once('close', code => resolve({ code: code ?? 1, out }));
+  });
+
+  // Before main's gate knows the case red, the same head fails its check as today.
+  const failing = await checkTrial();
+  assert.equal(failing.code, 1, failing.out);
+  assert.match(failing.out, /FAILED e2e case known-red/);
+  assert.doesNotMatch(failing.out, /already red on main/);
+
+  // Main's latest batch gate records the case red; the same head's check now passes and names it.
+  await writeGateRecord(gateRecordPath(coordinator), {
+    ...bootstrapGate('cryptob1/graphyard', head), verified: head, verifiedAt: new Date().toISOString(),
+    results: { [head]: { 'e2e:known-red': true } },
+  });
+  const passing = await checkTrial();
+  assert.equal(passing.code, 0, passing.out);
+  assert.match(passing.out, /already red on main: e2e case known-red/);
+  assert.doesNotMatch(passing.out, /FAILED e2e case known-red/);
+  assert.match(passing.out, new RegExp(`trial check passed on ${head.slice(0, 12)}`));
   assert.equal(heldSlots(slots).length, 0);
 });
 

@@ -11,6 +11,7 @@ import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
 import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTrial } from './executor.js';
+import { gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
 import type { Work } from '../model.js';
@@ -135,11 +136,15 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });
     const failures = [
-      ...(run.build === 'fail' ? ['the install or build failed'] : []),
-      ...run.tests.failed.map(file => `test ${file}${run.assertions?.[file] ? `: ${run.assertions[file]}` : ''}`),
+      ...(run.build === 'fail' ? [{ check: 'build', text: 'the install or build failed' }] : []),
+      ...run.tests.failed.map(file => ({ check: `test:${file}`, text: `test ${file}${run.assertions?.[file] ? `: ${run.assertions[file]}` : ''}` })),
       ...(run.e2e ?? []).filter(entry => entry.failed || entry.missing || !entry.executed)
-        .map(entry => `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}`),
+        .map(entry => ({ check: `e2e:${entry.case}`, text: `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}` })),
     ];
-    return { head, host, passed: failures.length === 0, failures, output: run.logTail };
+    // GY-5799: a check main's latest batch gate already knows red never fails a Builder check; the check names it as already red on main.
+    const gate = readGateRecord(gateRecordPath(root)), known = new Set(gate?.verified ? Object.entries(gate.results?.[gate.verified] ?? {}).filter(([, failed]) => failed).map(([check]) => check) : []);
+    const alreadyRed = failures.filter(failure => known.has(failure.check)), remaining = failures.filter(failure => !known.has(failure.check)).map(failure => failure.text);
+    return { head, host, passed: remaining.length === 0, failures: remaining,
+      output: alreadyRed.length ? [run.logTail.trimEnd(), ...alreadyRed.map(failure => `already red on main: ${failure.text}`)].filter(Boolean).join('\n') : run.logTail };
   } catch (error) { throw input.signal?.aborted ? input.signal.reason : error; } finally { held?.release(); }
 }
