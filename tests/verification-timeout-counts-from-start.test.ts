@@ -51,7 +51,7 @@ const checkTrial = (work: Work, head: string) => api(url, 'worker-test-token', `
 const pendingState = async () => ((await host('work-snapshot')).workerVerifications as { state: string; progress: string[] }[]);
 const pass = (head: string) => ({ head, host: 'gy-compute@build-a', passed: true, failures: [], output: 'ran' });
 
-test('unit:verification-timeout-counts-from-start — AC-1: a check queued longer than the run limit, then run to a pass, returns that pass; AC-2: one a build machine runs past the limit still times out', { timeout: 60_000 }, async t => {
+test('unit:tests/verification-timeout-counts-from-start.test.ts — AC-1: a check queued longer than the run limit, then run to a pass, returns that pass; AC-2: one a build machine runs past the limit still times out', { timeout: 60_000 }, async t => {
   const waitMs = verificationQueue.waitMs; verificationQueue.waitMs = 300;
   t.after(() => { verificationQueue.waitMs = waitMs; });
 
