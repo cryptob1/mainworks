@@ -217,6 +217,8 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     landings: async (from, to) => serveLandings(await serveRangeCommits(git, from, to), work),
     files: async (from, to) => lines(await git(['diff', '--name-only', from, to])),
     testScope: (commit, test) => scopeOf(git, commit, [test]),
+    git,
+    item: key => work.find(entry => entry.key === key),
     catalog,
     core: async commit => {
       try {
