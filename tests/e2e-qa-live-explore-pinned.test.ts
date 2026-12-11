@@ -63,19 +63,6 @@ test('unit:e2e-qa-live-explore-pinned — master status names the settled-delive
     'the qa-live-explore case runs the walk test whose stand-in this pins');
 });
 
-// GY-5751: GY-5725 took "Loading work…" out of Overview's Awaiting release, so the walk test's seeded stuck read left
-// no loading line and the walk filed the other disclosure the same stall held ("Reading recent changes…"), not the
-// line the test named. The walk test seeds the read of "Since you last looked" and names the line that page prints.
-test('unit:e2e-qa-live-explore-pinned — the loading line the walk test expects on its seeded stuck read is one the home page still prints while that read waits', async () => {
-  const fixture = await readFile(new URL('./qa-live-explore.test.ts', import.meta.url), 'utf8');
-  const brief = await readFile(new URL('../web/components/home-brief.tsx', import.meta.url), 'utf8');
-  const stalled = /req\.url\?\.startsWith\('([^']+)'\)\) \{ stalled\.push/.exec(fixture)?.[1];
-  assert.equal(stalled, '/api/work-snapshot?view=closed&after=', 'the walk test stalls the read of what closed since the last visit');
-  assert.ok(brief.includes('`work-snapshot?view=closed&after='), 'which the home page\'s "Since you last looked" makes');
-  const named = /leaves "([^"]+)" showing\/, 'naming what stayed on screen'/.exec(fixture)?.[1];
-  assert.ok(named && brief.includes(`>${named}</p>`), `the line the walk test names (${named}) is the one that panel shows while its read waits`);
-});
-
 // GY-5780: GY-5725 took "Loading work…" out of Overview's Awaiting release, so the walk test's seeded stall left no
 // loading line to name and the walk filed the other disclosure the same stall held ("Reading recent changes…").
 // The walk test stalls the read of "Activity since last visit" and names the line that panel prints while it waits.
