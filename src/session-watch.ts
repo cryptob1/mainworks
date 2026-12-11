@@ -359,7 +359,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
             // The run log's last lines land once the pipes close. A failed run is then read for its runtime's own
             // limit notice (GY-5065): three Builders that ended in under a minute on cursor's weekly-limit message
             // were each ended as a process exit and charged a launch failure, though the loop read the notice.
-            if (code && options.log && !stopping) {
+            if (options.log && !stopping) {
               restarting = true;
               await new Promise(done => { exited.once('close', done); setTimeout(done, 1000).unref(); });
               restarting = false;
@@ -370,7 +370,8 @@ export async function supervise(command: string, args: string[], epoch: number, 
               launch(next!, rest);
               return;
             }
-            const spent = code && options.log && !stopping && limitNotice(options.log);
+            // GY-5736: a run that exits 0 on its limit notice (it printed the notice as its result) is the provider's ending too.
+            const spent = options.log && !stopping && limitNotice(options.log);
             const why = code && options.log && !stopping && !spent ? exitCause(options.log, logStart) : null;
             // GY-5232: a sign-in that expired mid-run (Claude's borrowed OAuth token) is started once more under the same
             // lease; the start borrows the login afresh, with the refresh the lease holder handed back, and the work goes on.

@@ -197,6 +197,8 @@ export const blockedAttemptMarker = 'blocked on epoch ';
 export const attemptEndCauses = ['quota', 'interrupted'] as const;
 /** GY-5019: the ending an attempt records when its provider's limit ended it, whether the loop (capacity.exhausted) or its watch supervisor ended the lease (GY-5065). */
 export const quotaExhaustedEnding = 'the worker ran out of quota';
+/** GY-5736: whether an attempt's recorded ending is its provider's usage limit: such an attempt is the account's fault and counts toward no bound of the item. */
+export const quotaEnded = (cause: string | null | undefined) => !!cause?.includes(quotaExhaustedEnding);
 export type ExhaustionReport = z.infer<typeof exhaustionReportSchema>;
 export type CapacityAccount = z.infer<typeof capacityAccountSchema>;
 

@@ -2,7 +2,7 @@ import { type RepositoryPolicy } from '../model/repository-policy.js';
 import { repositoryPolicy } from './repository-policy.js';
 import { riskRules, classifyRisk } from './risk-class.js';
 import { pathScope, namedPaths } from '../model/documentation-glob.js';
-import { surfaceOverlaps, type PreferenceWork, piAttempts } from '../model/worker-preference.js';
+import { surfaceOverlaps, type PreferenceWork, piAttempts, counted } from '../model/worker-preference.js';
 /**
  * Whether one named path may change a sensitive file: an exact path when a sensitive rule matches
  * it (`classifyRisk`), a directory scope when it overlaps a rule's surface as well (`surfaceOverlaps`). The literal test
@@ -30,5 +30,5 @@ export const workerPreference = (work: PreferenceWork, startFailures = 0): 'fast
   const words = text.match(/[A-Za-z][\w.-]*/g) ?? [];
   // Attempts already made count whether they ended in a rework round or in an expired or blocked epoch.
   return !named.length || [...named, ...words].some(entry => entrySensitive(entry))
-    || Math.max(work.pipeline?.reworkRounds ?? work.reworkRounds ?? 0, work.pipeline?.attempts?.length ?? work.attemptCount ?? 0) + startFailures >= piAttempts ? 'strong' : 'fast';
+    || Math.max(work.pipeline?.reworkRounds ?? work.reworkRounds ?? 0, counted(work)) + startFailures >= piAttempts ? 'strong' : 'fast';
 };

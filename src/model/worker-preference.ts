@@ -1,4 +1,5 @@
 import type { AgentRegistry, FleetRole } from './registry.js';
+import { quotaEnded } from './capacity.js';
 import { deriveAccountPlan } from './provider-usage.js';
 import { liveSessions } from './registry-sessions.js';
 import { globSurface } from './repository-policy.js';
@@ -70,4 +71,8 @@ export const surfaceOverlaps = (entry: string, glob: string) => {
 };
 
 /** What the preference reads of an item: the paths its criteria and description name and the attempts already made. The path lane is not among them. */
-export interface PreferenceWork { /** Accepted so a whole item can be handed over; never read (GY-1772). */ lane?: string | null; criteria?: readonly { text: string }[] | null; description?: string | null; pipeline?: { reworkRounds?: number; attempts?: unknown[] } | null; reworkRounds?: number; attemptCount?: number }
+export interface PreferenceWork { /** Accepted so a whole item can be handed over; never read (GY-1772). */ lane?: string | null; criteria?: readonly { text: string }[] | null; description?: string | null; pipeline?: { reworkRounds?: number; attempts?: { cause?: string | null }[] } | null; reworkRounds?: number; attemptCount?: number; attemptCauses?: (string | null)[] }
+/** GY-5736: the attempts an item has made on its own work: one its provider's usage limit ended is not among them. */
+export const counted = (work: Pick<PreferenceWork, 'pipeline' | 'attemptCount' | 'attemptCauses'>) => work.pipeline?.attempts
+  ? work.pipeline.attempts.filter(attempt => !quotaEnded(attempt?.cause)).length
+  : (work.attemptCount ?? 0) - (work.attemptCauses ?? []).filter(quotaEnded).length;
