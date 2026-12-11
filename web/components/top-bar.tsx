@@ -328,7 +328,9 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   // it opens says the faults were not read yet.
   const unread = !status;
   const { faults, minutesAgo } = caretakerSummary(status, work, now);
-  const checking = unread && dashboard.connected;
+  // GY-5657: the shell paints before its first read answers; only a page that has read once can have lost the connection.
+  const online = dashboard.connected || !dashboard.lastUpdated;
+  const checking = unread && online;
   // GY-5426: until /api/flow has a report — its first computation over a real ledger is slow — the pill keeps the snapshot's figures in the headline's place, never a Reading line.
   const pace = useGoalPace(dashboard.api, dashboard.counts), paceWords = pace === 'loading' ? null : goalPaceWords(pace, now, dashboard.view !== 'home' || !!dashboard.selected);
 
@@ -350,7 +352,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     <OpenApp status={status}/>
     {/* GY-5223: the Caretaker count is the pill's link: under faults it opens the list of the faults it counts, each a link to the page that shows it. */}
     {/* GY-5436: the same list opens with no fault too. It leads with the faults the Caretaker filed to Mainworks in the last 24 h and where each went, under its heading. */}
-    <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={unread ? undefined : faults.length} title={unread ? 'Waiting for the first health report' : [!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
+    <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !online ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={unread ? undefined : faults.length} title={unread ? 'Waiting for the first health report' : [!online && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {/* GY-5426: the pill leads with goal velocity and the reactive share; agents, checks and today's merges open beneath it. Home's own strip carries those.
           Until /api/flow has a report — its first computation over a real ledger is slow — the snapshot's figures stand in the headline's place, never a Reading line. */}
       {paceWords === null
@@ -364,7 +366,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
             : <span className="goal-pace goal-pace-line" data-goal-pace>{paceWords}</span>}
           <span className="pill-sep" aria-hidden="true">·</span>
         </>}
-      <CaretakerFaults status={status} faults={faults} minutesAgo={minutesAgo} connected={dashboard.connected} open={target => openView(dashboard, target)}/>
+      <CaretakerFaults status={status} faults={faults} minutesAgo={minutesAgo} connected={online} open={target => openView(dashboard, target)}/>
     </div>
     <PauseTeamButton {...dashboard}/>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
