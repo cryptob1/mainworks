@@ -374,6 +374,8 @@ test('connect helpers — parseLoginOutput and redactKey', () => {
   assert.deepEqual(codex, { url: 'https://auth.openai.com/codex/device', code: 'ZSA1-7FZXI' });
   const claude = parseLoginOutput('Opening browser to sign in…\nIf the browser didn\'t open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=y\nPaste code here if prompted > ');
   assert.deepEqual(claude, { url: 'https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=y', code: null });
+  const linked = parseLoginOutput('If the browser didn\'t open, visit:\n\u001b]8;;https://claude.ai/oauth/authorize?z-abc_123\u0007https://claude.ai/oauth/authorize?z-abc_123\u001b]8;;\u0007\nPaste code here if prompted >');
+  assert.deepEqual(linked, { url: 'https://claude.ai/oauth/authorize?z-abc_123', code: null }, 'a terminal hyperlink yields the link once, without its control characters');
   assert.deepEqual(connectProviders.find(provider => provider.id === 'chatgpt')!.login!.args, ['login', '--device-auth'], 'Codex signs in with the device flow, usable from any browser');
   assert.equal(connectProviders.find(provider => provider.id === 'cursor')!.login!.env?.NO_OPEN_BROWSER, '1', 'Cursor\'s login never opens a browser on the host');
   assert.equal(redactKey(`quota exhausted for ${KEY} today`, KEY), 'quota exhausted for [redacted] today');

@@ -123,9 +123,11 @@ export function connectDefaultRoles(tier: ConnectProvider['tier'], runtime?: str
 
 /** Parse login URL and a digit-bearing code outside URLs, ignoring terminal colours and prose. */
 export function parseLoginOutput(text: string): { url: string | null; code: string | null } {
-  const plain = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '');
-  const url = plain.match(/https?:\/\/[^\s"'<>]+/)?.[0] ?? null;
-  const prose = plain.replace(/https?:\/\/[^\s"'<>]+/g, ' ');
+  // A terminal hyperlink (OSC 8) wraps the link as ESC ] 8 ; ; URL BEL text ESC ] 8 ; ; BEL: drop the
+  // wrapper and keep its text, so the link is read once and carries no control characters.
+  const plain = text.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '').replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '');
+  const url = plain.match(/https?:\/\/[^\s"'<>\u0000-\u001f\u007f]+/)?.[0] ?? null;
+  const prose = plain.replace(/https?:\/\/[^\s"'<>\u0000-\u001f\u007f]+/g, ' ');
   const code = [...prose.matchAll(/code\b(?:\s*is)?(?:\s*\([^)\n]*\))?[:\s]+([A-Za-z0-9][A-Za-z0-9-]{3,30})\b/gi)]
     .map(match => match[1]).find(candidate => /\d/.test(candidate)) ?? null;
   return { url, code };
