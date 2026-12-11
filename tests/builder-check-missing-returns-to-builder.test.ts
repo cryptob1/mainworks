@@ -27,7 +27,7 @@ test('integration:builder-check-missing-returns-to-builder — one loop dispatch
   let item = await lifecycle(engine, operator, {
     type: 'bug',
     title: 'A head whose Builder trial check is missing',
-    criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:item-works', 'e2e:create-work-item'] }],
+    criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:item-works', 'e2e:work-item-intake'] }],
   }, { claim: worker, submit: {} });
   item = await engine.observe(item.id, item.revision, itemObservation(item, head, base, { source: 'control-plane' }));
   assert.equal(item.passedTrialCheck, undefined, 'the submitted head carries no passing Builder trial check');
