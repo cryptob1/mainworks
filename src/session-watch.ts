@@ -347,7 +347,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
     void (async () => {
       try {
         if (prelaunchInterrupted) { finish(null, 1); return; }
-        let fresh = options.log ? freshCommand(options.log) : null, reborrowed = false;
+        let fresh = options.log ? freshCommand(options.log) : null, reborrowed = false, replacing = false;
         const launch = (file: string, words: string[]) => {
           const started = file === containment?.command ? [file, ...words] : [...reservedCpuPrefix(), ...(platform === 'linux' ? ['ionice', '-c', '3', 'nice', '-n', String(sessionNice)] : []), file, ...words];
           const logStart = scanned = options.log ? fileSize(options.log) : 0, launchedAt = Date.now();
@@ -364,8 +364,9 @@ export async function supervise(command: string, args: string[], epoch: number, 
               await new Promise(done => { exited.once('close', done); setTimeout(done, 1000).unref(); });
               restarting = false;
             }
-            if (code && fresh && options.log && !stopping && unresumable(stderrSince(options.log, logStart))) {
-              const [next, ...rest] = fresh; fresh = null;
+            // GY-5760: the live check below stops a run whose resume found no conversation; it starts fresh here too.
+            if (fresh && options.log && !stopping && (replacing || code && unresumable(stderrSince(options.log, logStart)))) {
+              const [next, ...rest] = fresh; fresh = null; replacing = restarting = false;
               appendRunLogLine(options.log, 'stderr', 'mainworks: the earlier conversation could not be resumed; starting a fresh session with the usual prompt');
               launch(next!, rest);
               return;
@@ -410,6 +411,11 @@ export async function supervise(command: string, args: string[], epoch: number, 
             const fatal = options.log && !restarting ? fatalRuntimeError(options.log, scanned) : null;
             if (fatal) {
               scanned = fatal.end;
+              if (fatal.line && fresh) {
+                replacing = restarting = true;
+                signalGroup('SIGTERM');
+                return;
+              }
               if (fatal.line) {
                 appendRunLogLine(options.log!, 'stderr', `mainworks: the runtime reported a fatal error: ${fatal.line}; ending the session`);
                 await surrenderOrphaned(`the runtime reported a fatal error: ${fatal.line}`);
