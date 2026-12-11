@@ -41,7 +41,7 @@ async function world(label: string, knownRed: string[] = []) {
   return { repo, head, run };
 }
 
-test('unit:builder-check-skips-known-red — AC-1: a Builder check whose only failure is a check known red on main passes and names it as already red on main', async () => {
+test('unit:tests/builder-check-skips-known-red.test.ts — AC-1: a Builder check whose only failure is a check known red on main passes and names it as already red on main', async () => {
   const { head, run } = await world('builder-known-red-only', [`test:${red}`]);
   const result = await run([red]);
   assert.equal(result.passed, true, JSON.stringify(result));
@@ -50,7 +50,7 @@ test('unit:builder-check-skips-known-red — AC-1: a Builder check whose only fa
   assert.equal(result.head, head);
 });
 
-test('unit:builder-check-skips-known-red — AC-2: a failure in a check that is not known red on main still fails the Builder check as today', async () => {
+test('unit:tests/builder-check-skips-known-red.test.ts — AC-2: a failure in a check that is not known red on main still fails the Builder check as today', async () => {
   const known = await world('builder-known-red-mixed', [`test:${red}`]);
   const mixed = await known.run([red, fresh]);
   assert.equal(mixed.passed, false, 'the unrelated failure still fails the check');
@@ -65,7 +65,7 @@ test('unit:builder-check-skips-known-red — AC-2: a failure in a check that is 
   assert.doesNotMatch(all.output, /already red on main/);
 });
 
-test('unit:builder-check-skips-known-red — AC-1: a release check that saw a case red excuses that browser spec, never a different spec in the same browser check', async () => {
+test('unit:tests/builder-check-skips-known-red.test.ts — AC-1: a release check that saw a case red excuses that browser spec, never a different spec in the same browser check', async () => {
   const { repo, head, run } = await world('builder-known-red-browser');
   const at = new Date().toISOString();
   await writeGateRecord(gateRecordPath(repo.root), {
