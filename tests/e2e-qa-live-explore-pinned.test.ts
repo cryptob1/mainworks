@@ -16,10 +16,9 @@ import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
 // GY-5696, GY-5720: tests/qa-live-explore.test.ts failed every full run since GY-5616 made the work snapshot with no
-// view the open items. Its last check reads lead status, which reads the settled deliveries by naming the view in its
-// read's header; the stand-in the test handed it answered by path alone, so the closed filing never reached it and the
-// line read "walker precision not yet measured (0 filings, none settled)". The stand-in forwards the headers the read
-// passes, and the qa-live-explore case keeps running this test so the proof named after the case pins the fixture.
+// view the open items. Its last check reads lead status, which reads the settled deliveries; the stand-in the test
+// handed it answered by path alone, so the closed filing never reached it and the line read "walker precision not yet
+// measured (0 filings, none settled)". The read names the view in its own path, so no caller has to forward a header.
 
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
@@ -32,7 +31,7 @@ useTestStore('e2e-qa-live-explore-pinned', { repository: 'owner/project', creden
   await apiOk(url, tokenOf(admin), 'operator-agents', { body: { id: 'master-operator-agent', displayName: 'Master Operator Agent', capabilities: [], scope: { repositories: ['owner/project'], workItems: ['*'] }, token: operatorToken, reason: 'File the QA walk\'s defect items' } });
 });
 
-test('unit:e2e-qa-live-explore-pinned — the walk test\'s stand-in for the master\'s control-plane read forwards the view header, so lead status counts a filing the Lead closed as one settled filing', { timeout: 120_000 }, async () => {
+test('unit:e2e-qa-live-explore-pinned — master status names the settled-deliveries view in its own read, so lead status counts a filing the Lead closed even when the caller forwards no view header', { timeout: 120_000 }, async () => {
   // The walk's filing and the Lead's close, each through its own route.
   const filing = await apiOk(url, operatorToken, 'work', { body: qaDefectItem([{ route: 'home', symptom: 'stuck_loading', detail: 'The Awaiting release disclosure stayed on Loading work…', screenshot: 'goal-review-home-390.png' }], 'a'.repeat(40), 'https://mainworks.example'), key: randomUUID() }) as Work;
   await apiOk(url, tokenOf(admin), `work/${filing.id}/close`, { body: { kind: 'obsolete', reason: 'The seeded read was the cause' } });
@@ -42,12 +41,14 @@ test('unit:e2e-qa-live-explore-pinned — the walk test\'s stand-in for the mast
   const { root } = await gitRepo({ label: 'e2e-qa-live-explore-pinned' });
   const config = loopConfig({ url, credentialFile: join(await temporaryDirectory('e2e-qa-live-explore-pinned'), 'coordinator.token'), cliPath: '/bin/mainworks' });
   const status = (read: PlaneRead) => masterStatusReport(root, config, read, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
-  assert.equal((await status((path, _credential, _timeout, headers) => apiOk(url, tokenOf(coordinator), path, { headers }))).qa,
-    '0 owner-found bugs this week · walker precision 0% (0 of 1 settled filings merged as fixes)', 'a read that forwards the header serves the closed filing to lead status');
-  // A stand-in that answers by path alone asks for no view and is answered with the open items alone (GY-5616): the line the full run failed on.
+  // The walk test's stand-in: a read that answers by path alone and forwards no header (the state that failed).
   assert.equal((await status(path => apiOk(url, tokenOf(coordinator), path))).qa,
-    '0 owner-found bugs this week · walker precision not yet measured (0 filings, none settled)');
+    '0 owner-found bugs this week · walker precision 0% (0 of 1 settled filings merged as fixes)', 'the read itself names the view, so the closed filing reaches lead status');
+  // A read that does forward the view header reads the same closed filing.
+  assert.equal((await status((path, _credential, _timeout, headers) => apiOk(url, tokenOf(coordinator), path, { headers }))).qa,
+    '0 owner-found bugs this week · walker precision 0% (0 of 1 settled filings merged as fixes)', 'a forwarded header reads the same');
 
+  // The walk test's stand-in took four parameters before this fix; it still does, so the read keeps its options.
   const fixture = await readFile(new URL('./qa-live-explore.test.ts', import.meta.url), 'utf8');
   const standIn = (/masterStatusReport\(root, config, (.*?), async \(command, args\)/.exec(fixture)?.[1] ?? '').trim();
   const parameters = /^\(([^)]*)\)\s*=>/.exec(standIn)?.[1] ?? standIn.split('=>')[0]!;
