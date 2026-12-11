@@ -67,6 +67,14 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
       ...builders.map(builder => ({ ...builder, token: `map-live-${builder.id}-${'x'.repeat(32)}` }))],
   });
   const read = async <T>(path: string): Promise<T> => (await (await fetch(`${plane.url}/api/${path}`, { headers: { Authorization: `Bearer ${adminToken}` } })).json()) as T;
+  // GY-5704: a loaded host answers the deliveries read slowly. The pinned test holds every closed-deliveries read
+  // MAP_LIVE_CLOSED_DELAY_MS before the plane answers, as the host did when the merge banner was missed.
+  const closedDelayMs = Number(process.env.MAP_LIVE_CLOSED_DELAY_MS ?? 0);
+  if (closedDelayMs) await context.route(url => url.pathname === '/api/work-snapshot' && url.searchParams.get('view') === 'closed', async route => {
+    console.log(`map-live-mainworks: late closed read ${closedDelayMs} ms`);
+    await new Promise(resolve => setTimeout(resolve, closedDelayMs));
+    await route.fallback().catch(() => {});
+  });
   const posts: GraphPost[] = [], overlayPosts: OverlayPost[] = [];
   const effects: ArchitectureEffects = {
     repo: clone, ref: served, repository, cacheDir: join(scratch, 'architecture'),
@@ -164,7 +172,9 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
       policyRevision: observed.policyRevision, result: 'pass', executed: 1, skipped: 0, exercise: { behaviour: 'the Map shows the line', result: 'fail', executed: 1 } }, randomUUID());
     const merged = await deliverThroughLedger(plane.engine, shipped.id, mergeSha);
     expect(merged.stage).toBe('done');
-    await expect(page.locator(`[data-map-banner="${shipped.key}"]`)).toHaveText(`${shipped.key} merged · Show the line on the Map`, { timeout: 20_000 });
+    // GY-5704: the banner comes on the Map's closed-deliveries read after the dashboard sees the delivery, and on a loaded
+    // host that read outlasts 20 s. The Map itself waits up to a minute for a read before giving up.
+    await expect(page.locator(`[data-map-banner="${shipped.key}"]`)).toHaveText(`${shipped.key} merged · Show the line on the Map`, { timeout: 60_000 });
     await expect(page.locator(`[data-map-train="${shipped.key}"]`)).toHaveAttribute('data-arrived', 'true', { timeout: 15_000 });
     await expect(page.locator('[data-map-depot]')).toHaveText('Production');
 
