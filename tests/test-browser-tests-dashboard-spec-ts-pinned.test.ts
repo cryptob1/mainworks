@@ -34,3 +34,15 @@ test('unit:test-browser-tests-dashboard-spec-ts-pinned — sign-in waits for the
   assert.equal(watched.length, 3, 'only the refused token and the two reads the tests hold open are watched by their tests');
   assert.equal((spec.match(/login\(page, (?!'[^']*', \{ dashboard: false \}\))[^)]*\)/g) ?? []).length, 0, 'a sign-in with a token of its own says it is watched');
 });
+
+// GY-5702: the spec's Tests-panel test signs out from an open item and back in, then opens the item from the Work
+// list. forget() dropped the item with keepSelected(null), which leaves the address on #GY-1, then chose the view
+// from that address: no page is named, so signing back in landed on the Map and the Work card never appeared.
+// forget() now closes the item with setSelected(null), which puts back the address it was opened from, before
+// choosing the view.
+test('unit:test-browser-tests-dashboard-spec-ts-pinned — signing out from an open item lands back on the page it was opened from', () => {
+  const main = readFileSync(join(process.cwd(), 'web/main.tsx'), 'utf8');
+  const forget = main.split('function forget() {')[1]?.split('\n  }')[0] ?? '';
+  assert.ok(forget.includes("setSelected(null); setView(route(location.hash, location.search).view ?? 'map');"), 'the item closes, restoring its address, before the view is read from the address');
+  assert.ok(!forget.includes('keepSelected('), 'forget never drops the item while leaving its address');
+});
