@@ -58,8 +58,8 @@ const coveredOnScreen = () => {
   const covered: string[] = [], seen = new Set<Element>();
   const read = (node: Element, text: string, box: Box) => {
     if (seen.has(node) || box.right - box.left < 2 || box.bottom - box.top < 2) return;
-    const fifths = [1, 2, 3, 4];
-    const hit = fifths.flatMap(i => fifths.map(j => onTop(node, box.left + (box.right - box.left) * i / 5, box.top + (box.bottom - box.top) * j / 5))).find(Boolean);
+    const steps = [1, 2, 3, 4];
+    const hit = steps.flatMap(i => steps.map(j => onTop(node, box.left + (box.right - box.left) * i / 5, box.top + (box.bottom - box.top) * j / 5))).find(Boolean);
     if (hit) { seen.add(node); covered.push(`${describe(node)}${text ? ` "${text}"` : ''} is drawn under ${describe(hit)}`); }
   };
   for (const node of document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="tab"], [role="link"]')) {
@@ -70,13 +70,13 @@ const coveredOnScreen = () => {
   }
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.textContent ?? '').trim(), node_ = node.parentElement;
-    if (!text || !node_ || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(node_.tagName) || !painted(node_) || srOnly(node_)) continue;
+    const text = (node.textContent ?? '').trim(), element = node.parentElement;
+    if (!text || !element || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(element.tagName) || !painted(element) || srOnly(element)) continue;
     const range = document.createRange();
     range.selectNodeContents(node);
     for (const line of range.getClientRects()) {
       if (line.width < 2 || line.height < 2) continue;
-      read(node_, text.slice(0, 40), inside({ left: line.left, top: line.top, right: line.right, bottom: line.bottom }, cuts(node_)));
+      read(element, text.slice(0, 40), inside({ left: line.left, top: line.top, right: line.right, bottom: line.bottom }, cuts(element)));
     }
   }
   return covered;
