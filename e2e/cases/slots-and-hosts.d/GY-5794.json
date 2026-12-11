@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "with every build machine slot held past the scaled limit, a Builder's check trial passes once a slot frees and complete submits; one run past the limit still times out (GY-5794)",
+  "run": "test ! -e tests/verification-timeout-counts-from-start.test.ts || node --import tsx tests/helpers/run-tests.ts tests/verification-timeout-counts-from-start.test.ts",
+  "timeoutSeconds": 300
+}
