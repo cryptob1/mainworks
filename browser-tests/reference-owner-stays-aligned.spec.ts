@@ -97,7 +97,7 @@ test('e2e:reference-owner-stays-aligned — AC-1: the Lead reference list shows 
   test.setTimeout(120_000);
   const repository = await gitRepo({ label: 'reference-owner-stays-aligned-repository', files: { [referencePath]: source() }, origin: true });
   const plane = await startPlane(`reference_owner_stays_aligned_${Date.now()}`, {
-    repository: 'cryptob1/graphyard',
+    repository: 'cryptob1/mainworks',
     gitRunner: gitRunnerFor(repository.root),
     principals: [
       { id: 'master', role: 'coordinator', sessionKind: 'ai', token: 'reference-master-token-0000000000000000' },
@@ -115,7 +115,7 @@ test('e2e:reference-owner-stays-aligned — AC-1: the Lead reference list shows 
     chmodSync(credentialFile, 0o600);
     writeFileSync(join(cliRoot, '.mainworks', 'master.json'), JSON.stringify(plannerMasterConfig(cliRoot, {
       url: plane.url,
-      repository: 'cryptob1/graphyard',
+      repository: 'cryptob1/mainworks',
       credentialFile,
       cliPath: resolve('bin/mainworks.mjs'),
     }), null, 2));
