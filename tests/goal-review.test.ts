@@ -14,7 +14,7 @@ import { goalReviewPrompt } from '../src/model/goal-review.js';
 const promptOf = (open: { key: string; title: string }[] = []) =>
   goalReviewPrompt({ goal: 'Quiet releases', outcome: 'Releases finish in 10 minutes', items: [], open, url: 'http://127.0.0.1:1', shots: [{ name: 'goal-review-goals-1280.png', path: '/tmp/x.png' }] });
 
-test('unit:goal-review — the judge files only a defect a person meets on a captured page', () => {
+test('unit:tests/goal-review.test.ts — the judge files only a defect a person meets on a captured page', () => {
   const prompt = promptOf();
   assert.match(prompt, /a shortfall is a defect a person meets on a captured page/i);
   for (const defect of ['unreadable', 'cut off', 'cramped', 'scrolls sideways', 'wrong or contradictory data', 'a broken control'])
@@ -26,7 +26,7 @@ test('unit:goal-review — the judge files only a defect a person meets on a cap
   assert.doesNotMatch(prompt, /goal review/i, 'the prompt says milestone review');
 });
 
-test('unit:goal-review — the already-filed list holds open Milestone review and Goal review findings', () => {
+test('unit:tests/goal-review.test.ts — the already-filed list holds open Milestone review and Goal review findings', () => {
   const prompt = promptOf([
     { key: 'GY-1', title: 'Milestone review: The Releases table is cut off at 390 px.' },
     { key: 'GY-2', title: 'Goal review: The map scrolls sideways at 390 px.' },
@@ -36,7 +36,7 @@ test('unit:goal-review — the already-filed list holds open Milestone review an
   assert.match(prompt, /\nOpen items already filed \(any goal\): GY-3 Releases page hangs on sign-in\.\n/);
 });
 
-test('unit:goal-review — a run files each finding titled Milestone review, and nothing it writes says goal review', async () => {
+test('unit:tests/goal-review.test.ts — a run files each finding titled Milestone review, and nothing it writes says goal review', async () => {
   const scratch = await temporaryDirectory('milestone-review-files');
   const shot = join(scratch, 'goal-review-goals-1280.png');
   await writeFile(shot, Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex'));
@@ -63,7 +63,7 @@ test('unit:goal-review — a run files each finding titled Milestone review, and
   assert.match(written, /milestone review/i);
 });
 
-test('unit:goal-review — a run that cannot read the judge says milestone reviewer, not goal reviewer', async () => {
+test('unit:tests/goal-review.test.ts — a run that cannot read the judge says milestone reviewer, not goal reviewer', async () => {
   const goal = 'Readable map', anchor = workFixture({ key: 'GY-10', title: goal, stage: 'done' });
   const scratch = await temporaryDirectory('milestone-review-unread');
   const shot = join(scratch, 'goal-review-goals-1280.png');
