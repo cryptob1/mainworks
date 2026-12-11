@@ -6,6 +6,6 @@
   "target": "any",
   "required": false,
   "steps": [
-    { "kind": "command", "name": "the Grill me reference renders at 1440 and 390 px with the dashboard's styles and the install's real features, item keys and screenshot, and the Lead's list shows it as Draft", "run": "npm run test:browser -- browser-tests/reference-owner-stays-aligned.spec.ts", "timeoutSeconds": 420 }
+    { "kind": "command", "name": "the Grill me reference renders at 1440 and 390 px with the dashboard's styles and the install's real features, item keys and screenshot, and the Lead's list shows it as Draft", "run": "MAINWORKS_PLAYWRIGHT_NO_WEBSERVER=1 npm run test:browser -- browser-tests/reference-owner-stays-aligned.spec.ts", "timeoutSeconds": 420 }
   ]
 }
