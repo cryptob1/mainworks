@@ -325,8 +325,10 @@ test('integration:gate-timeout-keeps-culprit — a hold ends the kept verdict: a
   assert.deepEqual(yard.calls.slice(first.length), [], `the retry ran no check and reached no trial: it went straight to the revert, which no longer applies on the newer tip: ${JSON.stringify(yard.calls)}`);
   let record = readGateRecord(yard.file)!;
   assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.tip, record.culprit, record.held?.tip], ['held', newer, undefined, newer], 'the hold ended the kept verdict');
-  assert.equal(record.held?.reason, `the revert of GY-2's merge ${yard.culpritSha.slice(0, 12)} does not apply cleanly on ${newer.slice(0, 12)}: two.ts`);
-  assert.deepEqual([yard.pushes, yard.relands, gatePushHold(yard.state)], [[], [], null], 'nothing was pushed or filed, and no push is held');
+  const unapplied = (tip: string) => `the revert of GY-2's merge ${yard.culpritSha.slice(0, 12)} does not apply cleanly on ${tip.slice(0, 12)}: two.ts`;
+  assert.equal(record.held?.reason, `${unapplied(newer)}; hotfix GY-9 is filed`, 'the hold names the hotfix the gate filed before it held (GY-5626)');
+  assert.deepEqual([yard.pushes, gatePushHold(yard.state)], [[], null], 'nothing was pushed, and no push is held');
+  assert.deepEqual(yard.relands, [{ key: 'held-revert:GY-2:build', title: 'Hotfix: main fails build since GY-2' }], 'the hotfix is the one thing filed');
 
   // The held tip waits for main to move; on the next tip the gate starts from its checks, as any batch does.
   await yard.gate();
@@ -338,6 +340,7 @@ test('integration:gate-timeout-keeps-culprit — a hold ends the kept verdict: a
   ], `the next tip ran its batch and bisected again before its revert, which was refused the same way: ${JSON.stringify(yard.calls)}`);
   record = readGateRecord(yard.file)!;
   assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.tip, record.culprit], ['held', later, undefined]);
+  assert.equal(record.held?.reason, `${unapplied(later)}; hotfix GY-9 is already filed`, 'a later hold for the same culprit and check names the same hotfix');
 });
 
 test('integration:gate-timeout-keeps-culprit — a timeout anywhere else names no culprit: a batch run that times out is retried from its checks, which bisect once', { timeout: 60_000 }, async () => {

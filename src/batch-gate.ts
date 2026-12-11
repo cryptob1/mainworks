@@ -110,6 +110,8 @@ export const failureLines = (failure: CheckFailure | undefined) => [failure?.det
 /** How a gate filing shows a failure, a few KB at most, so its Builder sees exactly what failed. */
 const failureText = (failure: CheckFailure | undefined) => !failure ? '' : `${failure.detail ? ` The failing run reported: ${failure.detail.slice(0, 2000)}.` : ''}${failure.output.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${failure.output.join('\n').slice(-3000)}\n\`\`\`` : ''}`;
 type OwnedLanding = ServeLanding & { item: Work };
+/** GY-5626: a culprit's revert that conflicted on `at` at `paths`: no revert commit exists, so the gate files its hotfix before it holds. */
+export interface UnappliedRevert { key: string; mergeSha: string; at: string; paths: string[] }
 
 /** GY-3840: a release check's items and the test files it caught failing (that failed again and pass on the verified commit). */
 export interface ReleaseSweep { at: string; /** The batch tip the check ran on. */ tip?: string; items: string[]; failed: string[] }
@@ -203,13 +205,13 @@ export interface GatePorts {
   waiting?(): boolean;
   without?(commit: string, reverted: readonly ServeLanding[]): Promise<string | null>;
   /** `alreadyRevertedAt` (GY-5046): main's tip already reverts this landing; the gate records it and verifies that tip. */
-  /** `knownRed` (GY-5058): which of the revert trial's failing checks also fail on the verified commit; only those never fail the revert, and it reports them beside it. */
+  /** `knownRed` (GY-5058): which of the revert trial's failing checks also fail on the verified commit; only those never fail the revert, and it reports them beside it. `unapplied` (GY-5626): the revert conflicted, so the gate files its hotfix before it holds. */
   revert(landing: OwnedLanding, tip: string, check: string, prior?: readonly OwnedLanding[], onStep?: (step: string) => void,
-    knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]>): Promise<{ revertSha: string; knownRed?: string[] } | { held: string } | { retry: string; revertSha?: string } | { alreadyRevertedAt: string }>;
+    knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]>): Promise<{ revertSha: string; knownRed?: string[] } | { held: string; unapplied?: UnappliedRevert } | { retry: string; revertSha?: string } | { alreadyRevertedAt: string }>;
   /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. `failures`: each check's last failure there, kept when a re-run passes, so a filing names what failed. `loads` (GY-5101): each failing check's host and load reading from its last run. */
   seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null>; failures?: Record<string, CheckFailure>; loads?: Record<string, HostLoad> };
-  /** `host`: the host cause a filing is for — the operator's fix and the sentence saying where it was hit — which the port routes as a Mainworks fault (GY-5085). */
-  file(input: { title: string; description: string; key: string; refile?: string; host?: { fix: string; found: string } }): Promise<{ item: string | null } | void>;
+  /** `host`: the host cause a filing is for — the operator's fix and the sentence saying where it was hit — which the port routes as a Mainworks fault (GY-5085). `hotfix` (GY-5626): the check a culprit's revert does not apply for, which the port builds as the priority-0 hotfix. */
+  file(input: { title: string; description: string; key: string; refile?: string; hotfix?: string; host?: { fix: string; found: string } }): Promise<{ item: string | null } | void>;
   faultDedup?(key: string): boolean;
   open?(item: string): boolean;
   flaky?(check: string): string | null;
@@ -243,15 +245,37 @@ export const checkFailure = (kind: 'flake' | 'known-red' | 'diagnostic', check: 
   key: `${kind}:${check}`, title: `${{ flake: 'Flaky check', 'known-red': 'Known red', diagnostic: 'Diagnostic failure' }[kind]} on main: ${check}`, description,
 });
 
-/** Files the item owning one gate failure once per key, refiling when the recorded item is closed (GY-3147, GY-3973). */
-async function fileFailure(ports: Pick<GatePorts, 'file' | 'faultDedup' | 'open'>, record: Pick<GateRecord, 'filed' | 'notes'>, at: string, input: Failure) {
+/**
+ * Files the item owning one gate failure once per key, refiling when the recorded item is closed (GY-3147, GY-3973).
+ * `again` (GY-5626) asks the port on a repeat too, so an item still open is noted on, never filed twice.
+ * Answers the item, or `error` when nothing was filed.
+ */
+async function fileFailure(ports: Pick<GatePorts, 'file' | 'faultDedup' | 'open'>, record: Pick<GateRecord, 'filed' | 'notes'>, at: string, input: Failure, again = false): Promise<{ item: string | null; error?: string }> {
   const recorded = record.filed?.[input.key]?.item, refile = recorded && ports.open && !ports.open(recorded) ? recorded : null;
-  if (!refile && !ports.faultDedup?.(input.key) && input.key in (record.filed ?? {})) { clearGateNote(record, input.key); return; }
+  if (!again && !refile && !ports.faultDedup?.(input.key) && input.key in (record.filed ?? {})) { clearGateNote(record, input.key); return { item: recorded ?? null }; }
   let item: string | null = null;
   try { item = (await ports.file(refile ? { ...input, refile } : input))?.item ?? null; }
-  catch (error) { if (!/Idempotency key reused with different input/.test(errorText(error))) { setGateNote(record, input.key, errorText(error)); return; } }
+  catch (error) {
+    const text = errorText(error);
+    // The plane already took a filing under this key: nothing is owed, though it names no item here.
+    if (!/Idempotency key reused with different input/.test(text)) { setGateNote(record, input.key, text); return { item: null, error: text }; }
+  }
   (record.filed ??= {})[input.key] = { item, at };
   clearGateNote(record, input.key);
+  return { item };
+}
+
+/**
+ * GY-5626: the hotfix's line in the hold reason. A culprit's revert that does not apply leaves main red with
+ * nothing scheduled, so the hotfix is filed before the gate holds — once per culprit and failing check, noted
+ * on a later hold while it stays open, filed again once it closes. An item the record knows is open still
+ * stands when the port fails to note the new tip on it.
+ */
+async function fileHeldRevert(ports: Pick<GatePorts, 'file' | 'faultDedup' | 'open'>, record: Pick<GateRecord, 'filed' | 'notes'>, at: string, filing: Failure): Promise<string> {
+  const before = record.filed?.[filing.key]?.item, filed = await fileFailure(ports, record, at, filing, true);
+  const hotfix = filed.item ?? (before && (!ports.open || ports.open(before)) ? before : null);
+  if (!hotfix) return `; the hotfix was not filed${filed.error ? ` (${filed.error})` : ''}`;
+  return `; hotfix ${hotfix} ${filed.item && filed.item !== before ? 'is filed' : 'is already filed'}${filed.error ? `; this tip was not noted on it (${filed.error})` : ''}`;
 }
 
 export function partitionChecks<T>(checks: readonly string[], match: (check: string) => { key: string; value: T } | null, minGroup = 1) {
@@ -352,6 +376,18 @@ export function gateOutcomeReason(outcome: GateOutcome): string | null {
 
 /** GY-5699: the step a case's failure names, `step N NAME`, or null when it names none. */
 const stepLabel = (detail: string | null | undefined) => /^(step \d+ .+?)(?:: |$)/.exec(detail ?? '')?.[1] ?? null;
+/** GY-5626: the hotfix filed before the gate holds on a revert that does not apply on `tip`, one per culprit and failing check; the port builds the item. */
+const heldRevertFiling = (ports: Pick<GatePorts, 'seen'>, tip: string, check: string, unapplied: UnappliedRevert): Failure => {
+  const failure = ports.seen?.failures?.[`${tip} ${check}`];
+  const step = stepLabel(ports.seen?.steps?.[`${tip} ${check}`]) ?? sharedBuildStep(failure?.detail) ?? null;
+  return {
+    key: `held-revert:${unapplied.key}:${check}`, title: `Hotfix: main fails ${check} since ${unapplied.key}`, hotfix: check,
+    description: [
+      `Main's tip ${short(tip)} fails ${check} since ${unapplied.key}'s merge ${short(unapplied.mergeSha)}, and the batch gate cannot take that merge back out: its revert does not apply cleanly on ${short(unapplied.at)}, conflicting at ${unapplied.paths.join(', ')}.${step ? ` It failed at ${step}.` : ''}`,
+      `Fix main so ${check} passes on its tip again: resolve the conflict on those paths and take the merge back out, or fix the failure forward. Until then the batch gate holds every release.${failureText(failure)}`,
+    ].join('\n\n'),
+  };
+};
 /** GY-5592: the steps a run that settled no verdict finished past `verified`, for the next check past it (GY-5607: on any tip); null when it finished none. */
 const keptSteps = (flight: GateRecord['inFlight'], verified: string | null): NonNullable<GateRecord['kept']> | null =>
   flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results, ...(flight.failures ? { failures: flight.failures } : {}) } : null;
@@ -698,6 +734,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
           culprit = introduced; guessed = false;
           revertedOut = await tryRevert(culprit, `reverting ${culprit.item.key}, which added ${check}`);
         }
+        if ('held' in revertedOut && revertedOut.unapplied)
+          return hold(`${revertedOut.held}${await fileHeldRevert(ports, record, at(), heldRevertFiling(ports, tip, check, revertedOut.unapplied))}`);
         if ('held' in revertedOut) return hold(revertedOut.held);
         // GY-5046: main already carries a revert of this culprit — record only it, then verify that tip.
         if ('alreadyRevertedAt' in revertedOut) {
