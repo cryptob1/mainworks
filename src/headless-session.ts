@@ -525,17 +525,18 @@ export const leadSessionsRunning = (root: string) => leadSessionsIn(stateDirecto
 export const leadSessionsIn = (state: string) =>
   scanRuns(resolve(state, 'worker-runs'), workerRecordSchema).filter(entry => entry.running && !entry.record.host && /-\d+$/.test(entry.record.work)).length
   + scanRuns(resolve(state, 'headless-runs'), sessionRecordSchema).filter(entry => entry.running && !entry.record.host).length;
-const leadReservations = new Set<symbol>();
+const leadReservations = new Map<string, Set<symbol>>();
 let leadHold: string | null = null;
 /** GY-5698, GY-5749: the lead host's load hold, set by the loop each cycle; it stops only launches on the lead host. */
 export const holdLeadLaunches = (hold: string | null) => { leadHold = hold; };
 /** GY-5749: a place on the lead host for one builder or review while fewer than `limit` run there and no load hold stands; the launch waits (leadRoomWait) otherwise. Release it once the run's record is written. */
 export function reserveLeadSession(root: string, limit: number): () => void {
-  const refusal = leadRoomRefusal(leadSessionsRunning(root) + leadReservations.size, limit, leadHold);
+  const reserved = leadReservations.get(root) ?? new Set<symbol>();
+  const refusal = leadRoomRefusal(leadSessionsRunning(root) + reserved.size, limit, leadHold);
   if (refusal) throw leadRoomWait(refusal);
   const place = Symbol('lead session');
-  leadReservations.add(place);
-  return () => { leadReservations.delete(place); };
+  leadReservations.set(root, reserved.add(place));
+  return () => { reserved.delete(place); };
 }
 export const liveSessionHosts = (root: string) => [...liveWorkerHosts(root), ...runningReviewPlaces(root).flatMap(run => run.host ? [run.host] : [])];
 

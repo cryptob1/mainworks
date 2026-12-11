@@ -18,7 +18,7 @@ import { server } from '../src/server.js';
 import type { Observation, Principal, Work } from '../src/model.js';
 import { reconcileAutoDispatch } from '../src/model-boundary/dispatch.js';
 import { openReviewConflict, reconcileReviewConflict } from '../src/model/review-conflict.js';
-import { loadMasterConfig } from '../src/master/config.js';
+import { loadMasterConfig, saveMasterSettings } from '../src/master/config.js';
 import { sessionAgentName } from '../src/master/profiles.js';
 import { type HerdrAgent } from '../src/master/herdr.js';
 import { readReviewLedger, reconcileReviews, reviewCommand, saveReviewerProfile, updateReviewLedger, type ReviewRecord } from '../src/reviewer.js';
@@ -87,6 +87,7 @@ async function reviewerMaster(ledger: Ledger, slot = '1') {
   const agentNames = [`review-claude-${slot}`, `review-second-${slot}`] as const;
   await saveReviewerProfile(root, { name: 'claude-reviewer', agentName: agentNames[0], kind: 'claude' });
   await saveReviewerProfile(root, { name: 'second-reviewer', agentName: agentNames[1], kind: 'claude' });
+  await saveMasterSettings(root, { leadSessions: 64 });
   const loaded = await loadMasterConfig(root);
   // Herdr, stubbed: every tab created and every runtime started is logged, and at the moment a
   // runtime starts the ledger on disk is read, so the test sees what a reconciler would see then.
