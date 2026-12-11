@@ -42,8 +42,7 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
       },
       (e: Error) => {
         if (!active) return;
-        setError(e.message);
-        setLoaded(true);
+        setError(`Browser sign-in settings could not be read (${e.message.replace(/\.$/, '')}). Reload to try again.`);
       },
     );
     return () => { active = false; };
@@ -75,13 +74,19 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
     update({ invitedTailnetUsers: [...access.invitedTailnetUsers, login] });
   };
 
+  // GY-5743: the toggle, its note and the invited list show only a setting that was read, so a toggle a browser can see always
+  // shows the saved setting. Until the read answers the panel shows no state; a read that fails shows its failure.
+  if (!loaded) return <section className="panel" aria-label="Browser sign-in" data-browser-access>
+    <h2>Browser sign-in</h2>
+    {error && <p role="alert" className="amber">{error}</p>}
+  </section>;
   return <section className="panel" aria-label="Browser sign-in" data-browser-access>
     <h2>Browser sign-in</h2>
     <label className="browser-access-toggle">
       <input
         type="checkbox"
         checked={access.requireBrowserToken}
-        disabled={!canEdit || !loaded || saving || access.envLocked}
+        disabled={!canEdit || saving || access.envLocked}
         onChange={event => update({ requireBrowserToken: event.target.checked })}
       />
       Require browser token
