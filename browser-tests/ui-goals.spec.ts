@@ -1216,7 +1216,7 @@ test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or 
     // A review that names no reading does not deliver its goal: it could not run, and says why.
     const silentAnchor = await goalOf(silent, 'No host runs over its cores');
     const refused = await review(silentAnchor, '{"reading": "", "shortfalls": []}');
-    expect(refused).toMatchObject({ state: 'could-not-run', reason: 'the goal reviewer named no reading of the outcome on the live pages' });
+    expect(refused).toMatchObject({ state: 'could-not-run', reason: 'the milestone reviewer named no reading of the outcome on the live pages' });
     expect((await read(silentAnchor.id)).goalReview).toMatchObject({ state: 'could-not-run' });
     expect((await read(silentAnchor.id)).goalReview?.evidence).toBeUndefined();
     // A delivered verdict stored with no reading, and one whose reading predates its item going live.
