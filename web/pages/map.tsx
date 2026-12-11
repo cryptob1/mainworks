@@ -52,8 +52,8 @@ export type ArchitectureReply = {
 
 /** GY-5166: how long a Map read waits before the header says the control plane has not answered, and how long before it is given up as failed. */
 const mapReadSlowMs = 10_000, mapReadGiveUpMs = 60_000;
-/** Plain header line while the Map's read has waited past `mapReadSlowMs` and nothing is drawn yet; it keeps the 'Reading…' the goal review's capture waits past. */
-const mapSlowLabel = `Reading the map… The control plane has not answered in ${mapReadSlowMs / 1000} seconds; it keeps waiting.`;
+/** Plain header line while the Map's read has waited past `mapReadSlowMs` and nothing is drawn yet: what is true, never a loading line. */
+const mapSlowLabel = `The control plane has not answered in ${mapReadSlowMs / 1000} seconds; it keeps waiting.`;
 
 /**
  * GY-5166: one Map read whose wait is seen. `waiting` turns true once `mapReadSlowMs` passed without an
@@ -434,7 +434,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   </div>;
 
   return <div className="map-page" data-map-page data-theme={theme} data-motion={motion ? 'on' : 'off'} style={mapThemeStyle(theme)}>
-    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : waiting ? mapSlowLabel : 'Reading the map…')}</span>}
+    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : waiting ? mapSlowLabel : '')}</span>}
       actions={town && <>
         <div className="map-switch" role="group" aria-label="Theme">
           {MAP_THEMES.map(key => <button key={key} type="button" data-map-theme={key} aria-pressed={theme === key} onClick={() => onPreference({ theme: key, view: chosen })}>{mapTheme(key).name}</button>)}
@@ -457,6 +457,8 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     {view === '2d' && (note || updated || chosen === '3d') && <p className="map-note map-fallback" data-map-fallback>
       {updated ? <>Mainworks was updated, <button type="button" className="text-button" data-map-reload onClick={() => location.reload()}>reload</button> to draw 3D.</> : note}</p>}
     <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
+      {/* GY-5725: the Map reads in its default look and names its own state while the slow control plane answers, never a loading line. */}
+      {!reply && !error && <EmptyState title="No map yet"><span data-map-not-loaded>The map has not loaded yet; it reads again every 5 seconds.</span></EmptyState>}
       {reply && !knowledge && reply.progress && <EmptyState title="Reading repository">
         <p data-map-progress-text>The map appears here automatically once all files are read.</p>
         <progress className="map-progress" data-map-progress value={reply.progress.read} max={Math.max(1, reply.progress.blobs)}/>
@@ -544,8 +546,9 @@ export default function MapPage(dashboard: Dashboard) {
   const [openAsk, setOpenAsk] = useState<AskView | null>(null);
   const [investigating, setInvestigating] = useState<string | null>(null);
   const [investigateError, setInvestigateError] = useState('');
-  // GY-5118: the viewer's theme and view. Null until the control plane answers, so the scene is built once, in the right look.
-  const [preference, setPreference] = useState<MapPreference | null>(null);
+  // GY-5725: the Map opens in its default look and takes the saved look when the control plane answers, so a slow answer never gates the page on a loading line.
+  const [preference, setPreference] = useState<MapPreference>(DEFAULT_MAP_PREFERENCE);
+  const chosen = useRef(false);
   const [saveError, setSaveError] = useState('');
   const [paused, setPaused] = useState(false);
   // GY-5118: each save waits for the one before it, so two quick choices are kept in the order made and the last one is what survives.
@@ -564,13 +567,14 @@ export default function MapPage(dashboard: Dashboard) {
   useEffect(() => {
     let active = true;
     void api('map-preferences').then(
-      (body: unknown) => { if (active) setPreference(mapPreferenceSchema.safeParse(body).data ?? { ...DEFAULT_MAP_PREFERENCE }); },
-      () => { if (active) { setPreference({ ...DEFAULT_MAP_PREFERENCE }); setSaveError('Your saved look could not be read, so the default is shown. Choose a look to save it.'); } });
+      (body: unknown) => { if (active && !chosen.current) setPreference(mapPreferenceSchema.safeParse(body).data ?? { ...DEFAULT_MAP_PREFERENCE }); },
+      () => { if (active) { if (!chosen.current) setPreference({ ...DEFAULT_MAP_PREFERENCE }); setSaveError('Your saved look could not be read, so the default is shown. Choose a look to save it.'); } });
     return () => { active = false; };
   }, [api]);
 
   /** Show the choice at once and keep it for the viewer; one line says so when it could not be kept. */
   const choose = (next: MapPreference) => {
+    chosen.current = true;
     setPreference(next);
     setSaveError('');
     // A viewer's look lasts this visit; a tokenless owner (GY-5349) keeps theirs as a signed-in session does.
@@ -655,8 +659,6 @@ export default function MapPage(dashboard: Dashboard) {
     }, (err: Error) => setInvestigateError(err.message)).finally(() => setInvestigating(null));
   };
 
-  // Until the viewer's choice is known there is nothing to draw in it: the page says it is reading.
-  if (!preference) return <div className="map-page" data-map-page aria-busy="true"><PageHeader title="Map" fact="Reading the map…"/></div>;
   const { theme, view } = preference;
 
   return <MapView

@@ -159,7 +159,7 @@ test('e2e:overview-goal-detail-loads — opening a goal lists open items within 
     closedFetchMode = 'hang';
     const hangStart = Date.now();
     await page.getByRole('button', { name: /^\d+ Awaiting release$/ }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Loading work…' })).toBeVisible({ timeout: 2_000 });
+    await expect(details.locator('[data-awaiting-release-read]'), 'Awaiting release names the merges it waits for, not a loading line').toBeVisible({ timeout: 2_000 });
     await expect(details).toContainText('Could not load work.', { timeout: 15_000 });
     expect(Date.now() - hangStart, 'Awaiting release shows failure text within 15 seconds').toBeLessThan(15_000);
     await expect(page.getByRole('status').filter({ hasText: /Loading/ })).toHaveCount(0);
