@@ -63,7 +63,7 @@ test('unit:goal-review-names-open-item — a finding that repeats an open item n
     return JSON.stringify({ shots });
   };
   const headless: HeadlessExec = async (_command, args, options) => {
-    const prompt = options.stdin ?? args.find(arg => arg.includes('You are the goal reviewer')) ?? '';
+    const prompt = options.stdin ?? args.find(arg => arg.includes('You are the milestone reviewer')) ?? '';
     prompts.push(prompt);
     // The judge names the open item a finding repeats, as the prompt asks, by the key the prompt listed.
     return JSON.stringify({ shortfalls: [
@@ -102,10 +102,10 @@ test('unit:goal-review-names-open-item — a finding that repeats an open item n
   assert.equal(created.length, 1, 'only the new finding is filed');
   assert.deepEqual(review.shortfalls.map(shortfall => [shortfall.text, shortfall.key]), [[repeated, 'GY-173'], [fresh, created[0]]], 'the report names the open item the repeated finding repeats, and the draft filed for the new one');
   const drafts = (await all()).filter(work => work.title.startsWith('Goal review:'));
-  assert.deepEqual(drafts.map(work => [work.title, work.stage, work.goal]), [[`Goal review: ${fresh}`, 'backlog', goal]], 'no draft repeats the open item');
+  assert.deepEqual(drafts.map(work => [work.title, work.stage, work.goal]), [[`Milestone review: ${fresh}`, 'backlog', goal]], 'no draft repeats the open item');
   // GY-5461: the repeated finding is one line on the open item it repeats.
   assert.deepEqual(((await all()).find(work => work.key === 'GY-173')!.agentRequests ?? []).map(note => [note.type, note.requestedBy, note.reason]),
-    [['note', coordinator.id, `The goal review of "${goal}" saw this again on its goal page: ${repeated} (screenshot ${goalShotName('releases', 390)})`]], 'the open item gains one line naming the goal and the screenshot');
+    [['note', coordinator.id, `The milestone review of "${goal}" saw this again on its goal page: ${repeated} (screenshot ${goalShotName('releases', 390)})`]], 'the open item gains one line naming the goal and the screenshot');
 });
 
 test('unit:goal-review-names-open-item — a key the reviewer names that is not an open item files a draft, and a board with no open item leaves the prompt as it was', () => {

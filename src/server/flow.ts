@@ -7,7 +7,7 @@ import { outcomeLimits, outcomeReadings, type OutcomeLimits, type OutcomeReading
 import { flowAttention, flowNumbers, flowWindows, type ReleaseCheckOutcome, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow, type LeadLoadReading, type ReactiveSource } from '../flow-numbers.js';
 import { deriveNotMoving, isReactiveItem, notMovingSubjects, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
 import { isBaseRepair, isGateRepair, isHotfix } from '../model/merge-queue.js';
-import { goalReviewPrefix } from '../model/goal-review.js';
+import { isReviewFinding } from '../model/goal-review.js';
 
 interface Queryable { query: (text: string, values: unknown[]) => Promise<{ rows: any[] }> }
 export const flowKinds = ['rework', 'merge.intent', 'merge.trial', 'merge.refused', 'merge.serve-revert', 'blocked', 'unblock', 'hold', 'ready', 'complete.base-failure'];
@@ -143,7 +143,7 @@ function ledgerEvents(ledger: readonly any[]): Map<string, FlowEvent[]> {
  */
 export function reactiveSource(item: Pick<Work, 'title' | 'criteria' | 'faultKey'>): ReactiveSource {
   const title = item.title ?? '', key = item.faultKey ?? '';
-  if (title.startsWith(goalReviewPrefix)) return 'goal review';
+  if (isReviewFinding(title)) return 'goal review';
   if (title.startsWith('Diagnostic failure on main: ') || key.startsWith('diagnostic:')) return 'diagnostic failure';
   if (/^(?:Flaky check on main: |Flake burst in )/.test(title) || /^flake(?:-burst)?:/.test(key)) return 'flaky check';
   if (isHotfix(item) || isBaseRepair(item) || title.startsWith('Known red on main: ') || key.startsWith('known-red:')) return 'main red or hotfix';
