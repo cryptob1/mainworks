@@ -4,7 +4,7 @@ import { NOW, boardWork, realDeliveredWork } from '../ui-board';
 import { dashboardWork } from '../../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../../src/model/dashboard-snapshot';
 import { goalName } from '../../src/model/project-memory';
-import { installApiFixture, signIn } from '../signed-in';
+import { answered, installApiFixture, signIn } from '../signed-in';
 import { serveXterm } from '../xterm';
 import { registry, costs, delivery } from './seed';
 
@@ -63,9 +63,17 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
   for (const [id, landmark] of Object.entries(landmarks)) {
     if (page.url().startsWith('http')) { await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); }); await page.goto('about:blank'); }
     current = id;
+    // Proof seam (GY-5713): under PAGES_SEEDED_REVIEW_CPU_STARVED the browser runs the Lead page at a sixtieth of its speed, as on a loaded host.
+    if (process.env.PAGES_SEEDED_REVIEW_CPU_STARVED && id === 'lead') {
+      await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 60 });
+      console.log('pages-seeded-review: the Lead page ran at a sixtieth of its speed');
+    }
+    // GY-5713: Lead reads its history only after its snapshot rendered; on a loaded host that gap outlasts network idle, so the spec waits for the read itself.
+    const history = id === 'lead' ? answered(page, 'work-snapshot', query => query.get('view') === 'closed') : null;
     await signIn(page, `#${id}`);
     await expect(landmark(), `${id} shows`).toBeVisible({ timeout: 15_000 });
     // The page's own reads, answered and each recorded, before the next page opens.
+    await history;
     await page.waitForLoadState('networkidle');
     await Promise.all([...recordings]);
   }
