@@ -48,7 +48,7 @@ test('e2e:planner-sees-delivered — on a running test install the planner promp
     // GY-5603: the flow line states approval to live and the Lead load in place of a trials count; this install tracks no deploys, so the merge is not yet live.
     const flowLine = prompt.split('\n').find(line => line.startsWith('6-hour flow:')) ?? '';
     assert.match(flowLine, /\(1 merges\)/, `the flow line counts the delivered merge:\n${flowLine}`);
-    assert.match(flowLine, /; no merge went live in 6 hours \(1 merged, not yet live\); Lead load (peak [\d.]+ on \d+ cores \(median [\d.]+\)|unmeasured)\.$/, flowLine);
+    assert.match(flowLine, /; no merge went live in 6 hours \(1 merged, not yet live\); Lead load (peak [\d.]+ on \d+ cores \(median [\d.]+\)|unmeasured); cost per merge not measured\.$/, flowLine);
     assert.doesNotMatch(flowLine, /trials/, 'the trials count is gone');
     assert.ok(prompt.includes('src/grown.ts (+300 lines)'), 'the growth commit counts toward the growing list');
     assert.ok(!prompt.includes('src/moved-into.ts'), 'a commit that only moved lines adds nothing to the file it moved them into');
