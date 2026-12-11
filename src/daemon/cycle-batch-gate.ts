@@ -240,7 +240,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     const input = createHash('sha256').update(JSON.stringify([proofs, files])).digest('hex'), e2e = e2eProofsOf(item);
     const { launchTrialRun, adoptTrialRun } = reads, detached = !!launchTrialRun && !!adoptTrialRun && !item.environments;
     const launch = () => launchTrialRun!({ key: gateKey, head: sha, mergeSha: sha, baseTip: base ?? null, changedFiles: [...files], proofs, e2eProofs: e2e, ...(item.reason ? { reason: item.reason } : {}),
-      reproduce: item.type !== 'chore', cores: null, ...(item.localOnly ? { localOnly: true } : {}), ...(item.boundOnly ? { boundOnly: true } : {}), ...trialShareAllowance(share, timeout, reads.cores) });
+      reproduce: item.type !== 'chore', cores: null, ...(item.localOnly ? { localOnly: true } : {}), ...(item.boundOnly ? { boundOnly: true } : {}), ...(item.trialHost ? { trialHost: item.trialHost } : {}), ...trialShareAllowance(share, timeout, reads.cores) });
     // Adoption precedes image preparation; only new runs checkpoint their directory.
     const detachedTrial = async (adopt: () => Promise<TrialRunHandle | null>, record: (handle: TrialRunHandle) => Promise<void>, onStep = step, gateCheck = false) => {
       let handle = await adopt();
