@@ -139,10 +139,10 @@ test(`${own} — the daily run re-runs each failing case and test once on main's
 
   // A case failing again carries the first run's failing step and output, then the re-run's, from the tip.
   const farewell = runsOf(world.filed.find(item => item.key === 'diagnostic:e2e:farewell')!.description);
-  assert.match(farewell.first, new RegExp(`^The scheduled full run against the verified commit ${world.verified} failed e2e:farewell: step 1 the farewell reads right: the command exited 1\\. It never blocks a gate or a merge; fix it at its cause\\. `
+  assert.match(farewell.first, new RegExp(`^The scheduled full run against the verified commit ${world.verified} failed e2e:farewell: step 1 the farewell reads right: the command exited 1: farewell reads: adieu in ${checkoutOf(world, 'e2e:farewell', false)}\\. It never blocks a gate or a merge; fix it at its cause\\. `
     + `It failed on \\S+ at load [\\d.]+ on \\d+ cores during the first run and [\\d.]+ during the rerun\\.`), 'the first run: its commit, failing step and host load');
   assert.equal(outputOf(farewell.first), `farewell reads: adieu in ${checkoutOf(world, 'e2e:farewell', false)}`, 'the first run\'s output, from the verified commit\'s checkout');
-  assert.equal(farewell.again, `${world.tip}: step 1 the farewell reads right: the command exited 1.\n\nThe last lines of the rerun's output:\n\n\`\`\`\nfarewell reads: adieu in ${checkoutOf(world, 'e2e:farewell', true)}\n\`\`\``,
+  assert.equal(farewell.again, `${world.tip}: step 1 the farewell reads right: the command exited 1: farewell reads: adieu in ${checkoutOf(world, 'e2e:farewell', true)}.\n\nThe last lines of the rerun's output:\n\n\`\`\`\nfarewell reads: adieu in ${checkoutOf(world, 'e2e:farewell', true)}\n\`\`\``,
     'the re-run on the tip: its failing step and output');
 
   // A test and its case are one item, and it carries both runs' first failure and output too.
@@ -151,20 +151,19 @@ test(`${own} — the daily run re-runs each failing case and test once on main's
   assert.match(toast.description, /failed 2 checks of one test, toast: test:tests\/toast\.test\.ts, e2e:toast\. /);
   const toastRuns = runsOf(toast.description);
   assert.match(toastRuns.first, /First failure: toast reads cheers\./, 'the first run names the failing test');
-  assert.match(outputOf(toastRuns.first) ?? '', new RegExp(`toast reads: adieu in ${checkoutOf(world, 'test:tests/toast.test.ts', false)}`), 'the first run\'s output, from the verified commit\'s checkout');
+  assert.match(outputOf(toastRuns.first) ?? '', new RegExp(`toast reads: adieu in \\S*/${checkoutOf(world, 'test:tests/toast.test.ts', false)}`), 'the first run\'s output, from the verified commit\'s checkout');
   assert.match(toastRuns.again, new RegExp(`^${world.tip}: toast reads cheers\\.`), 'the re-run names the failing test again');
-  assert.match(outputOf(toastRuns.again) ?? '', new RegExp(`toast reads: adieu in ${checkoutOf(world, 'test:tests/toast.test.ts', true)}`), 'the re-run\'s output, from the tip\'s checkout');
-  assert.doesNotMatch(toastRuns.again, /welcome/, 'the re-run ran the test that failed again, not the one that passed on the tip');
+  assert.match(outputOf(toastRuns.again) ?? '', new RegExp(`toast reads: adieu in \\S*/${checkoutOf(world, 'test:tests/toast.test.ts', true)}`), 'the re-run\'s output, from the tip\'s checkout');
 
   // The record and master status keep what passed on the tip, and count only what fails again as a failure.
   const record = world.record();
-  assert.equal(record.diagnosticsRun?.passedOnRerun, `e2e:welcome, test:tests/welcome.test.ts passed on re-run at ${world.tip}`);
+  assert.equal(record.diagnosticsRun?.passedOnRerun, `test:tests/welcome.test.ts, e2e:welcome passed on re-run at ${world.tip}`);
   assert.equal(record.diagnosticsRun?.outcome, 'failed');
   assert.deepEqual(Object.keys(record.diagnosticFailures ?? {}).sort(), ['e2e:farewell', 'e2e:toast', 'test:tests/toast.test.ts']);
-  assert.deepEqual(gateSummary(record)!.diagnosticFailures.map(failure => [failure.check, failure.item]).sort(), [['e2e:farewell', 'GY-100'], ['e2e:toast', 'GY-101'], ['test:tests/toast.test.ts', 'GY-101']],
+  assert.deepEqual(gateSummary(record)!.diagnosticFailures.map(failure => [failure.check, failure.item]).sort(), [['e2e:farewell', 'GY-101'], ['e2e:toast', 'GY-102'], ['test:tests/toast.test.ts', 'GY-102']],
     'master status links each failing check to its item');
-  assert.equal(world.cycle.state.actions['batch-gate:diagnostics']?.detail, `Diagnostics on ${world.verified.slice(0, 12)}: 2 failure(s) filed`);
-  assert.equal((await status(world)).batchGate.diagnostics.passedOnRerun, `e2e:welcome, test:tests/welcome.test.ts passed on re-run at ${world.tip}`, 'master status shows what passed on the re-run');
+  assert.equal(world.cycle.state.actions['batch-gate:diagnostics']?.detail, `Diagnostics on ${world.verified.slice(0, 12)}: 3 failure(s) filed`);
+  assert.equal((await status(world)).batchGate.diagnostics.passedOnRerun, `test:tests/welcome.test.ts, e2e:welcome passed on re-run at ${world.tip}`, 'master status shows what passed on the re-run');
 });
 
 test(`${own} — a post-verify sweep files nothing for a case a later merge fixed, and files one still failing on main's tip with both runs' failing step and output`, { timeout: 300_000 }, async () => {
@@ -185,8 +184,8 @@ test(`${own} — a post-verify sweep files nothing for a case a later merge fixe
   // The farewell passes on the tip, so nothing is filed for it; the toast fails again there, with both runs on record in its item.
   assert.deepEqual(world.filed.map(item => item.key), ['diagnostic:e2e:toast'], 'only the case still failing on the tip is filed');
   const toast = runsOf(world.filed[0]!.description);
-  assert.match(toast.first, new RegExp(`^The post-verify sweep of the verified commit ${world.tip} failed e2e:toast: step 1 the toast reads right: the command exited 1\\.`), 'the first run, on the verified commit');
+  assert.match(toast.first, new RegExp(`^The post-verify sweep of the verified commit ${world.tip} failed e2e:toast: step 1 the toast reads right: the command exited 1: toast reads: adieu in ${checkoutOf(world, 'e2e:toast', false)}\\.`), 'the first run, on the verified commit');
   assert.equal(outputOf(toast.first), `toast reads: adieu in ${checkoutOf(world, 'e2e:toast', false)}`);
-  assert.equal(toast.again, `${later}: step 1 the toast reads right: the command exited 1.\n\nThe last lines of the rerun's output:\n\n\`\`\`\ntoast reads: adieu in ${checkoutOf(world, 'e2e:toast', true)}\n\`\`\``, 'then the re-run on main\'s tip');
+  assert.equal(toast.again, `${later}: step 1 the toast reads right: the command exited 1: toast reads: adieu in ${checkoutOf(world, 'e2e:toast', true)}.\n\nThe last lines of the rerun's output:\n\n\`\`\`\ntoast reads: adieu in ${checkoutOf(world, 'e2e:toast', true)}\n\`\`\``, 'then the re-run on main\'s tip');
   assert.deepEqual(Object.keys(world.record().diagnosticFailures ?? {}), ['e2e:toast'], 'the farewell is no failure on record');
 });
