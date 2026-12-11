@@ -13,7 +13,7 @@ const flow = { goalMergesPerDay: 0, goalChainLeadMinutes: null, hours: 6, attemp
 const sixHourLine = (costPerMerge: string, flow6h: FlowNumbers | null = flow) =>
   plannerPrompt({ brief: null, flow6h, flow24h: flow6h && { ...flow6h, hours: 24 }, openTitles: [], now, costPerMerge }).split('\n').filter(line => /^\d+-hour flow:/.test(line));
 
-test('unit:planner-flow-cost — the 6-hour flow line shows cost per merge today and over 7 days from the per-shipped figure', () => {
+test('unit:tests/planner-flow-cost.test.ts — the 6-hour flow line shows cost per merge today and over 7 days from the per-shipped figure', () => {
   // Today: GY-1 cost $4.00. Three days ago: GY-2 cost $2.00. GY-3 never shipped: its $8.00 is not a merge's cost.
   const summary = costSummary([row('a', 'GY-1', 1_000_000, now - 60_000), row('b', 'GY-2', 500_000, now - 3 * day), row('c', 'GY-3', 2_000_000, now - 60_000)], registry, new Set(['GY-1', 'GY-2']), now, 7);
   const text = costPerMergeText(summary.windows);
@@ -24,7 +24,7 @@ test('unit:planner-flow-cost — the 6-hour flow line shows cost per merge today
   assert.match(sixHourLine(text, null)[0]!, /^6-hour flow: unavailable; cost per merge \$4\.00 today, \$3\.00 7 d\.$/);
 });
 
-test('unit:planner-flow-cost — with no cost recorded the flow line says cost per merge is not measured', () => {
+test('unit:tests/planner-flow-cost.test.ts — with no cost recorded the flow line says cost per merge is not measured', () => {
   for (const windows of [null, undefined, costSummary([], registry, new Set(), now, 7).windows,
     // A window with an unpriced session has no per-shipped figure: a part-priced figure would understate it.
     costSummary([row('a', 'GY-1', 1_000, now - 60_000, 'unknown-model')], registry, new Set(['GY-1']), now, 7).windows]) {
