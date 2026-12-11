@@ -8,12 +8,12 @@ import { e2eProofsOf, openFlakyItem, type MergeTrialRun } from '../merge-writer/
 import { baseStillFails, buildErrorLines, relandItemFor, revertMergeCommit, serveLandings, serveRangeCommits, tipRevertsMerge, trialAndPushRevert, type ServeRevertPorts } from '../merge-writer/serve-revert.js';
 import { scopeOf } from '../merge-writer/base-failure-hold.js';
 import { notCovered, servedPreviewCases } from '../merge-writer/served-previews.js';
-import { itemAlreadyFiled } from '../model/refusal.js';
 import { gateTrialKey as gateKey } from '../merge-writer/trial-load.js';
 import type { Work } from '../model.js';
 import type { FlakeBurstMachine } from '../model/flake-burst.js';
 import { smokeProof } from '../model/proof.js';
 import { configFile, readConfig, readConfigWithName } from '../model/repository-policy.js';
+import { itemAlreadyFiled } from '../model/refusal.js';
 import { judgeSmoke } from '../model/smoke-failure.js';
 import { onboardingCase } from '../onboarding-time.js';
 import { mainworksRepository } from '../scenarios.js';
@@ -161,7 +161,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     const repository = reads.gate?.repository ?? '';
     const result = await fileLoopFault(
       { work, now: reads.now(), createWork: reads.createWork, note: reads.note },
-      input.heldRevert ? heldRevertItem({ ...input, heldRevert: input.heldRevert }, reads.baseBranch, repository, capabilities) : gateFiledItem(input, reads.baseBranch, repository, capabilities),
+      input.hotfix ? heldRevertItem(input, input.hotfix, reads.baseBranch, repository, capabilities) : gateFiledItem(input, reads.baseBranch, repository, capabilities),
       input.description,
       // A recurrence after a done item goes under a key naming that item: the store holds the bare key for it.
       refile ? `${input.key}:${refile}` : input.key,

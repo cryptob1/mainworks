@@ -52,7 +52,7 @@ test('item-why-and-simplest: every built-in creator supplies both sentences, and
   const filed = {
     // The planner was deleted in GY-2875; the master files planned items itself, from its prompt below.
     'batch gate flaky/known-red filer': gateFiledItem({ title: 'Flaky test', description: 'd', key: 'flake:test:tests/a.test.ts' }, 'main', 'cryptob1/mainworks'),
-    'batch gate held-revert hotfix (GY-5626)': heldRevertItem({ title: 'Hotfix: main fails build since GY-2', description: 'Main fails the build.', key: 'held-revert:GY-2:build', heldRevert: { culprit: 'GY-2', check: 'build' } }, 'main', 'cryptob1/mainworks'),
+    'batch gate held-revert hotfix (GY-5626)': heldRevertItem({ title: 'Hotfix: main fails build since GY-2', description: 'Main fails the build.', key: 'held-revert:GY-2:build' }, 'build', 'main', 'cryptob1/mainworks'),
     'control-plane fault (reporter create upstream)': controlPlaneUpgradeItem({ failedStep: 'build', verified: 'a'.repeat(40) } as never),
     'stalled step filing': stepStallItem('dispatch', 'owner/project'),
     'onboarding filing': onboardingWorkRequest('c'.repeat(40), null, 'first'),

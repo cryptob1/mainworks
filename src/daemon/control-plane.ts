@@ -409,15 +409,14 @@ export const gateFiledItem = (
 
 /**
  * GY-5626: the priority-0 hotfix the batch gate files before it holds on a culprit's revert that does not
- * apply on main's tip. It is the gate filing for its check — its fix binds the proof `gateFiledItem` picks —
+ * apply on main's tip. It is the gate filing for `check` — its fix binds the proof `gateFiledItem` picks —
  * under a key per culprit and check, so a later hold notes the open item instead of filing another. Its
  * second criterion is the loop's own word that the check passes on main again. Titled `Hotfix: …`, it lands
  * while main is red (model/merge-queue.ts `isHotfix`).
  */
-export function heldRevertItem(input: { title: string; description: string; key: string; heldRevert: { culprit: string; check: string } }, baseBranch: string, repository: string, capabilities?: ProjectProofCapabilities): FaultItem {
-  const { culprit, check } = input.heldRevert, filed = gateFiledItem({ title: input.title, description: input.description, key: `held-revert:${check}` }, baseBranch, repository, capabilities);
+export function heldRevertItem(input: { title: string; description: string; key: string }, check: string, baseBranch: string, repository: string, capabilities?: ProjectProofCapabilities): FaultItem {
+  const filed = gateFiledItem({ title: input.title, description: input.description, key: `held-revert:${check}` }, baseBranch, repository, capabilities);
   const e2e = gateFiledE2e(`held-revert:${check}`, repository, capabilities);
   return { ...filed, faultKey: input.key, priority: 0,
     criteria: [filed.criteria[0]!, { id: 'AC-2', text: `The batch gate passes ${check} on main again and ${e2e.clause}`, proofs: [repairedProof, e2e.proof] }] };
 }
-

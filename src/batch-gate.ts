@@ -201,8 +201,8 @@ export interface GatePorts {
     knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]>): Promise<{ revertSha: string; knownRed?: string[] } | { held: string; unapplied?: UnappliedRevert } | { retry: string; revertSha?: string } | { alreadyRevertedAt: string }>;
   /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. `failures`: each check's last failure there, kept when a re-run passes, so a filing names what failed. `loads` (GY-5101): each failing check's host and load reading from its last run. */
   seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null>; failures?: Record<string, CheckFailure>; loads?: Record<string, HostLoad> };
-  /** `host`: the host cause a filing is for — the operator's fix and the sentence saying where it was hit — which the port routes as a Mainworks fault (GY-5085). `heldRevert` (GY-5626): the filing is the hotfix of a culprit's revert that does not apply, which the port builds as a priority-0 item. */
-  file(input: { title: string; description: string; key: string; refile?: string; heldRevert?: { culprit: string; check: string }; host?: { fix: string; found: string } }): Promise<{ item: string | null } | void>;
+  /** `host`: the host cause a filing is for — the operator's fix and the sentence saying where it was hit — which the port routes as a Mainworks fault (GY-5085). `hotfix` (GY-5626): the check a culprit's revert does not apply for, which the port builds as the priority-0 hotfix. */
+  file(input: { title: string; description: string; key: string; refile?: string; hotfix?: string; host?: { fix: string; found: string } }): Promise<{ item: string | null } | void>;
   faultDedup?(key: string): boolean;
   open?(item: string): boolean;
   flaky?(check: string): string | null;
@@ -359,7 +359,7 @@ const heldRevertFiling = (ports: Pick<GatePorts, 'seen'>, tip: string, check: st
   const failure = ports.seen?.failures?.[`${tip} ${check}`];
   const step = stepLabel(ports.seen?.steps?.[`${tip} ${check}`]) ?? sharedBuildStep(failure?.detail) ?? null;
   return {
-    key: `held-revert:${unapplied.key}:${check}`, title: `Hotfix: main fails ${check} since ${unapplied.key}`, heldRevert: { culprit: unapplied.key, check },
+    key: `held-revert:${unapplied.key}:${check}`, title: `Hotfix: main fails ${check} since ${unapplied.key}`, hotfix: check,
     description: [
       `Main's tip ${short(tip)} fails ${check} since ${unapplied.key}'s merge ${short(unapplied.mergeSha)}, and the batch gate cannot take that merge back out: its revert does not apply cleanly on ${short(unapplied.at)}, conflicting at ${unapplied.paths.join(', ')}.${step ? ` It failed at ${step}.` : ''}`,
       `Fix main so ${check} passes on its tip again: resolve the conflict on those paths and take the merge back out, or fix the failure forward. Until then the batch gate holds every release.${failureText(failure)}`,
