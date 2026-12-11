@@ -80,12 +80,11 @@ export function hostWaiting(state: Pick<DaemonState, 'cpuPressure'>): string | n
 }
 
 /** The one status line master status carries while launches wait — the host's load or growing swap (GY-5698), else PSI pressure (GY-3501) — or null when nothing holds them. */
-export function cpuWaiting(state: Pick<DaemonState, 'cpuPressure'>): string | null {
-  const host = hostWaiting(state);
-  if (host) return host;
+export const cpuWaiting = (state: Pick<DaemonState, 'cpuPressure'>): string | null => hostWaiting(state) ?? pressureWaiting(state);
+/** GY-3501: PSI pressure over its ceiling, which holds every launch. */
+export function pressureWaiting(state: Pick<DaemonState, 'cpuPressure'>): string | null {
   const cpu = state.cpuPressure;
-  if (cpu?.avg60 != null && cpu.avg60 > cpuPressureCeiling) return `launches waiting: CPU pressure ${Math.round(cpu.avg60)} percent`;
-  return null;
+  return cpu?.avg60 != null && cpu.avg60 > cpuPressureCeiling ? `launches waiting: CPU pressure ${Math.round(cpu.avg60)} percent` : null;
 }
 export const cpuPressureHeld = (state: Pick<DaemonState, 'cpuPressure'>) => cpuWaiting(state) !== null;
 /** GY-3501: the implementation hold is the launch hold — heat never holds a worker on its own. */
