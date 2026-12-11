@@ -5,11 +5,12 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
-import { TrialHeatError } from '../src/merge-writer/trial-load.js';
+import { TrialHeatError, trialStartOrder, trialStartWho, gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { serializeTrialError } from '../src/merge-writer/trial-run.js';
 import { acquireVerificationSlot, projectVariable } from '../src/master/verification-slots.js';
 import { gateWorld, passingTrial } from './helpers/gate-world.js';
 import { hwmonFixture } from './helpers/heat-hold.js';
+import { trialDockerHost } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 import { patchEnv } from './helpers/env.js';
@@ -125,6 +126,23 @@ test('e2e:batch-gate-slot-priority — with every heavy-job slot held by merge t
     assert.equal(afterPass.lastOutcome?.outcome, 'verified');
     assert.equal(afterPass.inFlight, null);
   }
+});
+
+test('e2e:batch-gate-slot-priority — a release check queued behind a running diagnostic sweep takes the next freed container slot ahead of the queued sweep, and its wait names the real holder', { timeout: 120_000 }, async () => {
+  const host = await trialDockerHost('gate-slot-priority-sweeps');
+  try {
+    // The sweeps are the batch gate's post-verify diagnostics: their launchers queue as merge trials, never in the release check's half.
+    const sweep = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap: 1, holder: 'sweep of an earlier commit', pollSeconds: 0.05 }));
+    await until(async () => await host.started() === 1, 'the sweep holds the one container slot', 15_000, 50);
+    const release = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, false)], { cap: 1, holder: 'release check of main\'s tip', pollSeconds: 0.05 }));
+    await until(() => release.said().includes('waiting: the machine-wide cap of 1 trial containers is reached (held by sweep of an earlier commit)'), 'the release check waits on the real holder, naming it', 15_000, 50);
+    const queued = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap: 1, holder: 'sweep queued after the release check', pollSeconds: 0.05 }));
+    await until(() => queued.said().includes('waiting'), 'the next sweep queues behind the release check', 15_000, 50);
+    await host.end(sweep.child);
+    await until(() => release.said().includes('starting'), 'the release check takes the freed slot ahead of the sweep', 15_000, 50);
+    await sleep(300);
+    assert.equal(queued.said().includes('starting'), false, 'the queued sweep starts only after the release check');
+  } finally { await host.close(); }
 });
 
 test('unit:trial-heat-error-serialization — TrialHeatError carries its failed files through serializeTrialError', () => {

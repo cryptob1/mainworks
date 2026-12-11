@@ -20,7 +20,7 @@ import { supportsCheckImages, supportsNetworkedE2e } from '../host-shim.js';
 import { HostDroppedError, isOverloadedHost, overloadedHostReason, readShardHosts, recordHeatFallback, rereadHotHosts, shardSshSession, type ShardSshSession, realFreeCores, remoteShardSession, shardHosts, underHeatLimit, readyHost, hostNotReadyReason, type HostReading } from './remote-shards.js';
 import { repositoryTrialImage, trialDockerfile, TrialRepositoryImageError } from './repository-trial-image.js';
 import { checkServiceVariables, startCheckServices, tcpAcceptProbe, type CheckServices } from '../compose-preview.js';
-import { gateTrialKey, trialLoad, trialStartOwner } from './trial-load.js';
+import { gateTrialKey, trialLoad, trialStartOwner, trialStartWho } from './trial-load.js';
 import { setting } from '../setting.js';
 import { errorMessage, networkPoolFault, type Ended } from './trial-log.js';
 import { type TrialAttempt } from './trial-attempt-log.js';
@@ -149,7 +149,8 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
     // GY-4226: give concurrent local trials sharing a kept tree their own private .mainworks bind mount.
     const keptOverlays: [string, string][] = a.kept ? [[await mkdtemp(join(a.checkout!.directory, 'state-')), join(a.kept, '.mainworks')]] : [];
     if (a.kept) await mkdir(join(a.kept, '.mainworks'), { recursive: true });
-    a.boundary = trialContainerBoundary([a.checkout!.directory, a.place, a.kept, a.temporary, a.home], [...trialContainerDependencies(a.input.root), ...(a.warm ? [a.warm] : [])], Date.now() + a.remaining(), { ...await trialLoad(a.input.root, a.input.key === gateTrialKey ? 'gate' : 'merge', a.cpu.cores(), a.input.cores ?? availableParallelism()), owner: trialStartOwner(a.input.root, a.input.mergeSha) }, chosen ?? undefined, keptOverlays);
+    a.boundary = trialContainerBoundary([a.checkout!.directory, a.place, a.kept, a.temporary, a.home], [...trialContainerDependencies(a.input.root), ...(a.warm ? [a.warm] : [])], Date.now() + a.remaining(), { ...await trialLoad(a.input.root, trialStartWho(a.input.key, a.input.sweep), a.cpu.cores(), a.input.cores ?? availableParallelism()),
+      owner: trialStartOwner(a.input.root, a.input.mergeSha), holder: `${a.input.key === gateTrialKey ? (a.input.sweep ? 'sweep' : 'release check') : 'merge trial'} ${a.input.mergeSha.slice(0, 12)}` }, chosen ?? undefined, keptOverlays);
     a.wrapper = a.boundary(); a.unqueued = a.boundary(undefined, false); a.runImage = chosen ?? undefined;
   };
   const prepareRemote = async (): Promise<TrialRun | boolean> => {
