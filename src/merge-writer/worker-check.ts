@@ -88,7 +88,8 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
   // GY-5609: with no build machine the check runs nothing and passes its head, so the build gate does not refuse every head: the merge trial alone checks it, as before.
   if (!readMachines(directory)?.some(machine => !machine.local)) return { head, host: '', passed: true, failures: [], output: 'This install has no build machine, so check trial runs nothing: the merge trial alone checks this head.' };
-  const deadline = Date.now() + workerVerificationTimeoutMs;
+  // GY-5794: the limit counts from when a build machine starts the check; waiting for one never uses it up.
+  let deadline = Infinity;
   const readCap = () => typeof input.trialCap === 'function' ? input.trialCap() : (input.trialCap ?? null);
   // GY-5591: a priority-0 item's check (the fix for a red main) does not wait for the release check's first claim on trial slots.
   const ahead = work.priority === 0;
@@ -107,7 +108,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
     while (!taken) {
       input.signal?.throwIfAborted();
-      if (Date.now() >= deadline) throw new Error('No build machine was free for 55 minutes: run check trial again later');
+      if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
       await sleep(input.pollMs ?? 15_000);
       taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
     }
@@ -118,6 +119,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   };
   input.signal?.throwIfAborted();
   let held: Awaited<ReturnType<typeof take>> | null = await take();
+  deadline = Date.now() + workerVerificationTimeoutMs;
   const host = held.host;
   input.onHost?.(host);
   const yieldHost = {
