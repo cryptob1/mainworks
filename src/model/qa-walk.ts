@@ -6,6 +6,7 @@
 // (route, symptom). A finding whose key matches an open item adds its page to that item instead.
 import type { Work } from './work.js';
 import { isDelivered } from './closure.js';
+import { isReviewFinding } from './goal-review.js';
 
 /** The symptom classes the walk files under. */
 export const qaSymptoms = ['stuck_loading', 'auth_splash', 'error_text', 'overlap', 'sideways_scroll', 'feature_broken'] as const;
@@ -121,7 +122,7 @@ const weekMs = 7 * 24 * 3_600_000;
  * reached the owner though every check passed it.
  */
 const ownerFound = (item: Pick<Work, 'type' | 'faultKey' | 'origin' | 'title'>) =>
-  item.type === 'bug' && !item.faultKey && item.origin !== 'planner' && !(item.origin && typeof item.origin === 'object' && 'reviewFollowUps' in item.origin) && !item.title.startsWith('Goal review:');
+  item.type === 'bug' && !item.faultKey && item.origin !== 'planner' && !(item.origin && typeof item.origin === 'object' && 'reviewFollowUps' in item.origin) && !isReviewFinding(item.title);
 /**
  * The two numbers lead status shows: owner-found bugs in the last week, and the walker's precision, the
  * share of its settled filings that merged as real fixes.
