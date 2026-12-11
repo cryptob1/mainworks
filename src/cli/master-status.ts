@@ -2,7 +2,7 @@
 import { outcomeLine } from '../outcome-limits.js';
 import { leadSandboxLine } from '../master/launch.js';
 import type { pendingWorkerVerifications } from '../server/worker-verification-queue.js';
-import type { PlaneRead } from '../server/work-view.js';
+import { settledDeliveries, type PlaneRead } from '../server/work-view.js';
 import { latestReleaseNote, releaseNotesPath } from '../release-notes.js';
 import { type MasterConfig } from '../master/profiles.js';
 import { inspectWorkerCredentials } from '../master/config.js';
@@ -181,9 +181,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     notMoving: Array.isArray(body?.notMoving) ? body.notMoving as NotMovingItem[] : [],
     held: Array.isArray(body?.held) ? body.held as HeldItem[] : [],
   }), () => ({ notMoving: [] as NotMovingItem[], held: [] as HeldItem[] }));
-  // GY-5720: the read names the settled-deliveries view in its own path. A caller that forwards no view header (a
-  // stand-in answering by path alone) then still receives the closed items lead status counts.
-  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot?view=bounded') as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
+  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot', undefined, undefined, settledDeliveries) as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
     if (typeof error?.status === 'number') throw error;
     unreachable = error instanceof Error ? error.message : String(error);
     return { work: [] as Work[], now: new Date().toISOString(), workerVerifications: [] };
