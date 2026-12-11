@@ -149,11 +149,11 @@ test('integration:smoke-runs-at-batch-gate — a batch adopted across a restart 
   assert.deepEqual(broken.reverted, ['GY-2'], 'the bisect reverts the merge that broke the new step');
 });
 
-test('integration:smoke-runs-at-batch-gate — the create-work-item case carries a step that runs this proof against the candidate', async () => {
-  // A feature adds or changes the e2e case its criteria name: the bound proof is a step of create-work-item, so the merge trial and the batch gate run it.
-  const { definition } = await loadCase(process.cwd(), 'e2e/cases/create-work-item.json');
+test('integration:smoke-runs-at-batch-gate — the release-gate case carries a step that runs this proof against the candidate', async () => {
+  // A feature adds or changes the e2e case its criteria name: the bound proof is a step of release-gate, so the merge trial and the batch gate run it.
+  const { definition } = await loadCase(process.cwd(), 'e2e/cases/release-gate.json');
   const step = definition.steps.find(entry => entry.kind === 'command' && entry.run.includes('tests/smoke-runs-at-batch-gate.test.ts'));
-  assert.ok(step, `create-work-item has ${definition.steps.length} steps and none runs the bound proof`);
+  assert.ok(step, `release-gate has ${definition.steps.length} steps and none runs the bound proof`);
   assert.equal(step.kind === 'command' && step.run, "test ! -e tests/smoke-runs-at-batch-gate.test.ts || node --import tsx tests/helpers/run-tests.ts tests/smoke-runs-at-batch-gate.test.ts");
   assert.ok(step.kind === 'command' && (step.timeoutSeconds ?? 0) >= 300, 'the step has time for the real loop it runs');
 });
