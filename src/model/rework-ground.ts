@@ -24,6 +24,8 @@ export function trialFailedGround(work: Pick<Work, 'candidate' | 'mergeLedger'>)
 export type ReworkStation = 'review' | 'product review' | 'merge trial' | 'acceptance' | 'base moved';
 export const attemptSummaryMax = 200;
 const reworkCapLimit = 3;
+/** Worker sessions an item gets between Lead decisions before dispatch holds for the Lead. */
+const sessionBudget = 6;
 
 export type ReworkHistoryEntry = { attempt: number; reason: string; binding: string | null; at: string };
 
@@ -65,18 +67,38 @@ function reworkCapRefusals(work: Pick<Work, 'stage' | 'reworkHistory'>): ReworkH
   return work.reworkHistory.slice(start).filter(entry => !isBaseMovedRework(entry));
 }
 
-/** Whether automatic launches are held for the Lead after reaching the 3-refusal cap. */
-export const reworkCapHeld = (work: Pick<Work, 'stage' | 'reworkHistory'>): boolean =>
-  reworkCapRefusals(work).length >= reworkCapLimit;
+type CapWork = Pick<Work, 'stage' | 'reworkHistory' | 'epoch' | 'lease' | 'submission' | 'reworkRequested'>;
 
-/** The status line `master status` shows for an item held at the rework cap. */
-export const reworkCapLabel = (work: Pick<Work, 'stage' | 'reworkHistory'>): string =>
-  `needs the Lead: failed ${reworkCapRefusals(work).length} times`;
+/**
+ * Worker sessions since the last Lead decision: every claim raises the epoch, and a Lead decision records the epoch it
+ * was made at. Sessions that time out, stop idle or park count too, which the refusal cap does not see.
+ */
+const sessionsSinceLead = (work: Pick<Work, 'epoch' | 'reworkHistory'>): number =>
+  work.epoch - (work.reworkHistory?.findLast(entry => entry.binding === null)?.attempt ?? 0);
 
-/** The one decision raised for the master when an item hits the 3-refusal cap. */
-export function reworkCapCause(work: Pick<Work, 'id' | 'key' | 'stage' | 'reworkHistory'>): { key: string; detail: string } | null {
+/** Whether an item waiting for its next worker session has used its budget of sessions since the last Lead decision. */
+const sessionBudgetSpent = (work: CapWork): boolean =>
+  work.stage !== 'done' && !work.lease && (!work.submission || !!work.reworkRequested) && sessionsSinceLead(work) >= sessionBudget;
+
+/** Whether automatic launches are held for the Lead after reaching the 3-refusal cap or the session budget. */
+export const reworkCapHeld = (work: CapWork): boolean =>
+  reworkCapRefusals(work).length >= reworkCapLimit || sessionBudgetSpent(work);
+
+/** The status line `master status` shows for an item held at the rework cap or the session budget. */
+export const reworkCapLabel = (work: CapWork): string => reworkCapRefusals(work).length >= reworkCapLimit
+  ? `needs the Lead: failed ${reworkCapRefusals(work).length} times`
+  : `needs the Lead: ${sessionsSinceLead(work)} sessions without a merge`;
+
+/** The one decision raised for the master when an item hits the 3-refusal cap or the session budget. */
+export function reworkCapCause(work: Pick<Work, 'id' | 'key'> & CapWork): { key: string; detail: string } | null {
   const refusals = reworkCapRefusals(work);
-  if (refusals.length < reworkCapLimit) return null;
+  if (refusals.length < reworkCapLimit) {
+    if (!sessionBudgetSpent(work)) return null;
+    return {
+      key: `session-budget:${work.id}`,
+      detail: `${work.key}: Held after ${sessionsSinceLead(work)} sessions without a merge: split it or change the approach. Decide one of: change the approach (mainworks master rework ${work.key} REASON), split into smaller items (mainworks master create FILE and close ${work.key}), or park with a summary (mainworks master hold ${work.key} REASON or mainworks master close ${work.key} REASON).`,
+    };
+  }
   const listed = refusals.map((entry, index) => `(${index + 1}) Attempt ${entry.attempt} (${reworkStation(entry)}): ${oneLineSummary(entry.reason, attemptSummaryMax)}`).join('; ');
   return {
     key: `rework-cap:${work.id}`,

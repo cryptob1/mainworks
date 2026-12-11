@@ -296,7 +296,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const cooled = state ? launchCooldownAttention(state, now) : [];
   const reworkCaps = open.flatMap(item => {
     const cap = reworkCapCause(item);
-    return cap ? [{ subject: item.key, text: cap.detail, next: `Revise requirements (mainworks master requirements ${item.key} FILE REASON), split (mainworks master create FILE), or park (mainworks master hold ${item.key} REASON)` }] : [];
+    return cap ? [{ subject: item.key, text: cap.detail, next: `${cap.key.startsWith('session-budget:') ? `Change the approach (mainworks master rework ${item.key} REASON)` : `Revise requirements (mainworks master requirements ${item.key} FILE REASON)`}, split (mainworks master create FILE), or park (mainworks master hold ${item.key} REASON)` }] : [];
   });
   const reworked = reworkAttention(open.filter(item => !reworkCapHeld(item)));
   // GY-3331: a product review that could not run, one line per item — the fault is the launch's

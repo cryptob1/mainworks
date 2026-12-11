@@ -88,7 +88,7 @@ async function reviseRequirements(engine: Engine, db: PoolClient, actor: Princip
     const at = now.toISOString(), reason = `Requirements revised: ${data.reason}`;
     work.reworkRequested = true;
     work.lastRework = { reason, binding: null, at };
-    work.reworkHistory = [...(work.reworkHistory ?? []), { attempt: work.submission.epoch, reason, binding: null, at }];
+    work.reworkHistory = [...(work.reworkHistory ?? []), { attempt: work.epoch, reason, binding: null, at }];
   }
 
 }
