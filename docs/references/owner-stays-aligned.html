@@ -443,9 +443,9 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .grill-section>.text-button{margin-top:var(--space-2)}
 
 
-/* A reference design reads as a draft: the banner above the dashboard, and the state gallery under the page. */
-.draft-banner{padding:9px max(2vw,14px);background:#1b1a12;border-bottom:1px solid #3d3820;font-size:14px;color:var(--text-2)}
-.draft-banner b{color:var(--blocked)}
+/* The banner above the dashboard names the design and nothing else: its state and the owner's decisions are the Goals page's, which
+   reads them from the ledger. The state gallery sits under the page. */
+.reference-banner{padding:9px max(2vw,14px);background:var(--raised);border-bottom:1px solid var(--border);font-size:var(--type-body);color:var(--text-2)}
 .reference-states{display:flex;flex-direction:column;gap:var(--space-3)}
 .reference-states>h2{margin:0;font-size:var(--type-item)}
 .states{display:grid;gap:var(--space-3);grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
@@ -463,7 +463,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 @media(max-width:575px){.nav-optional{display:none}}
 
 </style></head><body>
-<div class="draft-banner">Draft for the Grill me page (GY-5756), drawn on the real install's data. <b>Approve or ask for changes in chat.</b></div>
+<div class="reference-banner">Reference design for the Grill me page (GY-5756), drawn on the real install's data.</div>
 <div class="shell">
   <header class="main-top-bar">
     <a class="brand-link" href="#overview"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--raised)" stroke="var(--shipped)"/><path d="M8 23V9l8 8 8-8v14" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="brand-name">mainworks</span></a>

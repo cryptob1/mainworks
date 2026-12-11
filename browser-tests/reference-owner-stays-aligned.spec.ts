@@ -12,7 +12,9 @@ import { startPlane } from './signed-in';
 
 // GY-5769: the owner approves the Grill me page's look before GY-5756 builds it. The reference is
 // one static HTML file on the real install's data: real features and item keys, a real screenshot,
-// and the dashboard's own styles. The Lead's reference list must show it as Draft for the goal.
+// and the dashboard's own styles. The owner approved this draft in chat on 12-11, so its banner
+// names the design and asks for no decision: the state is the Goals page's, which reads it from the
+// ledger, where the reference stays Draft until the Lead records that approval once this merges.
 
 const referencePath = 'docs/references/owner-stays-aligned.html';
 const file = resolve(referencePath);
@@ -22,6 +24,7 @@ const shots = 'test-results/screenshots/reference-owner-stays-aligned';
 const realData = {
   feature: 'Cut rework at the source',
   item: 'GY-5640',
+  // GY-5640's title as the approved card shows it: its opening clause, cut to one line.
   title: 'Goal review: On the Lead page the Latest update card cuts off its newest line',
   answered: [
     ['keep', 'Checks proven by outcomes', 'GY-5662'],
@@ -37,6 +40,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.goto(pathToFileURL(file).href, { waitUntil: 'load' });
     await expect(page.locator('main.main h1')).toHaveText('Grill me');
     await expect(page.getByText('3 questions about what shipped')).toBeVisible();
+    // The owner approved this draft in chat on 12-11: the banner names the design; it no longer reads as a draft or asks for a decision.
+    const banner = page.locator('.reference-banner');
+    await expect(banner).toContainText('Reference design for the Grill me page');
+    await expect(banner).not.toContainText('Draft');
+    await expect(banner).not.toContainText('Approve');
 
     // The dashboard's own styles, not a look-alike: Night Yard's background, surface and type.
     const styles = await page.evaluate(() => {
@@ -119,7 +127,9 @@ test('e2e:reference-owner-stays-aligned — AC-1: the Lead reference list shows 
       credentialFile,
       cliPath: resolve('bin/mainworks.mjs'),
     }), null, 2));
+    chmodSync(join(cliRoot, '.mainworks', 'master.json'), 0o600);
 
+    // No decision is recorded against this file yet: the Lead records the owner's chat approval once GY-5769 merges.
     const listed = JSON.parse(await runCliIn(cliRoot, ['lead', 'reference', 'list'])) as { references: { goal: string; path: string; state: string; history: unknown[] }[] };
     expect(listed.references, 'one reference file on main').toHaveLength(1);
     expect(listed.references[0]).toMatchObject({ path: referencePath, state: 'draft', history: [] });
