@@ -174,7 +174,10 @@ export async function piKeyEnvironment(home: string | null, modelId: string | nu
   if (!home || !provider) return {};
   let key: unknown;
   try { key = JSON.parse(readFileSync(resolve(home, 'auth.json'), 'utf8'))?.[provider]?.key; } catch { return {}; }
-  if (typeof key !== 'string' || !key.startsWith('!')) return {};
+  const variable = providerKeyVariable(provider);
+  // GY-5738: a key auth.json holds as itself rides in the environment too, so it reaches a session whatever home it reads.
+  if (typeof key !== 'string' || !key.trim()) return {};
+  if (!key.startsWith('!')) return { [variable]: key.trim() };
   const command = key.slice(1), readPath = keyCommandPath(command);
   const value = await runKeyCommand(command, provider === 'zai');
   if (!value) {
@@ -182,7 +185,32 @@ export async function piKeyEnvironment(home: string | null, modelId: string | nu
       ? `not logged in: ${readPath} gave no ${provider} key`
       : `not logged in: ${home}/auth.json ${provider} key command answered nothing`);
   }
-  return { [`${provider.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`]: value };
+  return { [variable]: value };
+}
+const providerKeyVariable = (provider: string) => `${provider.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`;
+
+/**
+ * GY-5738: the key a Pi session on `account` needs for its model, in the variable Pi reads: the
+ * registry's key file, the account's auth.json key (a `!` command run here, or the key itself, Z.AI's
+ * other spellings included), or a custom provider's key in its models.json, which Pi reads itself.
+ * An account with none throws why, so a launch moves to the next account instead of starting keyless.
+ */
+export async function piLaunchKeyEnvironment(account: Pick<FleetLaunchAccount, 'name' | 'home' | 'key'>, modelId: string | null, environment: Record<string, string> = {}): Promise<Record<string, string>> {
+  const provider = modelId?.split('/')[0];
+  if (!provider) return {};
+  const variable = providerKeyVariable(provider);
+  const own = accountKeyEnvironment(account);
+  if (Object.keys(own).length) return own;
+  const auth = await piKeyEnvironment(account.home, modelId);
+  if (auth[variable]) return auth;
+  const zai = provider === 'zai' ? await accountZaiKey({ name: account.name, credential: {} as FleetAccount['credential'] }, 'pi', account.home) : null;
+  if (zai) return { [variable]: zai };
+  if (environment[variable]) return {};
+  let models: unknown;
+  try { models = account.home ? JSON.parse(readFileSync(resolve(account.home, 'models.json'), 'utf8'))?.providers?.[provider]?.apiKey : null; } catch { models = null; }
+  // models.json's apiKey is the key itself, or the name of a variable Pi reads it from (usable only when the launch sets it).
+  if (typeof models === 'string' && models.trim() && (!/^[A-Z][A-Z0-9_]*$/.test(models.trim()) || environment[models.trim()])) return {};
+  throw new Error(`${account.name} has no ${provider} key for ${modelId}: ${account.home ?? 'its home'} names none in auth.json or models.json, and the registry names no key file`);
 }
 
 /**

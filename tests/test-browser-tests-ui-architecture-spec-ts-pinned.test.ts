@@ -10,8 +10,8 @@ const spec = () => readFileSync(join(process.cwd(), 'browser-tests/ui-architectu
 // 24 cores, and again at load 65.6. Its slow-read case counts the page's reads of /api/architecture across a reload: the
 // count began before the reload, so the read the page being left asked on its 5 s poll counted as one asked behind the
 // slow one (2 where the case allows 1), and `arrived()` resolved on that vanished read, starting the wait for the header
-// before the reloaded page had asked anything — the header was still 'Reading the map…' when the wait for its 10 s line
-// gave out. A counter now starts again at the document the reload serves, so it holds the reads of the page now shown.
+// before the reloaded page had asked anything — the wait for the page's 10 s line then gave out before the line showed.
+// A counter now starts again at the document the reload serves, so it holds the reads of the page now shown.
 test('unit:test-browser-tests-ui-architecture-spec-ts-pinned — a read counter starts again at the document a reload serves, so the page being left\'s last read is not counted', () => {
   const reads = spec().split('const reads = (path: string) => {')[1]?.split('\n  };')[0] ?? '';
   assert.ok(reads.length > 0, 'the counter is found');
@@ -20,10 +20,10 @@ test('unit:test-browser-tests-ui-architecture-spec-ts-pinned — a read counter 
   assert.match(reads, /off: .*page\.off\('response', served\)/, 'off() stops following documents too');
 });
 
-// GY-5741: the same case waits for the page's 'Reading the map… The control plane has not answered in 10 seconds'
-// line. The page says it 10 s after its own read began, and the wait after the reload allowed 2 s of test budget for
-// that timer on a host at load 65-73; the same line's wait at 390 px already allowed 20 s. Every wait now allows 20 s,
-// and the answer that draws still arrives first: a page that never showed the line fails the wait.
+// GY-5741: the same case waits for the page's 'The control plane has not answered in 10 seconds' line. The page says it
+// 10 s after its own read began, and the wait after the reload allowed 2 s of test budget for that timer on a host at
+// load 65-73; the same line's wait at 390 px already allowed 20 s. Every wait now allows 20 s, and the answer that draws
+// still arrives first: a page that never showed the line fails the wait.
 test('unit:test-browser-tests-ui-architecture-spec-ts-pinned — every wait for the slow-read header allows the page\'s 10 s and a loaded host\'s lag', () => {
   const text = spec();
   assert.match(text, /const slowWait = \{ timeout: 20_000 \};/, 'one allowance for the line');

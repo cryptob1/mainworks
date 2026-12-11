@@ -339,7 +339,7 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
   world.engine.leaseSeconds = 3600;
   // GY-5741: these counters outlive the reloads below, and the page being left asks one more read on its 5 s poll before the
   // reload takes it. Counted, that made a slow read look like two and started the wait for the header before the page
-  // reloaded to had asked anything, so on a loaded host the header was still 'Reading the map…' 12 s later. The document
+  // reloaded to had asked anything, so on a loaded host the line was still not there when its wait gave out. The document
   // the reload serves starts the count again, so a counter holds the reads of the page now shown.
   /** The page's reads of one /api path since the page's document was last served: how many, and a wait for the first. */
   const reads = (path: string) => {
@@ -356,7 +356,7 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
   const refusing = (error: string) => (route: Route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error }) });
   /** A read that is never answered. */
   const hung = () => { /* never fulfilled */ };
-  const slowLabel = 'Reading the map… The control plane has not answered in 10 seconds; it keeps waiting.';
+  const slowLabel = 'The control plane has not answered in 10 seconds; it keeps waiting.';
   // GY-5741: the page says so 10 s after its own read began, and a loaded host runs that timer late, so each wait for the
   // line allows 20 s; the answer that draws still comes first, or the line never shows and the wait fails.
   const slowWait = { timeout: 20_000 };
@@ -396,7 +396,7 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
     await page.screenshot({ path: `${shots}/real-size-1280.png`, fullPage: true });
     opening.off();
 
-    // A busy control plane answers after 14 s: the header says so at 10 s instead of 'Reading the map…', no second read is
+    // A busy control plane answers after 14 s: the header says so at 10 s and is never a loading line, no second read is
     // asked behind the first, and the slow answer still draws.
     const slow = delayed(14_000), slowReads = reads('/api/architecture');
     await context.route('**/api/architecture', slow);
