@@ -381,7 +381,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // GY-5074: one line while a Builder launch waits for a machine under its core count, naming each machine and its load;
   // GY-5434: and each account's refusal the dispatch collected, so the Lead reads the real cause, not the last account tried.
   const loadWait = latestLoadWait(state?.actions);
-  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `No machine has load headroom for a new Builder: ${loadWaitDetailOf(loadWait.detail)}`, next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
+  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `New Builders wait: ${loadWaitDetailOf(loadWait.detail)}`, next: 'Nothing to do: the next Builder starts once a compute host or the lead host has room' }] : [];
   const overloadAttention = overloaded(state?.sessions ?? [], now).map(session => ({ subject: session.name ?? session.unit, text: `Overload: ${overloadAlarm(session, now)}`, next: 'The session is only held to its share, not stopped; see what it runs on the Workers page' }));
   // GY-3757: the slowest database query of the last 10 minutes, by name, when it ran past 3 s.
   // GY-4490: with the server's last reconciliation tick duration, flagged when over 10 s.
