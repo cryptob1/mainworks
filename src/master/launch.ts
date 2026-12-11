@@ -24,7 +24,7 @@ import { helperSigner, helperSigningKeyFile, hostKnownHostsFile, hostsFile, refr
 import { bwrapOnPath, masterConfinementVariable, confinementRefusalText, coordinatorConfinement, coordinatorConfinementRefusal, mountNamespaceProbeResult, readOnlyMountWrapper, assertCredentialsMasked, type CoordinatorConfinement, type ConfinementInput, type CredentialMask, type MaskProbe } from './confinement.js';
 import { runtimeLoginHomes, checkoutGitDirectory, checkoutGitProblem, checkoutWorktreeAdminDirectory, coordinatorCheckoutRoot } from './profiles.js';
 import type { MasterRun } from './profiles.js';
-import { createdHerdrTab, type HerdrAgent, herdrCall, herdrJson, herdrRun, stopCreatedHerdrTab } from './herdr.js';
+import { createdHerdrTab, type HerdrAgent, herdrCall, herdrNameTaken, herdrJson, herdrRun, stopCreatedHerdrTab } from './herdr.js';
 import { herdrErrorText, nameRefusedByRuntime, sessionWords, type PromptDelivery } from './prompt-delivery.js';
 import { keyringEndpointWarning, keyringProbeBackoff } from './launch-keyring.js';
 import { masterRecords } from './conversation.js';
@@ -574,7 +574,8 @@ export async function startAgentSession(name: string, kind: string, pane: string
     try { await herdrJson(['agent', 'rename', pane, name], run); }
     catch (error) {
       // A runtime with narrower naming rules refuses the name: reported as a refused name, not a failed start.
-      if (nameRefusedByRuntime(error)) throw new SessionNameRefusedError(name, `the runtime refused it: ${herdrErrorText(error).split('\n')[0].slice(0, 200)}`, options.retry ?? null);
+      // GY-5625: a name another pane still holds passes through as Herdr's own refusal, for the loop to clear.
+      if (nameRefusedByRuntime(error) && !herdrNameTaken(error)) throw new SessionNameRefusedError(name, `the runtime refused it: ${herdrErrorText(error).split('\n')[0].slice(0, 200)}`, options.retry ?? null);
       throw error;
     }
     launched = true;
