@@ -1,5 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Worker } from 'node:worker_threads';
 import { useTestStore } from './helpers/test-store.js';
 import { api, apiOk } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
@@ -17,7 +18,32 @@ patchEnv({ MAINWORKS_STATUS_REFRESH: undefined }, { after });
 
 useTestStore('status-answered-from-memory', { repository: 'owner/game', credentials: [{ ...operator, token }] }, ctx => { ({ store, url } = ctx); });
 
-const timed = async (path: string) => { const started = performance.now(); const body = await apiOk(url, token, path); return { body, ms: performance.now() - started }; };
+/**
+ * GY-5716: the tabs are a client of their own, as a browser is: on a thread beside the server's, never on its event
+ * loop, so the client's own fetch and JSON work does not delay the server it is timing. Each read is the client's
+ * whole round trip, from sending the request to holding the parsed body.
+ */
+const tabs = new Worker(`
+const { parentPort } = require('node:worker_threads');
+parentPort.on('message', async ({ id, url, token, path }) => {
+  const started = performance.now();
+  try {
+    const response = await fetch(url + '/api/' + path, { headers: { Authorization: 'Bearer ' + token } });
+    const body = await response.json();
+    parentPort.postMessage({ id, status: response.status, body, ms: performance.now() - started });
+  } catch (error) { parentPort.postMessage({ id, error: String(error) }); }
+});`, { eval: true });
+tabs.unref();
+after(() => tabs.terminate());
+const pending = new Map<number, (reply: any) => void>();
+tabs.on('message', reply => { pending.get(reply.id)?.(reply); pending.delete(reply.id); });
+let nextRead = 0;
+const timed = async (path: string) => {
+  const id = ++nextRead;
+  const reply = await new Promise<any>(resolve => { pending.set(id, resolve); tabs.postMessage({ id, url, token, path }); });
+  assert.equal(reply.status, 200, `${path}: ${reply.error ?? JSON.stringify(reply.body)}`);
+  return { body: reply.body, ms: reply.ms as number };
+};
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 test('e2e:status-answered-from-memory — five tabs polling every 5 s cost one status computation and one fleet read per tick, each answer is fast and says its age, an account change shows within 10 s', async () => {
