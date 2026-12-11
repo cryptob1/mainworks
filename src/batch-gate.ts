@@ -30,10 +30,12 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
-import { gatedCases, rerunKey, stepKey } from './model/gate-steps.js';
+import { maskSecrets } from './redaction.js';
+import { gatedCases, rerunKey, stepKey, type CaseFailure, type CaseVerdict } from './model/gate-steps.js';
 import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
+import { backfillBreakages, forgetInnocent, recordBreakage, recordNamedBreakage, revertedLanding, type Breakage } from './breakages.js';
 
 export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeoutAttention, mainRed, mergesPaused, waitsForGreenMain } from './batch-gate-status.js';
 export { hostLoadFor, runDiagnostics, type DiagnosePort, type HostLoad } from './batch-gate-diagnostics.js';
@@ -88,7 +90,12 @@ interface GateLastOutcome {
   outcome: 'verified' | 'reverted' | 'timeout' | 'retry' | 'held' | 'error';
   reason: string | null;
   finishedAt: string;
-  cases?: Record<string, 'pass' | 'fail'>;
+  cases?: Record<string, CaseVerdict>;
+}
+/** GY-5600: the detail a failing case carries, from its runner's failure with credentials masked. */
+function caseFailure(failure: CheckFailure): CaseFailure {
+  const reason = failure.step?.reason ?? failure.detail;
+  return { step: failure.step ? { index: failure.step.index, name: maskSecrets(failure.step.name) } : null, reason: reason ? maskSecrets(reason) : null, output: failure.output.slice(-20).map(maskSecrets) };
 }
 interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
@@ -96,8 +103,8 @@ interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; r
 export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string; filedKey?: string }
 /** A check's failing step and the tail of its output, as one run reported them. */
-/** `steps` (GY-5608): an e2e case's failing steps with the test files each runs. */
-export interface CheckFailure { detail: string | null; output: string[]; steps?: { index: number; name: string; files: string[] }[] }
+/** `step` (GY-5600): the e2e case's failing step as its runner named it; `steps` (GY-5608): its failing steps with the test files each runs. */
+export interface CheckFailure { detail: string | null; output: string[]; step?: { index: number; name: string; reason: string }; steps?: { index: number; name: string; files: string[] }[] }
 /** A check's failing step and output as one text. */
 export const failureLines = (failure: CheckFailure | undefined) => [failure?.detail ?? '', ...failure?.output ?? []].join('\n');
 /** How a gate filing shows a failure, a few KB at most, so its Builder sees exactly what failed. */
@@ -114,6 +121,8 @@ export interface GateRecord {
   inFlight: {
     tip: string; startedAt: string; files?: string[]; checks?: string[]; results?: Record<string, string[]>;
     step?: string; progress?: string; waitedMs?: number; seenAt?: string;
+    /** GY-5600: each case's last failure in this flight — batch run, re-run or bisect probe — by case id. */
+    failures?: Record<string, CaseFailure>;
     run?: { commit: string; input: string; directory: string }; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
@@ -127,8 +136,8 @@ export interface GateRecord {
   reverts?: { item: string; at: string }[];
   /** GY-5284: the culprit whose revert was running when the run timed out, by its merge sha and the check it failed; the next run on a tip that still holds that merge and still gates that check starts with the revert, and a reverted, held or verified outcome ends it. */
   culprit?: { sha: string; check: string };
-  /** GY-5592: the steps a run that settled no verdict finished past `verified` (its last tip `tip`), keyed as `inFlight.results` keys them. GY-5607: the next check past that same verified commit, on any tip, reads each case's result on each commit before running it; a reverted, held or verified outcome ends it. */
-  kept?: { tip: string; verified: string; results: Record<string, string[]> };
+  /** GY-5592: the steps a run that settled no verdict finished past `verified` (its last tip `tip`), keyed as `inFlight.results` keys them. GY-5607: the next check past that same verified commit, on any tip, reads each case's result on each commit before running it; a reverted, held or verified outcome ends it. GY-5600: `failures` keeps the failing-step detail of each case that failed beside them, so a check that reuses a result still names the step. */
+  kept?: { tip: string; verified: string; results: Record<string, string[]>; failures?: Record<string, CaseFailure> };
   catalogMs: number | null;
   verifiedRuns?: { ms: number; at: string }[];
   /** GY-5661: each release check that verified, reverted or held, oldest first, with the items a revert named; red-main minutes are read from it. */
@@ -152,6 +161,10 @@ export interface GateRecord {
   sweeps?: ReleaseSweep[];
   codeSize?: CodeSizeReading[];
   deploy?: import('./deploy-commands.js').DeployAttempt;
+  /** GY-5662: main's breakages, each with its culprit, failing case and whether the culprit's own Builder check would have caught it. */
+  breakages?: Breakage[];
+  /** GY-5662: the 12-10 breakages were judged; a revert recorded before that verified commit does not skip them. */
+  breakagesBackfilled?: boolean;
   at: string;
 }
 
@@ -180,6 +193,10 @@ export interface GatePorts {
   files(from: string, to: string): Promise<string[]>;
   /** GY-5583: the files the dependency map links to `test` at `commit` (scripts/ci-tests.mjs edges, followed transitively), the test itself included. */
   testScope?(commit: string, test: string): Promise<ReadonlySet<string>>;
+  /** GY-5662: the checkout's git, to find and judge a breakage's culprit. */
+  git?(args: string[]): Promise<string>;
+  /** GY-5662: an item's current document by key. */
+  item?(key: string): Work | undefined;
   catalog(commit: string): Promise<string[]>;
   core(commit: string): Promise<string[]>;
   run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void, rerun?: boolean): Promise<string[]>;
@@ -337,7 +354,7 @@ export function gateOutcomeReason(outcome: GateOutcome): string | null {
 const stepLabel = (detail: string | null | undefined) => /^(step \d+ .+?)(?:: |$)/.exec(detail ?? '')?.[1] ?? null;
 /** GY-5592: the steps a run that settled no verdict finished past `verified`, for the next check past it (GY-5607: on any tip); null when it finished none. */
 const keptSteps = (flight: GateRecord['inFlight'], verified: string | null): NonNullable<GateRecord['kept']> | null =>
-  flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results } : null;
+  flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results, ...(flight.failures ? { failures: flight.failures } : {}) } : null;
 
 /** Runs one gate from the last verified commit to main's tip (or adopts an in-flight batch), updating `record` in place. */
 export async function runGate(ports: GatePorts, record: GateRecord): Promise<GateOutcome> {
@@ -394,7 +411,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const kept = !adopted && record.kept?.verified === verified ? record.kept : null;
   const finished: Record<string, string[]> = { ...(adopted?.results ?? kept?.results ?? {}) };
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };
-  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };
+  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, ...(kept?.failures ? { failures: kept.failures } : {}), ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };
   if (adopted?.seenAt) patchFlight({ seenAt: at(), waitedMs: (adopted.waitedMs ?? 0) + Math.max(0, ports.now() - Date.parse(adopted.seenAt)) });
   await ports.checkpoint?.();
   const step = async (label: string) => { patchFlight({ step: label.slice(0, 200) }); await ports.checkpoint?.(); };
@@ -443,6 +460,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         else if (testsAt !== null && ports.now() - testsAt > fileBound) { resolve([...runChecks]); stop.abort(new Error(`a test file ran past the ${minutes(trialFileTimeoutMs)}-minute per-file timeout`)); }
       }, 1000); })]);
       tick();
+      const caseFails = failed.filter(check => check.startsWith('e2e:') && ports.seen?.failures?.[`${commit} ${check}`]);
+      if (caseFails.length) patchFlight({ failures: { ...record.inFlight!.failures, ...Object.fromEntries(caseFails.map(check => [check.slice(4), caseFailure(ports.seen!.failures![`${commit} ${check}`]!)])) } });
       for (const file of ports.seen?.flaked ?? []) noteFlake(file);
       ports.seen?.flaked.clear();
       if (ports.now() > deadline()) throw new GateTimeout();
@@ -636,12 +655,13 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       } else if (!named && id) web = await touching(file => file.startsWith('web/') || file.startsWith('browser-tests/'));
       // GY-5608: every failing step of an e2e case is reported; one that runs test files names as its culprit candidate the last landing changing
       // them or a file they import, and the candidates are reverted together without a bisect. A case none of whose steps maps bisects as above.
-      const steps: string[] = [], stepped: OwnedLanding[] = [];
+      const steps: string[] = [], stepped: OwnedLanding[] = [], failedSteps: { label: string; files: string[]; candidate?: OwnedLanding }[] = [];
       if (!named && id) for (const failedStep of ports.seen?.failures?.[`${tip} ${check}`]?.steps ?? []) {
         const reach = new Set<string>();
         if (ports.testScope) for (const file of failedStep.files) for (const reached of await ports.testScope(tip, file)) reach.add(reached);
         const linked = reach.size ? await touching(file => reach.has(file)) : new Set<string>(), candidate = remaining.findLast(landing => linked.has(landing.sha));
         steps.push(`step ${failedStep.index + 1} ${failedStep.name}${failedStep.files.length ? ` (${failedStep.files.join(', ')})` : ''}${candidate ? `: culprit ${candidate.item.key}` : ''}`);
+        failedSteps.push({ label: `step ${failedStep.index + 1} ${failedStep.name}`, files: failedStep.files, ...(candidate ? { candidate } : {}) });
         if (candidate && !stepped.includes(candidate)) stepped.push(candidate);
       }
       if (steps.length) ports.log?.(`Batch gate on ${short(tip)}: ${check} failed at ${steps.join('; ')}`);
@@ -719,6 +739,16 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         record.attempt = { ...record.attempt, recuts: record.attempt.recuts + 1 };
         // GY-5071: the revert verdict also names base breaks already filed for this batch.
         const reported = [...new Set([...(revertedOut.knownRed ?? []), ...knownRed])];
+        // GY-5662: each reverted culprit is recorded with the failing case, its failing step and the tests that step runs.
+        const git = ports.git;
+        if (git && /^(?:e2e|test):/.test(check)) await noteFailure(record, 'breakages', async () => {
+          const when = at();
+          for (const landing of revertedAll) {
+            const failing = failedSteps.find(entry => entry.candidate === landing) ?? failedSteps[0];
+            await recordBreakage({ ...ports, git }, record, { landing: await revertedLanding({ git }, { item: landing.item.key, sha: landing.sha, before: landing.before }),
+              check, step: failing?.label ?? null, tests: check.startsWith('test:') ? [check.slice(5)] : failing?.files ?? [], at: when, via: 'release check revert' });
+          }
+        });
         return { outcome: 'reverted', tip, check, culprit: revertedAll.map(entry => entry.item.key).join(', '), revertSha: revertedOut.revertSha, ...(fallback ? { fallback } : {}), ...(reported.length ? { knownRed: reported } : {}), ...(steps.length ? { steps } : {}), ...(repeats.length ? { repeats } : {}) };
       }
     }
@@ -727,6 +757,15 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     // Publish before the record names the commit verified: a mid-flight checkpoint writes the shared record, so readers never see a verified commit the ref does not yet carry.
     await noteFailure(record, 'verified-ref', async () => { await ports.publish?.(tip); record.published = tip; });
     const reverted = revertedShas(record);
+    // GY-5662: a culprit landing again with the very change the release check reverted is shown innocent once a run passes its case, and its record goes
+    // (a case kept as known red or flaky passed nothing); a merged 'Main red' or hotfix item records the culprit and case it names.
+    const git = ports.git;
+    if (git) await noteFailure(record, 'breakages', async () => {
+      const landed = landings.filter((landing): landing is OwnedLanding => !!landing.item && !reverted.has(landing.sha));
+      await forgetInnocent({ git }, record, landed, checks.filter(check => !knownRed.includes(check) && !knownFlaky.some(entry => entry.check === check)));
+      for (const landing of landed) await recordNamedBreakage({ ...ports, git }, record, landing.item, tip, at());
+      await backfillBreakages({ ...ports, git }, record, tip);
+    });
     record.merges = pushBounded(record.merges, landings.filter(landing => landing.item && !reverted.has(landing.sha) && !record.merges.some(merge => merge.sha === landing.sha))
       .map(landing => ({ sha: landing.sha, item: landing.item!.key, reverted: false })), revertRateWindow);
     record.verifiedRuns = pushBounded(record.verifiedRuns, [{ ms: ports.now() - Date.parse(record.inFlight!.startedAt) - (record.inFlight!.waitedMs ?? 0), at: at() }], gateRunsWindow);
@@ -768,7 +807,7 @@ export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: bo
   return {
     smoke: { on: gateSmoke?.enabled !== false, ...(gateSmoke ? { by: gateSmoke.by, at: gateSmoke.at, ...(gateSmoke.history?.length ? { history: gateSmoke.history } : {}) } : {}) },
     verified: record.verified ? short(record.verified) : null, verifiedAt: record.verifiedAt,
-    inFlight: gateInFlightSummary(record.inFlight),
+    inFlight: record.inFlight ? { ...gateInFlightSummary(record.inFlight)!, cases: gatedCases(record.inFlight) ?? {} } : null,
     lastOutcome: record.lastOutcome ? { ...record.lastOutcome, tip: record.lastOutcome.tip ? short(record.lastOutcome.tip) : null } : null,
     held: record.held, revertRate: `${rate.reverted}/${rate.merges}`, diagnosticsAt: record.diagnosticsAt, diagnostics: record.diagnosticsRun ?? null, catalogMs: record.catalogMs,
     previewCases: Object.values(record.previewCases ?? {}).map(run => ({ ...run, commit: short(run.commit) })),

@@ -45,7 +45,7 @@ export const checkCommand: CliCommand = {
       const result = await requestBuilderTrial(context, work);
       console.log(result.output.trimEnd());
       for (const failure of result.failures) console.log(`\nFAILED ${failure}`);
-      console.log(`\ntrial check ${result.passed ? 'passed' : `failed: ${result.failures.length} failure(s)`} on ${result.head.slice(0, 12)} on ${result.host}; no proof recorded, the merge trial still decides`);
+      console.log(`\ntrial check ${result.passed ? 'passed' : `failed: ${result.failures.length} failure(s)`} on ${result.head.slice(0, 12)}${result.host ? ` on ${result.host}` : ''}; no proof recorded, the merge trial still decides`);
       if (!result.passed) process.exitCode = 1;
       return;
     }

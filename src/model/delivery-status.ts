@@ -29,7 +29,7 @@ export function deliveryStatus(
       // GY-5119: main is red from a failed, reverted or held batch until the gate verifies main again; a run in flight keeps the last verdict.
       // GY-5584: so is a timed-out batch whose own runs failed a case.
       red: !!gate?.held || outcome?.outcome === 'reverted' || outcome?.outcome === 'error' || outcome?.outcome === 'held'
-        || (outcome?.outcome === 'timeout' && Object.values(outcome.cases ?? {}).includes('fail')),
+        || (outcome?.outcome === 'timeout' && Object.values(outcome.cases ?? {}).some(verdict => verdict !== 'pass')),
     },
   };
 }
