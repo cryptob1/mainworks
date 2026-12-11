@@ -27,6 +27,7 @@ import { emptyDispatchCursor, type DispatchCursor } from '../../src/dispatch/cur
 import { dispatchEffects } from '../../src/dispatch/effects.js';
 import { server } from '../../src/server.js';
 import type { Store } from '../../src/store.js';
+import { checkedSubmissions } from './builder-check.js';
 
 const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
@@ -41,6 +42,7 @@ export async function reviewAbandonHarness(name: string) {
   try {
     await store.init();
     const engine = new Engine(store, 120, 'owner/project'); engine.gitRunner = null;
+    checkedSubmissions(engine);
     ({ url, close: closeHttp } = await listen(server(engine, [{ ...coordinator, token: coordinatorToken }])));
     await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
     scratch = await temporaryDirectory(name, join(process.cwd(), '.mainworks'));

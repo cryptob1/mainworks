@@ -18,20 +18,20 @@ function mp4Seconds(bytes: Buffer) {
   return duration / scale;
 }
 
-test('unit:readme-and-walkthrough-only — docs/ holds only the walkthrough media, its re-render steps, the where-things-run diagram, the README media (GY-3926) the UX findings (GY-3962) the Release test-stage guide (GY-4901) the owner Factory UI handoff and Delivery review captures (GY-5052) and the goal reference designs (GY-5107), README is one short page embedding them with setup steps, and the video shows the current roles and delivery flow', () => {
+test('unit:readme-and-walkthrough-only — docs/ holds only the walkthrough media, its re-render steps, the where-things-run diagram, the README media (GY-3926) the UX findings (GY-3962) the Release test-stage guide (GY-4901) the owner Factory UI handoff and Delivery review captures (GY-5052) the goal reference designs (GY-5107) and the how-it-works page (GY-5668), README is one short page embedding them with setup steps, and the video shows the current roles and delivery flow', () => {
   // GY-5107: a goal's reference design (docs/references/<goal>.html) is a picture a work item adds for its goal, not a documentation page; every other file under docs/ is listed here.
   const tracked = execFileSync('git', ['ls-files', '--', 'docs'], { cwd: root, encoding: 'utf8' }).split('\n').filter(path => path && !path.startsWith('docs/references/')).sort();
   const deliveryCaptures = ['cases-admin', 'cases-reader', 'controls-admin', 'controls-reader', 'failed', 'stale',
     'workload-failed-releases', 'workload-failed-scenarios', 'workload-failed-tests',
     'workload-stale-releases', 'workload-stale-scenarios', 'workload-stale-tests']
     .flatMap(scene => [1280, 390].map(width => `docs/media/ui-delivery/delivery-${scene}-${width}.png`));
-  assert.deepEqual(tracked, ['docs/architecture.md', 'docs/design/factory-ui/BUILD.md', 'docs/design/factory-ui/index.html', 'docs/design/factory-ui/parity-delivery.png', 'docs/design/factory-ui/parity-goals.png', 'docs/design/factory-ui/parity-lead.png', 'docs/design/factory-ui/parity-overview.png', 'docs/design/factory-ui/parity-settings.png', 'docs/design/factory-ui/parity-work.png', gif, video, 'docs/diagrams/where-things-run.svg', 'docs/media/change.png', 'docs/media/feature-coverage.png', 'docs/media/feature-map.png', 'docs/media/hero.gif', 'docs/media/hero.mp4', 'docs/media/lead.png', 'docs/media/map-2d.png', 'docs/media/map-3d.png', 'docs/media/overview.png', 'docs/media/pipeline.svg', 'docs/media/setup-connect.png', 'docs/media/setup-first-goal.png', ...deliveryCaptures, 'docs/media/work.png', 'docs/reference.md', 'docs/release-stage.md', 'docs/setup.md', 'docs/shared-server.md', 'docs/ux-findings.md', 'docs/walkthrough.md']);
+  assert.deepEqual(tracked, ['docs/architecture.md', 'docs/design/factory-ui/BUILD.md', 'docs/design/factory-ui/index.html', 'docs/design/factory-ui/parity-delivery.png', 'docs/design/factory-ui/parity-goals.png', 'docs/design/factory-ui/parity-lead.png', 'docs/design/factory-ui/parity-overview.png', 'docs/design/factory-ui/parity-settings.png', 'docs/design/factory-ui/parity-work.png', gif, video, 'docs/diagrams/where-things-run.svg', 'docs/how-mainworks-works.md', 'docs/media/change.png', 'docs/media/feature-coverage.png', 'docs/media/feature-map.png', 'docs/media/hero.gif', 'docs/media/hero.mp4', 'docs/media/lead.png', 'docs/media/map-2d.png', 'docs/media/map-3d.png', 'docs/media/overview.png', 'docs/media/pipeline.svg', 'docs/media/setup-connect.png', 'docs/media/setup-first-goal.png', ...deliveryCaptures, 'docs/media/work.png', 'docs/reference.md', 'docs/release-stage.md', 'docs/setup.md', 'docs/shared-server.md', 'docs/ux-findings.md', 'docs/walkthrough.md']);
 
   const readme = read('README.md');
   assert.ok(readme.split(/\s+/).length <= 850, `README is short: ${readme.split(/\s+/).length} words`);
   const setup = readme.split('\n## Try it\n')[1]?.split('\n## ')[0] ?? '';
   assert.match(setup, /mainworks(\.mjs)? up --repo OWNER\/NAME/);
-  assert.deepEqual([...new Set([...readme.matchAll(/\]\((docs\/[^)]*\.md)/g)].map(match => match[1]))], ['docs/setup.md', 'docs/architecture.md', 'docs/shared-server.md'], 'README links the setup guide, architecture page and shared-server guide');
+  assert.deepEqual([...new Set([...readme.matchAll(/\]\((docs\/[^)]*\.md)/g)].map(match => match[1]))], ['docs/how-mainworks-works.md', 'docs/setup.md', 'docs/architecture.md', 'docs/shared-server.md'], 'README links the how-it-works page, the setup guide, the architecture page and the shared-server guide');
 
   const seconds = mp4Seconds(readFileSync(new URL(video, root)));
   assert.ok(seconds >= 60 && seconds <= 100, `the video runs ${seconds} s`);

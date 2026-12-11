@@ -1,4 +1,4 @@
-import { oldLoopUnit } from '../bin/legacy-names.mjs';
+import { oldExecutorUnit, oldLoopUnit } from '../bin/legacy-names.mjs';
 import { installedMaster } from './helpers/installed-master.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +31,7 @@ import { withEnv } from './helpers/env.js';
 const units = () => import('../src/install/units.js');
 const loopUnitOf = (root: string, unitDirectory?: string, home?: string) => (supervisorModule as unknown as { loopUnitOf: (root: string, unitDirectory?: string, home?: string) => string }).loopUnitOf(root, unitDirectory, home);
 const scope = herdrModule as unknown as { scopeHerdr: (workspace: string | null) => void };
-const legacyLoopUnit = oldLoopUnit;
+const legacyLoopUnit = oldLoopUnit, legacyExecutorUnit = oldExecutorUnit;
 const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 /** A coordinator checkout of REPOSITORY: a git repository holding the master configuration both installers read. */
@@ -123,7 +123,7 @@ test('unit:per-install-units — two installs on one host write, enable and rest
   assert.deepEqual(await resolveInstallUnits(pilot, 'cryptob1/mainworks-game-pilot', legacyDirectory, legacyHome), betaUnits);
   const pilotCalls = legacy.calls.length;
   await installLoopSupervisor({ root: pilot, cliPath: launcher, repository: 'cryptob1/mainworks-game-pilot', intervalSeconds: 20 }, legacy.loopHost(legacyHome));
-  assert.deepEqual(legacy.calls.slice(pilotCalls).filter(args => args.some(arg => arg === legacyLoopUnit || arg.startsWith('mainworks-executor@'))), [], 'the pilot never names production\'s legacy units');
+  assert.deepEqual(legacy.calls.slice(pilotCalls).filter(args => args.some(arg => arg === legacyLoopUnit || arg.startsWith(legacyExecutorUnit.replace('@.service', '@')))), [], 'the pilot never names production\'s legacy units');
   // An install written before GY-1441 has no record at all: its readers keep the legacy names it runs.
   const unrecorded = await checkout('install-unrecorded', 'owner/project');
   assert.equal(loopUnitOf(unrecorded, join(legacyHome, 'empty/systemd/user'), legacyHome), legacyLoopUnit);
@@ -138,7 +138,7 @@ test('unit:unit-names-fail-closed — with no units.json, a legacy-named unit th
   const pilot = await checkout('fail-closed-pilot', 'cryptob1/mainworks-game-pilot');
   // Production's pre-GY-1441 units: the loop's WorkingDirectory and the executor's ExecStart script are production's checkout.
   await writeFile(join(unitDirectory, legacyLoopUnit), loopUnitText({ root: production, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }));
-  await writeFile(join(unitDirectory, 'mainworks-executor@.service'), `[Service]\nExecStart=${process.execPath} ${production}/scripts/mainworks-executor.mjs --slot %i\n`);
+  await writeFile(join(unitDirectory, legacyExecutorUnit), `[Service]\nExecStart=${process.execPath} ${production}/scripts/mainworks-executor.mjs --slot %i\n`);
   const refusal = (checkoutPath: string) => (error: unknown) => {
     assert.ok(error instanceof LegacyUnitRefusal, String(error));
     assert.match(error.message, new RegExp(`${legacyLoopUnit.replace('.', '\\.')}.*runs another checkout \\(${checkoutPath}\\)`));
@@ -156,12 +156,12 @@ test('unit:unit-names-fail-closed — with no units.json, a legacy-named unit th
   // The executor template alone running another checkout refuses as well, naming it.
   const executorOnly = join(home, 'executor-only');
   await mkdir(executorOnly, { recursive: true });
-  await writeFile(join(executorOnly, 'mainworks-executor@.service'), `[Service]\nExecStart=${process.execPath} ${production}/scripts/mainworks-executor.mjs --slot %i\n`);
-  assert.throws(() => readInstallUnits(pilot, executorOnly, home), (error: unknown) => error instanceof LegacyUnitRefusal && error.unitPath === join(executorOnly, 'mainworks-executor@.service') && error.checkout === production);
+  await writeFile(join(executorOnly, legacyExecutorUnit), `[Service]\nExecStart=${process.execPath} ${production}/scripts/mainworks-executor.mjs --slot %i\n`);
+  assert.throws(() => readInstallUnits(pilot, executorOnly, home), (error: unknown) => error instanceof LegacyUnitRefusal && error.unitPath === join(executorOnly, legacyExecutorUnit) && error.checkout === production);
   // A legacy unit serving this same checkout still resolves to the legacy alias.
   assert.deepEqual(readInstallUnits(production, unitDirectory, home), { version: 1, slug: null, master: legacyLoopUnit, alias: true });
   // The host installer reads a remote host's record and legacy units the same way.
-  const remote = [{ path: `/home/mainworks/.config/systemd/user/${legacyLoopUnit}`, text: 'WorkingDirectory=/home/mainworks/code/cryptob1-mainworks\n' }, { path: '/home/mainworks/.config/systemd/user/mainworks-executor@.service', text: null }];
+  const remote = [{ path: `/home/mainworks/.config/systemd/user/${legacyLoopUnit}`, text: 'WorkingDirectory=/home/mainworks/code/cryptob1-mainworks\n' }, { path: `/home/mainworks/.config/systemd/user/${legacyExecutorUnit}`, text: null }];
   assert.throws(() => parseInstallUnits(null, 'units.json on host', () => unrecordedInstallUnits('/home/mainworks/code/owner-project', remote, '/home/mainworks')), refusal('/home/mainworks/code/cryptob1-mainworks'));
   assert.equal(parseInstallUnits(null, 'units.json on host', () => unrecordedInstallUnits('/home/mainworks/code/cryptob1-mainworks', remote, '/home/mainworks')).master, legacyLoopUnit);
   // Once the pilot records its own units, it reads them and never the legacy names.

@@ -4,6 +4,8 @@
 // GY-4908: `mainworks check trial` runs the whole head as its merge trial would, on a build machine,
 // without stopping at the first failure; it records no proof and the merge trial still decides.
 // GY-5591: a priority-0 item's check does not wait for the release check; a priority 1-3 item's still does.
+// GY-5609: a pass is what the build gate wants on the submitted head; the check also runs the release cases the head reaches.
+import { posix } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
 import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
@@ -12,6 +14,7 @@ import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTr
 import { heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
 import type { Work } from '../model.js';
+import { readConfig } from '../model/repository-policy.js';
 
 export interface WorkerCheckResult { check: string; head: string; passed: boolean; output: string }
 export interface BuilderTrialResult { head: string; host: string; passed: boolean; failures: string[]; output: string }
@@ -44,11 +47,47 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
 
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 
+/** How a file names `file`: its path, and for code its path up to the extension, as an import does. */
+const namings = (file: string) => [file, ...(/\.[cm]?[jt]sx?$/.test(file) ? [`${file.replace(/\.[cm]?[jt]sx?$/, '')}.`] : [])];
+
+/**
+ * GY-5609: the release check's core cases (`gate.core`) a head reaches, as the head defines them: a case reached has a command
+ * step (in its file, its `<case>.d/` step files or pins) that names a changed file, or names a test file that reads or imports one.
+ */
+export async function reachedReleaseCases(root: string, head: string, changedFiles: readonly string[]): Promise<string[]> {
+  const git = (...args: string[]) => defaultChildRun('git', ['-C', root, ...args]);
+  const core: string[] = await readConfig(file => git('show', `${head}:${file}`)).then(text => JSON.parse(text).gate?.core ?? [], () => []);
+  if (!core.length || !changedFiles.length) return [];
+  // One read of every core case file and step file (`HEAD:PATH\0LINE` per line), as casesAt reads them.
+  const listed = await git('-c', 'grep.lineNumber=false', '-c', 'grep.column=false', 'grep', '--null', '--no-color', '-I', '-e', '', head, '--',
+    ...core.flatMap(id => [`e2e/cases/${id}.json`, `e2e/cases/${id}.d/*.json`])).catch(() => '');
+  const files = new Map<string, string>();
+  for (const line of listed.split('\n')) {
+    const at = line.indexOf('\0'), path = line.slice(head.length + 1, at);
+    if (at > 0) files.set(path, `${files.get(path) ?? ''}${line.slice(at + 1)}\n`);
+  }
+  const runs = new Map(core.map(id => [id, [...files].filter(([path]) => path === `e2e/cases/${id}.json` || path.startsWith(`e2e/cases/${id}.d/`)).flatMap(([, text]) => {
+    try { const value = JSON.parse(text); return value.pin ? [value.pin as string] : (Array.isArray(value) ? value : value.steps ?? [value]).filter((entry: { kind?: string }) => entry.kind === 'command').map((entry: { run: string }) => entry.run); }
+    catch { return []; }
+  })]));
+  const testsOf = (run: string) => run.match(/\btests\/[\w./-]+\.test\.[cm]?[jt]sx?/g) ?? [];
+  const tests = [...new Set([...runs.values()].flat().flatMap(testsOf))];
+  // One search per test directory for any changed file its tests read or import, by its repository path or relative to the test (`./helpers/x.js`).
+  const relative = (from: string, file: string) => { const path = posix.relative(from, file); return path.startsWith('../') ? path : `./${path}`; };
+  const reading = new Set((await Promise.all([...new Set(tests.map(test => posix.dirname(test)))].map(async directory => {
+    const texts = changedFiles.flatMap(file => [...namings(file), ...namings(relative(directory, file))]);
+    return (await git('grep', '-l', '-F', ...texts.flatMap(text => ['-e', text]), head, '--', ...tests.filter(test => posix.dirname(test) === directory)).catch(() => ''))
+      .split('\n').filter(Boolean).map(line => line.slice(head.length + 1));
+  }))).flat());
+  return core.filter(id => runs.get(id)!.some(run => changedFiles.some(file => namings(file).some(text => run.includes(text))) || testsOf(run).some(test => reading.has(test))));
+}
+
 export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'> & Partial<Pick<Work, 'priority'>>;
   trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void; onHost?: (host?: string) => void;
   trialCap?: number | null | (() => number | null); /** GY-5555: aborted when the item closes or its lease ends: the check stops and frees its slots. */ signal?: AbortSignal }): Promise<BuilderTrialResult> {
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
-  if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs only on a build machine, and this install has none');
+  // GY-5609: with no build machine the check runs nothing and passes its head, so the build gate does not refuse every head: the merge trial alone checks it, as before.
+  if (!readMachines(directory)?.some(machine => !machine.local)) return { head, host: '', passed: true, failures: [], output: 'This install has no build machine, so check trial runs nothing: the merge trial alone checks this head.' };
   const deadline = Date.now() + workerVerificationTimeoutMs;
   const readCap = () => typeof input.trialCap === 'function' ? input.trialCap() : (input.trialCap ?? null);
   // GY-5591: a priority-0 item's check (the fix for a red main) does not wait for the release check's first claim on trial slots.
@@ -91,7 +130,8 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     const run = await (input.trial ?? runMergeTrial)({
       root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
       hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, ahead, yieldHost, attribute: false,
-      proofs, e2eProofs: e2eProofsOf(work), checkProofs: checkProofsOf(work), proofFiles: [],
+      // GY-5609: beside the item's own cases, the release cases its change reaches.
+      proofs, e2eProofs: [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])], checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });
     const failures = [

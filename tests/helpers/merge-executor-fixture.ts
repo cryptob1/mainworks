@@ -20,6 +20,7 @@ import { completionBody } from '../../src/cli/complete.js';
 import { defaultChildRun, type ChildRun } from '../../src/child-runner.js';
 import { temporaryDirectory } from './temp-dirs.js';
 import { api } from './api.js';
+import { checkedSubmissions } from './builder-check.js';
 
 export const repository = 'owner/project';
 export const start = Date.parse('2030-04-01T00:00:00Z');
@@ -146,6 +147,7 @@ export async function dbEndpoint(label: string, runner: GitRunner, direct = fals
   const localStore = direct ? new Store(await databaseUrl(label, { migrated: true })) : await cloneDatabase(label);
   if (direct) await localStore.init();
   const localEngine = new Engine(localStore, 120, repository);
+  checkedSubmissions(localEngine);
   localEngine.gitRunner = runner;
   localEngine.baseBranch = 'main';
   const bound = await listen(server(localEngine, credentials));
