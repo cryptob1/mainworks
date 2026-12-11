@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
 import { seededPlane } from '../seeded-plane';
-import { FIXTURE_TOKEN, installApiFixture, signIn } from '../signed-in';
+import { FIXTURE_TOKEN, answered, installApiFixture, signIn } from '../signed-in';
 import { serveXterm } from '../xterm';
 import { loadingLine } from './seed';
 import { deliverThroughLedger } from '../../tests/helpers/ledger-delivery';
@@ -69,9 +69,12 @@ test.describe('e2e:pages-seeded-review — GY-5616: every page downloads under 2
     page.on('response', onResponse);
     // The signed-in fixture, with every read answered by the real plane under its owner's token.
     await installApiFixture(page, { onRoute: (route, path, url) => plane.serve(route, path, url.search) });
+    // GY-5713: Map and Workers read their done items only after their snapshot rendered, which on a loaded host outlasts network idle.
+    const history = id === 'map' || id === 'workers' ? answered(page, 'work-snapshot', query => query.get('view') === 'closed') : null;
     await signIn(page, `#${id}`, FIXTURE_TOKEN);
     await expect(landmark(), `${id} shows`).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('main'), `${id} leaves no loading line`).not.toHaveText(loadingLine, { timeout: 30_000 });
+    await history;
     await page.waitForLoadState('networkidle', { timeout: 30_000 });
     await Promise.all([...recorded]);
     page.off('response', onResponse);
