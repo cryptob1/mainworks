@@ -124,10 +124,12 @@ test(`${proof} — a changed module runs only the cases reaching it, while a las
   assert.deepEqual(lock.ran, ['a', 'b', 'c'], lock.verdict.logTail);
   assert.doesNotMatch(lock.verdict.logTail, /reused pass from/);
 
-  // So does the runtime version, even with the same major and no lockfile change.
-  const runtime = await trial(f, run, 'runtime-1', { '.node-version': '24.1.0\n' });
+  // So does the runtime version, even with the same major and no lockfile change. The pin keeps the
+  // running node's major so the trial fetches no other node.
+  const major = process.versions.node.split('.')[0];
+  const runtime = await trial(f, run, 'runtime-1', { '.node-version': `${major}.1.0\n` });
   assert.deepEqual(runtime.ran, ['a', 'b', 'c'], runtime.verdict.logTail);
-  const runtimeChanged = await trial(f, run, 'runtime-2', { '.node-version': '24.2.0\n' });
+  const runtimeChanged = await trial(f, run, 'runtime-2', { '.node-version': `${major}.2.0\n` });
   assert.deepEqual(runtimeChanged.ran, ['a', 'b', 'c'], runtimeChanged.verdict.logTail);
   assert.doesNotMatch(runtimeChanged.verdict.logTail, /reused pass from/);
 });
