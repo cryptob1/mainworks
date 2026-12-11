@@ -9,7 +9,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // GY-499: the required `test` check ran the whole suite on one runner in about fifteen minutes, on
 // every rework round and base refresh. It is now an aggregate over shards balanced by file count,
 // and the merge writer's trial executes only the test files its change affects — every file for
-// the install, the runner or configuration, nothing for documentation. One case per proof:
+// the install, the runner or configuration, the README pins for documentation (GY-5718). One case per proof:
 // unit:ci-sharded, unit:affected-tests-selected, unit:ci-shards.
 
 test('unit:ci-sharded — shards balanced by file count, every file on exactly one (GY-2009: Actions ci.yml gate removed; merge writer trial shards tests)', async () => {
@@ -93,16 +93,16 @@ test('unit:affected-tests-selected — a pull request runs only the tests that r
   const own = selectAffected(['tests/ci-shards.test.ts'], repoMap, repoTests);
   assert.equal(own.mode, 'affected'); assert.ok(own.files.includes('tests/ci-shards.test.ts'), 'a changed test file selects itself');
   assert.equal(selectAffected(['scripts/missing.mjs'], repoMap, repoTests).mode, 'affected', 'a file outside the map selects the tests naming it');
-  assert.deepEqual(selectAffected(['README.missing.md'], repoMap, repoTests).files, [], 'documentation selects nothing, mapped or not');
+  assert.deepEqual(selectAffected(['README.missing.md'], repoMap, repoTests).files, ['tests/e2e-readme-short-contract-pinned.test.ts', 'tests/readme-and-walkthrough-only-pinned.test.ts'], 'a documentation change runs the README pins, mapped or not (GY-5718)');
 });
 
-test('unit:ci-shards — a changed src file maps to its affected tests and a docs-only change to none', () => {
+test('unit:ci-shards — a changed src file maps to its affected tests and a docs-only change to the README pins', () => {
   const { tests, map } = repoGraph();
   const direct = selectAffected(['src/tmp-reclaim.ts'], map, tests);
   assert.equal(direct.mode, 'affected');
   assert.ok(direct.files.includes('tests/ci-shards.test.ts'), 'imported through tests/helpers/run-tests.ts');
   assert.ok(direct.files.length < tests.length, `${direct.files.length} of ${tests.length}`);
-  assert.deepEqual(selectAffected(['docs/guide.md'], map, tests).files, [], 'a docs-only change selects no test');
+  assert.deepEqual(selectAffected(['docs/guide.md'], map, tests).files, ['tests/e2e-readme-short-contract-pinned.test.ts', 'tests/readme-and-walkthrough-only-pinned.test.ts'], 'a docs-only change runs the README pins (GY-5718)');
 });
 
 test('a test run started inside another test run reserves its ports above the parent\'s window, so the parent cluster keeps its port', async () => {

@@ -5,15 +5,15 @@ import { signInProcess } from '../tests/helpers/sign-in-process';
 import { checkBuilderList } from './builder-ui-preflight';
 
 // e2e:client-beacon — GY-5269: the dashboard tells the control plane when a script error escapes it, when a read
-// fails and when a loading line stays for over 10 s, each once per page, kind and session, and Overview's Caretaker
-// list shows each fault once. A real browser holds the built dashboard open against a real control plane on a
+// fails and when a loading line stays for over 10 s, each once per page, kind and session, and the Caretaker
+// list in the top bar shows each fault once. A real browser holds the built dashboard open against a real control plane on a
 // temporary Postgres; the page's reads reach the control plane through this test, as in dashboard-live-new-item.
 
 interface Fault { route: string; kind: string; detail: string; version: string | null; count: number }
 const operator = { Authorization: 'Bearer test-human-operator', 'Content-Type': 'application/json' };
 const version = 'b'.repeat(40);
 
-test('e2e:client-beacon — a read that never answers and a script error each post one fault after the page sees them, repeats post none, and Overview lists each once', async ({ page }) => {
+test('e2e:client-beacon — a read that never answers and a script error each post one fault after the page sees them, repeats post none, and the Caretaker list shows each once', async ({ page }) => {
   test.setTimeout(120_000);
   const database = await signInDatabase();
   // The control plane reports the commit it runs, which the page sends beside each fault.
@@ -24,66 +24,62 @@ test('e2e:client-beacon — a read that never answers and a script error each po
   let held = 0;
   try {
     const json = async (path: string, init?: RequestInit) => (await fetch(http.url + '/api/' + path, { ...init, headers: { ...operator, 'Idempotency-Key': randomUUID(), ...init?.headers } })).json() as Promise<any>;
-    // A change under a goal, so Overview's Active goals opens a detail that reads the settled work.
-    const filed = await json('work', { method: 'POST', body: JSON.stringify({ title: 'A change under a goal', why: 'It proves the goal detail.', simplest: 'One filed change.', type: 'chore', goal: 'Beacon goal', criteria: [{ id: 'AC-1', text: 'Filed', proofs: ['e2e:client-beacon'] }] }) }) as { key: string };
-    expect(filed, 'the change files').toMatchObject({ key: expect.stringMatching(/^GY-\d+$/) });
     const faults = async (): Promise<Fault[]> => (await json('status')).dashboardFaults ?? [];
     const lines = async () => (await faults()).map(fault => `${fault.route} ${fault.kind} ${fault.detail}`);
-    // The goal detail's read of the settled work never answers; every other request reaches the control plane.
+    // The Tests page's read never answers; every other request reaches the control plane.
     await page.route('**/*', async route => {
       const { pathname, search } = new URL(route.request().url());
-      if (pathname === '/api/work-snapshot' && new URLSearchParams(search).get('view') === 'closed') { held++; return; }
+      if (pathname === '/api/tests') { held++; return; }
       if (pathname === '/api/caretaker/faults') posted.push(route.request().postDataJSON() as Fault);
       const response = await route.fetch(pathname.startsWith('/api/') ? { url: http.url + pathname + search } : {}).catch(() => null);
       if (!response) return route.abort('connectionrefused').catch(() => {});
       await route.fulfill({ response }).catch(() => {});
     });
     const { code } = await json('sign-in-links', { method: 'POST' }) as { code: string };
-    await page.goto('/#sign-in=' + code + '&overview');
-    await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    await page.goto('/#sign-in=' + code + '&tests');
+    await expect(page.getByRole('heading', { name: 'Tests', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
     const pill = page.locator('header.main-top-bar .caretaker-pill');
     await expect(pill).toHaveAttribute('data-caretaker-faults', '0');
 
-    // The detail's loading line stays because its read never answers; a line under 10 s is no fault yet.
+    // The page's loading line stays because its read never answers; a line under 10 s is no fault yet.
     const opened = Date.now();
-    await page.getByRole('button', { name: '0 Awaiting release', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Loading work…' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Loading tests…' })).toBeVisible();
     await page.waitForTimeout(6_000);
     expect(held).toBeGreaterThanOrEqual(1);
     expect(await lines()).toEqual([]);
     expect(posted).toEqual([]);
 
     // After 10 s the page posts one stuck_loading fault for its route, with the version it runs.
-    await expect.poll(lines, { timeout: 20_000, intervals: [250] }).toEqual(['home stuck_loading Loading work…']);
+    await expect.poll(lines, { timeout: 20_000, intervals: [250] }).toEqual(['tests stuck_loading Loading tests…']);
     expect(Date.now() - opened, 'the stuck line is reported after 10 seconds, not before').toBeGreaterThanOrEqual(10_000);
-    expect(await faults()).toEqual([expect.objectContaining({ route: 'home', kind: 'stuck_loading', version, count: 1 })]);
+    expect(await faults()).toEqual([expect.objectContaining({ route: 'tests', kind: 'stuck_loading', version, count: 1 })]);
 
     // A script error that escapes the page posts one error fault.
     await page.evaluate(() => { setTimeout(() => { throw new Error('beacon crash'); }, 0); });
-    await expect.poll(lines, { timeout: 10_000, intervals: [250] }).toEqual(['home error beacon crash', 'home stuck_loading Loading work…']);
+    await expect.poll(lines, { timeout: 10_000, intervals: [250] }).toEqual(['tests error beacon crash', 'tests stuck_loading Loading tests…']);
 
     // Repeats in the same session add none: another error, an unhandled rejection and the line still stuck.
     await page.evaluate(() => { setTimeout(() => { throw new Error('beacon crash again'); }, 0); setTimeout(() => { Promise.reject(new Error('beacon rejection')); }, 0); });
     await page.waitForTimeout(3_000);
-    expect(posted.map(fault => `${fault.route} ${fault.kind}`).sort(), 'the page posts each page and kind once').toEqual(['home error', 'home stuck_loading']);
+    expect(posted.map(fault => `${fault.route} ${fault.kind}`).sort(), 'the page posts each page and kind once').toEqual(['tests error', 'tests stuck_loading']);
     expect(await faults(), 'the control plane keeps one fault per page and kind').toEqual([
-      expect.objectContaining({ route: 'home', kind: 'error', detail: 'beacon crash', version, count: 1 }),
-      expect.objectContaining({ route: 'home', kind: 'stuck_loading', detail: 'Loading work…', version, count: 1 }),
+      expect.objectContaining({ route: 'tests', kind: 'error', detail: 'beacon crash', version, count: 1 }),
+      expect.objectContaining({ route: 'tests', kind: 'stuck_loading', detail: 'Loading tests…', version, count: 1 }),
     ]);
 
-    // Overview shows each once: the Caretaker count is two, and its list has one line per fault, each opening Overview.
+    // The Caretaker list shows each once: the count is two, and its list has one line per fault, each opening its page.
     await expect(pill).toHaveAttribute('data-caretaker-faults', '2');
     await expect(pill).toContainText('2 faults');
     await pill.locator('summary.caretaker-count').click();
     const list = page.getByRole('list', { name: 'Caretaker faults' });
     await expect(list.getByRole('link')).toHaveCount(2);
     const stuck = list.getByRole('link').filter({ hasText: 'stuck' }), crash = list.getByRole('link').filter({ hasText: 'error' });
-    await expect(stuck).toHaveText(/Dashboard stuck on “Loading work…” for over 10 s · Overview$/);
-    await expect(crash).toHaveText(/Dashboard error: beacon crash · Overview$/);
+    await expect(stuck).toHaveText(/Dashboard stuck on “Loading tests…” for over 10 s · Tests$/);
+    await expect(crash).toHaveText(/Dashboard error: beacon crash · Tests$/);
     await crash.click();
     await expect(list).toBeHidden();
-    await expect(page).toHaveURL(/#overview$/);
-    await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
+    await expect(page).toHaveURL(/#tests$/);
+    await expect(page.getByRole('region', { name: 'Tests', exact: true }), 'the fault opens the page it names').toBeVisible();
 
     // Six faults of the dashboard's own, four more filed through the route: at 1280 and 390 px the list keeps five rows and folds the sixth, fits the page, and a line opens its page.
     for (const [route, kind, detail] of [['work', 'error', 'TypeError: board is undefined'], ['goals', 'stuck_loading', 'Loading goals…'], ['map', 'failed_request', 'GET /api/flow answered 503'], ['item', 'stuck_loading', 'Loading…']])
@@ -99,7 +95,7 @@ test('e2e:client-beacon — a read that never answers and a script error each po
       for (const link of await panel.getByRole('link').all()) expect(await link.evaluate(el => el.scrollWidth <= el.clientWidth), `a fault line wraps inside the list at ${width} px`).toBe(true);
       await panel.getByRole('link').filter({ hasText: 'Dashboard error: beacon crash' }).click();
       await expect(panel).toBeHidden();
-      await expect(page).toHaveURL(/#overview$/);
+      await expect(page).toHaveURL(/#tests$/);
     }
   } finally {
     if (priorBuild === undefined) delete process.env.MAINWORKS_BUILD_SHA; else process.env.MAINWORKS_BUILD_SHA = priorBuild;
