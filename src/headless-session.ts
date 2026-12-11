@@ -28,7 +28,7 @@ import { freePort } from './serve-app.js';
 import { runtimeReport, runtimeSessionId } from './model/token-costs.js';
 import { noteRunUsage } from './usage-capture.js';
 import { stateDirectory } from './install/layout.js';
-import { remoteFallbackExit, remoteRuntimes } from './remote-session.js';
+import { leadRoomRefusal, leadRoomWait, remoteFallbackExit, remoteRuntimes } from './remote-session.js';
 import type { LoginHomeHandover } from './fleet.js';
 import { loginHomeRunPrefix } from './login-home.js';
 import { legacyPrefix } from '../bin/legacy-names.mjs';
@@ -174,7 +174,8 @@ export interface HeadlessSession<T> {
   holdAccount?: (notice: ExhaustionSignal) => Promise<{ until?: string; reason?: string; resetsAt?: string | null } | void>;
   moveAccount?: (reason: string, cause?: 'login' | 'limit' | 'configuration' | 'runtime') => Promise<HeadlessAccountLaunch>;
   onRun?: (run: { id: string; kind: string; reason?: string }) => Promise<void>;
-  remote?: { host: string; cli: string; prefix?: string[]; onLocalFallback?: () => Promise<string | void> };
+  /** GY-5749: `leadSessions` is the lead host's cap: a session whose host preparation fails runs here only under it. */
+  remote?: { host: string; cli: string; prefix?: string[]; onLocalFallback?: () => Promise<string | void>; leadSessions?: number };
   startupMs?: number | ((run: { account: string | null; kind: string }) => number | Promise<void>);
 }
 
@@ -280,7 +281,7 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
       }
       const argv = await buildLaunchArgv(launch, prompt, env, {
         promptFile: delivery.promptFile,
-        ...(host ? { remote: { includeLocal: !input.remote!.onLocalFallback, prefix: localArgv => [...remoteSessionWords(host, input.remote!.cli, launch, localArgv, join(runDirectory, sessionFile)), ...(input.remote?.prefix ?? [])] } } : {}),
+        ...(host ? { remote: { includeLocal: !input.remote!.onLocalFallback, prefix: localArgv => [...remoteSessionWords(host, input.remote!.cli, launch, localArgv, join(runDirectory, sessionFile), input.remote!.leadSessions), ...(input.remote?.prefix ?? [])] } } : {}),
       });
       const active = liveRun(input.name);
       if (active) active.agent = launch.kind;
@@ -299,6 +300,9 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
         startupActive = false;
         clearTimeout(startup);
         if (host && input.remote?.onLocalFallback && !forceLocal && !controller.signal.aborted && (error as { exitCode?: number | null })?.exitCode === remoteFallbackExit) {
+          // GY-5749: the review comes here only while the lead host has room under its cap; else it waits for the next pass.
+          const full = input.remote.leadSessions === undefined ? null : leadRoomRefusal(leadSessionsRunning(input.root), input.remote.leadSessions, leadHold);
+          if (full) throw leadRoomWait(full);
           forceLocal = true;
           attempt--;
           continue;
@@ -339,10 +343,10 @@ export function remoteLoginFlags(loginHome: LoginHomeHandover, kind: string | nu
   return ['--login-home-url', loginHome.url, '--login-home-host', loginHome.host, '--login-home-account', loginHome.account, '--login-home-dir', loginHome.home, '--login-home-token-file', loginHome.tokenFile, '--session-id', loginHome.sessionId, '--holder', loginHome.holder,
     ...(conversation ? ['--conversation', conversation] : []), ...(loginHome.factory ? ['--factory', loginHome.factory] : []), ...(loginHome.homeVariable ? ['--login-home-var', loginHome.homeVariable] : []), ...(kind ? ['--login-home-kind', kind] : [])];
 }
-export function remoteSessionWords(host: string, cli: string, launch: Pick<HeadlessAccountLaunch, 'kind' | 'environment' | 'contract' | 'loginHome'> & { wrapper: readonly string[] }, localArgv: string[] | null, record: string): string[] {
+export function remoteSessionWords(host: string, cli: string, launch: Pick<HeadlessAccountLaunch, 'kind' | 'environment' | 'contract' | 'loginHome'> & { wrapper: readonly string[] }, localArgv: string[] | null, record: string, leadSessions?: number): string[] {
   const forwarded = Object.keys(launch.environment).filter(name => !['MAINWORKS_TOKEN_FILE', 'MAINWORKS_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
   const loginFlags = launch.loginHome ? remoteLoginFlags(launch.loginHome, launch.kind) : [];
-  return [process.execPath, cli, 'host', 'session', host, ...loginFlags,
+  return [process.execPath, cli, 'host', 'session', host, ...(leadSessions === undefined ? [] : ['--lead-sessions', String(leadSessions)]), ...loginFlags,
     ...forwarded.flatMap(name => ['--env', name]), '--cli', cli, ...(launch.wrapper.length ? ['--confine', JSON.stringify(launch.wrapper)] : []), ...(localArgv ? ['--local', JSON.stringify(localArgv)] : ['--no-local']), '--record', record, '--'];
 }
 
@@ -515,6 +519,26 @@ export const runningWorkerPlaces = (root: string): (string | null)[] => scanRuns
 export const liveWorkerHosts = (root: string) => remoteWorkerRuns(root).filter(run => run.running).map(run => run.host);
 export const runningReviewPlaces = (root: string): { work: string; host: string | null }[] =>
   scanRuns(headlessRunsDirectory(root), sessionRecordSchema).filter(entry => entry.running).map(entry => ({ work: entry.record.work, host: entry.record.host ?? null }));
+/** GY-5749: the builders and reviews running on the lead host now; the caretaker, planner and onboarding runs are the Lead's own and not counted. */
+export const leadSessionsRunning = (root: string) => leadSessionsIn(stateDirectory(root));
+/** The same count read from an install's state directory, as `host session` finds it beside a run's record. */
+export const leadSessionsIn = (state: string) =>
+  scanRuns(resolve(state, 'worker-runs'), workerRecordSchema).filter(entry => entry.running && !entry.record.host && /-\d+$/.test(entry.record.work)).length
+  + scanRuns(resolve(state, 'headless-runs'), sessionRecordSchema).filter(entry => entry.running && !entry.record.host).length;
+const leadReservations = new Map<string, Set<symbol>>();
+let leadHold: string | null = null;
+/** GY-5698, GY-5749: the lead host's load hold, set by the loop each cycle; it stops only launches on the lead host. */
+export const holdLeadLaunches = (hold: string | null) => { leadHold = hold; };
+export const leadLaunchHold = () => leadHold;
+/** GY-5749: a place on the lead host for one builder or review while fewer than `limit` run there and no load hold stands; the launch waits (leadRoomWait) otherwise. Release it once the run's record is written. */
+export function reserveLeadSession(root: string, limit: number): () => void {
+  const reserved = leadReservations.get(root) ?? new Set<symbol>();
+  const refusal = leadRoomRefusal(leadSessionsRunning(root) + reserved.size, limit, leadHold);
+  if (refusal) throw leadRoomWait(refusal);
+  const place = Symbol('lead session');
+  leadReservations.set(root, reserved.add(place));
+  return () => { reserved.delete(place); };
+}
 export const liveSessionHosts = (root: string) => [...liveWorkerHosts(root), ...runningReviewPlaces(root).flatMap(run => run.host ? [run.host] : [])];
 
 /** Whether a worker run this installation holds has written at least one run log line; null if unknown (GY-4719). */

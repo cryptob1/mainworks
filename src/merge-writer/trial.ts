@@ -16,7 +16,7 @@ import { cachedPasses, recordPasses, testResultKeys, testResultKeysFromGit } fro
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, takeHostLaneSlot, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, busyLeadLaneHosts, type HostReading, type PlacedHost } from './remote-shards.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, computeLaneHosts, type HostReading, type PlacedHost } from './remote-shards.js';
 import { TrialRepositoryImageError } from './repository-trial-image.js';
 import { startCheckServices } from '../compose-preview.js';
 import { gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
@@ -283,21 +283,20 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const named = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
-        // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; at or over it, every case with no local-only reason goes to the ready build machines.
-        // GY-5542: so does smoke, which otherwise runs here over step lanes: the batch gate's run, re-run and base probe never put its browser steps on a Lead at its cores.
-        const busy = !overlay.length && !remoteTrial && (!named.length || input.e2eProofs!.includes(smokeProof)) ? await busyLeadLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
+        // GY-5449, GY-5749: a local lane (no build machine named) sends every case with no local-only reason, smoke and browser cases too, to the ready compute hosts whatever this machine's load; it stays here only when none is ready.
+        const lanes = !overlay.length && !remoteTrial && (!named.length || input.e2eProofs!.includes(smokeProof)) ? await computeLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
           .catch(error => { log.push(`[remote] e2e cases stay on this machine: ${errorMessage(error)}`); return []; }) : [];
-        // GY-5712: a busy Lead's lane holds one of a build machine's heavy-job slots while its cases run there; a machine with none free (the
+        // GY-5712: a lane sent to compute hosts holds one of a build machine's heavy-job slots while its cases run there; a machine with none free (the
         // catalog's other lanes fill it) is not sent this lane's cases, which stay here.
         const laneSlots = input.slotsDirectory ?? setting(slotsDirectoryVariable), label = input.localSlot ?? testMergeLabel(input.key ?? input.mergeSha.slice(0, 12));
-        const held = named.length || overlay.length || !laneSlots ? [] : await Promise.all(busy.map(async host => ({ host, slot: await takeHostLaneSlot(laneSlots, host, label, setting(projectVariable)).catch(() => null) })));
+        const held = named.length || overlay.length || !laneSlots ? [] : await Promise.all(lanes.map(async host => ({ host, slot: await takeHostLaneSlot(laneSlots, host, label, setting(projectVariable)).catch(() => null) })));
         try {
-          const hosts = named.length || overlay.length ? [...named] : laneSlots ? held.filter(entry => entry.slot).map(entry => entry.host) : [...busy];
+          const hosts = named.length || overlay.length ? [...named] : laneSlots ? held.filter(entry => entry.slot).map(entry => entry.host) : [...lanes];
           if (held.some(entry => !entry.slot)) log.push(`[remote] no free heavy-job slot on ${held.filter(entry => !entry.slot).map(entry => machineName(entry.host)).join(', ')}; its share of the e2e cases stays on this machine`);
           const hostable: string[] = [], stay: string[] = [];
           for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
-          // A busy Lead's lane sends smoke to a build machine like any other case; elsewhere smoke runs here over its step lanes (GY-4951).
-          const laned = !remoteTrial && !busy.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
+          // A lane sent to compute hosts takes smoke like any other case; with none ready smoke runs here over its step lanes (GY-4951).
+          const laned = !remoteTrial && !lanes.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
           if (!hostable.length && !laned.length) return await here(input.e2eProofs!);
           const [remote, local] = await Promise.all([
             !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
