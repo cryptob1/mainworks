@@ -529,6 +529,7 @@ const leadReservations = new Map<string, Set<symbol>>();
 let leadHold: string | null = null;
 /** GY-5698, GY-5749: the lead host's load hold, set by the loop each cycle; it stops only launches on the lead host. */
 export const holdLeadLaunches = (hold: string | null) => { leadHold = hold; };
+export const leadLaunchHold = () => leadHold;
 /** GY-5749: a place on the lead host for one builder or review while fewer than `limit` run there and no load hold stands; the launch waits (leadRoomWait) otherwise. Release it once the run's record is written. */
 export function reserveLeadSession(root: string, limit: number): () => void {
   const reserved = leadReservations.get(root) ?? new Set<symbol>();
