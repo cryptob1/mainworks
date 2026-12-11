@@ -123,7 +123,8 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
   }, [home.w, elementShape]);
 
   const near = view.w <= home.w * 0.55;
-  const scale = size.width / view.w;
+  // GY-5703: the scale the SVG draws at — it is drawn at the measured size and fits the view by its smaller scale — so text sized by it is FONT px in every frame, even one drawn before the view catches up with a resize.
+  const scale = Math.min(size.width / view.w, size.height / view.h);
   // The minimap's mark shows where the view looks and how much it holds.
   useEffect(() => {
     const mark = cameraMark?.current;
@@ -221,7 +222,7 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
   const painted = [...town.buildings].sort((a, b) => a.z + a.x - (b.z + b.x));
   if (!(Number.isFinite(scale) && scale > 0)) return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near="false" data-motion={motion ? 'on' : 'off'}/>;
   return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near={near ? 'true' : 'false'} data-motion={motion ? 'on' : 'off'}>
-    <svg ref={svg} className="map-flat" viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="img" aria-label="The base from above"
+    <svg ref={svg} className="map-flat" width={size.width} height={size.height} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="img" aria-label="The base from above"
       onPointerDown={pointerDown} onClickCapture={swallow} onDoubleClickCapture={swallow}>
       <rect x={view.x} y={view.y} width={view.w} height={view.h} className="map-ground"/>
       <g className="map-roads">

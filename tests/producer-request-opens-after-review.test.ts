@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTestStore } from './helpers/test-store.js';
+import { checkedSubmissions } from './helpers/builder-check.js';
 import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';
 import type { Principal, Work } from '../src/model.js';
@@ -23,6 +24,7 @@ let pr = 5155;
 useTestStore('producer-request-opens-after-review', {}, ctx => {
   ({ store, engine } = ctx);
   engine = new Engine(store, 120, 'owner/project');
+  checkedSubmissions(engine);
   engine.principals = [operator, worker];
 });
 

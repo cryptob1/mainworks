@@ -54,6 +54,13 @@ await writeFile(join(workspace, 'src/store/change.mjs'), change);
 await workerGit('add', 'src/store/change.mjs');
 await workerGit('commit', '-q', '-m', `Deliver ${item.key}`);
 const head = await workerGit('rev-parse', 'HEAD');
+// GY-5609: a head merges only after a Builder trial check passed on it. The coordinator answers the check as the loop's host does for a run on a build machine.
+const checking = call(`${work}/worker-verification`, workerToken, { mode: 'trial', head, epoch });
+let jobs = [];
+for (let tries = 0; !jobs.length && tries < 100; tries++) { await new Promise(done => setTimeout(done, 100)); jobs = await call('worker-verifications/take', coordinatorToken, { host: 'scratch' }); }
+assert.equal(jobs.length, 1, 'the check reached the host');
+await call('worker-verifications/finish', coordinatorToken, { id: jobs[0].id, result: { head, host: 'scratch', passed: true, failures: [], output: '' } });
+assert.equal((await checking).passed, true);
 item = await call(`${work}/submit`, workerToken, { epoch, head });
 assert.equal(item.candidate.sha, head);
 assert.equal(item.lease, null, 'submission ends the worker lease');

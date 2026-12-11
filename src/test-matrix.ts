@@ -32,7 +32,7 @@ export function gateCells(gate: GateRecord | null, id: string, ranNightly: boole
   const filedKey = gate.filed?.[`diagnostic:${check}`]?.item ?? (failure?.filedKey ? gate.filed?.[failure.filedKey]?.item ?? null : null);
   const filed = filedKey && items.has(filedKey) ? { item: items.get(filedKey)!, key: filedKey } : null;
   const main = gate.lastOutcome?.cases?.[id];
-  if (main && gate.lastOutcome) cells.main = { result: main, at: gate.lastOutcome.finishedAt, link: null, detail: gate.lastOutcome.tip ? `gated ${gate.lastOutcome.tip.slice(0, 12)}` : null };
+  if (main && gate.lastOutcome) cells.main = { result: main === 'pass' ? 'pass' : 'fail', at: gate.lastOutcome.finishedAt, link: null, detail: gate.lastOutcome.tip ? `gated ${gate.lastOutcome.tip.slice(0, 12)}` : null };
   const preview = gate.previewCases?.[id];
   if (preview) cells.nightly = { result: preview.verdict === 'passed' ? 'pass' : preview.verdict === 'failed' ? 'fail' : 'skipped', at: preview.at, link: filed, detail: preview.detail };
   else if (gate.diagnosticsAt && (failure || ranNightly)) cells.nightly = { result: failure ? 'fail' : 'pass', at: failure?.at ?? gate.diagnosticsAt,

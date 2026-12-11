@@ -11,6 +11,7 @@ import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import { mergeWriterReadsFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { runTests } from './helpers/run-tests.js';
 
 // GY-5550: the post-verify sweep filed test:browser-tests/map-live-mainworks.spec.ts with no error of its own. Only the
 // run's first failing spec got a detail; every later one was filed with the browser group's shared tail, which keeps
@@ -64,4 +65,23 @@ test('unit:test-browser-tests-map-live-mainworks-spec-ts-pinned — a sweep file
   assert.match(description, ownError, 'and its filed item says what failed in it');
   assert.match(record.diagnosticFailures!['test:browser-tests/factory-console-declutter.spec.ts']!.detail!, /factory-console-declutter\.spec\.ts:420 › .*: Error: conversation feed is unclipped and tall/, 'the first spec keeps its detail as before');
   assert.match(record.diagnosticFailures!['test:browser-tests/item-stage-strip.spec.ts']!.detail!, /item-stage-strip\.spec\.ts:18 › .*: Error: expect\(locator\)\.toHaveText/, 'every other failing spec keeps its own');
+});
+
+// GY-5704: the post-verify sweep filed test:browser-tests/map-live-mainworks.spec.ts at its merge banner
+// ([data-map-banner="GY-5"] not found in 20 s), after the Map's closed-deliveries read on the loaded host.
+// The Map learns of a merge on the dashboard's next poll, then reads its closed deliveries; the read the
+// sweep waited 20 s for is the Map's own, which may take longer on a loaded host (the Map gives a read 60 s
+// before it gives up). The spec now waits as long as the Map reads, not 20 s. The injected condition, through
+// the spec's seam: every closed-deliveries read is held 25 s, as that host's read was, and the banner still comes.
+test('unit:test-browser-tests-map-live-mainworks-spec-ts-pinned — the merge banner is seen when the Map\'s closed-deliveries read takes longer than 20 s', { timeout: 600_000 }, async () => {
+  const suite = await runTests({
+    browser: true,
+    args: ['browser-tests/map-live-mainworks.spec.ts', '--reporter=line'],
+    environment: { ...process.env, MAP_LIVE_CLOSED_DELAY_MS: '25000' },
+    stdio: 'pipe',
+  });
+  const output = `${suite.stdout}\n${suite.stderr}`;
+  assert.match(output, /map-live-mainworks: late closed read 25000 ms/, `seam must be active:\n${output}`);
+  assert.equal(suite.code, 0, output);
+  assert.match(suite.stdout, /\b1 passed\b/, output);
 });
