@@ -66,7 +66,7 @@ test('e2e:flow-numbers-shown — /api/flow and master status read 75% first pass
 
   const { root } = await gitRepo({ label: 'flow-numbers-shown-root' });
   const report = await masterStatusReport(root, config, api, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
-  assert.deepEqual(Object.keys(report.flow!).sort(), ['24h', '6h', '7d', 'onboarding']);
+  assert.deepEqual(Object.keys(report.flow!).sort(), ['24h', '6h', '7d', 'costPerMerge', 'onboarding']);
   assert.equal(report.flow!['24h'].firstPassYield, 0.75);
   assert.deepEqual({ '6h': report.flow!['6h'].reactiveBySource, '24h': report.flow!['24h'].reactiveBySource }, { '6h': flow['6h'].reactiveBySource, '24h': flow['24h'].reactiveBySource });
   assert.deepEqual({ '6h': report.flow!['6h'].leadLoad, '24h': report.flow!['24h'].leadLoad }, { '6h': flow['6h'].leadLoad, '24h': flow['24h'].leadLoad });

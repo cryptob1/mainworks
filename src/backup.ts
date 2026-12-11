@@ -1,7 +1,11 @@
 import { backupFormat, backupVersionField, legacyName } from '../bin/legacy-names.mjs';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { open, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { open, readdir, readFile, rm, stat, statfs } from 'node:fs/promises';
+import { once } from 'node:events';
+import { pipeline, type Readable, type Writable } from 'node:stream';
+import { finished } from 'node:stream/promises';
+import { createGunzip, createGzip } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type pg from 'pg';
@@ -92,10 +96,16 @@ const digestTail = (header: Header) => `],"takenAt":${JSON.stringify(header.take
 /** Rows a restore inserts per statement, and the bytes that close a chunk early. */
 const restoreChunkRows = 500, restoreChunkBytes = 1_000_000;
 
-/** Write a backup of the whole ledger to FILE (created, never overwritten) from one snapshot, a page of rows at a time. */
+/** Write a backup of the whole ledger to FILE (created, never overwritten) from one snapshot, a page of rows at a time; gzipped when FILE ends in .gz (GY-5740). */
 export async function writeBackupFile(pool: pg.Pool, file: string) {
-  const out = await open(file, 'wx', 0o600);
-  const db = await pool.connect().catch(async error => { await out.close(); await rm(file, { force: true }); throw error; });
+  const handle = await open(file, 'wx', 0o600);
+  const db = await pool.connect().catch(async error => { await handle.close(); await rm(file, { force: true }); throw error; });
+  const sink = handle.createWriteStream(), stream: Writable = file.endsWith('.gz') ? createGzip() : sink;
+  if (stream !== sink) (stream as ReturnType<typeof createGzip>).pipe(sink);
+  const out = {
+    async write(text: string) { if (!stream.write(text)) await once(stream, 'drain'); },
+    async close() { stream.end(); await finished(sink); },
+  };
   try {
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await db.query('SET LOCAL statement_timeout = 0');
@@ -143,13 +153,13 @@ export async function writeBackupFile(pool: pg.Pool, file: string) {
     return { takenAt, schema: current, digest, rows };
   } catch (error) {
     await db.query('ROLLBACK').catch(() => {});
-    await out.close().catch(() => {}); await rm(file, { force: true });
+    stream.destroy(); sink.destroy(); await rm(file, { force: true });
     throw error;
   } finally { db.release(); }
 }
 
 /**
- * GY-5161: keep the newest two `before-*.json` backups beside FILE, the one just written among them,
+ * GY-5161: keep the newest two `before-*.json` or `before-*.json.gz` backups beside FILE, the one just written among them,
  * and remove the rest. The deploy watch's restart and `mainworks upgrade` call it only once a backup is
  * written in full, so a failed write removes nothing; a ~15 GB dump per deploy otherwise stayed until the
  * host ran out of disk. Files of any other name stay. A removal that fails is reported and never fails
@@ -157,15 +167,43 @@ export async function writeBackupFile(pool: pg.Pool, file: string) {
  */
 export async function rotateBackups(file: string, log: (line: string) => void = line => console.error(line)) {
   const directory = dirname(file);
-  const backups = await Promise.all((await readdir(directory)).filter(name => name.startsWith('before-') && name.endsWith('.json')).map(async name => ({ path: join(directory, name), mtime: (await stat(join(directory, name))).mtimeMs })));
-  await Promise.all(backups.sort((a, b) => b.mtime - a.mtime).slice(2).map(({ path }) =>
+  await Promise.all((await upgradeBackups(directory)).slice(2).map(({ path }) =>
     rm(path, { force: true }).catch((error: unknown) => log(`could not remove the old backup ${path}: ${error instanceof Error ? error.message : String(error)}`))));
 }
 
-/** A file's lines, read as the consumer asks for them: a slow restore never buffers the file. */
+/** The `before-*` backups in DIRECTORY, plain or gzipped (GY-5740), newest first. */
+async function upgradeBackups(directory: string) {
+  const names = (await readdir(directory).catch(() => [] as string[])).filter(name => name.startsWith('before-') && /\.json(\.gz)?$/.test(name));
+  const backups = await Promise.all(names.map(async name => ({ name, path: join(directory, name), ...await stat(join(directory, name)) })));
+  return backups.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+const size = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.ceil(bytes / 1e3)} KB`;
+
+/**
+ * GY-5740: refuse a backup to FILE that would leave less than a tenth of its disk free, before anything is
+ * written, so a backup never fills the disk the database lives on. The estimate is the newest gzipped
+ * backup beside FILE, or the database's own size before there is one.
+ */
+export async function ensureBackupRoom(pool: pg.Pool, file: string, disk: (path: string) => Promise<{ bsize: number; blocks: number; bavail: number }> = statfs) {
+  const directory = dirname(file);
+  const estimate = (await upgradeBackups(directory)).find(backup => backup.name.endsWith('.gz'))?.size
+    ?? Number((await pool.query('SELECT pg_database_size(current_database()) AS bytes')).rows[0].bytes);
+  let existing = directory;
+  while (!existsSync(existing)) existing = dirname(existing);
+  const { bsize, blocks, bavail } = await disk(existing);
+  const free = bavail * bsize, total = blocks * bsize;
+  if (free - estimate < total / 10)
+    throw new Error(`Not enough disk for the backup: ${size(free)} free, the backup needs about ${size(estimate)}, and ${size(total / 10)} must stay free. Free space or remove old backups in ${directory}, then rerun; nothing was changed`);
+}
+
+/** A file's lines, read as the consumer asks for them: a slow restore never buffers the file. A .gz file is gunzipped as it is read. */
 async function* fileLines(file: string) {
   let rest = '';
-  for await (const chunk of createReadStream(file, { encoding: 'utf8', highWaterMark: 256 << 10 })) {
+  const input: Readable = file.endsWith('.gz')
+    ? pipeline(createReadStream(file, { highWaterMark: 256 << 10 }), createGunzip(), () => {}).setEncoding('utf8')
+    : createReadStream(file, { encoding: 'utf8', highWaterMark: 256 << 10 });
+  for await (const chunk of input) {
     const lines = (rest + chunk).split('\n'); rest = lines.pop()!;
     yield* lines;
   }

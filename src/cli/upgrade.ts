@@ -10,7 +10,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { rotateBackups, writeBackupFile } from '../backup.js';
+import { ensureBackupRoom, rotateBackups, writeBackupFile } from '../backup.js';
 import { Store } from '../store.js';
 import { checkoutRelease, compareDateVersions, datedTagGlob, datedVersionPattern, mainworksBaseBranch, mainworksUpstreamUrl, mainworksVerifiedRef, imageRepository, installationRoot, recordCommit, recordedCommit, type Release } from '../release.js';
 import { repositoryFromRemote } from '../onboarding.js';
@@ -256,7 +256,7 @@ export async function loopUnitCliCommit(repoRoot: string, host: LoopSupervisorHo
 }
 
 /** The real effect of each step. */
-export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHealthFn: (url: string) => Promise<HealthResponse> = url => fetchHealth(url), options: { host?: LoopSupervisorHost; trial?: typeof runMergeTrial } = {}): UpgradeEffects {
+export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHealthFn: (url: string) => Promise<HealthResponse> = url => fetchHealth(url), options: { host?: LoopSupervisorHost; trial?: typeof runMergeTrial; statfs?: Parameters<typeof ensureBackupRoom>[2] } = {}): UpgradeEffects {
   const shell = (command: string, cwd: string) => {
     const run = spawnSync(command, { cwd, shell: true, stdio: 'inherit' });
     if (run.status !== 0) throw new Error(`\`${command}\` exited ${run.status ?? run.signal}`);
@@ -268,6 +268,7 @@ export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHeal
       else if (step.id === 'backup') {
         const databaseUrl = inputs.databaseUrl === undefined ? process.env.DATABASE_URL : inputs.databaseUrl;
         if (!databaseUrl) throw new Error('Set DATABASE_URL to the Mainworks database so the upgrade can back it up before the server migrates it');
+        await withStore(databaseUrl, store => ensureBackupRoom(store.pool, inputs.backupFile, options.statfs));
         await mkdir(resolve(inputs.backupFile, '..'), { recursive: true });
         const launcher = join(installationRoot, 'bin', 'mainworks.mjs');
         const argv = existsSync(launcher) && existsSync(join(installationRoot, 'dist', 'cli.mjs'))
@@ -524,7 +525,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
     // GY-4388: install --apply takes imageLock only around image provisioning, never around compose up or health waits.
     managesImageLock: true,
     restart: (commit, options) => withHeavyJob(`deploy restart ${commit.slice(0, 12)}`, async () => {
-      const backupFile = join(directory, 'backups', `before-${commit.slice(0, 12)}-${Date.now()}.json`);
+      const backupFile = join(directory, 'backups', `before-${commit.slice(0, 12)}-${Date.now()}.json.gz`);
       if (process.env.DATABASE_URL) {
         await withStore(process.env.DATABASE_URL, async store => { await mkdir(resolve(backupFile, '..'), { recursive: true }); await writeBackupFile(store.pool, backupFile); });
         await rotateBackups(backupFile);
@@ -619,7 +620,7 @@ export async function runUpgradeCommand(context: Parameters<import('./registry.j
   const install = directory ? await readInstallRecord(directory) : null;
   const inputs: UpgradeInputs = { cliRoot, repoRoot, current: checkoutRelease(cliRoot), target, ...(skipChecks ? { skipChecks } : {}), cliChanges: cliChangesOf(cliRoot), databaseSchema: await databaseSchemaOf(url), url, install,
     serveSocket: directory ? join(directory, 'compose', 'serve', 'serve.sock') : null,
-    backupFile: join(directory ?? stateDirectory(repoRoot), 'backups', `before-${target.version}-${Date.now()}.json`) };
+    backupFile: join(directory ?? stateDirectory(repoRoot), 'backups', `before-${target.version}-${Date.now()}.json.gz`) };
   const plan = upgradePlan(inputs);
   console.log(renderPlan(plan));
   if (flags.includes('--plan')) return;

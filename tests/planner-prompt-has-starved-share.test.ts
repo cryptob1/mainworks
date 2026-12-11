@@ -129,7 +129,7 @@ test(`${proof} — planner cycle passes 6 h and 24 h starved shares from supplyH
   assert.equal(starvedShare(f.state.supplyHistory, 24, base), 0.375);
   assert.equal(
     line(prompt, '6-hour flow: '),
-    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 50%; no merge went live in 6 hours; Lead load unmeasured.',
+    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 50%; no merge went live in 6 hours; Lead load unmeasured; cost per merge not measured.',
   );
   assert.equal(
     line(prompt, '24-hour flow: '),
@@ -189,7 +189,7 @@ test(`${proof} — runPlanner reads persisted daemon supplyHistory when input om
   assert.equal(prompts.length, 1, 'runPlanner launched one headless session');
   assert.equal(
     line(prompts[0]!, '6-hour flow: '),
-    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 75%; no merge went live in 6 hours; Lead load unmeasured.',
+    '6-hour flow: 0.0 merges/h (0 merges), 0.0 attempts/h (0 attempts), first-pass yield —, flaky 0 (—), reverts 0, starved 75%; no merge went live in 6 hours; Lead load unmeasured; cost per merge not measured.',
   );
   assert.equal(
     line(prompts[0]!, '24-hour flow: '),
