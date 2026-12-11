@@ -19,7 +19,7 @@ for (const width of [390, 1280]) test(`e2e:outcome-limits-alarm — the Overview
   try {
     await signIn(page, '#overview', 'test-human-operator');
     const line = page.locator('[data-outcomes]');
-    await expect(line).toHaveText('Last 24 h: Slowest merges to go live — (limit 60 min) · Main red — (limit 15 min) · Reverts per 1,000 merges — (limit 5) · Fixes — (limit 30%)', { timeout: 60_000 });
+    await expect(line).toHaveText('Last 24 h: Slowest merges to go live — (limit 60 min) · Main red 0 min (limit 15 min) · Reverts per 1,000 merges — (limit 5) · Fixes — (limit 30%)', { timeout: 60_000 });
     await expect(line.locator('[data-past]')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the line fits at ${width} px`).toBe(true);
 
