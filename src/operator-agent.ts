@@ -23,11 +23,20 @@ const publicDocument = (document: any) => ({ ...document, credentials: undefined
 export class OperatorAgents {
   constructor(private store: Store, private repository: string, private configuredPrincipals: { id: string; tokenHash: string }[] = []) {}
 
-  /** `lease` runs the check on the lease pool, for a lease command's own authentication (GY-558). */
+  /** GY-5716: configured principals that passed; setup and rotate refuse a collision with one, so a pass holds for this process. */
+  private readonly safePrincipals = new Set<string>();
+
+  /**
+   * `lease` runs the check on the lease pool, for a lease command's own authentication (GY-558). GY-5716: once per
+   * configured principal, so a read answered from memory (/api/status) never waits on the database to authenticate.
+   */
   async assertConfiguredPrincipalSafe(principal: { id: string; tokenHash: string }, { lease = false }: { lease?: boolean } = {}) {
+    const key = `${principal.id}\n${principal.tokenHash}`;
+    if (this.safePrincipals.has(key)) return;
     const collision = (await (lease ? this.store.leasePool : this.store.pool).query(`SELECT 1 FROM operator_agents WHERE id=$1
       UNION ALL SELECT 1 FROM operator_credentials WHERE token_hash=$2 LIMIT 1`, [principal.id, principal.tokenHash])).rowCount;
     demand(!collision, 'Configured principal collides with a persisted operator agent', 401);
+    this.safePrincipals.add(key);
   }
 
   async authenticate(secret: string): Promise<Principal | undefined> {
