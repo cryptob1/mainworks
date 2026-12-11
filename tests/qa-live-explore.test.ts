@@ -62,9 +62,9 @@ async function seededDashboard() {
   const seededPost = `fetch('/api/master/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'written by the walk'})})`;
   const proxy = createServer((req, res) => {
     reached.push(`${req.method} ${req.url}`);
-    // The seeded stuck disclosure: Overview's "Since you last looked" reads the items closed since the last visit, and
-    // this read never answers. GY-5751: Awaiting release, the disclosure seeded before, shows its count while its read
-    // waits (GY-5725), so it no longer stays on a loading line.
+    // The seeded stuck disclosure: Overview's "Since you last looked" reads the items closed since the last visit,
+    // and this read never answers. GY-5780: "Awaiting release", the disclosure seeded before, shows its count while
+    // its read waits (GY-5725), so it no longer stays on a loading line.
     if (req.url?.startsWith('/api/work-snapshot?view=closed&after=')) { stalled.push(res); return; }
     if (req.url === '/seeded-post.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(seededPost); return; }
     const { host: _host, 'accept-encoding': _encoding, ...headers } = req.headers;
@@ -154,8 +154,7 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     assert.equal(more.length, 0, 'once');
     assert.equal(filed!.type, 'bug');
     assert.match(filed!.title, /^The home page stays on a loading line on the live dashboard$/);
-    assert.match(filed!.description ?? '', /"Activity since last visit" on the home page leaves "Reading recent changes…" showing/, 'naming what stayed on screen');
-    assert.match(filed!.description ?? '', /screenshot goal-review-home-1140\.png/, 'and the screenshot');
+    assert.match(filed!.description ?? '', /"Activity since last visit" on the home page leaves "Reading recent changes…" showing at (\d+) px \(screenshot goal-review-home-\1\.png\)/, 'naming what stayed on screen and the screenshot at that width');
     assert.match(filed!.description ?? '', /Key: symptom stuck_loading\.$/);
     assert.ok(filed!.criteria.some(ac => /Extend the shared page guard \(add browser-tests\/seeded\/GY-N\.spec\.ts, named for this item\) or its realistic seed so a page that stays on a loading line fails before merge, or say in one line why it cannot be/.test(ac.text)), 'with the guard-extension criterion');
     assert.ok(results[0]!.filed.includes(filed!.key), "the walk filed it");
