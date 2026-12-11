@@ -6,6 +6,8 @@
 // in a trial (a merge trial or the batch gate, never a worker's own run) is not run again while
 // its own content, the local sources it imports (transitively), the files it reads as data and the
 // dependency key are the same. GY-3639: every trial consults it, whatever else the change touches.
+// GY-5753: a case that passed is reused while the case files, the tests it runs and what they reach,
+// the dependency key and the runtime version are the same; a failed case runs again.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync, utimesSync } from 'node:fs';
@@ -250,4 +252,60 @@ export async function recordPasses(cacheRoot: string, keys: readonly string[], n
   await mkdir(join(directory, recent[0]!), { recursive: true });
   await Promise.all(keys.map(key => writeFile(join(directory, recent[0]!, key), '')));
   for (const day of await readdir(directory)) if (!recent.includes(day)) await rm(join(directory, day), { recursive: true, force: true });
+}
+
+// GY-5753: a case's own passing result is reused when nothing it reaches changed. A case reaches its
+// file and `<case>.d/` step files, the test files its command steps run (with their imports and data
+// reads), the lockfile's dependency key and the runtime version.
+const caseTestPattern = /(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g;
+const runtimeFiles = ['package.json', '.nvmrc', '.node-version', 'mise.toml', '.tool-versions'];
+const runtimeKey = (read: (file: string) => string | null) =>
+  [process.versions.node, ...runtimeFiles.map(file => `${file}\0${read(file) ?? ''}`)].join('\0');
+
+interface CaseText { id: string; text: string; tests: string[] }
+const caseText = (id: string, read: (path: string) => string | null, stepFiles: readonly string[]) => {
+  const paths = [`e2e/cases/${id}.json`, ...stepFiles];
+  const text = paths.map(path => `\0${path}\0${read(path) ?? ''}`).join('');
+  return { id, text, tests: [...new Set(text.match(caseTestPattern) ?? [])] };
+};
+
+function computeCaseResultKeys(cases: readonly CaseText[], testKeys: ReadonlyMap<string, string>, dependencies: string, runtime: string): Map<string, string> {
+  // Only a case that runs test files has a reach the dependency map can vouch for. A browser or HTTP
+  // case reaches application code no import names, so it runs every time rather than pass stale.
+  return new Map(cases.filter(entry => entry.tests.length).map(entry => {
+    const hash = createHash('sha256').update(dependencies).update('\0runtime\0').update(runtime).update(entry.text);
+    for (const file of [...entry.tests].sort()) hash.update(`\0test\0${file}\0${testKeys.get(file) ?? ''}`);
+    return [entry.id, hash.digest('hex').slice(0, 40)];
+  }));
+}
+
+/** GY-4176: the same case result keys read from commit `sha` in `root`, so a trial placed whole on a build machine uses the same cache. */
+export function caseResultKeysFromGit(root: string, sha: string, ids: readonly string[], dependencies: string): Map<string, string> {
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  const listed = (() => { try { return git('ls-tree', '-r', '--name-only', sha, '--', 'e2e/cases/').split('\n').filter(Boolean); } catch { return []; } })();
+  const read = (path: string) => { try { return git('show', `${sha}:${path}`); } catch { return null; } };
+  const cases = ids.map(id => caseText(id, read, listed.filter(path => path.startsWith(`e2e/cases/${id}.d/`) && path.endsWith('.json')).sort()));
+  const tests = [...new Set(cases.flatMap(entry => entry.tests))];
+  return computeCaseResultKeys(cases, testResultKeysFromGit(root, sha, tests, dependencies), dependencies, runtimeKey(read));
+}
+
+/** Where case results live: one directory per UTC day, as the test-result cache does. */
+const caseResultsDirectory = (cacheRoot: string) => resolve(cacheRoot, 'mainworks-case-results');
+
+/** The passing cases among `keys`, each with the commit whose run passed it; the newest day's file wins. */
+export function cachedCasePasses(cacheRoot: string, keys: ReadonlyMap<string, string>, now = Date.now()): Map<string, string> {
+  const directory = caseResultsDirectory(cacheRoot), recent = days(now), passes = new Map<string, string>();
+  for (const [id, key] of keys) for (const day of recent) {
+    try { const sha = readFileSync(join(directory, day, key), 'utf8').trim(); if (sha) { passes.set(id, sha); break; } } catch { /* not cached that day */ }
+  }
+  return passes;
+}
+
+/** Record each passing case's key under today, and remove the pass of a case that just failed; old days go. */
+export async function recordCaseResults(cacheRoot: string, passed: readonly { key: string; sha: string }[], failed: readonly string[], now = Date.now()): Promise<void> {
+  const directory = caseResultsDirectory(cacheRoot), recent = days(now);
+  if (passed.length || failed.length) await mkdir(join(directory, recent[0]!), { recursive: true });
+  await Promise.all(passed.map(entry => writeFile(join(directory, recent[0]!, entry.key), `${entry.sha}\n`)));
+  for (const key of failed) for (const day of recent) await rm(join(directory, day, key), { force: true });
+  for (const day of await readdir(directory).catch(() => [] as string[])) if (!recent.includes(day)) await rm(join(directory, day), { recursive: true, force: true });
 }

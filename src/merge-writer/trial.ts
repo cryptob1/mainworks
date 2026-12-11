@@ -12,7 +12,7 @@ import { machineName } from '../model/machine-load.js';
 import { reproductionCommit, type TrialE2eCase } from './e2e-trial.js';
 import type { HostMemoryReading } from '../master/host-memory.js';
 import { containerTrialE2e, trialContainerBoundary, trialImage } from './trial-container.js';
-import { cachedPasses, recordPasses, testResultKeys, testResultKeysFromGit } from './trial-caches.js';
+import { cachedCasePasses, cachedPasses, caseResultKeysFromGit, recordCaseResults, recordPasses, testResultKeys, testResultKeysFromGit } from './trial-caches.js';
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, takeHostLaneSlot, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
@@ -252,6 +252,24 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']), cpuBefore = cpu.sample();
       // GY-5144: reserve shardReportMs on long gate e2e lanes so cases stop and report inside the trial deadline instead of getting killed with no verdict.
       const e2eBudgetMs = () => Math.max(1_000, remaining() - (input.key === gateTrialKey && input.timeoutMs >= 3 * shardReportMs ? shardReportMs : 0));
+      // GY-5753: a case whose reached files, lockfile and runtime are unchanged since a run that passed it is not run again.
+      const allProofs = input.e2eProofs!, cacheOn = !!input.caches && input.key !== gateTrialKey && !!dependencies;
+      let caseKeys = new Map<string, string>();
+      if (cacheOn) try { caseKeys = caseResultKeysFromGit(input.root, input.mergeSha, allProofs.map(proof => proof.slice(4)), dependencies!); } catch { /* an unreadable tree caches nothing */ }
+      const earlier = caseKeys.size ? cachedCasePasses(caches, caseKeys) : new Map<string, string>();
+      const reused: TrialE2eCase[] = [...earlier].map(([id, sha]) => {
+        log.push(`[e2e] reused pass from ${sha.slice(0, 12)}: e2e:${id}`);
+        return { proof: `e2e:${id}`, case: id, executed: 1, failed: 0, durationMs: 0 };
+      });
+      const runProofs = allProofs.filter(proof => !earlier.has(proof.slice(4))), order = new Map(allProofs.map((proof, index) => [proof, index]));
+      const finish = async (executed: TrialE2eCase[]) => {
+        if (caseKeys.size) {
+          const passed = executed.filter(entry => entry.executed > 0 && !entry.failed && !entry.missing && !entry.hostFailure).flatMap(entry => { const key = caseKeys.get(entry.case); return key ? [{ key, sha: input.mergeSha }] : []; });
+          const failed = executed.filter(entry => entry.failed > 0 || entry.missing || entry.hostFailure).flatMap(entry => caseKeys.get(entry.case) ?? []);
+          await recordCaseResults(caches, passed, failed).catch(error => log.push(`the case-result cache was not written: ${errorMessage(error)}`));
+        }
+        return [...reused, ...executed].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
+      };
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env: casesKeepGoing(input) ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
         networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
@@ -277,7 +295,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         const named = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
         // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; at or over it, every case with no local-only reason goes to the ready build machines.
         // GY-5542: so does smoke, which otherwise runs here over step lanes: the batch gate's run, re-run and base probe never put its browser steps on a Lead at its cores.
-        const busy = !overlay.length && !remoteTrial && (!named.length || input.e2eProofs!.includes(smokeProof)) ? await busyLeadLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
+        const busy = !overlay.length && !remoteTrial && (!named.length || runProofs.includes(smokeProof)) ? await busyLeadLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
           .catch(error => { log.push(`[remote] e2e cases stay on this machine: ${errorMessage(error)}`); return []; }) : [];
         // GY-5712: a busy Lead's lane holds one of a build machine's heavy-job slots while its cases run there; a machine with none free (the
         // catalog's other lanes fill it) is not sent this lane's cases, which stay here.
@@ -287,10 +305,10 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           const hosts = named.length || overlay.length ? [...named] : laneSlots ? held.filter(entry => entry.slot).map(entry => entry.host) : [...busy];
           if (held.some(entry => !entry.slot)) log.push(`[remote] no free heavy-job slot on ${held.filter(entry => !entry.slot).map(entry => machineName(entry.host)).join(', ')}; its share of the e2e cases stays on this machine`);
           const hostable: string[] = [], stay: string[] = [];
-          for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
+          for (const proof of hosts.length ? runProofs : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
           // A busy Lead's lane sends smoke to a build machine like any other case; elsewhere smoke runs here over its step lanes (GY-4951).
           const laned = !remoteTrial && !busy.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
-          if (!hostable.length && !laned.length) return await here(input.e2eProofs!);
+          if (!hostable.length && !laned.length) return await finish(await here(runProofs));
           const [remote, local] = await Promise.all([
             !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
               .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
@@ -298,12 +316,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           ]);
           // Local-only cases stay off the lanes; smoke runs after them, so one served head at a time.
           if (laned.length) local.push(...await hereOnLanes(laned, hosts));
-          e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
+          e2eShare = { cases: allProofs.length, remote: remote.cases.length };
           for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
           for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);
           if (signal?.aborted) throw signal.reason; else local.push(...await here(remote.here));
-          const order = new Map(input.e2eProofs!.map((proof, index) => [proof, index]));
-          return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
+          return await finish([...remote.cases, ...local]);
         } finally { for (const entry of held) entry.slot?.release(); }
       });
       const ran = overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();

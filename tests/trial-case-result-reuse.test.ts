@@ -1,0 +1,133 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
+import { gateTrialKey } from '../src/merge-writer/trial-load.js';
+import { trialHarness } from '../src/merge-writer/trial-container.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { gitRepo } from './helpers/git-repo.js';
+
+// GY-5753: a trial reuses a case's passing result when nothing that case reaches changed since
+// the run that passed it. A case reaches its own file, the test files its command steps run, those
+// tests' imports and data reads, the lockfile and the runtime version.
+const proof = 'e2e:trial-case-result-reuse';
+const repository = join(import.meta.dirname, '..');
+const identity = { GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.com', GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.com', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, ...identity } }).trim();
+const write = (root: string, files: Record<string, string>) => {
+  for (const [path, content] of Object.entries(files)) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); }
+};
+
+const caseFile = (id: string, run: string) => JSON.stringify({
+  id, title: id, target: 'any', required: false,
+  steps: [{ kind: 'command', name: id, run, timeoutSeconds: 30 }],
+});
+
+/** The repository's cases: a and b reach their own web module; c fails once, then passes with the same content. */
+async function fixture() {
+  const log = join(await temporaryDirectory('trial-case-reuse-log'), 'ran.log'), marker = join(dirname(log), 'c-failed');
+  const base = await temporaryDirectory('trial-case-reuse-managed');
+  const { root, head } = await gitRepo({
+    label: 'trial-case-reuse',
+    files: {
+      '.gitignore': 'node_modules\n',
+      'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'node -e ""' } }),
+      'package-lock.json': '{"lockfileVersion":3,"v":1}\n',
+      'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'web', kind: 'static', directory: 'public', build: null }], mergeGate: { perCandidate: [], preMerge: [] } } }),
+      'public/index.html': 'ok\n',
+      'web/a.mjs': 'export const a = 1;\n',
+      'web/b.mjs': 'export const b = 1;\n',
+      'web/c.mjs': 'export const c = 1;\n',
+      'tests/case-a.test.mjs': `import { appendFileSync } from 'node:fs';\nimport '../web/a.mjs';\nappendFileSync(${JSON.stringify(log)}, 'a\\n');\n`,
+      'tests/case-b.test.mjs': `import { appendFileSync } from 'node:fs';\nimport '../web/b.mjs';\nawait new Promise(done => setTimeout(done, 2_500));\nappendFileSync(${JSON.stringify(log)}, 'b\\n');\n`,
+      'tests/case-c.test.mjs': `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport '../web/c.mjs';\nappendFileSync(${JSON.stringify(log)}, 'c\\n');\nconst count = existsSync(${JSON.stringify(marker)}) ? Number(readFileSync(${JSON.stringify(marker)}, 'utf8')) : 0;\nwriteFileSync(${JSON.stringify(marker)}, String(count + 1));\nif (count < 2) process.exit(1);\n`,
+      'e2e/cases/case-a.json': caseFile('case-a', 'node tests/case-a.test.mjs'),
+      'e2e/cases/case-b.json': caseFile('case-b', 'node tests/case-b.test.mjs'),
+      'e2e/cases/case-c.json': caseFile('case-c', 'node tests/case-c.test.mjs'),
+    },
+  });
+  writeFileSync(log, '');
+  return { root, base, first: head, log };
+}
+
+/** The children run directly: this proof is the cache, not the trial container. */
+function runner(): { run: ChildRun; installs: string[] } {
+  const installs: string[] = [];
+  const run: ChildRun = async (command, args, options) => {
+    if (command === 'npm' && args[0] === 'ci') { installs.push(options?.cwd ?? ''); return 'added 0 packages'; }
+    if (command === 'npm') return '';
+    const script = args.at(-1) ?? '';
+    // The trial writes its e2e harness under the trial image's /mainworks-harness; run it from this checkout.
+    if (command === 'node' && script.endsWith('run.mjs')) {
+      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
+      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
+    }
+    return defaultChildRun(command, args, { ...options, wrapper: undefined });
+  };
+  return { run, installs };
+}
+
+/** A head off main changing `files`, then the trial of its merge onto main; main advances only when asked. */
+async function trial(f: Awaited<ReturnType<typeof fixture>>, run: ChildRun, name: string, files: Record<string, string>,
+  options: { key?: string; caches?: boolean } = {}) {
+  const main = git(f.root, 'rev-parse', 'main'), branch = `head-${name}`;
+  git(f.root, 'checkout', '-q', '-b', branch, main);
+  write(f.root, files);
+  git(f.root, 'add', '-A'); git(f.root, 'commit', '-qm', name);
+  const head = git(f.root, 'rev-parse', 'HEAD');
+  git(f.root, 'checkout', '-q', 'main');
+  const merged = await trialMerge(async args => git(f.root, ...args), { head, baseTip: main });
+  assert.ok('mergeSha' in merged);
+  writeFileSync(f.log, '');
+  const verdict = await runTrial({
+    root: f.root, base: f.base, mergeSha: merged.mergeSha, baseTip: main, changedFiles: Object.keys(files),
+    timeoutMs: 120_000, key: options.key ?? 'GY-5753', caches: options.caches ?? true, environment: { PATH: process.env.PATH! },
+    run, retries: 0, secretScan: false, remote: { hosts: [] }, e2eProofs: ['e2e:case-a', 'e2e:case-b', 'e2e:case-c'],
+  });
+  git(f.root, 'update-ref', 'refs/heads/main', merged.mergeSha);
+  return { verdict, ran: readFileSync(f.log, 'utf8').split('\n').filter(Boolean).sort(), mergeSha: merged.mergeSha };
+}
+
+test(`${proof} — a changed module runs only the cases reaching it, while a last-failed case, a cache-off run, the release check, a lockfile change and a runtime change all run`, { timeout: 300_000 }, async () => {
+  const f = await fixture(), { run } = runner();
+
+  // Nothing is cached: every case runs. case-c fails once, with the same content it will pass with.
+  const warm = await trial(f, run, 'warm', { 'src/unrelated.mjs': 'export {};\n' });
+  assert.deepEqual([...new Set(warm.ran)], ['a', 'b', 'c'], warm.verdict.logTail);
+  assert.equal(warm.verdict.e2e?.find(entry => entry.case === 'case-c')?.failed, 1, warm.verdict.logTail);
+
+  // One web module changes: only its case runs; case-b is reused from the merge that passed it, and
+  // case-c's last result failed so it runs again (and now passes with the same content).
+  const changed = await trial(f, run, 'changed-a', { 'web/a.mjs': 'export const a = 2;\n' });
+  assert.deepEqual(changed.ran, ['a', 'c'], changed.verdict.logTail);
+  assert.match(changed.verdict.logTail, /reused pass from [0-9a-f]{12}.*e2e:case-b/);
+  assert.equal(changed.verdict.e2e?.find(entry => entry.case === 'case-c')?.failed, 0, changed.verdict.logTail);
+
+  // A doc edit reaches no case: every case is reused, and the trial is faster than the cache-off run.
+  const docs = await trial(f, run, 'docs', { 'README.md': 'readme\n' });
+  assert.deepEqual(docs.ran, [], docs.verdict.logTail);
+  assert.equal(docs.verdict.e2e?.filter(entry => entry.executed === 1 && entry.failed === 0).length, 3, docs.verdict.logTail);
+
+  // The release check (the gate's own key) and an explicit cache-off run ignore the cache.
+  const gate = await trial(f, run, 'gate-docs', { 'README.md': 'readme again\n' }, { key: gateTrialKey });
+  assert.deepEqual(gate.ran, ['a', 'b', 'c'], gate.verdict.logTail);
+  assert.doesNotMatch(gate.verdict.logTail, /reused pass from/);
+  const uncached = await trial(f, run, 'uncached-docs', { 'README.md': 'readme once more\n' }, { caches: false });
+  assert.deepEqual(uncached.ran, ['a', 'b', 'c'], uncached.verdict.logTail);
+  assert.ok(uncached.verdict.durationMs > docs.verdict.durationMs + 1_000, `the cache-off run takes case-b's 2.5 s again: cached ${docs.verdict.durationMs} ms, uncached ${uncached.verdict.durationMs} ms`);
+
+  // The lockfile invalidates every case's reuse.
+  const lock = await trial(f, run, 'lockfile', { 'package-lock.json': '{"lockfileVersion":3,"v":2}\n' });
+  assert.deepEqual(lock.ran, ['a', 'b', 'c'], lock.verdict.logTail);
+  assert.doesNotMatch(lock.verdict.logTail, /reused pass from/);
+
+  // So does the runtime version, even with the same major and no lockfile change.
+  const runtime = await trial(f, run, 'runtime-1', { '.node-version': '24.1.0\n' });
+  assert.deepEqual(runtime.ran, ['a', 'b', 'c'], runtime.verdict.logTail);
+  const runtimeChanged = await trial(f, run, 'runtime-2', { '.node-version': '24.2.0\n' });
+  assert.deepEqual(runtimeChanged.ran, ['a', 'b', 'c'], runtimeChanged.verdict.logTail);
+  assert.doesNotMatch(runtimeChanged.verdict.logTail, /reused pass from/);
+});
