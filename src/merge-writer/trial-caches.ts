@@ -62,8 +62,8 @@ interface TreeReader {
   listDir(relPath: string): { name: string; isDir: boolean }[];
 }
 
-// GY-5753: a test that launches node, a shell or a bin/ script from its own directory runs code no import names.
-const launches = (text: string) => /child_process/.test(text) && /process\.execPath|['"`](?:node|tsx|npx|npm|pnpm|sh|bash)['"`]|\bbin\//.test(text);
+// GY-5753: a test that launches node, a shell, docker or a bin/ script from its own directory runs code no import names.
+const launches = (text: string) => /child_process/.test(text) && /process\.execPath|['"`](?:node|tsx|npx|npm|pnpm|sh|bash|docker)['"`\s]|\bbin\//.test(text);
 
 /** `launching`, when given, collects each file whose reach in its own top-level directory starts such a process. */
 function computeTestResultKeys(reader: TreeReader, files: readonly string[], dependencies: string, launching?: Set<string>): Map<string, string> {
