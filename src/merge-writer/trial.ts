@@ -686,13 +686,17 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const activeCheckout = checkout as Awaited<ReturnType<typeof allocateSessionCheckout>> | null;
   if (activeCheckout) await (input.remove ?? removeSessionCheckout)(input.root, input.base, activeCheckout.directory, input.run).catch(cause => { failures.push({ directory: activeCheckout.directory, cause }); });
   await releaseKeptLock(); await releaseKeptUse();
+  const withCases = (verdict: TrialRun): TrialRun => selectedCases.size
+    ? { ...verdict, cases: [...selectedCases].map(([file, entry]): TrialCaseCost => ({ case: file, ...(entry.reason ? { reason: entry.reason } : {}), ran: entry.ran === 'reused' ? 'reused' : entry.durationMs === undefined ? 'not run' : 'run', seconds: entry.ran === 'run' && entry.durationMs !== undefined ? caseSeconds(entry.durationMs) : 0 })) }
+    : verdict;
   const failure = failures[0];
   if (failure) {
-    const outcome = 'verdict' in settled ? `the trial itself answered build ${settled.verdict.build}, ${settled.verdict.tests.failed.length} failing test file(s)` : `the trial itself failed: ${errorMessage(settled.error)}`;
-    const cleanup = new TrialCleanupError(failure.directory, 'verdict' in settled ? settled.verdict : null, failure.cause, outcome);
+    const verdict = 'verdict' in settled ? withCases(settled.verdict) : null;
+    const outcome = verdict ? `the trial itself answered build ${verdict.build}, ${verdict.tests.failed.length} failing test file(s)` : `the trial itself failed: ${errorMessage((settled as { error: unknown }).error)}`;
+    const cleanup = new TrialCleanupError(failure.directory, verdict, failure.cause, outcome);
     setAttemptContext(cleanup);
     throw cleanup;
   }
   if ('error' in settled) throw settled.error;
-  return { ...settled.verdict, ...(selectedCases.size ? { cases: [...selectedCases].map(([file, entry]): TrialCaseCost => ({ case: file, ...(entry.reason ? { reason: entry.reason } : {}), ran: entry.ran === 'reused' ? 'reused' : entry.durationMs === undefined ? 'not run' : 'run', seconds: entry.ran === 'run' && entry.durationMs !== undefined ? caseSeconds(entry.durationMs) : 0 })) } : {}) };
+  return withCases(settled.verdict);
 }

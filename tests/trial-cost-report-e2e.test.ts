@@ -14,7 +14,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { bootstrapGate, runGate } from '../src/batch-gate.js';
-import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
+import { batchGatePorts } from '../src/daemon/batch-gate-ports.js';
 import { runMergeTrial } from '../src/merge-writer/executor.js';
 import { trialMerge } from '../src/merge-writer/trial.js';
 import { launchTrialRun, trialRunFiles, trialRunsDirectory, type TrialRunSpec } from '../src/merge-writer/trial-run.js';

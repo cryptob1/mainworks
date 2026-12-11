@@ -304,7 +304,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
           const signal = options?.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
           const environments = await gateEnvironments(reads, sha, e2eProofsOf(item), trusted());
           trialled = await inNamedEnvironments(environments, sha, false, origins =>
-            reads.trial(sha, changed, Object.keys(origins).length ? { ...item, environments: origins } : item, undefined, options?.onStep, undefined, undefined, undefined, signal));
+            reads.trial(sha, changed, { ...item, reason: 'revert check', ...(Object.keys(origins).length ? { environments: origins } : {}) }, undefined, options?.onStep, undefined, undefined, undefined, signal));
           return trialled;
         };
         pushed = await trialAndPushRevert({

@@ -390,8 +390,9 @@ export async function attributeFailures(first: MergeTrialRun, firstTap: string, 
       // files and the proofs it ran stand beside the first run's (its E2E counts, which no rerun repeats).
       const checks = { ...first.checks, ...rerun.run.checks };
       const ran = Object.fromEntries(Object.entries(rerun.proofs ?? {}).filter(([, count]) => count.executed > 0));
+      const cases = rerun.run.cases?.length ? [...(first.cases ?? []), ...rerun.run.cases.filter(entry => !(first.cases ?? []).some(seen => seen.case === entry.case))] : first.cases;
       result = { ...result, runnerExit: rerun.run.runnerExit ?? 0, files: [...new Set([...first.files, ...rerun.files ?? []])],
-        proofs: { ...first.proofs, ...ran, ...checkProofCounts(input.checkProofs, checks) }, ...(Object.keys(checks).length ? { checks } : {}) };
+        proofs: { ...first.proofs, ...ran, ...checkProofCounts(input.checkProofs, checks) }, ...(Object.keys(checks).length ? { checks } : {}), ...(cases?.length ? { cases } : {}) };
     }
   }
   // A base failure is matched by failing case; a rerun naming none (a browser suite's) has nothing to match on the base.

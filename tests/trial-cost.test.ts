@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { trialRunFiles } from '../src/merge-writer/trial-run.js';
 import { trialCostSummary, type TrialCaseCost } from '../src/merge-writer/trial-cost.js';
-import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
+import { batchGatePorts } from '../src/daemon/batch-gate-ports.js';
 
 // GY-5752: unit proofs for trialCostSummary (top-5 costliest cap, ordering, tie-breaking, median vs p90,
 // 24 h windowing, zero merges, in-progress/no-verdict runs) and batchGatePorts diagnostics selection reasons.
