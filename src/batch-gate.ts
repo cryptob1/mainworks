@@ -256,6 +256,19 @@ async function fileFailure(ports: Pick<GatePorts, 'file' | 'faultDedup' | 'open'
   return { item };
 }
 
+/**
+ * GY-5626: the hotfix's line in the hold reason. A culprit's revert that does not apply leaves main red with
+ * nothing scheduled, so the hotfix is filed before the gate holds — once per culprit and failing check, noted
+ * on a later hold while it stays open, filed again once it closes. An item the record knows is open still
+ * stands when the port fails to note the new tip on it.
+ */
+async function fileHeldRevert(ports: Pick<GatePorts, 'file' | 'faultDedup' | 'open'>, record: Pick<GateRecord, 'filed' | 'notes'>, at: string, filing: Failure): Promise<string> {
+  const before = record.filed?.[filing.key]?.item, filed = await fileFailure(ports, record, at, filing, true);
+  const hotfix = filed.item ?? (before && (!ports.open || ports.open(before)) ? before : null);
+  if (!hotfix) return `; the hotfix was not filed${filed.error ? ` (${filed.error})` : ''}`;
+  return `; hotfix ${hotfix} ${filed.item && filed.item !== before ? 'is filed' : 'is already filed'}${filed.error ? `; this tip was not noted on it (${filed.error})` : ''}`;
+}
+
 export function partitionChecks<T>(checks: readonly string[], match: (check: string) => { key: string; value: T } | null, minGroup = 1) {
   const byKey = new Map<string, { value: T; checks: string[] }>();
   for (const check of checks) {
@@ -711,12 +724,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
           culprit = introduced; guessed = false;
           revertedOut = await tryRevert(culprit, `reverting ${culprit.item.key}, which added ${check}`);
         }
-        if ('held' in revertedOut && revertedOut.unapplied) {
-          // GY-5626: a revert that does not apply leaves main red with nothing scheduled: file the hotfix first, then hold naming it.
-          const filing = heldRevertFiling(ports, tip, check, revertedOut.unapplied), before = record.filed?.[filing.key]?.item;
-          const filed = await fileFailure(ports, record, at(), filing, true);
-          return hold(`${revertedOut.held};${filed.item ? ` hotfix ${filed.item} ${filed.item === before ? 'is already filed' : 'is filed'}` : ` the hotfix was not filed${filed.error ? ` (${filed.error})` : ''}`}`);
-        }
+        if ('held' in revertedOut && revertedOut.unapplied)
+          return hold(`${revertedOut.held}${await fileHeldRevert(ports, record, at(), heldRevertFiling(ports, tip, check, revertedOut.unapplied))}`);
         if ('held' in revertedOut) return hold(revertedOut.held);
         // GY-5046: main already carries a revert of this culprit — record only it, then verify that tip.
         if ('alreadyRevertedAt' in revertedOut) {
