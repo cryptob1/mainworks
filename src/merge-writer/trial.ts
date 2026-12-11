@@ -25,6 +25,7 @@ import { setting } from '../setting.js';
 import { cancelledStep } from '../e2e/runner.js';
 import { type TrialPhaseDurations, type TrialNoVerdict, type TrialStepReport, TrialCleanupError, trialNoVerdict, TrialReadOnlyError, TrialHostFaultError, TrialNetworkPoolError, TrialSandboxFaultError, setTrialAttempts, tailLength, type TrialPhase, TrialTimeoutError, repositoryCheckFailure, TrialRunnerError, failureTail, errorMessage, networkPoolFault, checkoutDurations, runnerRecords, failingFilesInLog, slowestFile, runningFiles, durationRecords, refreshDurations, attemptContext, TrialEnvironmentError, type Ended } from './trial-log.js';
 import { type TrialAttempt, trialAttemptLog } from './trial-attempt-log.js';
+import { caseSeconds, type TrialCaseCost } from './trial-cost.js';
 import { trialAttemptEnvironment } from './trial-attempt-environment.js';
 import { trialTemporaryRoots, keptBaseBuild, trialCheckoutRoot, trialCheckoutRoots, lookupPoisoned, type RepositoryTrialCheck, noTestCheckConfigured, checkCommandArgv, type TrialCheckDeclaration, declaredPreMerge, repositoryTrialChecks } from './trial-environment.js';
 import { declareTrialFiles, groupTestFiles, shardTestFiles, trialAffordableFiles, trialShardBreadth } from './trial-shard-planning.js';
@@ -48,6 +49,8 @@ export interface TrialRun {
   e2e?: TrialE2eCase[];
   checks?: Record<string, 'pass' | 'fail'>;
   testCache?: { cached: number; ran: number }; host?: string; cpu?: string[];
+  /** GY-5752: every case this trial selected — each test file and e2e case — whether it ran or was reused, and its seconds. */
+  cases?: TrialCaseCost[];
 }
 const trialRetries = 1;
 export interface TrialGroup { files: string[]; status: number | null; signal: string | null; failed: string[] }
@@ -147,6 +150,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const run = input.run ?? defaultChildRun, now = input.now ?? Date.now, startedAt = now(), deadline = startedAt + input.timeoutMs;
   let signal = input.signal, joined: Promise<void> | undefined; const log: string[] = [], e2e: TrialE2eCase[] = []; // GY-4881: the gate's lanes share one signal, and its verdict awaits `joined`, the e2e lane's end
   let e2eDone = false, e2eShare: { cases: number; remote: number } | undefined, testCache = { cached: 0, ran: 0 };
+  // GY-5752: the cases this attempt selected, each with why it was selected (when narrower than the trial's own reason), whether it ran or came from the test-result cache, and how long it took.
+  const selectedCases = new Map<string, { ran: 'run' | 'reused'; durationMs?: number; reason?: string }>();
+  const noteCases = (files: Iterable<string>, ran: 'run' | 'reused', reason?: string) => {
+    for (const file of files) { const known = selectedCases.get(file); if (known?.ran === 'run' && ran === 'reused') continue; selectedCases.set(file, { ran, ...(known?.durationMs !== undefined ? { durationMs: known.durationMs } : {}), ...(reason ?? known?.reason ? { reason: reason ?? known?.reason } : {}) }); }
+  };
   const remaining = () => Math.max(1000, deadline - now()), tail = () => log.join('\n').slice(-tailLength);
   const isTimedOut = (error: unknown) => !!(error as { timedOut?: boolean }).timedOut;
   const phases: TrialPhaseDurations = { install: 0, build: 0, selection: 0, tests: 0 };
@@ -376,6 +384,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         continue;
       }
       files++;
+      const checkAt = now();
       const useRemoteCheck = !localOnly && !!remoteTrial && !check.services?.length && await remoteTrialReady(check.check);
       enterStep(stepLabelFor(`tests: ${check.check}`, localOnly || !useRemoteCheck));
       const ran = useRemoteCheck
@@ -383,6 +392,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         : (!localOnly && check.services?.length ? await onHost(check) : null) ?? await runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : `local-only check ${check.check}`, () => withServices(check, () => onThisMachine(() => child('tests', check.argv[0]!, check.argv.slice(1)))));
       if ('services' in ran) { failServices(check.check, ran.services); break; }
       if (hostEnded(ran)) throw runnerFailure('tests', ran);
+      selectedCases.set(check.check, { ran: 'run', durationMs: Math.max(0, now() - checkAt), ...(requestedChecks.has(check.check) ? { reason: 'bound check' } : check.paths ? { reason: 'path match' } : {}) });
       if (!ran.ok) {
         checkResults[check.check] = 'fail';
         const parsed = repositoryCheckFailure(ran.out);
@@ -463,9 +473,13 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       input.selections?.set(check.check, chosen);
     }
     const { selected, cached } = chosen;
+    noteCases(cached, 'reused');
     let files = selected;
     try { if (input.selectFiles && !reruns) files = await input.selectFiles(selected, remaining()); }
     catch (error) { if (isTimedOut(error)) throw timeoutError('selection'); throw runnerFailure('selection', endedOf(error, output(error))); }
+    const selectedSet = new Set(selected);
+    noteCases(files.filter(file => selectedSet.has(file)), 'run');
+    noteCases(files.filter(file => !selectedSet.has(file)), 'run', 'bound proof');
     const counted = new Set([...files, ...cached]).size;
     if (dependencies) testCache = { cached: testCache.cached + counted - files.length, ran: testCache.ran + files.length };
     if (!files.length) return result({ passed: counted, failed: [], files: counted });
@@ -592,6 +606,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...droppedHosts] };
       })();
       const fileDurations = settledShards.flatMap(settled => settled ? durationRecords(settled.records) : []);
+      // GY-5752: a file the shards recorded a run for ran; the rest of the selected files never started.
+      for (const { file, durationMs } of fileDurations) { const known = selectedCases.get(file); if (known) selectedCases.set(file, { ...known, durationMs }); }
+      for (const settled of settledShards) if (settled) for (const file of [...settled.passed, ...settled.group.failed]) { const known = selectedCases.get(file); if (known && known.durationMs === undefined) selectedCases.set(file, { ...known, durationMs: 0 }); }
       if (input.onMetrics) {
         const shardsPerHost: Record<string, number> = {};
         for (const host of placement.ran) { const name = host === 'local' ? hostname() : host; shardsPerHost[name] = (shardsPerHost[name] ?? 0) + 1; }
@@ -625,6 +642,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       failingOutput.length && log.join('\n').length > tailLength ? failureTail(failingOutput) : tail()), ...(slowest ? { slowest } : {}) };
   };
   const runBody = async (): Promise<TrialRun> => {
+    selectedCases.clear();
     const early = await scan() ?? await installAndBuild({ remote: remoteTrial !== null });
     if (early) return early;
     let preMerge: TrialCheckDeclaration[] | null = null;
@@ -687,13 +705,17 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const activeCheckout = checkout as Awaited<ReturnType<typeof allocateSessionCheckout>> | null;
   if (activeCheckout) await (input.remove ?? removeSessionCheckout)(input.root, input.base, activeCheckout.directory, input.run).catch(cause => { failures.push({ directory: activeCheckout.directory, cause }); });
   await releaseKeptLock(); await releaseKeptUse();
+  const withCases = (verdict: TrialRun): TrialRun => selectedCases.size
+    ? { ...verdict, cases: [...selectedCases].map(([file, entry]): TrialCaseCost => ({ case: file, ...(entry.reason ? { reason: entry.reason } : {}), ran: entry.ran === 'reused' ? 'reused' : entry.durationMs === undefined ? 'not run' : 'run', seconds: entry.ran === 'run' && entry.durationMs !== undefined ? caseSeconds(entry.durationMs) : 0 })) }
+    : verdict;
   const failure = failures[0];
   if (failure) {
-    const outcome = 'verdict' in settled ? `the trial itself answered build ${settled.verdict.build}, ${settled.verdict.tests.failed.length} failing test file(s)` : `the trial itself failed: ${errorMessage(settled.error)}`;
-    const cleanup = new TrialCleanupError(failure.directory, 'verdict' in settled ? settled.verdict : null, failure.cause, outcome);
+    const verdict = 'verdict' in settled ? withCases(settled.verdict) : null;
+    const outcome = verdict ? `the trial itself answered build ${verdict.build}, ${verdict.tests.failed.length} failing test file(s)` : `the trial itself failed: ${errorMessage((settled as { error: unknown }).error)}`;
+    const cleanup = new TrialCleanupError(failure.directory, verdict, failure.cause, outcome);
     setAttemptContext(cleanup);
     throw cleanup;
   }
   if ('error' in settled) throw settled.error;
-  return settled.verdict;
+  return withCases(settled.verdict);
 }
