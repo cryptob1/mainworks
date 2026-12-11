@@ -44,7 +44,7 @@ const coveredOnScreen = () => {
   };
   const inside = (box: Box, clipping: Box[]) => clipping.reduce((kept, cut) => ({ left: Math.max(kept.left, cut.left), top: Math.max(kept.top, cut.top), right: Math.min(kept.right, cut.right), bottom: Math.min(kept.bottom, cut.bottom) }), box);
   const staysPut = (node: Element) => {
-    for (let at = node; at && at !== document.body; at = at.parentElement) {
+    for (let at: Element | null = node; at && at !== document.body; at = at.parentElement) {
       const position = getComputedStyle(at).position;
       if (position === 'fixed' || position === 'sticky') return true;
     }
@@ -89,7 +89,7 @@ test('e2e:pages-seeded-review — GY-5737: at 390 px the QA walk leaves the Sett
   await page.setViewportSize({ width, height });
   const bar = ownerBar(), status = bar.status();
   // As on the install the walk read: the menu carries the served commit's version line, and main declares no app to open.
-  delete status.app;
+  delete (status as { app?: unknown }).app;
   await installApiFixture(page, { board: true, status: () => ({ ...status, build: { commit }, serving: { commit, deployedAt: new Date(NOW - 4 * 60_000).toISOString() } }), onRoute: bar.onRoute,
     routes: { flow, 'agent-registry': fleetView(registry, NOW), costs } });
   const refused: string[] = [], defects: QaWalkDefect[] = [];
