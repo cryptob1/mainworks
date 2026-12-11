@@ -100,7 +100,6 @@ test('unit:login-verify-states verifying shows progress and resolves as pending,
     assert.match(text(status), /Verifying connection…/);
     assert.ok(all(status).some(host => classes(host).includes('spinner')), 'a progress indicator');
     assert.deepEqual(buttons(page).map(text), ['Use another token']);
-    check.cancel();
   }
   // Timeout: VERIFY_TIMEOUT_MS without a status reply → can't reach the control plane, with Retry and a secondary escape.
   {
@@ -238,18 +237,19 @@ test('unit:login-verify-states verifying shows progress and resolves as pending,
     assert.deepEqual(seen(), { kind: 'unreachable' }); assert.ok(!first!.aborted, 'the first read is left to finish'); assert.equal(clock.pending(), 0);
     finish();
   }
-  // cancel() abandons the first read alone: the page opened and stopped waiting, so a status read still in flight
-  // lands through onStatus, and the deadline still bounds it.
+  // GY-5726: the status lands through onStatus (which opens the page) while the first read is still loading, and that
+  // read is left to finish, so a slow snapshot still lands after the page opened.
   {
     const clock = fakeClock(), network = fakeFetch(); let first: AbortSignal | null = null; let finish: () => void = noop; const landed: unknown[] = [];
-    verifyToken('token-1', network.fetcher, clock, signal => { first = signal; return new Promise<void>(resolve => { finish = resolve; }); }, status => { landed.push(status); }).cancel(); await settle();
-    assert.ok(first!.aborted, 'the first read is abandoned'); assert.ok(!network.calls[0]!.init.signal!.aborted, 'the status read is not');
+    verifyToken('token-1', network.fetcher, clock, signal => { first = signal; return new Promise<void>(resolve => { finish = resolve; }); }, status => { landed.push(status); });
     network.reply(ok()); await settle(); await settle();
-    assert.deepEqual(landed, [{ actor: { role: 'admin' } }], 'the status lands after the page stopped waiting'); finish();
+    assert.deepEqual(landed, [{ actor: { role: 'admin' } }], 'the status lands before the first read answers');
+    await clock.advance(VERIFY_TIMEOUT_MS);
+    assert.ok(!first!.aborted, 'the first read is left to finish once the server answered'); finish();
   }
   {
     const clock = fakeClock(), network = fakeFetch();
-    verifyToken('token-1', network.fetcher, clock, async () => {}).cancel();
+    verifyToken('token-1', network.fetcher, clock, async () => {});
     await clock.advance(VERIFY_TIMEOUT_MS);
     assert.ok(network.calls[0]!.init.signal!.aborted, 'a status read left in flight is abandoned at the deadline');
   }

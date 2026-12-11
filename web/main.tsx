@@ -58,9 +58,11 @@ function App() {
   const [status, setStatus] = useState<any>(null);
   // GY-5423: the first snapshot answered, so the page is open. /api/status is read beside it and fills the header in whenever it answers.
   const [opened, setOpened] = useState(false);
-  // GY-5444: the first snapshot read failed (the control plane is starting); the page opens once the status read accepts the token.
+  // GY-5444, GY-5726: the page also opens once the status read accepts the token, so a slow or failed first snapshot
+  // (the control plane starting, a loaded host) never holds a signed-in owner on the sign-in screen.
+  // GY-5657: a tokenless first read that failed waits on its own status read.
   const [awaitingStatus, setAwaitingStatus] = useState(false);
-  useEffect(() => { if (awaitingStatus && status) { setAwaitingStatus(false); setOpened(true); } }, [awaitingStatus, status]);
+  useEffect(() => { if (status) { setAwaitingStatus(false); setOpened(true); } }, [status]);
   const [board, setBoard] = useState<Board | null>(null), keepBoard = (value: unknown) => { if (isBoard(value)) setBoard(value); }; // GET /api/board (GY-200): the Work page's groups; the last one read stands through a failed read
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -135,8 +137,8 @@ function App() {
   }
   /**
    * The dashboard's first read: the open snapshot and the board together, whose answer opens the page (GY-5423).
-   * GY-5444: a snapshot the server cannot answer yet (503 while the control plane starts after a deploy) opens the
-   * page once the status read accepts the token instead; its poll reads the snapshot once startup completes.
+   * GY-5444, GY-5726: the status read accepting the token opens the page too; a snapshot that fails (503 while the control
+   * plane starts after a deploy) is left to the poll, and a slow one lands when it answers.
    */
   async function firstLoad(signal: AbortSignal) {
     const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
