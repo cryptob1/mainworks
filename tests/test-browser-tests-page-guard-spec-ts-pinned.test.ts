@@ -37,7 +37,8 @@ test('unit:test-browser-tests-page-guard-spec-ts-pinned — the cold seed is bui
   const spec = readFileSync('browser-tests/page-guard.spec.ts', 'utf8');
   const hook = spec.slice(spec.indexOf('test.beforeAll('), spec.indexOf("test('e2e:page-guard"));
   assert.match(hook, /await serveSeed\(/, 'the seed is started in the beforeAll hook');
-  assert.match(hook, /\}, SEED_TIMEOUT_MS\);/, 'the hook carries its own bound');
+  assert.match(hook, /test\.beforeAll\(async \(\) => \{\s+test\.setTimeout\(SEED_TIMEOUT_MS\);/, 'the hook sets its own bound with test.setTimeout, the one way Playwright reads a hook\'s timeout');
+  assert.doesNotMatch(hook, /\}, SEED_TIMEOUT_MS\)/, 'no timeout is passed as a second argument, which Playwright drops');
   const walk = spec.slice(spec.indexOf("test('e2e:page-guard"));
   assert.doesNotMatch(walk, /await serveSeed\(|ensureDashboardBuilt\(/, 'the walk builds no seed and no dashboard');
   assert.match(walk, /test\.setTimeout\(120_000\);/, 'the walk keeps its test timeout');

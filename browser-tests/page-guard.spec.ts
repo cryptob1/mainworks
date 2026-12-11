@@ -326,15 +326,17 @@ function largestUnpagedCollection(body: unknown): { field: string; count: number
 
 // GY-5710: the cold seed is built in its own hook, outside the walk's budget. A trial's seed template is built from
 // nothing, and on a loaded host that took 40-70 s of the test's 120 s, so a walk that held its own 60 s bound still
-// ended as a bare "Test timeout". The hook's bound is the e2e case step's own; the walk keeps its 60 s.
+// ended as a bare "Test timeout". The hook's bound is the e2e case step's own, set with test.setTimeout inside the hook
+// (beforeAll takes no timeout argument); the walk keeps its 60 s.
 const SEED_TIMEOUT_MS = 180_000;
 let seeded!: Awaited<ReturnType<typeof serveSeed>>, seedMs = 0;
 test.beforeAll(async () => {
+  test.setTimeout(SEED_TIMEOUT_MS);
   const repoRoot = resolve('.'), seedStarted = Date.now();
   if (!existsSync(join(repoRoot, 'dist', 'index.html'))) await ensureDashboardBuilt(repoRoot);
   seeded = await serveSeed(join(repoRoot, 'dist'));
   seedMs = Date.now() - seedStarted;
-}, SEED_TIMEOUT_MS);
+});
 
 test('e2e:page-guard — every dashboard route holds across widths, disclosures, loading, errors, paging and merge events on the realistic seed', async ({ browser }, testInfo) => {
   test.setTimeout(120_000);
