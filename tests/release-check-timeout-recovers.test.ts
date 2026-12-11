@@ -108,8 +108,9 @@ test('e2e:release-check-timeout-recovers — a release check that times out afte
 
   assert.deepEqual(calls, [[yard.tip], [yard.tip], [yard.verified], [yard.verified]].map(([sha]) => ({ sha, proofs: [journey] })),
     'the batch run and the re-run finished on the tip, the probe ran past the bound, and the retry ran the probe alone');
-  assert.deepEqual(keptBeforeRetry, { tip: yard.tip, verified: yard.verified, results: { [`${yard.tip} build ${journey}`]: [journey], [`${yard.tip} ${journey}`]: [journey] } },
-    'the record on disk held the finished steps, keyed by tip and verified commit, when the retry began');
+  assert.deepEqual(keptBeforeRetry, { tip: yard.tip, verified: yard.verified, results: { [`${yard.tip} build ${journey}`]: [journey], [`${yard.tip} ${journey}`]: [journey] },
+    failures: { journey: { step: null, reason: 'step 1 journey: exit 1', output: [] } } },
+    'the record on disk held the finished steps, keyed by tip and verified commit, and the failing case\'s detail (GY-5600), when the retry began');
   const record = readGateRecord(yard.file)!;
   const reused = 'reused the batch run and the re-run from the previous check';
   assert.deepEqual([record.verified, record.lastOutcome?.outcome, record.lastOutcome?.reason, record.kept, record.inFlight], [yard.tip, 'verified', reused, undefined, null], 'the retry verified the tip, named what it reused, and ended the kept steps');

@@ -125,7 +125,7 @@ test('unit:human-proof-request-and-answer — a fail returns the item to rework 
   assert.deepEqual(mergeQueue([{ ...failed, reworkRequested: true } as Work], {}, Date.now()).due, []);
   assert.deepEqual(dueHumanProofs(failed), [], 'the failed head is not asked again');
 
-  const fresh = { ...failed, candidate: head(H2), observation: observation(H2) } as unknown as Work;
+  const fresh = { ...failed, candidate: head(H2), observation: observation(H2), passedTrialCheck: { head: H2, host: 'fixture', at: new Date().toISOString() } } as unknown as Work;
   Object.assign(fresh, evaluate(fresh, [fresh], new Date()));
   assert.deepEqual(reasons(fresh), [`${proof} waits for a person's pass on Needs you for commit ${H2.slice(0, 12)}`], 'the pass or fail of the old head binds no new one');
   assert.deepEqual(dueHumanProofs(fresh), [proof]);

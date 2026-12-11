@@ -5,6 +5,7 @@ import { Store } from '../../src/store.js';
 import { Engine } from '../../src/engine.js';
 import type { server } from '../../src/server.js';
 import type { Principal } from '../../src/model.js';
+import { checkedSubmissions } from './builder-check.js';
 
 interface TestStoreContext {
   store: Store;
@@ -20,6 +21,8 @@ interface TestStoreOptions {
   credentials?: Parameters<typeof server>[1];
   serverOptions?: Parameters<typeof server>[2];
   storeOptions?: ConstructorParameters<typeof Store>[1] & { migrated?: boolean };
+  /** GY-5609: 'required' leaves a submitted head unchecked, as in production; by default a head is submitted as one its Builder's trial check passed on. */
+  builderCheck?: 'required';
 }
 
 /**
@@ -38,6 +41,7 @@ export function useTestStore(
     await store.init();
     const engine = new Engine(store, options.leaseSeconds ?? 120, options.repository ?? 'owner/project');
     if (options.principals) engine.principals = options.principals;
+    if (options.builderCheck !== 'required') checkedSubmissions(engine);
     let url = '', http: ReturnType<typeof server> | undefined;
     if (options.credentials) {
       const { server } = await import('../../src/server.js');

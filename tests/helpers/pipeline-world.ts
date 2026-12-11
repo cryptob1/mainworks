@@ -31,6 +31,7 @@ import { withDatabase } from './postgres.js';
 import { temporaryDirectory } from './temp-dirs.js';
 import { git, gitRepo } from './git-repo.js';
 import { freePort } from '../../src/cli/test-isolation.js';
+import { checkedSubmissions } from './builder-check.js';
 
 export const repository = 'owner/pipeline';
 const operator: Principal = { id: 'operator', role: 'admin' };
@@ -95,6 +96,7 @@ export async function pipelineWorld(label: string, extra: Record<string, string>
   ]);
   const database = store.pool.options.connectionString!;
   const engine = new Engine(store, 120, repo);
+  checkedSubmissions(engine);
   const { url, close: closeHttp } = await listen(server(engine, [{ id: 'coordinator', role: 'coordinator', token: coordinatorToken }, { ...operator, token: adminToken }]));
   const base = git(origin, 'rev-parse', 'main');
   git(checkout, 'checkout', '-q', '--detach');

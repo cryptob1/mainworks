@@ -252,6 +252,8 @@ export interface Work extends Create {
    * for that head under that revision is answered from it instead of running the proof files again.
    */
   passedVerification?: { head: string; policyRevision: number; at: string; result: unknown } | null;
+  /** GY-5609: the last head a Builder trial check (`mainworks check trial`) passed on; the build gate wants it to be the submitted head. */
+  passedTrialCheck?: { head: string; host: string; at: string } | null;
   // Durable state for a blocking lead ruling. History records the ruling; this
   // field is what the gate evaluator and the merge broker read independently.
   leadHold?: { action: BlockingRulingAction; rulingId: string; leadId: string; slice: SliceId; ruleId: string; reason: string; at: string } | null;

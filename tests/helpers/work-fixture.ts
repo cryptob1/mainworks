@@ -14,6 +14,8 @@ export function workFixture(overrides: Partial<Work> & Record<string, unknown> =
     ready: true, epoch: 0, lease: null, workspaces: [], candidate: null, submission: null, reworkRequested: false,
     scenarioRequirements: [], evidence: [], observation: null, blocker: null,
     gates: [{ name: 'ready', passed: true, reasons: [] }], violations: [],
+    // GY-5609: a fixture's candidate is a head its Builder's trial check passed on, unless the test says otherwise.
+    ...(overrides.candidate ? { passedTrialCheck: { head: overrides.candidate.sha, host: 'fixture', at } } : {}),
     ...overrides,
   } as Work;
 }
