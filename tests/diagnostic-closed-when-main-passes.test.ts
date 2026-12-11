@@ -1,0 +1,153 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { useTestStore } from './helpers/test-store.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { git, gitRepo } from './helpers/git-repo.js';
+import { lifecycle } from './helpers/work-lifecycle.js';
+import type { Engine } from '../src/engine.js';
+import { server } from '../src/server.js';
+import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
+import { serveLandings, serveRangeCommits } from '../src/merge-writer/serve-revert.js';
+import { runCycle } from '../src/daemon/cycle.js';
+import { daemonEffects } from '../src/daemon/effects.js';
+import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
+import { fileLoopFault, gateFiledItem } from '../src/daemon/control-plane.js';
+import { emptyDaemonState } from '../src/daemon/state.js';
+import { bootstrapGate, gateRecordPath, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
+import { runDiagnostics, type DiagnosePort } from '../src/batch-gate-diagnostics.js';
+import { isClosed } from '../src/model/closure.js';
+import { type MasterConfig, type WorkerProfile } from '../src/master/profiles.js';
+import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
+import type { Principal, Work } from '../src/model.js';
+import { coordinationViewHeader } from '../src/server/work-view.js';
+import { listen } from './helpers/http-server.js';
+import { apiOk } from './helpers/api.js';
+
+// GY-5764: in 24 h, 11 diagnostic items spent whole Builder attempts only to find their failing case
+// already fixed on main. The release check's diagnostics now record a filing whose failing case passed
+// on a later verified commit, with the merges between, and the loop closes that item before any Builder
+// launch. Driven through the real diagnostics run, the loop's own cycle and its production close effect
+// against a temporary control plane.
+const proof = 'e2e:diagnostic-closed-when-main-passes';
+const repository = 'owner/diagnostic-fixed';
+const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
+const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
+const worker: Principal = { id: 'builder', role: 'worker' };
+const credentials = [operator, coordinator, worker].map(principal => ({ ...principal, token: `diagnostic-fixed-${principal.id}-${'x'.repeat(32)}` }));
+const token = (id: string) => credentials.find(credential => credential.id === id)!.token;
+const loopId = 'diagnostic-fixed-loop-operator';
+let engine: Engine, close: (() => Promise<void>) | undefined, url: string, checkout: string, gateRoot: string, config: MasterConfig;
+
+const call = (bearer: string, method: 'GET' | 'POST', path: string, body?: unknown) =>
+  apiOk(url, bearer, path, { method, body, headers: path === 'work-snapshot' ? { [coordinationViewHeader]: 'coordination' } : {} as Record<string, string> });
+const reload = async (id: string): Promise<Work> => call(token(operator.id), 'GET', `work/${id}`);
+const snapshotWork = async () => (await call(token(coordinator.id), 'GET', 'work-snapshot')).work as Work[];
+
+useTestStore('diagnostic-closed-when-main-passes', { leaseSeconds: 300, repository }, async ctx => {
+  const root = await realpath(await temporaryDirectory('diagnostic-fixed'));
+  ({ root: checkout } = await gitRepo({ root: join(root, 'checkout'), files: { 'README.md': '# Fixture\n' }, origin: true }));
+  gateRoot = join(root, 'gate');
+  ({ engine } = ctx); engine.gitRunner = gitRunnerFor(checkout); engine.baseBranch = 'main';
+  const secrets = await realpath(await temporaryDirectory('diagnostic-fixed-secrets'));
+  const agentToken = `loop-agent-${randomUUID()}`, credentialFile = join(secrets, 'operator.token');
+  await mkdir(secrets, { recursive: true }); await writeFile(credentialFile, agentToken); await chmod(credentialFile, 0o600);
+  const profile = { name: 'one', principal: 'builder', agentName: 'agent-one', mode: 'launch', kind: 'claude', credentialFile: '/srv/one.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
+  ({ url, close } = await listen(server(engine, credentials)));
+  config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/mainworks.mjs', repository, hostId: 'h', masterAgentName: 'm',
+    operatorAgent: { id: loopId, credentialFile }, workers: [profile], run: { masterHeartbeatMinutes: 240 } });
+  await call(token(operator.id), 'POST', 'operator-agents', { id: loopId, displayName: 'Loop', capabilities: [], scope: { repositories: [repository], workItems: ['*'] }, token: agentToken, reason: 'the loop applies its decisions' });
+});
+after(async () => { await close?.(); });
+
+/** A real merge of `branch` on main, pushed to the base branch the control plane's checkout reads. */
+function land(branch: string, file: string, message: string) {
+  git(checkout, 'checkout', '-q', '-b', branch);
+  writeFile(join(checkout, file), `${file}\n`);
+  git(checkout, 'add', '-A'); git(checkout, 'commit', '-q', '-m', message);
+  git(checkout, 'checkout', '-q', 'main'); git(checkout, 'merge', '-q', '--no-ff', '-m', message, branch);
+  git(checkout, 'push', '-q', 'origin', 'main');
+  return git(checkout, 'rev-parse', 'HEAD');
+}
+
+/** The diagnostics ports production wires: the real filing helper against the control plane, and landings read from the checkout's git. */
+function diagnosticsPorts(diagnose: DiagnosePort) {
+  const runner = async (args: string[]) => git(checkout, ...args);
+  return {
+    now: () => Date.now(), diagnose,
+    file: async (input: { title: string; description: string; key: string }) => {
+      const result = await fileLoopFault({ work: await snapshotWork(), now: Date.now(), createWork: (item, key) => apiOk(url, token(operator.id), 'work', { method: 'POST', body: item, headers: { 'Idempotency-Key': key } }) },
+        gateFiledItem(input, 'main', repository), input.description, input.key);
+      return { item: result.action === 'unwired' ? null : result.item };
+    },
+    landings: async (from: string, to: string) => serveLandings(await serveRangeCommits(runner, from, to), await snapshotWork()),
+  };
+}
+
+test(`${proof} — the loop closes a diagnostic item whose failing case passed on a later verified commit, naming that commit and the merges between, before any Builder launch; one still failing is dispatched; no trial runs`, { timeout: 120_000 }, async () => {
+  const failing = git(checkout, 'rev-parse', 'HEAD');
+  // The nightly run on the verified commit fails two cases and files one item for each, through the real filing.
+  const calls: string[] = [];
+  const nightly: DiagnosePort = async commit => { calls.push(`nightly ${commit}`); return { failed: ['e2e:widget-export', 'e2e:still-red'], passed: [], catalogMs: 1, details: { 'e2e:widget-export': 'step 2 export failed', 'e2e:still-red': 'step 1 failed' } }; };
+  const record: GateRecord = bootstrapGate(repository, failing);
+  assert.deepEqual(await runDiagnostics(diagnosticsPorts(nightly), record), ['e2e:widget-export', 'e2e:still-red']);
+  const filed = await snapshotWork();
+  const widget = filed.find(item => item.faultKey === 'diagnostic:e2e:widget-export')!, red = filed.find(item => item.faultKey === 'diagnostic:e2e:still-red')!;
+  assert.ok(widget && red, `one item per failing case: ${JSON.stringify(filed.map(item => [item.key, item.faultKey]))}`);
+  for (const item of [widget, red]) await call(token(operator.id), 'POST', `work/${item.id}/ready`, {});
+
+  // Another item's fix lands, and the release check verifies the merge.
+  const fix = await lifecycle(engine, operator, { type: 'bug', title: 'Repair the widget export', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
+  await new Promise(done => setTimeout(done, 5));
+  const passing = land('mainworks/gy-fix-1', 'fix.txt', `Merge ${fix.key}: Repair the widget export`);
+  record.verified = passing; record.verifiedAt = new Date().toISOString();
+  // Its post-verify sweep passes the fixed case; the other still fails.
+  const sweep: DiagnosePort = async (commit, since) => { calls.push(`sweep ${commit} since ${since}`); return { failed: ['e2e:still-red'], passed: ['e2e:widget-export'], catalogMs: 1, details: { 'e2e:still-red': 'step 1 failed' } }; };
+  await runDiagnostics(diagnosticsPorts(sweep), record);
+  assert.deepEqual(Object.keys(record.fixedOnMain ?? {}), ['diagnostic:e2e:widget-export'], 'only the filing whose case passed is fixed on main');
+  assert.deepEqual(record.fixedOnMain!['diagnostic:e2e:widget-export']!.merges, [`${fix.key} (${passing.slice(0, 12)})`]);
+  await writeGateRecord(gateRecordPath(gateRoot), record);
+  const stored = await readFile(gateRecordPath(gateRoot), 'utf8');
+
+  // The loop's next pass, with its production close effect; a Builder launch is recorded, never run.
+  const launched: string[] = [], closes: { path: string; status: number }[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (String(input).endsWith('/close')) closes.push({ path: new URL(String(input)).pathname.replace('/api/', ''), status: response.status });
+    return response;
+  };
+  const snapshot = async () => ({ work: await snapshotWork(), now: new Date().toISOString() });
+  const production = daemonEffects(checkout, () => config, { snapshot, fetcher, mutate: async (path, data) => call(token(coordinator.id), 'POST', path, data) });
+  const state = emptyDaemonState(config);
+  const effects = loopEffects({ snapshot, close: production.close!, credentials: async () => ({}), dispatchTick: async () => {},
+    mergeWriter: { gate: { root: gateRoot, repository } } as unknown as MergeWriterReads,
+    dispatch: async item => { launched.push(item.key); } });
+  await runCycle(config, state, effects, Date.now, undefined, () => {});
+
+  // AC-1: closed as superseded by the passing commit, the reason naming it, the failing commit and the merge between.
+  const closed = await reload(widget.id);
+  assert.ok(isClosed(closed), `${widget.key} is closed: ${closed.stage}`);
+  assert.deepEqual([closed.closure!.kind, closed.closure!.ref, closed.closure!.by], ['superseded', passing, loopId]);
+  assert.equal(closed.closure!.reason, `Fixed on main: its failing case passed on verified commit ${passing.slice(0, 12)}, after failing on ${failing.slice(0, 12)}; merged between: ${fix.key} (${passing.slice(0, 12)})`);
+  assert.ok(!launched.includes(widget.key), `no Builder launched on ${widget.key}`);
+  assert.equal(closed.epoch, 0, 'it was never claimed');
+  // AC-2: the item whose case has no passing result on a newer verified commit is dispatched as today.
+  assert.deepEqual(launched, [red.key]);
+  assert.equal((await reload(red.id)).closure ?? null, null);
+  // AC-3: one read of the stored record: no diagnostics or trial ran, and the record is unchanged.
+  assert.deepEqual(calls, [`nightly ${failing}`, `sweep ${passing} since ${failing}`]);
+  assert.equal(await readFile(gateRecordPath(gateRoot), 'utf8'), stored);
+  assert.deepEqual(closes, [{ path: `work/${widget.id}/close`, status: 200 }]);
+
+  // The next pass closes nothing more and posts no second close.
+  await runCycle(config, state, effects, Date.now, undefined, () => {});
+  assert.deepEqual(closes.length, 1);
+
+  // A case failing again on a later verified commit loses its fixed-on-main record, so a refiled item is dispatched.
+  const again: DiagnosePort = async commit => { calls.push(`nightly ${commit}`); return { failed: ['e2e:widget-export', 'e2e:still-red'], passed: [], catalogMs: 1 }; };
+  record.diagnosticsAt = null;
+  await runDiagnostics(diagnosticsPorts(again), record);
+  assert.deepEqual(record.fixedOnMain, {});
+});

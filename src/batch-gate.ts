@@ -150,6 +150,8 @@ export interface GateRecord {
   diagnosticsRun?: DiagnosticsRun;
   diagnosticsTrials?: { commit: string; input: string; directory: string }[];
   diagnosticFailures?: Record<string, DiagnosticFailure>;
+  /** GY-5764: each diagnostic filing whose failing checks all passed on a later verified commit, by filing key: the failing and passing commits and the merges between them. The loop closes its item before any Builder launch. */
+  fixedOnMain?: Record<string, { failed: string; passed: string; merges: string[]; at: string }>;
   /** E2E cases (main journeys) the last diagnostics run found failing on the verified commit, again on their rerun: each wakes the Lead to decide on a rollback. */
   journeysRed?: { check: string; commit: string }[];
   previewCases?: Record<string, PreviewCaseRun>;
