@@ -29,6 +29,7 @@ import { useTestStore } from './helpers/test-store.js';
 import { apiOk } from './helpers/api.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
+import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import type { Engine } from '../src/engine.js';
 
 const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
@@ -353,6 +354,12 @@ test('integration:builder-trial-check-yields-to-gate — AC-3: a head whose chec
   assert.doesNotMatch(passing.out, /FAILED e2e case known-red/);
   assert.match(passing.out, new RegExp(`trial check passed on ${head.slice(0, 12)}`));
   assert.equal(heldSlots(slots).length, 0);
+
+  // The Builder submits the head the check passed: the control plane observes it and binds it as the candidate.
+  engine.gitRunner = gitRunnerFor(coordinator);
+  const submitted = await engine.execute(worker, 'submit', work.id, { epoch: 1, head }, randomUUID());
+  assert.equal(submitted.candidate?.sha, head, 'the head whose only failure was known red on main is submitted');
+  assert.equal(submitted.submission?.epoch, 1);
 });
 
 // GY-5591: a priority-0 item (the fix for a red main) does not wait behind the release check that keeps
