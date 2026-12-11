@@ -21,13 +21,14 @@ test('unit:e2e-cases-pinned — tests/e2e-cases.test.ts allows sign-in command s
 });
 
 // GY-5523: create-work-item.d/ drop-ins (GY-5336 and after) ran checkout tests unguarded, so the case failed
-// in a case-only scratch repository (unit:e2e-cases-scratch-create-work-item). Every command step that runs a
-// tests/ file must skip when that file is absent, as GY-3773's step does.
-test('unit:e2e-cases-pinned — every create-work-item command step that runs a tests/ file skips when the file is absent (GY-5523)', async () => {
+// in a case-only scratch repository (unit:e2e-cases-scratch-create-work-item). GY-5754 moved them into area
+// cases: every area case's command step that runs a tests/ file must skip when that file is absent, as GY-3773's step does.
+test('unit:e2e-cases-pinned — every area case command step that runs a tests/ file skips when the file is absent (GY-5523)', async () => {
   const { loadCases } = await import('../src/e2e/case.js');
-  const create = (await loadCases(process.cwd())).find(entry => entry.definition.id === 'create-work-item')!;
-  const unguarded = create.definition.steps
+  const areas = ['work-item-intake', 'slots-and-hosts', 'planner', 'release-gate', 'reviews', 'accounts', 'loop-and-status', 'sre-and-faults', 'install-and-deploy', 'worktrees', 'knowledge-and-guides', 'ui', 'trial-and-e2e'];
+  const shipped = await loadCases(process.cwd());
+  const unguarded = shipped.filter(entry => areas.includes(entry.definition.id)).flatMap(entry => entry.definition.steps
     .filter(step => step.kind === 'command' && /\btests\/[\w./-]+\.test\.ts\b/.test(step.run) && !step.run.includes('test ! -e '))
-    .map(step => step.name);
+    .map(step => `${entry.definition.id}: ${step.name ?? 'unnamed step'}`));
   assert.deepEqual(unguarded, []);
 });
