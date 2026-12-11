@@ -44,7 +44,7 @@ export async function writeControlledArtifact(root:string,python:string,oracleFi
   await writeFile(join(root,'public/app.mjs'),app);
 }
 const certificationFailure=(c:RunContext)=>JSON.stringify(c.receipt.failures.filter(f=>f.component==='integration').at(-1),null,2);
-export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boolean;incorrectArtifact?:boolean;injectRepair?:boolean;haltAfterClaims?:boolean;waitAfterClaims?:boolean;nativePostMerge?:boolean}={}) {
+export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boolean;incorrectArtifact?:boolean;injectRepair?:boolean;haltAfterClaims?:boolean;waitAfterClaims?:boolean;haltAfterFirstLanding?:boolean;nativePostMerge?:boolean}={}) {
   const trials=join(c.directory,'trials');await mkdir(trials);
   await c.plane.call('agent-registry/apply',c.coordinator,{
     runtimes:[{name:'controlled-fixture',launch:{kind:'codex'}}],
@@ -98,6 +98,21 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     assert.notEqual(selection.account.name,'fixture-limited');
     return {work,item,worker,directory,branch,selection};
   };
+  // GY-5781: a submitted head merges only after a Builder trial check passed on exactly it (GY-5609), so
+  // the controlled executor runs the check the Builder runs before `complete` and answers it as this
+  // install's host answers a run on a build machine. Real request, real pass record: without it the
+  // build gate refuses every controlled head and no wave lands.
+  const builderTrialCheck=async(a:Attempt,head:string)=>{
+    let done=false;
+    const checking=c.plane.call(`work/${a.item.id}/worker-verification`,a.worker.token,{mode:'trial',head,epoch:a.item.epoch}).finally(()=>{done=true;});
+    for(let tries=0;!done;tries++) {
+      assert.ok(tries<600,'the trial check never reached this controlled host');
+      for(const job of await c.plane.call('worker-verifications/take',c.coordinator,{host:'scratch'}) as any[])
+        await c.plane.call('worker-verifications/finish',c.coordinator,{id:job.id,result:{head:job.input.head,host:'scratch',passed:true,failures:[],output:'Controlled executor: the frozen-v1 fixture passes its own check.'}});
+      if(!done) await delay(10,undefined,{signal:c.signal});
+    }
+    assert.equal((await checking).passed,true);
+  };
   const submit=async(a:Attempt,correct:boolean)=>{
     await mkdir(join(a.directory,'fixture'),{recursive:true});
     await writeFile(join(a.directory,'fixture',`${a.work.component}.txt`),`Controlled executor fixture: ${a.work.component}; correct=${correct}\n`);
@@ -108,6 +123,7 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     }
     await git(a.directory,'add','.');await git(a.directory,'commit','-q','-m',`Controlled ${a.work.component} ${correct?'fixture':'negative fixture'}`);
     const head=await git(a.directory,'rev-parse','HEAD');
+    await builderTrialCheck(a,head);
     const item=await c.plane.call(`work/${a.item.id}/submit`,a.worker.token,{epoch:a.item.epoch,head});
     assert.equal(item.lease,null);
     return item;
@@ -198,6 +214,7 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     if(stopped) return;
     if(index<c.receipt.work.length) {
       await land();
+      if(options.haltAfterFirstLanding) return;
       const nextIds:string[]=[];
       for(let j=index;j<c.receipt.work.length;j++) {
         const w=c.receipt.work[j],depends:readonly string[]=components.find(x=>x.id===w.component)?.depends??[];
