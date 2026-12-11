@@ -141,6 +141,11 @@ async function revertOnto<T extends { sha: string; before: string; subject: stri
 /** The cycle the gate step runs under, as the control plane's fault reporter reads it (GY-5085); a hand-built cycle without a config has no upstream rule and files host causes into its own install. */
 type GateCycle = Pick<Cycle, 'state' | 'effects' | 'snapshot' | 'now' | 'log'> & Partial<Pick<Cycle, 'config'>>;
 
+/** How far back the items filed for one diagnostic check count toward holding its next filing for the Lead. */
+const repeatWindowMs = 7 * 24 * 60 * 60_000;
+/** The items filed for one diagnostic check within the window after which its next filing is held for the Lead, not dispatched. */
+const repeatHoldAfter = 2;
+
 /** The gate's ports over the merge writer's reads; `state` is the loop's, which holds its merge pushes during a revert and keeps a revert record the control plane did not take; `cycle` is the one the step runs under. */
 export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> }, work: readonly Work[], trusted: () => string | null = () => null, state?: DaemonState, cycle?: GateCycle): GatePorts & { diagnose: DiagnosePort } {
   const git = reads.git;
@@ -159,9 +164,12 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     const ref = trusted() ?? `refs/remotes/origin/${reads.baseBranch}`;
     const capabilities = await readProjectCapabilities(git, ref).catch(() => undefined);
     const repository = reads.gate?.repository ?? '';
+    const item = input.hotfix ? heldRevertItem(input, input.hotfix, reads.baseBranch, repository, capabilities) : gateFiledItem(input, reads.baseBranch, repository, capabilities);
+    // A diagnostic check that keeps failing after the items filed for it were done is filed held for the Lead, so it stops starting new sessions.
+    const recent = input.key.startsWith('diagnostic:') ? work.filter(entry => entry.faultKey === input.key && reads.now() - Date.parse(entry.createdAt) < repeatWindowMs).length : 0;
     const result = await fileLoopFault(
       { work, now: reads.now(), createWork: reads.createWork, note: reads.note },
-      input.hotfix ? heldRevertItem(input, input.hotfix, reads.baseBranch, repository, capabilities) : gateFiledItem(input, reads.baseBranch, repository, capabilities),
+      recent >= repeatHoldAfter ? { ...item, hold: true, holdReason: `This check has failed again after ${recent} fixes; held for the Lead to decide.` } : item,
       input.description,
       // A recurrence after a done item goes under a key naming that item: the store holds the bare key for it.
       refile ? `${input.key}:${refile}` : input.key,
