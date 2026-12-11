@@ -209,7 +209,8 @@ test(`${proof} — a hold whose snapshot predates the hotfix still names it and 
   const last = await yard.land('GY-9');
   await yard.gate();
   record = readGateRecord(yard.file)!;
-  assert.deepEqual([record.held?.tip, record.held?.reason, board.items.map(entry => entry.key), board.asked.at(-1)!.key], [last, held('GY-101', last, yard.culpritSha), ['GY-100', 'GY-101'], `${buildKey}:GY-100`]);
+  assert.deepEqual([record.held?.tip, record.held?.reason, board.items.map(entry => entry.key)], [last, held('GY-101', last, yard.culpritSha), ['GY-100', 'GY-101']]);
+  assert.deepEqual(board.asked.slice(1).map(entry => entry.key), [`${buildKey}:GY-100`, `${buildKey}:GY-100:1`], 'the refused repeat and then the refile, each under a key naming the closed item');
   assert.deepEqual(yard.pushes, [], 'nothing was pushed throughout');
 });
 
