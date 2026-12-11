@@ -26,7 +26,7 @@ import { defaultHeadlessExec, headlessRunMs, startHeadlessWorker, type HeadlessE
 import { liveRun } from '../runner/registry.js';
 import type { ContainedStepInput } from '../model/contained-step.js';
 import { duplicateTitleCode, RefusedResponse } from '../model/refusal.js';
-import { runtimeReport } from '../model/token-costs.js';
+import { costPerMergeText, runtimeReport, type CostSummary } from '../model/token-costs.js';
 import type { Work } from '../model/work.js';
 import type { FlowAnswer, FlowReport } from '../server/flow.js';
 import { credentialMaskFor } from './confinement.js';
@@ -166,6 +166,8 @@ export async function runPlanner(
   try {
     const brief = input.brief ?? await fleetRequest(config, 'product-brief').then(body => typeof body?.brief?.markdown === 'string' ? body.brief.markdown : null, () => null);
     const flowReport = deps.flow ? await deps.flow().catch(() => null) : await fleetRequest(config, 'flow').then((body: FlowAnswer) => 'measured' in body ? null : body, () => null);
+    // GY-5627: cost per merged item, from the Costs summary's per-shipped figure.
+    const costPerMerge = costPerMergeText(await fleetRequest(config, 'costs?days=7').then((body: CostSummary) => body?.windows, () => null));
     const needSnap = !input.deliveredTitles?.length || !input.closedDrafts?.length || !input.closedItems?.length;
     const snap = needSnap
       ? await (deps.workSnapshot
@@ -189,7 +191,7 @@ export async function runPlanner(
     const starvedNow = Date.now();
     const withStarved = (window: FlowNumbers | undefined, hours: number, fromInput: number | null | undefined): FlowNumbers | null =>
       window ? { ...window, starvedShare: window.starvedShare !== undefined ? window.starvedShare : fromInput !== undefined ? fromInput : starvedShare(daemonState?.supplyHistory ?? [], hours, starvedNow) } : null;
-    const prompt = plannerPrompt({ main: readGateRecord(gateRecordPath(root)), brief, flow6h: withStarved(flowReport?.['6h'], 6, input.starvedShare6h), flow24h: withStarved(flowReport?.['24h'], 24, input.starvedShare24h), growingSourceFiles, openTitles: input.openTitles, deliveredTitles, closedDrafts, closedItems, freeSlots: input.freeSlots });
+    const prompt = plannerPrompt({ main: readGateRecord(gateRecordPath(root)), brief, flow6h: withStarved(flowReport?.['6h'], 6, input.starvedShare6h), flow24h: withStarved(flowReport?.['24h'], 24, input.starvedShare24h), growingSourceFiles, openTitles: input.openTitles, deliveredTitles, closedDrafts, closedItems, freeSlots: input.freeSlots, costPerMerge });
 
     const { ended, captured } = await headlessRun(root, config, selected, { name: 'planner', subject: 'Empty-board planner draft', prompt, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, timeoutMs: deps.timeoutMs, startupMs: deps.startupMs });
 

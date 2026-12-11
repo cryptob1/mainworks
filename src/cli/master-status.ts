@@ -56,6 +56,7 @@ import { starvedShare } from '../daemon/supply-history.js';
 import { stoppedRoles, type StoppedRole } from '../master/stopped-roles.js';
 import { deliverySpeed, reviewTimes, type MergedItem, type SpeedEvent } from '../pipeline-speed.js';
 import type { FlowAnswer, FlowReport } from '../server/flow.js';
+import { costPerMergeText, type CostSummary } from '../model/token-costs.js';
 import { type FleetView, type RegistryStopgap } from '../model/registry.js';
 import { observeApplications } from '../production-watch.js';
 import { appRelease } from '../app-url.js';
@@ -174,6 +175,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const flowRead: Promise<FlowReport | { error: string }> = Promise.resolve().then(() => masterApi('flow')).then((body: FlowAnswer): FlowReport | { error: string } => 'measured' in body
     ? { error: body.error ? `The flow numbers could not be measured: ${body.error}; the server measures them again within a minute` : 'The flow numbers are not measured yet: the server measures them within a minute of its start; read status again' } : body)
     .catch(error => ({ error: `The flow numbers could not be read: ${error instanceof Error ? error.message : String(error)}` }));
+  // GY-5627: cost per merged item beside the flow, from the Costs summary's per-shipped figure.
+  const costRead = Promise.resolve().then(() => masterApi('costs?days=7')).then((body: CostSummary) => costPerMergeText(body?.windows), () => costPerMergeText(null));
   const notMovingRead = Promise.resolve().then(() => masterApi('not-moving')).then(body => ({
     notMoving: Array.isArray(body?.notMoving) ? body.notMoving as NotMovingItem[] : [],
     held: Array.isArray(body?.held) ? body.held as HeldItem[] : [],
@@ -514,6 +517,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       '24h': { ...flow['24h'], starvedShare: starvedShare(state?.supplyHistory ?? [], 24, now) },
       '7d': flow['7d'],
       onboarding: flow.onboarding,
+      costPerMerge: await costRead,
     } : null,
     firstItem: await firstItemRead,
     flowError: 'error' in flowAnswer ? flowAnswer.error : null,
