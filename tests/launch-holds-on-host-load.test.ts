@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
 import { defaultChildRun } from '../src/child-runner.js';
@@ -146,7 +146,19 @@ test(`${proof} — a session the loop starts runs at nice 10 and idle I/O, its r
   const admin = harness.token('human-operator'), url = harness.url();
   await apiOk(url, admin, 'status');
   await apiOk(url, admin, 'work-snapshot');
-  const burners = Math.max(1, availableParallelism() * 3), burnMs = 20_000;
+  // GY-5721: the trial runs this case in a container with a hard CPU quota (docker --cpus), which Node's
+  // availableParallelism() does not see. Spread over every host CPU, three times the host's cores of niced load
+  // spent the whole quota and the container, control plane included, was throttled; no nice outranks a quota.
+  // The load and the control plane share as many CPUs as the quota grants, where nice decides who runs.
+  // The quota is the process's own cgroup's cpu.max; a root cgroup or a cgroup v1 host has none, so no quota.
+  const cpuMax = join('/sys/fs/cgroup', readFileSync('/proc/self/cgroup', 'utf8').match(/^0::(\S*)/m)?.[1] ?? '/', 'cpu.max');
+  const [quota, period] = existsSync(cpuMax) ? readFileSync(cpuMax, 'utf8').trim().split(' ') : ['max'];
+  const allowed = readFileSync('/proc/self/status', 'utf8').match(/Cpus_allowed_list:\s*(\S+)/)![1]!;
+  const cpus = allowed.split(',').flatMap(range => { const [a, b = a] = range.split('-').map(Number); return Array.from({ length: b! - a! + 1 }, (_, i) => a! + i); });
+  const cores = quota === 'max' ? Math.min(cpus.length, availableParallelism()) : Math.max(1, Math.min(cpus.length, Math.floor(Number(quota) / Number(period))));
+  const shared = cpus.slice(0, cores).join(',');
+  execFileSync('taskset', ['-a', '-p', '-c', shared, String(process.pid)], { stdio: 'ignore' });
+  const burners = cores * 3, burnMs = 20_000;
   const script = `
     const { Worker } = require('node:worker_threads');
     const end = Date.now() + Number(process.env.BURN_MS);
@@ -157,7 +169,7 @@ test(`${proof} — a session the loop starts runs at nice 10 and idle I/O, its r
       worker.on('message', () => { if (++started === Number(process.env.BURNERS)) process.stdout.write('ready\\n'); });
     }
   `;
-  const child = spawn('ionice', ['-c', '3', 'nice', '-n', '10', process.execPath, '-e', script], {
+  const child = spawn('taskset', ['-c', shared, 'ionice', '-c', '3', 'nice', '-n', '10', process.execPath, '-e', script], {
     env: { ...process.env, BURNERS: String(burners), BURN_MS: String(burnMs) }, stdio: ['ignore', 'pipe', 'pipe'], detached: true,
   });
   let said = '';
@@ -177,7 +189,9 @@ test(`${proof} — a session the loop starts runs at nice 10 and idle I/O, its r
     const statusMs = await timed('status'), snapshotMs = await timed('work-snapshot');
     assert.ok(statusMs < 1_000, `/api/status answered in ${Math.round(statusMs)} ms under ${burners} niced threads`);
     assert.ok(snapshotMs < 1_000, `/api/work-snapshot answered in ${Math.round(snapshotMs)} ms under ${burners} niced threads`);
+    assert.equal(child.exitCode, null, 'the load still runs after the last read');
   } finally {
     try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* already gone */ }
+    execFileSync('taskset', ['-a', '-p', '-c', allowed, String(process.pid)], { stdio: 'ignore' });
   }
 });
