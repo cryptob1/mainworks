@@ -11,7 +11,6 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { runTrialE2eGroup } from '../src/merge-writer/e2e-trial.js';
-import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { assertionsByFile } from '../src/merge-writer/failure-reasons.js';
 import { commandApplication } from '../src/merge-writer/serve-head.js';
 import { repositoryCheckFailure } from '../src/merge-writer/trial-log.js';
@@ -77,7 +76,7 @@ function executingTrial(coordinator: string, scratch: string) {
         catch (error) { tap += `${(error as { stdout?: string }).stdout ?? ''}\n`; failed.push(file); }
       }
       return mergeTrialRunFixture({ tests: { passed: testFiles.length - failed.length, failed, files: testFiles.length }, e2e, files: testFiles,
-        ...(failed.length ? { failingCase: repositoryCheckFailure(tap).firstCase, assertions: assertionsByFile(tap, failed), logTail: tap } : {}) });
+        ...(failed.length ? { failingCase: repositoryCheckFailure(tap).firstCase ?? undefined, assertions: assertionsByFile(tap, failed), logTail: tap } : {}) });
     } finally { git(coordinator, 'worktree', 'remove', '--force', checkout); }
   };
   return { trial, calls };
@@ -171,7 +170,7 @@ test(`${own} — a post-verify sweep files nothing for a case a later merge fixe
   // The release check verifies the merge that fixed the welcome; the day's run is not due.
   await world.step();
   assert.equal(world.record().verified, world.tip, 'the release check verified the tip');
-  assert.deepEqual(world.filed, [], 'nothing has run as diagnostics');
+  assert.equal(world.filed.length, 0, 'nothing has run as diagnostics');
 
   // A later merge fixes the farewell. The next release check verifies it while the sweep of the commit before is still running.
   const later = await world.commit('farewell.txt', 'goodbye\n', 'wave the guest off in English');
