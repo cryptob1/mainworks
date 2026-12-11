@@ -11,7 +11,7 @@ import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2, yieldedShareLine } from '../host-shim.js';
 import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe } from '../hosts.js';
-import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, type HostReading } from '../shard-placement.js';
+import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, underLoadLimit, type HostReading } from '../shard-placement.js';
 export * from '../shard-placement.js';
 import { generateTrialVerdictNonce, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
@@ -89,6 +89,15 @@ export async function caseTestsRemoteable(files: readonly string[], read: (file:
 
 export const trialImageHasBrowser = (image: string, run: ChildRun): Promise<boolean> => Promise.resolve().then(() => run('docker', ['image', 'inspect', '--format', '{{range .Config.Env}}{{println .}}{{end}}', image], { timeoutMs: 10_000 }))
   .then(out => /^PLAYWRIGHT_BROWSERS_PATH=\S+/m.test(String(out)) || /^sha256:[0-9a-f]{64}$/.test(String(out).trim()), () => false);
+
+/** GY-5798: the test shards a trial may place on a build machine: one per `breadth` of its free cores (at least one while a core is free), or its own
+ *  heavy-job share when that is more, within `room` (the heavy-jobs directory's count). A machine over its cores takes none, so a shard stays on the Lead
+ *  only when no ready build machine has a core free. `whole`: the trial runs whole there and always places a shard. */
+export const buildMachineShardRoom = (reading: HostReading, breadth: number, room = Infinity, whole = false) => {
+  if (!underLoadLimit(reading)) return 0;
+  const free = realFreeCores(reading), byCores = free >= 1 ? Math.max(1, Math.floor(free / breadth)) : whole ? 1 : 0;
+  return Math.min(Math.max(reading.share?.shards ?? 0, byCores), room);
+};
 
 export async function splitLocalOnlyTests(files: readonly string[], read: (file: string) => Promise<string>, options: { remoteBrowser?: boolean | (() => Promise<boolean>) } = {}): Promise<{ remoteable: string[]; localOnly: string[]; browserLocalOnly?: boolean }> {
   const remoteable: string[] = [], localOnly: string[] = [];
