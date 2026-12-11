@@ -22,7 +22,7 @@ const worker: Principal = { id: 'worker', role: 'worker', runtime: 'claude' };
 let store: Store, engine: Engine;
 useTestStore('builder-check-missing-returns-to-builder', { leaseSeconds: 600, principals: [operator, worker], builderCheck: 'required' }, ctx => { ({ store, engine } = ctx); });
 
-test('integration:builder-check-missing-returns-to-builder — one loop dispatch returns a head refused only for a missing Builder trial check to a Builder, naming the check', { timeout: 120_000 }, async () => {
+test('unit:tests/builder-check-missing-returns-to-builder.test.ts — one loop dispatch returns a head refused only for a missing Builder trial check to a Builder, naming the check', { timeout: 120_000 }, async () => {
   const base = 'b'.repeat(40), head = 'a'.repeat(40);
   let item = await lifecycle(engine, operator, {
     type: 'bug',
