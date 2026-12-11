@@ -11,7 +11,7 @@ import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2, yieldedShareLine } from '../host-shim.js';
 import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe } from '../hosts.js';
-import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, underLoadLimit, type HostReading } from '../shard-placement.js';
+import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, underLoadLimit, type HostReading, type PlacedHost } from '../shard-placement.js';
 export * from '../shard-placement.js';
 import { generateTrialVerdictNonce, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
@@ -98,6 +98,10 @@ export const buildMachineShardRoom = (reading: HostReading, breadth: number, roo
   const free = realFreeCores(reading), byCores = free >= 1 ? Math.max(1, Math.floor(free / breadth)) : whole ? 1 : 0;
   return Math.min(Math.max(reading.share?.shards ?? 0, byCores), room);
 };
+
+/** The hosts a trial's test shards are placed on: this machine with `lanes`, then each named build machine (`readings[index + 1]`) with buildMachineShardRoom. */
+export const trialShardHosts = (local: HostReading, hosts: readonly string[], readings: readonly HostReading[], lanes: number, breadth: number, room: (host: string) => number, whole = false): PlacedHost<string>[] =>
+  [{ name: local.name, room: lanes, reading: local }, ...hosts.map((host, index) => ({ name: host, remote: host, reading: readings[index + 1]!, room: buildMachineShardRoom(readings[index + 1]!, breadth, room(host), whole) }))];
 
 export async function splitLocalOnlyTests(files: readonly string[], read: (file: string) => Promise<string>, options: { remoteBrowser?: boolean | (() => Promise<boolean>) } = {}): Promise<{ remoteable: string[]; localOnly: string[]; browserLocalOnly?: boolean }> {
   const remoteable: string[] = [], localOnly: string[] = [];

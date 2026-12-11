@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { heldSlots, hostShardRoom, takeHostSlot, testMergeLabel, writeMachines, type Machine } from '../src/master/verification-slots.js';
-import { buildMachineShardRoom, HostBusyError, runShardsOnHosts, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
+import { buildMachineShardRoom, HostBusyError, runShardsOnHosts, trialShardHosts, type HostReading } from '../src/merge-writer/remote-shards.js';
 import { trialShardBreadth } from '../src/merge-writer/trial-shard-planning.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -23,13 +23,12 @@ const reading = (machine: Machine): HostReading => ({ name: machine.name, cores:
 let slots: string;
 before(async () => { slots = join(await temporaryDirectory('gate-shards-prefer-idle-build-machine'), 'heavy-jobs'); mkdirSync(slots, { recursive: true }); });
 
-/** The release check's test step as trial.ts places it: the Lead with its lanes, each build machine with buildMachineShardRoom
- *  within the heavy-jobs directory's room, and each remote shard holding a host slot (refused: HostBusyError, re-queued). */
+/** The release check's test step as trial.ts places it: trialShardHosts within the heavy-jobs directory's room, each remote
+ *  shard holding a host slot as trial.ts's shard does (refused: HostBusyError, re-queued). */
 async function releaseCheck(state: Machine[], files = 40) {
   writeMachines(slots, state);
-  const [here, ...remote] = state.map(reading), { lanes, breadth } = trialShardBreadth(24, files);
-  const hosts: PlacedHost<string>[] = [{ name: here!.name, room: lanes, reading: here! },
-    ...remote.map(entry => ({ name: entry.name, remote: entry.name, reading: entry, room: buildMachineShardRoom(entry, breadth, hostShardRoom(slots, entry.name)) }))];
+  const readings = state.map(reading), { lanes, breadth } = trialShardBreadth(24, files);
+  const hosts = trialShardHosts(readings[0]!, readings.slice(1).map(entry => entry.name), readings, lanes, breadth, host => hostShardRoom(slots, host));
   const placement = await runShardsOnHosts({ count: files, hosts, breadth, run: async (host, index) => {
     const held = host.remote ? await takeHostSlot(slots, host.remote, `${testMergeLabel('GY-5798')} shard ${index + 1}`) : null;
     if (host.remote && !held) throw new HostBusyError(host.remote);

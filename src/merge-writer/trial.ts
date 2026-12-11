@@ -16,7 +16,7 @@ import { cachedPasses, recordPasses, testResultKeys, testResultKeysFromGit } fro
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, takeHostLaneSlot, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, readyHost, computeLaneHosts, buildMachineShardRoom, type HostReading, type PlacedHost } from './remote-shards.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, readyHost, computeLaneHosts, trialShardHosts, type HostReading, type PlacedHost } from './remote-shards.js';
 import { TrialRepositoryImageError } from './repository-trial-image.js';
 import { startCheckServices } from '../compose-preview.js';
 import { gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
@@ -549,11 +549,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const release = wholeRemote ? async () => {} : await declareTrialFiles(slotsDirectory, input.key ?? input.mergeSha.slice(0, 12), lanes * breadth);
     try {
       const hostShare = (host: string) => wholeRemote ? Infinity : slotsDirectory ? slots.hostShardRoom(slotsDirectory, host) : Infinity;
-      const local: PlacedHost<string> = { name: readings[0]?.name ?? 'local', room: lanes, reading: readings[0] ?? localReading('local') };
-      const placed = [local, ...hosts.map((host, index) => {
-        const reading = readings[index + 1]!;
-        return { name: host, remote: host, reading, room: buildMachineShardRoom(reading, breadth, hostShare(host), Boolean(wholeRemote)) };
-      })];
+      const placed = trialShardHosts(readings[0] ?? localReading('local'), hosts, readings, lanes, breadth, hostShare, Boolean(wholeRemote)), local = placed[0]!;
       const placement = await (async () => {
         const weights = shards.map(group => group.reduce((sum, file) => sum + (durations[file] ?? 0), 0));
         if (!wholeRemote) return runShardsOnHosts({ count: shards.length, hosts: placed, breadth, pinned, load, browser, weights, stopped: () => stopped !== null, run: (host, index) => shard(index, host.remote) });
