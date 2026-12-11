@@ -41,8 +41,9 @@ const unownedStale = async (directory: string, ageMs: number) => {
  * (the trials folder's default), also one with no marker older than that — a kept built tree only once a day passed
  * without a trial taking it. Answers the directories that went, with the bytes they held.
  */
-export async function reclaimTrialCheckouts(root: string, prefixes: readonly string[] = [trialCheckoutPrefix, keptBuildPlacePrefix], unownedAfterMs: number | null = unownedCheckoutAgeMs): Promise<string[] & { bytes: number }> {
-  const removed = Object.assign([] as string[], { bytes: 0 });
+export async function sweepTrialCheckouts(root: string, prefixes: readonly string[] = [trialCheckoutPrefix, keptBuildPlacePrefix], unownedAfterMs: number | null = unownedCheckoutAgeMs): Promise<{ removed: string[]; bytes: number }> {
+  const removed: string[] = [];
+  let bytes = 0;
   const names = await readdir(root).catch(() => [] as string[]);
   for (const name of names) {
     if (!prefixes.some(prefix => name.startsWith(prefix))) continue;
@@ -54,14 +55,18 @@ export async function reclaimTrialCheckouts(root: string, prefixes: readonly str
     if (!gone) continue;
     try {
       // A swept kept build is no longer built: its entry goes as a trial's own taking-back removes it, so a later trial of that commit builds again.
-      const bytes = await directoryBytes(directory) ?? 0, entry = await keptPlaceLinked(directory);
+      const size = await directoryBytes(directory) ?? 0, entry = await keptPlaceLinked(directory);
       if (entry) await rm(`${entry}.built`, { force: true }).catch(() => {});
       await removeTree(directory); await rm(tempOwnerMarker(directory), { force: true }); await rm(keptPlaceEntry(directory), { force: true });
       if (entry) await rm(entry, { force: true }).catch(() => {});
-      abandonedTrialCheckouts.delete(directory); removed.push(directory); removed.bytes += bytes;
+      abandonedTrialCheckouts.delete(directory); removed.push(directory); bytes += size;
     } catch { /* the next */ }
   }
-  return removed;
+  return { removed, bytes };
+}
+/** The same taking-back for callers that only need what went. */
+export async function reclaimTrialCheckouts(root: string, prefixes?: readonly string[], unownedAfterMs?: number | null): Promise<string[]> {
+  return (await sweepTrialCheckouts(root, prefixes, unownedAfterMs)).removed;
 }
 export async function clearTrialCheckout(directory: string, remove: (path: string) => Promise<void> = removeTree): Promise<void> {
   try { await remove(directory); } catch (error) { abandonedTrialCheckouts.add(directory); throw error; }

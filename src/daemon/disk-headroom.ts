@@ -8,7 +8,7 @@ import type { MasterConfig } from '../master/profiles.js';
 import { freeBytes } from '../master/worktrees.js';
 import { trialContainerImage, trialImage } from '../merge-writer/trial-container.js';
 import { diskFloorBytes } from '../merge-writer/trial-load.js';
-import { reclaimTrialCheckouts } from '../merge-writer/trial-checkouts.js';
+import { reclaimTrialCheckouts, sweepTrialCheckouts as sweepTrialCheckoutRoot } from '../merge-writer/trial-checkouts.js';
 import { trialCheckoutRoots, trialTemporaryPrefix, trialTemporaryRoots } from '../merge-writer/trial-environment.js';
 import { dockerBytes, pathsBytes, tallyLeftovers } from './leftovers.js';
 import type { DaemonEffects } from './effects.js';
@@ -313,7 +313,7 @@ async function pruneTrialBuildCache(run: ChildRun, all: boolean): Promise<{ remo
 export async function sweepTrialCheckouts(roots: readonly string[] = trialCheckoutRoots()): Promise<{ removed: string[]; bytes: number }> {
   const removed: string[] = [];
   let bytes = 0;
-  for (const root of roots) { const swept = await reclaimTrialCheckouts(root); removed.push(...swept); bytes += swept.bytes; }
+  for (const root of roots) { const swept = await sweepTrialCheckoutRoot(root); removed.push(...swept.removed); bytes += swept.bytes; }
   return { removed, bytes };
 }
 

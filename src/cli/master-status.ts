@@ -155,13 +155,13 @@ const startingStatus = (controlPlane?: unknown) => ({
   ...(controlPlane ? { controlPlane } : {}),
 });
 
-/** GY-4001, GY-4065: `master status` — while the control plane restarts or starts up (including when unreachable / health returns nothing), it answers that it is starting with no board or worker counts, never an empty board. */
 /** GY-3593: when the caretaker last ran and its result; GY-5750: with the day's trial checkout sweep, when there was one. */
 export function caretakerLine(state: Pick<DaemonState, 'caretaker' | 'leftovers'> | null | undefined, now: number) {
   const ran = state?.caretaker ? `Last ran ${formatAge(Date.parse(state.caretaker.at), now)} ago: ${state.caretaker.result}` : 'Not run yet';
   const { trialCheckouts, trialCheckoutBytes } = state?.leftovers.counts ?? { trialCheckouts: 0, trialCheckoutBytes: 0 };
   return trialCheckouts ? `${ran}. Swept ${trialCheckouts} trial checkout${trialCheckouts === 1 ? '' : 's'} today (${Math.round(trialCheckoutBytes / 1e6)} MB)` : ran;
 }
+/** GY-4001, GY-4065: `master status` — while the control plane restarts or starts up (including when unreachable / health returns nothing), it answers that it is starting with no board or worker counts, never an empty board. */
 export const masterStatus = (root: string, master: MasterConfig, masterApi: (path: string) => Promise<any>, run: ChildRun = defaultChildRun) =>
   masterStatusReport(root, master, masterApi, run).then(report =>
     report.controlPlane.reachable ? report : startingStatus(report.controlPlane),
