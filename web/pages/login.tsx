@@ -106,11 +106,11 @@ export interface VerifyClock { setTimeout(run: () => void, ms: number): unknown;
  * naming the server's reason or when the status reply has not arrived within VERIFY_TIMEOUT_MS. The
  * deadline covers only reaching the server: once /api/status has answered, the server is reachable, so a slow
  * first read keeps the page verifying (with its "Use another token" escape) instead of calling it unreachable.
- * `cancel()` abandons the first read; a status read still in flight is left to land through `onStatus`,
- * bounded by the deadline.
+ * GY-5726: the dashboard opens once the status accepts the token, and the first read keeps going after the sign-in page
+ * leaves, so a slow snapshot still lands; only the deadline aborts it.
  */
-export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyClock, open: (signal: AbortSignal) => Promise<void> = async () => {}, onStatus: (status: unknown) => void = () => {}): { result: Promise<VerifyOutcome>; cancel(): void } {
-  const deadline = new AbortController(), abandoned = new AbortController();
+export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyClock, open: (signal: AbortSignal) => Promise<void> = async () => {}, onStatus: (status: unknown) => void = () => {}): { result: Promise<VerifyOutcome> } {
+  const deadline = new AbortController();
   let timer: unknown;
   const timedOut = new Promise<VerifyOutcome>(resolve => { timer = clock.setTimeout(() => { deadline.abort(); resolve({ kind: 'unreachable' }); }, VERIFY_TIMEOUT_MS); });
   const statusRead = (async (): Promise<VerifyOutcome> => {
@@ -133,13 +133,13 @@ export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyC
   const refused = (error: unknown): VerifyOutcome => (error as { unauthorized?: boolean })?.unauthorized ? { kind: 'rejected' }
     : { kind: 'unreachable', problem: error instanceof Error && error.message ? error.message : 'the dashboard did not load' };
   // The first read's refusal is the verdict once the status accepted the token, so a refused token keeps its own verdict (GY-5443).
-  const firstRead = open(AbortSignal.any([deadline.signal, abandoned.signal])).then(() => statusRead,
+  const firstRead = open(deadline.signal).then(() => statusRead,
     error => statusRead.then(outcome => outcome.kind === 'accepted' ? refused(error) : outcome));
   // The verdict is the first failure of either read, or accepted once both answered.
   const pending = new Promise<VerifyOutcome>(() => {});
   const result = Promise.race([timedOut, statusRead.then(outcome => outcome.kind === 'accepted' ? pending : outcome), firstRead])
     .finally(() => clock.clearTimeout(timer));
-  return { result, cancel() { abandoned.abort(); } };
+  return { result };
 }
 
 export interface LoginViewProps {
@@ -227,7 +227,7 @@ export default function LoginPage({ install, token, error, signOut, forget, setE
       // GY-4072: a held token is kept through a refusal, an error or a restart; the read retries on its own.
       if (token) retryTimer = setTimeout(() => setAttempt(n => n + 1), 5000);
     });
-    return () => { active = false; check.cancel(); clearTimeout(retryTimer); };
+    return () => { active = false; clearTimeout(retryTimer); };
   }, [token, attempt, signingIn]);
   // GY-5350: when opening without a stored token, wait for /api/status without flashing the login splash; only show the form on 401.
   if (!token && !signingIn && !unreachable) return null;

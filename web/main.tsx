@@ -58,9 +58,9 @@ function App() {
   const [status, setStatus] = useState<any>(null);
   // GY-5423: the first snapshot answered, so the page is open. /api/status is read beside it and fills the header in whenever it answers.
   const [opened, setOpened] = useState(false);
-  // GY-5444: the first snapshot read failed (the control plane is starting); the page opens once the status read accepts the token.
-  const [awaitingStatus, setAwaitingStatus] = useState(false);
-  useEffect(() => { if (awaitingStatus && status) { setAwaitingStatus(false); setOpened(true); } }, [awaitingStatus, status]);
+  // GY-5444, GY-5726: the page also opens once the status read accepts the token, so a slow or failed first snapshot
+  // (the control plane starting, a loaded host) never holds a signed-in owner on the sign-in screen.
+  useEffect(() => { if (status) setOpened(true); }, [status]);
   const [board, setBoard] = useState<Board | null>(null), keepBoard = (value: unknown) => { if (isBoard(value)) setBoard(value); }; // GET /api/board (GY-200): the Work page's groups; the last one read stands through a failed read
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -130,12 +130,12 @@ function App() {
   }
   /** Drop this browser's stored session and return to the sign-in page, without asking the server. */
   function forget() {
-    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setAwaitingStatus(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); keepSelected(null); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
+    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); keepSelected(null); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
   /**
    * The dashboard's first read: the open snapshot and the board together, whose answer opens the page (GY-5423).
-   * GY-5444: a snapshot the server cannot answer yet (503 while the control plane starts after a deploy) opens the
-   * page once the status read accepts the token instead; its poll reads the snapshot once startup completes.
+   * GY-5444, GY-5726: the status read accepting the token opens the page too; a snapshot that fails (503 while the control
+   * plane starts after a deploy) is left to the poll, and a slow one lands when it answers.
    */
   async function firstLoad(signal: AbortSignal) {
     const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
@@ -145,7 +145,7 @@ function App() {
     ]);
     // GY-5423: the same verdict as the sign-in page's status read (web/pages/login.tsx), whichever answers first.
     if (await endedSession(response) || (!token && response.status === 401)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
-    if (!response.ok) { if (epoch === sessionEpoch.current) setAwaitingStatus(true); return; }
+    if (!response.ok) return;
     const items = await response.json(); if (signal.aborted || epoch !== sessionEpoch.current) throw new Error('Superseded');
     keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setOpened(true); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
   }
