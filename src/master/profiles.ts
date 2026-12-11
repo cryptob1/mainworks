@@ -290,6 +290,8 @@ export const masterRunSchema = z.object({
   // Unset: 8 hours.
   attemptBoundMinutes: z.number().int().min(10).max(1440).optional(),
   attemptCeilingMinutes: z.number().int().min(30).max(2880).optional(),
+  // GY-5749: the builders and reviews the lead host runs at once when no compute host has room. Unset: 2.
+  leadSessions: z.number().int().min(0).max(64).optional(),
   // Managed worktree root for proof and review checkouts: absolute path outside worktrees,
   // and required free space.
   worktreeRoot: z.string().trim().min(1).max(1000).refine(isAbsolute, 'worktreeRoot must be an absolute path').optional(),

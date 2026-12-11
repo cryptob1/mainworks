@@ -430,15 +430,15 @@ export const servedApplication = (declared: ReturnType<typeof declaredServeFromT
   declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
 export const hostableTrialCase = async (worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<boolean> => (await localOnlyTrialCaseReason(worktree, name, read)) === null;
 
-/** GY-5449, GY-5542: the ready build machines among `hosts` (default: the recorded ones) while this machine's one-minute load is at or over its cores; `[]` while
- *  it is under them or no build machine is ready, so its e2e cases stay here. `read` answers this machine's reading first. */
-export async function busyLeadLaneHosts(input: { run: ChildRun; cores: number; hosts?: readonly string[]; read?: ReadHosts; transport?: ShardSshSession; hostsFile?: string }): Promise<string[]> {
+/** GY-5449, GY-5749: the ready compute hosts among `hosts` (default: the recorded ones), whatever this machine's load; `[]` when none is ready, so the
+ *  e2e cases stay here. `read` answers this machine's reading first. */
+export async function computeLaneHosts(input: { run: ChildRun; cores: number; hosts?: readonly string[]; read?: ReadHosts; transport?: ShardSshSession; hostsFile?: string }): Promise<string[]> {
   const targets = input.hosts ?? await shardHosts();
   if (!targets.length) return [];
   const transport = input.transport ?? shardSshSession(input.run);
   try {
-    const readings = await (input.read ?? ((named, shared) => readShardHosts(named, input.run, input.cores, shared, input.hostsFile)))(targets, transport), lead = readings[0]!;
-    return !lead.away && lead.cores > 0 && lead.busy >= lead.cores ? readings.slice(1).filter(readyHost).map(reading => reading.name) : [];
+    const readings = await (input.read ?? ((named, shared) => readShardHosts(named, input.run, input.cores, shared, input.hostsFile)))(targets, transport);
+    return readings.slice(1).filter(readyHost).map(reading => reading.name);
   } finally { if (!input.transport) await transport.close(); }
 }
 
