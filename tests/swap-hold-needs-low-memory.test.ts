@@ -5,6 +5,7 @@ import { cpuPressureStep, cpuWaiting, hostWaiting } from '../src/daemon/cpu-pres
 import { runCycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { daemonStateSchema, emptyDaemonState } from '../src/daemon/state.js';
+import { leadLaunchHold } from '../src/headless-session.js';
 import { overviewBottleneck } from '../src/model/overview-bottleneck.js';
 
 // GY-5797: Linux swaps idle pages all the time, so growing swap alone held every Builder launch for
@@ -85,8 +86,9 @@ test(`${proof} — AC-2: rising swap with MemAvailable under 10% holds on 'New s
   let availableKb = Math.round(4 * 1024 * 1024);
   const scenario = await runScenario('swap-hold-low-mem', pass => ({ meminfo: meminfoKb(total63GbKb, availableKb, pass === 0 ? 0 : 500) }));
   assert.equal(hostWaiting(scenario.state), 'New sessions held: swap growing', 'hostWaiting holds on growing swap with low memory');
+  assert.equal(leadLaunchHold(), 'New sessions held: swap growing', 'the lead host holds new launches on swap growing');
   assert.deepEqual(scenario.seen.dispatched, [], 'the Builder is held');
-  assert.deepEqual(scenario.seen.ticks, [undefined, 'New sessions held: swap growing'], 'reviewer and producer launches are held');
+  assert.deepEqual(scenario.seen.ticks, [undefined, undefined], 'GY-5749: the lead host hold stops only launches on the lead host, not the dispatcher itself');
   let report = await scenario.report();
   assert.equal(report.cpuPressure?.waiting, 'New sessions held: swap growing', 'lead status names swap growing');
   assert.equal(overviewBottleneck({ cpu: { hold: hostWaiting(scenario.state) } } as any, [], scenario.clock())?.title, 'New sessions held: swap growing', 'Overview banner names swap growing');
@@ -98,6 +100,7 @@ test(`${proof} — AC-2: rising swap with MemAvailable under 10% holds on 'New s
   availableKb = Math.round(15 * 1024 * 1024);
   await scenario.cycle();
   assert.equal(hostWaiting(scenario.state), null, 'hostWaiting clears as soon as available memory recovers');
+  assert.equal(leadLaunchHold(), null, 'the lead host hold clears as soon as available memory recovers');
   assert.deepEqual(scenario.seen.dispatched, [scenario.ready.key], 'the Builder launches once memory recovers');
   report = await scenario.report();
   assert.equal(report.cpuPressure?.waiting, null, 'lead status clears the hold');
