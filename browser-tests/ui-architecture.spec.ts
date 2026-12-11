@@ -350,7 +350,7 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
   const refusing = (error: string) => (route: Route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error }) });
   /** A read that is never answered. */
   const hung = () => { /* never fulfilled */ };
-  const slowLabel = 'Reading the map… The control plane has not answered in 10 seconds; it keeps waiting.';
+  const slowLabel = 'The control plane has not answered in 10 seconds; it keeps waiting.';
   const whoUnread = 'Who is working could not be read (The fleet is closed); it retries every 5 seconds.';
   /** The page's line for who is working while it is being read, or could not be read. */
   const whoNote = page.locator('[data-map-who]');
@@ -387,7 +387,7 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
     await page.screenshot({ path: `${shots}/real-size-1280.png`, fullPage: true });
     opening.off();
 
-    // A busy control plane answers after 14 s: the header says so at 10 s instead of 'Reading the map…', no second read is
+    // A busy control plane answers after 14 s: the header says so at 10 s and is never a loading line, no second read is
     // asked behind the first, and the slow answer still draws.
     const slow = delayed(14_000), slowReads = reads('/api/architecture');
     await context.route('**/api/architecture', slow);
