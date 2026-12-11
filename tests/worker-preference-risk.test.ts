@@ -127,7 +127,7 @@ test('unit:dispatch-hands-planned-files — a real dispatch hands the item to th
     // The stored order names the strong account first: only the preference puts Pi ahead of it.
     const mem = memoryRegistry(undefined, { actor: 'master', fold: false });
     mem.mutate('apply', { runtimes: proposedRuntimes.filter(runtime => ['pi', 'claude'].includes(runtime.name)),
-      models: [{ name: 'glm', id: 'zai/glm-5.3' }, { name: 'opus', id: 'claude-opus-5' }],
+      models: [{ name: 'glm', id: 'zai/glm-5.3', capability: { tier: 'fast' } }, { name: 'opus', id: 'claude-opus-5' }],
       accounts: [{ name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: hostId, home: null } }, { name: 'pi-a', runtime: 'pi', model: 'glm', credential: { host: hostId, home: null } }],
       roles: [{ name: 'worker', accounts: ['claude-b', 'pi-a'], concurrency: 4 }], reason: 'fixture' });
     const requests: { prefer?: string; work: string | null }[] = [];

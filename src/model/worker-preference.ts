@@ -3,18 +3,24 @@ import { deriveAccountPlan } from './provider-usage.js';
 import { liveSessions } from './registry-sessions.js';
 import { globSurface } from './repository-policy.js';
 import { pathScopesOverlap, pathScope } from './documentation-glob.js';
+/** An account's model tier from the registry (GY-5796): the tier it records, `strong` where one names no model. */
+const modelTier = (registry: AgentRegistry, name: string): string => {
+  const account = registry.accounts.find(entry => entry.name === name);
+  return registry.models.find(entry => entry.name === account?.model)?.capability.tier ?? 'strong';
+};
+const isFast = (registry: AgentRegistry, name: string) => modelTier(registry, name) === 'fast';
 /**
- * The order a role's accounts are tried in (GY-1746). Only the worker role has a preference: `fast`
- * moves the Pi accounts ahead of the others and `strong` leaves them out, each group keeping the
- * role's own order, so Pi serves the cheap first attempts and a sensitive or repeatedly reworked
- * item goes to the strong runtimes first. A role with no preference is tried in its stored order.
+ * The order a role's accounts are tried in (GY-1746, GY-5796). Only the worker role has a preference:
+ * `fast` moves the fast-tier models ahead of the others and `strong` leaves them out, each group
+ * keeping the role's own order, so a cheap model serves the cheap first attempts and a sensitive or
+ * repeatedly reworked item goes to the strong and frontier models first, on any runtime. A role with
+ * no preference is tried in its stored order.
  */
 export function workerOrder(registry: AgentRegistry, role: Pick<FleetRole, 'name' | 'accounts'>, prefer: 'fast' | 'strong' | null): string[] {
   if (role.name !== 'worker' || !prefer) return role.accounts;
-  const isPi = (name: string) => { const account = registry.accounts.find(entry => entry.name === name); return registry.runtimes.find(entry => entry.name === account?.runtime)?.launch.kind === 'pi'; };
-  const pi = role.accounts.filter(isPi), rest = role.accounts.filter(name => !pi.includes(name));
-  // A strong-preferred item is held for a strong runtime rather than falling to Pi when none is eligible.
-  return prefer === 'fast' ? [...pi, ...rest] : rest;
+  const fast = role.accounts.filter(name => isFast(registry, name)), rest = role.accounts.filter(name => !fast.includes(name));
+  // A strong-preferred item is held for a strong-tier model rather than falling to a fast one when none is eligible.
+  return prefer === 'fast' ? [...fast, ...rest] : rest;
 }
 
 /**
@@ -47,11 +53,10 @@ export function roleUnsupported(registry: { accounts: { name: string; runtime: s
  * The accounts a role fails over to once its own are all spent (GY-3092): every other registry
  * account, in registry order. The role's list is a preference, not a fence — except the worker role's,
  * which is one (GY-5124: a Builder never launches outside it, so the worker role asks for none here).
- * A `strong` worker preference still never takes a Pi account (GY-1746).
+ * A `strong` worker preference still never takes a fast-tier model (GY-5796).
  */
 export function fleetOrder(registry: AgentRegistry, role: Pick<FleetRole, 'name' | 'accounts'>, prefer: 'fast' | 'strong' | null): string[] {
-  const pi = (name: string) => { const account = registry.accounts.find(entry => entry.name === name); return registry.runtimes.find(entry => entry.name === account?.runtime)?.launch.kind === 'pi'; };
-  return registry.accounts.map(entry => entry.name).filter(name => !role.accounts.includes(name) && !(role.name === 'worker' && prefer === 'strong' && pi(name)));
+  return registry.accounts.map(entry => entry.name).filter(name => !role.accounts.includes(name) && !(role.name === 'worker' && prefer === 'strong' && isFast(registry, name)));
 }
 
 /** The attempts an item gets on Pi before the strong runtimes take it: its first two. */
