@@ -83,6 +83,24 @@ export async function reachedReleaseCases(root: string, head: string, changedFil
   return core.filter(id => runs.get(id)!.some(run => changedFiles.some(file => namings(file).some(text => run.includes(text))) || testsOf(run).some(test => reading.has(test))));
 }
 
+
+/** GY-5799: the checks main's latest release check saw fail. A case it names red is the browser spec a Builder's browser check names, so both are known. */
+function knownRedOnMain(root: string): Set<string> {
+  const record = readGateRecord(gateRecordPath(root)), known = new Set<string>();
+  for (const [check, failed] of Object.entries(record?.results?.[record.verified ?? ''] ?? {})) if (failed) known.add(check);
+  for (const check of Object.keys(record?.diagnosticFailures ?? {})) known.add(check);
+  for (const entry of record?.journeysRed ?? []) known.add(entry.check);
+  for (const [id, verdict] of Object.entries(record?.lastOutcome?.cases ?? {})) if (verdict === 'fail') known.add(`e2e:${id}`);
+  for (const check of [...known]) {
+    if (!check.startsWith('e2e:')) continue;
+    const id = check.slice(4);
+    known.add(`test:browser-tests/${id}.spec.ts`); known.add(`test:tests/${id}.test.ts`);
+  }
+  for (const failure of Object.values(record?.diagnosticFailures ?? {}))
+    for (const match of (failure.detail ?? '').matchAll(/((?:browser-tests|tests)\/[\w./-]+\.(?:spec|test)\.[cm]?[jt]sx?)/g)) known.add(`test:${match[1]}`);
+  return known;
+}
+
 export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'> & Partial<Pick<Work, 'priority'>>;
   trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void; onHost?: (host?: string) => void;
   trialCap?: number | null | (() => number | null); /** GY-5555: aborted when the item closes or its lease ends: the check stops and frees its slots. */ signal?: AbortSignal }): Promise<BuilderTrialResult> {
@@ -142,7 +160,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
         .map(entry => ({ check: `e2e:${entry.case}`, text: `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}` })),
     ];
     // GY-5799: a check main's latest batch gate already knows red never fails a Builder check; the check names it as already red on main.
-    const gate = readGateRecord(gateRecordPath(root)), known = new Set(gate?.verified ? Object.entries(gate.results?.[gate.verified] ?? {}).filter(([, failed]) => failed).map(([check]) => check) : []);
+    const known = knownRedOnMain(root);
     const alreadyRed = failures.filter(failure => known.has(failure.check)), remaining = failures.filter(failure => !known.has(failure.check)).map(failure => failure.text);
     return { head, host, passed: remaining.length === 0, failures: remaining,
       output: alreadyRed.length ? [run.logTail.trimEnd(), ...alreadyRed.map(failure => `already red on main: ${failure.text}`)].filter(Boolean).join('\n') : run.logTail };

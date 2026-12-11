@@ -64,3 +64,21 @@ test('unit:builder-check-skips-known-red — AC-2: a failure in a check that is 
   assert.deepEqual(all.failures, [`test ${red}: AssertionError: the heading is empty`, `test ${fresh}: AssertionError: 1 !== 2`]);
   assert.doesNotMatch(all.output, /already red on main/);
 });
+
+test('unit:builder-check-skips-known-red — AC-1: a release check that saw a case red excuses that browser spec, never a different spec in the same browser check', async () => {
+  const { repo, head, run } = await world('builder-known-red-browser');
+  const at = new Date().toISOString();
+  await writeGateRecord(gateRecordPath(repo.root), {
+    ...bootstrapGate('cryptob1/project', head), verified: head, verifiedAt: at,
+    diagnosticFailures: { 'e2e:ui-architecture': { commit: head, detail: 'step 1 map destination', at } },
+  });
+  const spec = 'browser-tests/ui-architecture.spec.ts';
+  const only = await run([spec]);
+  assert.equal(only.passed, true, JSON.stringify(only));
+  assert.match(only.output, new RegExp(`already red on main: test ${spec}`));
+
+  const other = 'browser-tests/ui-shell-all-pages.spec.ts';
+  const mixed = await run([spec, other]);
+  assert.equal(mixed.passed, false, 'another spec in the same browser check still fails the Builder check');
+  assert.deepEqual(mixed.failures, [`test ${other}`]);
+});
