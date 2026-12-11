@@ -68,7 +68,7 @@ async function world(label: string) {
   return { root, slots, restore, sweepSlots, suites, here, parts, diagnose, mostAtOnce: () => mostAtOnce, hold: () => { open = false; }, open: () => { open = true; } };
 }
 
-test('unit:sweep-yields-to-builder-checks — with Builder checks and a merge trial queued, the sweep holds at most one build-machine slot and each of them takes a freed slot ahead of it; nothing of the sweep runs on the Lead', { timeout: 90_000 }, async () => {
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — with Builder checks and a merge trial queued, the sweep holds at most one build-machine slot and each of them takes a freed slot ahead of it; nothing of the sweep runs on the Lead', { timeout: 90_000 }, async () => {
   const line = await world('sweep-yields');
   const held: HeldSlot[] = [], order: string[] = [], violations: string[] = [];
   const builders = new Map<string, { waiting: boolean; finish?: () => void }>();
@@ -159,7 +159,7 @@ test('unit:sweep-yields-to-builder-checks — with Builder checks and a merge tr
   }
 });
 
-test('unit:sweep-yields-to-builder-checks — with no other heavy job queued, the sweep uses the free build-machine slots and finishes', { timeout: 60_000 }, async () => {
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — with no other heavy job queued, the sweep uses the free build-machine slots and finishes', { timeout: 60_000 }, async () => {
   const line = await world('sweep-free');
   try {
     const result = await line.diagnose();
