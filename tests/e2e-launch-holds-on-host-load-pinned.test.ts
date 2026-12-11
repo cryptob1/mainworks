@@ -3,26 +3,27 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 // GY-5721: the batch gate failed e2e:launch-holds-on-host-load at its last step with "[TimeoutError: The
-// operation was aborted due to timeout]". The case starts three times the cores of nice 10, idle-I/O load and
-// reads /api/status and /api/work-snapshot under it, each bounded by the wall clock it took, with a 5 s abort.
-// That clock is the runner's: the control plane in the case is the test process, and under a CPU quota (the
-// gate's build-machine e2e containers run with --cpus, src/host-shim-script.ts) or beside equal-priority work
-// it waits for the CPU with the load, whatever its nice. Beside 150 busy shells the same reads took 3940 ms
-// and 615 ms for 33 ms and 6 ms of CPU. The case now bounds each read by the CPU it costs, which a wait adds
-// nothing to. The one-second budget and the three-times-the-cores load are unchanged, and a 60 s abort only
-// stops a hung read.
+// operation was aborted due to timeout]". The case read /api/status and /api/work-snapshot once each under three
+// times the cores of nice 10 load and bounded each by its bare wall clock, with a 5 s abort. On the gate the host
+// was already busy (the case's first two steps ran 10 to 17 times slower than on an idle host), so a read waited
+// for the CPU with or without the load. The case now takes each read with the load paused and running,
+// alternated, and bounds the wall-clock delay the load adds by one second: a busy host slows both alike, a
+// control plane the load starves still fails.
 const source = readFileSync(new URL('./launch-holds-on-host-load.test.ts', import.meta.url), 'utf8');
 
-test('unit:e2e-launch-holds-on-host-load-pinned — the case bounds each API read by the CPU it costs under three times the cores, and no longer by the wall clock its runner takes', () => {
+test('unit:e2e-launch-holds-on-host-load-pinned — the case bounds by one second the wall-clock delay three times the cores of load adds to each API read, against the same read with the load paused', () => {
   const start = source.indexOf('const admin = harness.token');
   assert.ok(start > 0, 'the case reads its control plane under the load');
   const bound = source.slice(start, source.indexOf('} finally {', start));
   assert.match(bound, /availableParallelism\(\) \* 3/, 'the load stays three times the cores');
-  assert.match(bound, /timed\('status'\)/, '/api/status is read under the load');
-  assert.match(bound, /timed\('work-snapshot'\)/, '/api/work-snapshot is read under the load');
-  assert.match(bound, /process\.cpuUsage\(before\)/, 'a read is measured by the CPU it costs');
-  assert.equal([...bound.matchAll(/\.cpuMs < 1_000/g)].length, 2, '/api/status and /api/work-snapshot are each bounded by one second of CPU work');
-  assert.doesNotMatch(bound, /wallMs\s*</, 'no read is bounded by the wall clock its runner takes');
-  assert.doesNotMatch(bound, /AbortSignal\.timeout\(5_000\)/, 'a read is not aborted for waiting five seconds');
-  assert.match(bound, /AbortSignal\.timeout\(60_000\)/, 'a hung read still fails');
+  assert.match(bound, /performance\.now\(\) - start/, 'a read is measured by the wall clock');
+  assert.doesNotMatch(bound, /cpuUsage/, 'a read is not measured by the CPU it costs');
+  assert.match(bound, /load\('SIGSTOP'\);\s*paused\[path\] = Math\.min\(paused\[path\], await timed\(path\)\);\s*load\('SIGCONT'\);\s*loaded\[path\] = Math\.min\(loaded\[path\], await timed\(path\)\);/,
+    'each read is taken with the load paused, then running');
+  assert.match(bound, /for \(const path of \['status', 'work-snapshot'\] as const\) \{\s*const added = loaded\[path\] - paused\[path\];\s*assert\.ok\(added < 1_000,/,
+    '/api/status and /api/work-snapshot each answer within a second of the same read with the load paused');
+  const burn = Number(/burnMs = ([\d_]+)/.exec(bound)?.[1]?.replaceAll('_', ''));
+  const abort = Number(/AbortSignal\.timeout\(([\d_]+)\)/.exec(bound)?.[1]?.replaceAll('_', ''));
+  assert.ok(abort > 0 && abort * 12 < burn, `every read aborts inside the load's lifetime (abort ${abort} ms, load ${burn} ms)`);
+  assert.match(bound, /child\.exitCode, null, 'the load still runs after the last read'/, 'the load still runs after the last read');
 });

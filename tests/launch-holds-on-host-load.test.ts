@@ -104,7 +104,7 @@ test(`${proof} — swap use grown in the last 5 minutes holds new sessions and s
   assert.equal(report.cpuPressure?.waiting, null, 'lead status no longer says swap growing');
 });
 
-test(`${proof} — a session the loop starts runs at nice 10 and idle I/O, its reviewer/investigator and trial processes run the same, and the control plane's API reads stay under a second of their own work at three times the cores`, async () => {
+test(`${proof} — a session the loop starts runs at nice 10 and idle I/O, its reviewer/investigator and trial processes run the same, and the control plane APIs answer under a second at three times the cores`, async () => {
   // A real session launch: the shell reports its own nice value and I/O class from /proc.
   const directory = await temporaryDirectory('host-load-session');
   const runDirectory = join(directory, 'run');
@@ -142,11 +142,11 @@ test(`${proof} — a session the loop starts runs at nice 10 and idle I/O, its r
   assert.ok(Number(investigatorNice) >= 10, `the investigator runs at CPU nice 10 or lower (got ${investigatorNice})`);
   assert.match(investigatorIo ?? '', /idle/, 'the investigator runs at idle I/O priority');
 
-  // The control plane keeps its own priority: three times the cores of niced 10, idle-I/O load, and each API read stays within a second of its own work.
+  // The control plane keeps its own priority: three times the cores of niced 10, idle-I/O load, and the APIs still answer under a second.
   const admin = harness.token('human-operator'), url = harness.url();
   await apiOk(url, admin, 'status');
   await apiOk(url, admin, 'work-snapshot');
-  const burners = Math.max(1, availableParallelism() * 3), burnMs = 20_000;
+  const burners = Math.max(1, availableParallelism() * 3), burnMs = 600_000;
   const script = `
     const { Worker } = require('node:worker_threads');
     const end = Date.now() + Number(process.env.BURN_MS);
@@ -167,20 +167,34 @@ test(`${proof} — a session the loop starts runs at nice 10 and idle I/O, its r
     const stat = readFileSync(`/proc/${child.pid}/stat`, 'utf8'), fields = stat.slice(stat.lastIndexOf(') ') + 2).trim().split(/\s+/);
     assert.ok(Number(fields[16]) >= 10, `the load the API answers under runs at CPU nice 10 or lower (got ${fields[16]})`);
     assert.match(execFileSync('ionice', ['-p', String(child.pid)], { encoding: 'utf8' }), /idle/, 'the load runs at idle I/O priority');
-    // GY-5721: the read is bounded by the CPU it costs, not by the time it took. The time is its runner's: this
-    // process is the control plane here, and under a CPU quota or beside equal-priority work it waits for the
-    // CPU with the load, whatever its nice. On main that wait ran past the 5 s abort and failed the case. A
-    // wait adds no CPU work, so the bound holds wherever the case runs. The 60 s abort only stops a hung read.
+    // GY-5721: the bound is the delay the load adds, in wall-clock time. On a host already busy with other work
+    // (the gate's e2e runs beside every other trial) the same reads wait for the CPU with or without this load, and
+    // a bare wall clock failed the case at its 5 s abort. So each read is taken with the load paused (SIGSTOP) and
+    // running (SIGCONT), alternated, and the fastest of each is compared: the busy host slows both alike, while a
+    // control plane the load starves answers more than a second slower with it running. Each read aborts at 15 s,
+    // well inside the load's lifetime.
     const timed = async (path: string) => {
-      const before = process.cpuUsage(), start = performance.now();
-      const response = await api(url, admin, path, { signal: AbortSignal.timeout(60_000) });
-      const used = process.cpuUsage(before);
+      const start = performance.now();
+      const response = await api(url, admin, path, { signal: AbortSignal.timeout(15_000) });
+      const ms = performance.now() - start;
       assert.equal(response.status, 200, `${path} answers under load`);
-      return { cpuMs: (used.user + used.system) / 1000, wallMs: performance.now() - start };
+      return ms;
     };
-    const statusRead = await timed('status'), snapshotRead = await timed('work-snapshot');
-    assert.ok(statusRead.cpuMs < 1_000, `/api/status cost ${Math.round(statusRead.cpuMs)} ms of CPU under ${burners} niced threads (${Math.round(statusRead.wallMs)} ms wall)`);
-    assert.ok(snapshotRead.cpuMs < 1_000, `/api/work-snapshot cost ${Math.round(snapshotRead.cpuMs)} ms of CPU under ${burners} niced threads (${Math.round(snapshotRead.wallMs)} ms wall)`);
+    const load = (signal: NodeJS.Signals) => process.kill(-child.pid!, signal);
+    const paused = { status: Infinity, 'work-snapshot': Infinity }, loaded = { status: Infinity, 'work-snapshot': Infinity };
+    for (let round = 0; round < 3; round++) {
+      for (const path of ['status', 'work-snapshot'] as const) {
+        load('SIGSTOP');
+        paused[path] = Math.min(paused[path], await timed(path));
+        load('SIGCONT');
+        loaded[path] = Math.min(loaded[path], await timed(path));
+      }
+    }
+    assert.equal(child.exitCode, null, 'the load still runs after the last read');
+    for (const path of ['status', 'work-snapshot'] as const) {
+      const added = loaded[path] - paused[path];
+      assert.ok(added < 1_000, `/api/${path} answered ${Math.round(added)} ms slower under ${burners} niced threads (${Math.round(loaded[path])} ms against ${Math.round(paused[path])} ms with the load paused)`);
+    }
   } finally {
     try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* already gone */ }
   }
