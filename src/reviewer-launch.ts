@@ -188,7 +188,12 @@ export async function launchReview(root: string, work: Work, profileName: string
       await selected.release?.(refusal);
       keySkips.push({ at: now().toISOString(), role: 'reviewer', profile: profile.name, environment: name, reason: refusal, work: work.key, cause: 'unconfigured' });
       excludeAccounts.push(name);
-      selected = await pickAccount(excludeAccounts);
+      // GY-5784: with no account left, the refusal names each key skip's own reason, not "already failed to start".
+      selected = await pickAccount(excludeAccounts).catch(error => {
+        if (!(error instanceof NoHealthyAccountError)) throw error;
+        const skipped = [...keySkips, ...error.skipped.filter(skip => !keySkips.some(key => key.environment === skip.environment))];
+        throw Object.assign(new NoHealthyAccountError(`No healthy agent account for reviewer profile ${profile.name}: ${skipped.map(skip => skip.reason).join('; ')}`, skipped), 'roleAtCapacity' in error ? { roleAtCapacity: error.roleAtCapacity } : {});
+      });
     }
     if (keySkips.length) {
       selected = { ...selected, skipped: [...keySkips, ...selected.skipped] };
