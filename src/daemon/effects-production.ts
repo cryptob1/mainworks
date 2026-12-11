@@ -304,7 +304,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       const directory = installDirectory(installIdFor(current().repository));
       return (await readInstallRecord(directory).catch(() => null))?.provider === 'compose' ? composeServer(join(directory, 'compose'), run) : null;
     },
-    dispatch: (work, profile, _agents, snapshot, launch) => dispatchWork(root, work, profile, { allWork: snapshot.work, observedAt: snapshot.now, coordinatorRoot: deps.coordinatorRoot, headless: deps.headless, capacity: event => mutate(`work/${work.id}/capacity`, event, randomUUID()), leadLoad, ...launch }),
+    dispatch: (work, profile, _agents, snapshot, launch) => dispatchWork(root, work, profile, { allWork: snapshot.work, observedAt: snapshot.now, coordinatorRoot: deps.coordinatorRoot, headless: deps.headless, capacity: event => mutate(`work/${work.id}/capacity`, event, randomUUID()), ...launch }),
     registry: () => fleetRequest(current() as Parameters<typeof fleetRequest>[0], 'agent-registry/document'),
     // GY-3593: the install's caretaker pass, every 30 minutes (daemon/caretaker.ts).
     caretaker: () => runCaretaker(root, current(), { headless: deps.headless, coordinatorRoot: deps.coordinatorRoot }),
