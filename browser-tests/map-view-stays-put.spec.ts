@@ -71,6 +71,8 @@ test('e2e:map-view-stays-put — the Map stays from above while its 3D code fail
     await signInWithLink(page, plane.url, 'map');
     await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await expect(page.locator('[data-map-who]')).toHaveCount(0, { timeout: VERIFY_TIMEOUT_MS });
+    // GY-5746: on a loaded host the browser grants WebGL only some seconds after the Map opens (GY-5293: the Map asks each second meanwhile); the code is asked for once it has, and this case starts there. The rest needs its 122 s of asks after that, inside the test's 330 s.
+    await expect.poll(() => asked.length, { message: 'the browser granted WebGL and the Map asked for its 3D code', timeout: 60_000 }).toBeGreaterThan(0);
     await expect(page.locator('[data-map-fallback]')).toHaveText('The 3D view could not load yet, so the map is shown from above.');
     const watched = Date.now();
 
