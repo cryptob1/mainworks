@@ -47,6 +47,16 @@ export function runtimeReport(output: string): { reply: string | null; usage: { 
   return { reply: reply ?? (said.length ? said.join('\n') : null), usage: byModel.size ? [...byModel].map(([model, tokens]) => ({ model, tokens })) : null };
 }
 
+/**
+ * The context the last turn of a Claude run read: input plus cache read plus cache creation of its
+ * final main-session assistant message (a subagent's carries a parent_tool_use_id). Null when the
+ * output holds none, as every other runtime's does.
+ */
+export function lastTurnContext(output: string): number | null {
+  const used = jsonLines(output).findLast(row => row?.type === 'assistant' && !row.parent_tool_use_id && row.message?.usage)?.message.usage;
+  return used ? count(used.input_tokens) + count(used.cache_read_input_tokens) + count(used.cache_creation_input_tokens) : null;
+}
+
 /** GY-3632: the runtime's own session id in what a one-task run printed: Claude's `session_id`, Codex's `thread_id`, OpenCode's `sessionID`. */
 export function runtimeSessionId(output: string): string | null {
   for (const row of jsonLines(output)) {

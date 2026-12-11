@@ -32,7 +32,7 @@ import { defaultHeadlessExec, liveSessionHosts, startHeadlessSession, type Headl
 import { liveRun, whilePreparing } from './runner/registry.js';
 import type { FleetProbe } from './fleet.js';
 import { implementerIdentities, type Work } from './model.js';
-import { removeSessionCheckout, type FilesystemProbe } from './install/worktree-root.js';
+import { removeSessionCheckout, sharedBuildCaches, type FilesystemProbe } from './install/worktree-root.js';
 import { readVerificationMaps, type VerificationMap } from './verification-maps.js';
 import { namedPaths } from './model/documentation-glob.js';
 import { readProjectMemory } from './project-memory.js';
@@ -260,7 +260,7 @@ export async function launchReview(root: string, work: Work, profileName: string
        * whole-page screenshots (GY-4790) run the same build once.
        */
       const buildDashboard = async (worktree: string, directory: string): Promise<{ dist: string | null; env: ReturnType<typeof runEnvironment> }> => {
-        const buildEnv = runEnvironment(process.env, { TMPDIR: join(directory, 'tmp'), XDG_CACHE_HOME: join(directory, 'cache'), npm_config_cache: join(directory, 'npm') });
+        const buildEnv = runEnvironment(process.env, { TMPDIR: join(directory, 'tmp'), XDG_CACHE_HOME: join(directory, 'cache'), npm_config_cache: join(directory, 'npm'), ...sharedBuildCaches().variables });
         await Promise.all([buildEnv.TMPDIR, buildEnv.XDG_CACHE_HOME].map(path => mkdir(path, { recursive: true })));
         if ((await shareDependencies(root, worktree)).skipped.length && lockfiles.some(name => existsSync(join(worktree, name)))) {
           const argv = installArgv(packageManager(worktree)), install = containedInstall(worktree, argv);

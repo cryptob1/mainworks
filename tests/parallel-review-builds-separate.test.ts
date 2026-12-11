@@ -18,10 +18,12 @@ import { launchReview, readReviewLedger, saveReviewerProfile } from '../src/revi
 import { liveRun } from '../src/runner/registry.js';
 import type { HeadlessExec } from '../src/headless-session.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { sharedBuildCaches } from '../src/install/worktree-root.js';
 import { until } from './helpers/until.js';
 
 // GY-3999: two product reviews building different heads at once on one machine build with their
-// own temporary and cache directories, so neither build reads or overwrites the other's.
+// own temporary and cache directories, so neither build reads or overwrites the other's; only the
+// content-addressed Go, pip and uv caches are shared.
 
 const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
@@ -61,6 +63,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const label = ${JSON.stringify(label)}, rendezvous = ${JSON.stringify(rendezvous)};
 const places = [tmpdir(), process.env.XDG_CACHE_HOME, process.env.npm_config_cache];
+writeFileSync(join(rendezvous, label + '.caches'), JSON.stringify(['GOCACHE', 'GOMODCACHE', 'PIP_CACHE_DIR', 'UV_CACHE_DIR'].map(name => process.env[name])));
 writeFileSync(join(rendezvous, label + '.json'), JSON.stringify(places));
 const marks = places.filter(Boolean).map(place => join(place, 'review-build-mark'));
 for (const mark of marks) { mkdirSync(place(mark), { recursive: true }); writeFileSync(mark, label); }
@@ -128,6 +131,9 @@ test('integration:parallel-review-builds-separate — two reviews building diffe
     assert.ok(places[0][index] && places[1][index], `both builds name a ${name}: ${JSON.stringify(places)}`);
     assert.notEqual(places[0][index], places[1][index], `the two builds share one ${name}`);
   }
+  // The content-addressed toolchain caches are the one shared per-user directory, safe for concurrent builds.
+  const { GOCACHE, GOMODCACHE, PIP_CACHE_DIR, UV_CACHE_DIR } = sharedBuildCaches().variables;
+  for (const label of ['first-head', 'second-head']) assert.deepEqual(JSON.parse(await readFile(join(rendezvous, `${label}.caches`), 'utf8')), [GOCACHE, GOMODCACHE, PIP_CACHE_DIR, UV_CACHE_DIR]);
   assert.notEqual(launched[0].checkout, launched[1].checkout, 'each review has its own checkout, and with it its own dist/');
   assert.match(pages.get(first) ?? '', /dashboard-marker: first-head/, 'the first review served its own build');
   assert.match(pages.get(second) ?? '', /dashboard-marker: second-head/, 'the second review served its own build');

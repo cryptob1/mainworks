@@ -35,7 +35,8 @@ export async function run(c: Ctx) {
   const at = now.toISOString();
   const binding = data.binding ?? null;
   work.lastRework = { reason: data.reason, binding, at };
-  work.reworkHistory = [...(work.reworkHistory ?? []), { attempt: work.submission?.epoch ?? work.epoch, reason: data.reason, binding, at }];
+  // A Lead decision (no binding) records the epoch it was made at: the session budget counts claims after it (rework-ground.ts).
+  work.reworkHistory = [...(work.reworkHistory ?? []), { attempt: binding ? work.submission?.epoch ?? work.epoch : work.epoch, reason: data.reason, binding, at }];
   // Reassignment discards whatever assignment still stood: its end is recorded here, the
   // last moment it is visible, and the item is claimable again.
   preserveAssignment(work);

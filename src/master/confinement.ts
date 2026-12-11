@@ -10,6 +10,7 @@ import { heavyDrainDirectory, heavyJobsDirectory, slotsDirectoryVariable } from 
 import { herdrTarget } from './herdr.js';
 import { cliMountRoot } from '../install/cli-release.js';
 import { configHome } from '../install/secrets.js';
+import { sharedBuildCaches } from '../install/worktree-root.js';
 import { socketConfinementWords } from './socket-confinement.js';
 import { underTestRunner } from '../runtime-environment.js';
 import { WorkerSandboxError } from '../worker-sandbox.js';
@@ -467,8 +468,9 @@ export async function coordinatorConfinement(input: ConfinementInput): Promise<C
   const root = resolve(input.coordinatorRoot), directory = resolve(input.allocatedDirectory ?? input.sessionDirectory);
   const state = runtimeStateRoots(input.kind, { ...process.env, ...input.environment });
   for (const path of state.writable) mkdirSync(path, { recursive: true, mode: 0o700 });
-  const [bwrap, ...words] = readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: directory, writable: [...(input.writable ?? []), ...state.writable], environment: input.environment, bwrap: input.bwrap ?? (input.platform === 'darwin' ? macosBwrap : undefined), ownGitHubCredential: input.ownGitHubCredential, ...(input.secretsBus === null ? { secretsBus: null } : {}), ...(input.credentialMask ? { credentialMask: input.credentialMask } : {}) });
-  const wrapper = [bwrap, ...Object.entries(state.variables).flatMap(([name, value]) => ['--setenv', name, value]), ...words];
+  const caches = sharedBuildCaches();
+  const [bwrap, ...words] = readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: directory, writable: [...(input.writable ?? []), ...state.writable, caches.directory], environment: input.environment, bwrap: input.bwrap ?? (input.platform === 'darwin' ? macosBwrap : undefined), ownGitHubCredential: input.ownGitHubCredential, ...(input.secretsBus === null ? { secretsBus: null } : {}), ...(input.credentialMask ? { credentialMask: input.credentialMask } : {}) });
+  const wrapper = [bwrap, ...Object.entries({ ...caches.variables, ...state.variables }).flatMap(([name, value]) => ['--setenv', name, value]), ...words];
   await assertCredentialsMasked(wrapper, { coordinatorRoot: root, sessionDirectory: directory, credentialMask: input.credentialMask, maskProbe: input.maskProbe });
   const reexposed = wrapper.filter((word, index) => index > 0 && wrapper[index - 1] === '--bind');
   return { mechanism: 'read-only-mount', wrapper,

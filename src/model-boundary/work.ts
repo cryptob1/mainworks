@@ -37,6 +37,8 @@ export const createSchema = z.object({
   seam: z.string().trim().min(1).max(2000).optional(),
   /** Held items stay in backlog, out of dispatch, until someone releases them (`ready`). */
   hold: z.boolean().optional(),
+  /** Why an item is filed held, shown with the hold until someone releases it. */
+  holdReason: z.string().trim().min(1).max(2000).optional(),
   type: z.enum(['feature', 'bug', 'chore']).default('feature'),
   priority: z.number().int().min(0).max(4).default(2),
   /** Only a 'now' item is released or dispatched; 'next' and 'later' are filed work that must not start yet. Absent means 'now'. */

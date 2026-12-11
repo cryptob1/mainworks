@@ -45,6 +45,7 @@ export async function builderFixture(label: string, launch: { modelFlag?: string
   const runs: { runtime: string[]; request: string; cwd: string; account: string | null }[] = [];
   let session: (n: number) => string | null = n => `session-${n}`;
   let fail: (runtime: string[]) => boolean = () => false;
+  let context: (n: number) => number | null = () => null;
   const exec: HeadlessExec = async (_command, args, options) => {
     const runtime = args.slice(args.indexOf('--') + 1);
     runtime[0] = basename(runtime[0]!);
@@ -52,6 +53,8 @@ export async function builderFixture(label: string, launch: { modelFlag?: string
     runs.push({ runtime: runtime.slice(0, -1), request: runtime.at(-1)!, cwd: String(options.cwd), account });
     const id = session(runs.length), log = (text: string) => appendFileSync(join(options.run, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), stream: 'stdout', text })}\n`);
     if (fail(runtime)) { log('Error: No conversation found with that session ID'); throw new Error('exited with code 1'); }
+    const read = context(runs.length);
+    if (read !== null) log(JSON.stringify({ type: 'assistant', parent_tool_use_id: null, message: { usage: { input_tokens: 2, cache_read_input_tokens: read - 2, cache_creation_input_tokens: 0, output_tokens: 50 } } }));
     log(JSON.stringify({ type: 'result', result: 'done', ...(id ? { session_id: id } : {}) }));
     return '';
   };
@@ -62,6 +65,8 @@ export async function builderFixture(label: string, launch: { modelFlag?: string
     root, profile, client, exec, runs, disable, role, hostId, homes,
     printSessions: (next: (n: number) => string | null) => { session = next; },
     failWhen: (next: (runtime: string[]) => boolean) => { fail = next; },
+    /** The context the last turn of run n read, printed as a Claude assistant message; null prints none. */
+    printContext: (next: (n: number) => number | null) => { context = next; },
     probe: () => ({ registry: client, quota: false, cacheMs: 0, smoke: async () => ({ ok: true }), now: () => Date.now() }) as never,
   };
 }
