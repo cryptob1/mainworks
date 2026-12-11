@@ -4,7 +4,7 @@ import { servingFixture } from '../tests/helpers/architecture-serve';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, pointRepositoryRoot, storeRepository } from './map-world';
-import { noSideScroll } from './map-scene';
+import { noSideScroll, webglRefusedFor } from './map-scene';
 
 // e2e:map-view-stays-put — GY-5700. With WebGL available and the 3D scene's code failing to load (answered 404 or the
 // connection dropped, by turns), the Map shows the view from above and never switches to 3D and back, the map's top edge
@@ -63,6 +63,11 @@ test('e2e:map-view-stays-put — the Map stays from above while its 3D code fail
       return route.fulfill({ response, body });
     });
 
+    // Proof seam (GY-5746): under MAP_VIEW_STAYS_PUT_WEBGL_REFUSED_FOR_MS the browser refuses the page's asks for WebGL for that long.
+    if (process.env.MAP_VIEW_STAYS_PUT_WEBGL_REFUSED_FOR_MS) {
+      await webglRefusedFor(page, Number(process.env.MAP_VIEW_STAYS_PUT_WEBGL_REFUSED_FOR_MS));
+      console.log(`map-view-stays-put: the browser refused the page's asks for WebGL for its first ${process.env.MAP_VIEW_STAYS_PUT_WEBGL_REFUSED_FOR_MS} ms`);
+    }
     await signInWithLink(page, plane.url, 'map');
     await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await expect(page.locator('[data-map-who]')).toHaveCount(0, { timeout: VERIFY_TIMEOUT_MS });

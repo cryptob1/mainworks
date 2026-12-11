@@ -185,6 +185,21 @@ export async function webglRefusedAtFirstAsk(context: BrowserContext) {
 }
 
 /**
+ * GY-5746: the page's browser refuses its asks for WebGL for the page's first `ms`, as one whose GPU process is still
+ * starting on a loaded host does; every later ask is the browser's own answer. This page's alone: another page of the
+ * context asks the browser itself.
+ */
+export async function webglRefusedFor(page: Page, ms: number) {
+  await page.addInitScript((refusedFor: number) => {
+    const original = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, type: string, ...rest: unknown[]) => RenderingContext | null;
+    const until = performance.now() + refusedFor;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      return /^webgl/.test(type) && performance.now() < until ? null : original.call(this, type, ...rest);
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  }, ms);
+}
+
+/**
  * GY-5398: the browser refuses the 3D scene's first renderer context, as a GPU process under load does; every later
  * ask is the browser's own. The renderer's ask carries a depth attribute; the Map's availability asks do not.
  */
