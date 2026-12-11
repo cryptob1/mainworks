@@ -38,7 +38,7 @@ test('e2e:backup-rotation-keeps-newest-two — a deploy restart backup and then 
   const untouched = ['manual.json', 'before-notes.txt', 'README'];
   for (const name of untouched) await writeFile(join(backups, name), 'not a deploy backup');
   const listing = async () => (await readdir(backups)).sort();
-  const deployBackups = async () => (await listing()).filter(name => name.startsWith('before-') && name.endsWith('.json'));
+  const deployBackups = async () => (await listing()).filter(name => name.startsWith('before-') && /\.json(\.gz)?$/.test(name));
   const seeded = [...older, ...untouched].sort();
   assert.deepEqual(await listing(), seeded);
 
@@ -61,7 +61,7 @@ test('e2e:backup-rotation-keeps-newest-two — a deploy restart backup and then 
     databaseSchema: 0, install: localRecord, url: 'http://127.0.0.1:1', cliChanges: [], databaseUrl: database, backupFile: join(backups, `before-unreleased ${commit.slice(0, 12)}-${Date.now()}.json`) };
   const upgradeFile = inputs.backupFile.slice(backups.length + 1);
   const backup = upgradePlan(inputs).steps.find(step => step.id === 'backup')!;
-  const upgrade = (databaseUrl: string) => liveEffects({ ...inputs, databaseUrl }, join(install, 'upgrade.json')).run(backup);
+  const upgrade = (databaseUrl: string) => liveEffects({ ...inputs, databaseUrl }, join(install, 'upgrade.json'), undefined, { statfs: async () => ({ bsize: 4096, blocks: 1e9, bavail: 9e8 }) }).run(backup);
 
   // A backup that fails writes nothing and removes nothing: a deploy restart, then an upgrade, against a database that is not there.
   await withEnv({ DATABASE_URL: deadDatabase }, () => assert.rejects(ports.restart(commit), /ECONNREFUSED/));
@@ -73,7 +73,7 @@ test('e2e:backup-rotation-keeps-newest-two — a deploy restart backup and then 
   const afterRestart = await deployBackups();
   const restartFile = afterRestart.find(name => !older.includes(name))!;
   assert.deepEqual(afterRestart, [older[4], restartFile].sort(), 'the restart left the newest older backup and the one it just wrote');
-  assert.match(restartFile, new RegExp(`^before-${commit.slice(0, 12)}-\\d+\\.json$`));
+  assert.match(restartFile, new RegExp(`^before-${commit.slice(0, 12)}-\\d+\\.json\\.gz$`));
   assert.equal((await verifyBackupFile(join(backups, restartFile))).schemaVersion, schemaVersion, 'the restart wrote a real backup');
 
   // Then `mainworks upgrade`'s backup.
