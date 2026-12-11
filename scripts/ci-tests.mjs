@@ -1,6 +1,6 @@
 // Which test files the merge writer's trial executes (GY-499, GY-3192). The trial runs only the test
 // files the change can affect; the install, the compiler configuration and the runner run every file,
-// while a change limited to documentation runs none.
+// while a change limited to the prose no test reads runs none, and one touching a document runs the README pins.
 //
 //   node scripts/ci-tests.mjs affected FILE...            the selection for changed FILEs: `mode: reason`, then
 //                                                         the files it runs, one per line (every one when full)
@@ -58,8 +58,13 @@ const fullSuitePaths = [
   /^package(?:-lock)?\.json$/, /^\.npmrc$/, /^tsconfig[\w.-]*\.json$/,
   /^tests\/helpers\/(?:run-tests\.ts|bounded-tests\.mjs|ordered-tests\.mjs|file-durations\.mjs)$/, /^scripts\/ci-tests\.mjs$/,
 ];
-// Documentation no test executes: prose a change cannot break, whether or not a test names its path.
+// Documentation no test reads: prose a change cannot break, whether or not a test names its path.
 const isDocumentation = file => file.startsWith('docs/') || file.endsWith('.md');
+// The README contract pins (GY-5051, GY-5675) run on any documentation change, the way the fast static rule checks
+// always run (GY-5718): the over-budget README reached main and a release because a README-only change selected none
+// of the tests holding its 850-word page budget, and the post-verify sweep found it afterwards.
+const documentationPins = ['tests/e2e-readme-short-contract-pinned.test.ts', 'tests/readme-and-walkthrough-only-pinned.test.ts'];
+const documentationPinSet = new Set(documentationPins);
 // Fast static rule checks always run in item trials and the release check, whatever the change selects (GY-3826).
 // The schema generation guard is one (GY-4067): it reaches the SQL a table's projection embeds only through other
 // modules, which an item trial's one-hop selection skips, and it is the check a DDL change must meet before it lands.
@@ -643,7 +648,7 @@ export function changedExports(changed, base, root = repositoryRoot, head = null
  * changed file is the install or configuration, or when the changed files are unknown. A changed file
  * selects the tests reaching it — only those needing the declarations it touches, where `declarations`
  * (`changedDeclarations`) names them — and a file the map does not hold the tests that import or name
- * it. A change limited to documentation selects nothing: no test executes it. A narrowed selection
+ * it. A change limited to documentation selects the README pins where the tests hold them. A narrowed selection
  * (`declarations` given: an item's trial against its base) skips the tests whose only link to a
  * changed file is listing its directory (GY-3541); the batch gate selects with no base and runs them.
  * `exports` (`changedExports`, an item's trial only) narrows to the direct importers (GY-3866).
@@ -661,21 +666,24 @@ export function selectAffected(changed, map, tests, declarations, exports) {
     const importers = !names ? [] : reached ? [...reached, '*'].flatMap(name => names.get(name) ?? []) : [...names.values()].flat();
     return [file, ...importers, ...(map.readers?.get(file) ?? [])];
   }));
-  const files = all.files.filter(test => direct.has(test) || staticRuleSet.has(test));
+  const files = all.files.filter(test => direct.has(test) || staticRuleSet.has(test) || documentationPinSet.has(test));
   return { mode: 'affected', reason: `selected ${files.length} of ${all.files.length} reachable: the trial runs the direct importers of ${changed.length} changed file(s)`, files };
 }
 
 function selectWhole(changed, map, tests, declarations) {
   if (!changed) return { mode: 'full', reason: 'the changed files are unknown', files: tests };
   const effective = changed.filter(file => !isDocumentation(file));
-  if (!effective.length) return { mode: 'affected', reason: `${changed.length} changed file(s) are documentation only`, files: [] };
+  const pins = changed.some(isDocumentation) ? documentationPins.filter(test => tests.includes(test)) : [];
+  if (!effective.length) return pins.length
+    ? { mode: 'affected', reason: `${changed.length} changed file(s) are documentation; the README pins run`, files: pins }
+    : { mode: 'affected', reason: `${changed.length} changed file(s) are documentation only`, files: [] };
   for (const file of effective) if (fullSuitePaths.some(pattern => pattern.test(file))) return { mode: 'full', reason: `${file} changes the install, the test runner or configuration`, files: tests };
   const testsFor = file => {
     if (!map.has(file)) return [...unmappedTests(file, map)];
     const names = declarations?.get(file), listers = declarations ? map.listers?.get(file) ?? [] : [];
     return names ? [...(map.readers?.get(file) ?? []), ...[...names].flatMap(name => map.declarations?.get(file)?.get(name) ?? [])] : map.get(file).filter(test => !listers.includes(test));
   };
-  const selected = new Set([...effective.flatMap(testsFor), ...staticRuleTests.filter(test => tests.includes(test))]);
+  const selected = new Set([...effective.flatMap(testsFor), ...pins, ...staticRuleTests.filter(test => tests.includes(test))]);
   if (selected.size === tests.length) return { mode: 'full', reason: `every test file reaches the ${effective.length} changed file(s)`, files: tests };
   return { mode: 'affected', reason: `${selected.size} of ${tests.length} test files are affected by ${effective.length} changed file(s)`, files: tests.filter(test => selected.has(test)) };
 }
