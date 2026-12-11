@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 // GY-5051: the post-verify sweep runs e2e:readme-short-contract on main; it failed once the owner's
 // factory UI design (GY-4953) landed under docs/design/factory-ui/. Run the case's own command.
@@ -14,4 +14,22 @@ test('unit:e2e-readme-short-contract-pinned — the readme-short-contract case c
   const run = spawnSync('sh', ['-c', step.run], { cwd: root, env, encoding: 'utf8', timeout: step.timeoutSeconds * 1000 });
   assert.equal(run.status, 0, `${step.run} exited ${run.status}:\n${run.stdout}${run.stderr}`);
   assert.match(run.stdout, /ℹ fail 0/);
+});
+
+// GY-5718: the same sweep later failed on release 57f083cb with "README is short: 870 words". A README-only change ran no
+// test: scripts/ci-tests.mjs took every document for prose no test executes, so the item's trial and the batch gate selected
+// none of the README contract tests and only the post-verify sweep saw the over-budget page. A documentation change now runs
+// the README pins, whose commands hold the case's 850-word budget, and no fixture test that merely names README.md.
+test('unit:e2e-readme-short-contract-pinned — a change to README.md runs both README pins in a trial and the batch gate', () => {
+  const pins = ['tests/e2e-readme-short-contract-pinned.test.ts', 'tests/readme-and-walkthrough-only-pinned.test.ts'];
+  // The command a trial and the batch gate run, for a change to README.md alone; the trial sets its base tip and one-hop mode.
+  const selection = (extra: Record<string, string>) => {
+    const env = { ...process.env, ...extra };
+    delete env.NODE_TEST_CONTEXT;
+    return execFileSync(process.execPath, ['scripts/ci-tests.mjs', 'affected', 'README.md'], { cwd: root, env, encoding: 'utf8', timeout: 120_000 }).trim().split('\n');
+  };
+  for (const [name, extra] of [['the batch gate', {}], ['a trial', { MAINWORKS_SELECTION_BASE: 'HEAD', MAINWORKS_SELECTION_IMPORTERS: '1' }]] as const) {
+    const [reason, ...files] = selection(extra);
+    assert.deepEqual(files, pins, `${name} runs the README pins for a README change: ${reason}`);
+  }
 });

@@ -83,9 +83,9 @@ let record: GateRecord;
 test('e2e:outcome-limits-alarm — /api/flow reports red-main minutes for each window: a passing day reads 0 and a 40-minute red spell reads 40', async () => {
   record = gateRecord(sha(1), { repository });
   const now = Date.now();
-  // A release check record with no check outcome yet (an install just upgraded) has measured nothing: unmeasured, never 0.
+  // GY-5727: a release check record with no check outcome yet (an install just upgraded) records no red spell, so the day reads 0, never a dash.
   await writeGateRecord(gateRecordPath(repoRoot), record);
-  assert.deepEqual((await fresh()).outcomes.find((reading: any) => reading.name === 'redMain').value, null);
+  assert.deepEqual((await fresh()).outcomes.find((reading: any) => reading.name === 'redMain').value, 0);
   // A red spell 30 hours ago: held on one tip at -30 h, a later tip passed 40 minutes after; then a day of passing checks.
   assert.equal(await check(record, now - 30 * hour, sha(2), true), 'held');
   assert.equal(await check(record, now - 30 * hour + 40 * minute, sha(3), false), 'verified');

@@ -6,6 +6,7 @@ import { loopEffects } from './helpers/loop-fixture.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { apiOk } from './helpers/api.js';
 import { coordinatorToken, cycleUntil, pipelineWorld, worldLoop } from './helpers/pipeline-world.js';
+import { goalLastItem, reactiveFix, spikeReview } from './helpers/lead-review-fixture.js';
 import { emptyDaemonState, writeDaemonState, type DaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import type { DaemonEffects } from '../src/daemon/effects.js';
@@ -55,11 +56,11 @@ test('e2e:lead-review-on-goal-events — a goal done, a stalled goal and a react
       return item;
     };
     const goalDone = /Milestone "Readable map" is done: its last item GY-\d+ merged\. Review the plan/;
-    const reactive = /Reactive fixes are 1 of 2 merges in the last 24 hours \(50%, over 30%\)\. Review the plan/;
+    const reactive = spikeReview;
     const stalled = /Milestone "Quiet alerts" has 2 open item\(s\) and none could move since .*Review the plan/;
 
     // 1. Finishing the goal's last item wakes the Lead once.
-    const last = await deliver('Map columns fit 390 px', 'site/map.txt', { goal: 'Readable map', type: 'chore' });
+    const last = await deliver(goalLastItem.title, goalLastItem.file, goalLastItem.options);
     await lead(); await lead();
     assert.equal(count(goalDone), 1, `one goal-done review: ${JSON.stringify(wakes)}`);
     assert.ok(wakes.some(text => text.includes(`its last item ${last.key} merged`)), 'the review names the goal\'s last item');
@@ -69,8 +70,8 @@ test('e2e:lead-review-on-goal-events — a goal done, a stalled goal and a react
     assert.ok(report.lastReview?.at, 'lead status shows when the review was');
 
     // 2. Reactive fixes over 30% of the last day's merges wake the Lead once. GY-5597: the share counts a fault or a repair (a hotfix,
-    // priority 0, a base or gate repair), never a plain bug, so the spike is a hotfix.
-    await deliver('Hotfix: fix the broken deploy alert', 'site/alert.txt', { type: 'bug' });
+    // priority 0, a base or gate repair), never a plain bug; the spike is the fixture's hotfix, which the pin holds to that rule.
+    await deliver(reactiveFix.title, reactiveFix.file, reactiveFix.options);
     await lead(); await lead();
     assert.equal(count(reactive), 1, `one reactive-spike review: ${JSON.stringify(wakes)}`);
     assert.equal(count(goalDone), 1, 'the goal-done episode does not wake again');
