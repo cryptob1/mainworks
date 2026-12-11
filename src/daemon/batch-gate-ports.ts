@@ -25,7 +25,7 @@ import { holdingMergePushes } from './gate-revert-hold.js';
 import { message, type DaemonState } from './state.js';
 
 /** Run checks under the gate deadline, retaining failing case details and output (GY-3142, GY-3265). */
-async function trialFailures(reads: MergeWriterReads, commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, trusted: () => string | null = () => null, skipFaults = false, signal?: AbortSignal, onStep?: (step: string) => void, localOnly = false, rerun = false, machines?: () => readonly FlakeBurstMachine[]): Promise<{ failed: string[]; passed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; step: Record<string, NonNullable<CheckFailure['step']>>; assertions: Record<string, string>; flaked: string[]; loads: Record<string, HostLoad>; steps: Record<string, NonNullable<CheckFailure['steps']>> }> {
+async function trialFailures(reads: MergeWriterReads, commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, trusted: () => string | null = () => null, skipFaults = false, signal?: AbortSignal, onStep?: (step: string) => void, localOnly = false, rerun = false, machines?: () => readonly FlakeBurstMachine[], reason = rerun ? 'batch gate rerun' : 'batch gate check'): Promise<{ failed: string[]; passed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; step: Record<string, NonNullable<CheckFailure['step']>>; assertions: Record<string, string>; flaked: string[]; loads: Record<string, HostLoad>; steps: Record<string, NonNullable<CheckFailure['steps']>> }> {
   const cases = checks.filter(check => check.startsWith('e2e:'));
   const tests = checks.includes('affected') ? files : checks.filter(check => check.startsWith('test:')).map(check => check.slice(5));
   const environments = await gateEnvironments(reads, commit, cases, trusted());
@@ -34,7 +34,7 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
     const proofs = runCases.filter(proof => !skipped.includes(proof));
     // GY-5144: an e2e-only gate trial (such as an e2e-catalog local lane or an e2e rerun) has no test checks to run, so skip selection instead of overwriting its phase/step with "selection".
     const e2eOnly = cases.length > 0 && !checks.includes('affected') && tests.length === 0;
-    return reads.trial(commit, tests, { key: gateKey, type: 'chore', criteria: proofs.length ? [{ id: 'AC-1', text: 'The batch gate cases pass', proofs }] as Work['criteria'] : [], ...(Object.keys(origins).length ? { environments: origins } : {}), ...(localOnly ? { localOnly: true } : {}), ...(rerun ? { rerun: true } : {}), ...(e2eOnly ? { boundOnly: true } : {}) }, trusted() ?? undefined, onStep, undefined, undefined, undefined, signal, timeoutMs);
+    return reads.trial(commit, tests, { key: gateKey, type: 'chore', criteria: proofs.length ? [{ id: 'AC-1', text: 'The batch gate cases pass', proofs }] as Work['criteria'] : [], reason, ...(Object.keys(origins).length ? { environments: origins } : {}), ...(localOnly ? { localOnly: true } : {}), ...(rerun ? { rerun: true } : {}), ...(e2eOnly ? { boundOnly: true } : {}) }, trusted() ?? undefined, onStep, undefined, undefined, undefined, signal, timeoutMs);
   };
   // GY-3296: an environment wait or fault throws for the gate, which retries; the diagnostics (`skipFaults`)
   // leave that environment's cases out and run the rest, so an outage never reruns the whole suite.
@@ -363,12 +363,12 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       // catalog and onboarding still run and the day's run is recorded. GY-5448: a stopped sweep's trial found nothing.
       const survive = (check: string, run: Promise<CatalogRun>): Promise<CatalogRun> =>
         run.catch((error: unknown) => stop?.aborted ? { failed: [], details: {}, outputs: {} } : { failed: [check], details: { [check]: message(error) } as Record<string, string>, outputs: {} as Record<string, string[]> });
-      const suite = await survive(since ? 'affected-tests' : 'full-suite', trialFailures(reads, commit, ['build', 'affected'], since ? lines(await git(['diff', '--name-only', since, commit])) : ['package.json'], gateLimitMs, trusted, false, stop, undefined, false, false, machines));
+      const suite = await survive(since ? 'affected-tests' : 'full-suite', trialFailures(reads, commit, ['build', 'affected'], since ? lines(await git(['diff', '--name-only', since, commit])) : ['package.json'], gateLimitMs, trusted, false, stop, undefined, false, false, machines, since ? 'affected tests' : 'full suite'));
       if (stop?.aborted) return { ...suite, catalogMs: 0 };
       const held = await catalog(commit), cases = held.map(id => `e2e:${id}`), started = reads.now();
       // GY-3874: the whole catalog, sharded across the ready test machines and this one, within the 45-minute limit.
       const { failed, passed = [], details, outputs, loads, shards } = cases.length ? await shardedCatalog(reads, commit, cases, started + gateLimitMs,
-        group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, stop, undefined, true, false, machines)), machines) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
+        group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, stop, undefined, true, false, machines, 'catalog sweep')), machines) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
       const previews = reads.gate?.previews;
       const previewCases = since || !servedPreviewCases.some(id => held.includes(id)) ? []
         : previews ? await previews(commit) : notCovered(commit, new Date(reads.now()).toISOString(), 'this loop runs no served preview cases');

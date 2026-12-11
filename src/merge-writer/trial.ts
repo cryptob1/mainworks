@@ -25,6 +25,7 @@ import { setting } from '../setting.js';
 import { cancelledStep } from '../e2e/runner.js';
 import { type TrialPhaseDurations, type TrialNoVerdict, type TrialStepReport, TrialCleanupError, trialNoVerdict, TrialReadOnlyError, TrialHostFaultError, TrialNetworkPoolError, TrialSandboxFaultError, setTrialAttempts, tailLength, type TrialPhase, TrialTimeoutError, repositoryCheckFailure, TrialRunnerError, failureTail, errorMessage, networkPoolFault, checkoutDurations, runnerRecords, failingFilesInLog, slowestFile, runningFiles, durationRecords, refreshDurations, attemptContext, TrialEnvironmentError, type Ended } from './trial-log.js';
 import { type TrialAttempt, trialAttemptLog } from './trial-attempt-log.js';
+import { caseSeconds, type TrialCaseCost } from './trial-cost.js';
 import { trialAttemptEnvironment } from './trial-attempt-environment.js';
 import { trialTemporaryRoots, keptBaseBuild, trialCheckoutRoot, trialCheckoutRoots, lookupPoisoned, type RepositoryTrialCheck, noTestCheckConfigured, checkCommandArgv, type TrialCheckDeclaration, declaredPreMerge, repositoryTrialChecks } from './trial-environment.js';
 import { declareTrialFiles, groupTestFiles, shardTestFiles, trialAffordableFiles, trialShardBreadth } from './trial-shard-planning.js';
@@ -48,6 +49,8 @@ export interface TrialRun {
   e2e?: TrialE2eCase[];
   checks?: Record<string, 'pass' | 'fail'>;
   testCache?: { cached: number; ran: number }; host?: string; cpu?: string[];
+  /** GY-5752: every case this trial selected — each test file and e2e case — whether it ran or was reused, and its seconds. */
+  cases?: TrialCaseCost[];
 }
 const trialRetries = 1;
 export interface TrialGroup { files: string[]; status: number | null; signal: string | null; failed: string[] }
@@ -146,6 +149,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const run = input.run ?? defaultChildRun, now = input.now ?? Date.now, startedAt = now(), deadline = startedAt + input.timeoutMs;
   let signal = input.signal, joined: Promise<void> | undefined; const log: string[] = [], e2e: TrialE2eCase[] = []; // GY-4881: the gate's lanes share one signal, and its verdict awaits `joined`, the e2e lane's end
   let e2eDone = false, e2eShare: { cases: number; remote: number } | undefined, testCache = { cached: 0, ran: 0 };
+  // GY-5752: the cases this attempt selected, each with whether it ran or came from the test-result cache and how long it took.
+  const selectedCases = new Map<string, { ran: 'run' | 'reused'; durationMs?: number }>();
+  const noteCases = (files: Iterable<string>, ran: 'run' | 'reused') => {
+    for (const file of files) { const known = selectedCases.get(file); if (known?.ran === 'run' && ran === 'reused') continue; selectedCases.set(file, { ran, ...(known?.durationMs !== undefined ? { durationMs: known.durationMs } : {}) }); }
+  };
   const remaining = () => Math.max(1000, deadline - now()), tail = () => log.join('\n').slice(-tailLength);
   const isTimedOut = (error: unknown) => !!(error as { timedOut?: boolean }).timedOut;
   const phases: TrialPhaseDurations = { install: 0, build: 0, selection: 0, tests: 0 };
@@ -444,9 +452,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       input.selections?.set(check.check, chosen);
     }
     const { selected, cached } = chosen;
+    noteCases(cached, 'reused');
     let files = selected;
     try { if (input.selectFiles && !reruns) files = await input.selectFiles(selected, remaining()); }
     catch (error) { if (isTimedOut(error)) throw timeoutError('selection'); throw runnerFailure('selection', endedOf(error, output(error))); }
+    noteCases(files, 'run');
     const counted = new Set([...files, ...cached]).size;
     if (dependencies) testCache = { cached: testCache.cached + counted - files.length, ran: testCache.ran + files.length };
     if (!files.length) return result({ passed: counted, failed: [], files: counted });
@@ -573,6 +583,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...droppedHosts] };
       })();
       const fileDurations = settledShards.flatMap(settled => settled ? durationRecords(settled.records) : []);
+      // GY-5752: a file the shards recorded a run for ran; the rest of the selected files never started.
+      for (const { file, durationMs } of fileDurations) { const known = selectedCases.get(file); if (known) selectedCases.set(file, { ...known, durationMs }); }
       if (input.onMetrics) {
         const shardsPerHost: Record<string, number> = {};
         for (const host of placement.ran) { const name = host === 'local' ? hostname() : host; shardsPerHost[name] = (shardsPerHost[name] ?? 0) + 1; }
@@ -676,5 +688,5 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     throw cleanup;
   }
   if ('error' in settled) throw settled.error;
-  return settled.verdict;
+  return { ...settled.verdict, ...(selectedCases.size ? { cases: [...selectedCases].map(([file, entry]): TrialCaseCost => ({ case: file, ran: entry.durationMs === undefined ? 'not run' : entry.ran, seconds: entry.ran === 'run' ? caseSeconds(entry.durationMs) : 0 })) } : {}) };
 }

@@ -1,0 +1,22 @@
+{
+  "id": "trial-cost-report",
+  "title": "Each trial's result.json lists each case with why it was selected, whether it ran and its seconds, and lead status sums trial compute per merged item",
+  "description": "Launches real detached trials on a repository that serves itself and holds one case: the batch gate's check (the case runs; a second, missing case does not), a catalog sweep lane, a rerun of the missing case, and a run that reaches no verdict. Reads each run's result.json: every case with its selection reason, whether the run ran it and its seconds, beside the cores and wall time the run spent. Delivers one item through the merge writer's ledger and reads lead status: the last 24 h show trial core-hours per merged item, cases per trial at the median and p90, and the five costliest cases with how many trials selected each and why; a run with no verdict still counts its compute. A trial of a repository with no checks proves the same result.json fields without a container.",
+  "tags": ["trials", "cost", "lead-status"],
+  "target": "any",
+  "required": false,
+  "steps": [
+    {
+      "kind": "command",
+      "name": "every trial's result.json lists its cases, and lead status sums the last 24 h of trial compute",
+      "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=e2e:trial-cost-report tests/trial-cost-report-e2e.test.ts",
+      "timeoutSeconds": 900
+    },
+    {
+      "kind": "command",
+      "name": "a detached run of a repository with no checks records its cores and wall time, and sums per merged item",
+      "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=unit:trial-cost tests/trial-cost.test.ts",
+      "timeoutSeconds": 300
+    }
+  ]
+}

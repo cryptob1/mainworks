@@ -27,12 +27,12 @@ import { stateDirectory } from '../install/layout.js';
 export const trialRunsDirectory = (root: string) => join(stateDirectory(root), 'trial-runs');
 
 /** What one merge flight asks a detached trial run to do: everything `runMergeTrial` reads that is not a function; the launch fills where it runs. */
-export interface TrialRunRequest { key: string; head: string; mergeSha: string; baseTip: string | null; changedFiles: string[]; proofs: string[]; e2eProofs: string[]; checkProofs?: string[]; timeoutMs: number; reproduce: boolean; cores: number | null; selectorApproved?: boolean; /** GY-4176: the ready build machine this trial runs whole on; absent, runs locally. */ trialHost?: string; /** GY-4880: keep local-only catalog lanes on this machine; GY-5449: over this machine's core count, their cases with no local-only reason go to the ready build machines. */ localOnly?: boolean; /** GY-5144: skip repository test selection on e2e-only gate trials. */ boundOnly?: boolean }
+export interface TrialRunRequest { key: string; head: string; mergeSha: string; baseTip: string | null; changedFiles: string[]; proofs: string[]; e2eProofs: string[]; checkProofs?: string[]; timeoutMs: number; reproduce: boolean; cores: number | null; selectorApproved?: boolean; /** GY-5752: why this trial selected its cases — the batch gate's check, a rerun, the catalog sweep — written beside each case it lists. */ reason?: string; /** GY-4176: the ready build machine this trial runs whole on; absent, runs locally. */ trialHost?: string; /** GY-4880: keep local-only catalog lanes on this machine; GY-5449: over this machine's core count, their cases with no local-only reason go to the ready build machines. */ localOnly?: boolean; /** GY-5144: skip repository test selection on e2e-only gate trials. */ boundOnly?: boolean }
 /** The run's persisted input (GY-3159): the request plus where the trial checks out, what it must not read, and when it started. */
 export interface TrialRunSpec extends TrialRunRequest { version: 1; root: string; base: string; hidden: string[]; startedAt: string }
 
-/** The run's verdict or its own failure, as the run records it for whichever loop reads it. */
-export type TrialRunOutcome = { ok: true; run: MergeTrialRun } | { ok: false; error: SerializedTrialError };
+/** The run's verdict or its own failure, as the run records it for whichever loop reads it, beside what it spent: the cores it was bound to and how long it ran (GY-5752). */
+export type TrialRunOutcome = ({ ok: true; run: MergeTrialRun } | { ok: false; error: SerializedTrialError }) & { cores?: number; wallMs?: number };
 /** A run's failure as it crosses the process boundary: the error's class, message and fields, with every attempt the run made (GY-1832). */
 export interface SerializedTrialError { name: string; message: string; attempts: TrialNoVerdict[]; host?: string; cpu?: string[];
   phase?: TrialPhaseText; durationMs?: number; logTail?: string; status?: number | null; signal?: string | null; files?: string[]; finished?: number; outputTail?: string; mergeSha?: string; reason?: string; step?: string; seconds?: number }
