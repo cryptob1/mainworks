@@ -106,19 +106,19 @@ test(`${proof} — AC-2: rising swap with MemAvailable under 10% holds on 'New s
   assert.equal(report.cpuPressure?.waiting, null, 'lead status clears the hold');
   assert.equal(scenario.log.filter(line => line.includes('launches resume')).length, 1, 'resumption is journaled once');
 
-  // Boundary: 1 kB under 10% still holds.
+  // Boundary: 1 kB under 10% still holds, including when swap rose while memory was ample and memory then drops.
   const state = emptyDaemonState(scenario.config);
   let clock = t0;
-  for (const swapMb of [0, 500]) {
+  for (const [availKb, swapMb] of [[15 * 1024 * 1024, 0], [15 * 1024 * 1024, 500], [6606027, 500]] as const) {
     clock += 60_000;
     await cpuPressureStep({
       state,
-      effects: { cpuPressure: async () => ({ pressure: pressureText(10), stat: statText(1000, 0), celsius: 50, loadavg: '0.10 0.50 0.20 1/100 1\n', cores: 8, meminfo: meminfoKb(66060280, 6606027, swapMb) }) } as any,
+      effects: { cpuPressure: async () => ({ pressure: pressureText(10), stat: statText(1000, 0), celsius: 50, loadavg: '0.10 0.50 0.20 1/100 1\n', cores: 8, meminfo: meminfoKb(66060280, availKb, swapMb) }) } as any,
       now: () => clock,
       log: () => {},
     });
   }
-  assert.equal(hostWaiting(state), 'New sessions held: swap growing', '1 kB under 10% holds on growing swap');
+  assert.equal(hostWaiting(state), 'New sessions held: swap growing', '1 kB under 10% holds once memory drops after swap grew');
 });
 
 test(`${proof} — AC-2: flat or falling swap with MemAvailable under 10% returns null and launches the Builder`, async () => {
