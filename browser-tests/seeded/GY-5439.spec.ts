@@ -10,7 +10,17 @@ import { loadingLine } from './seed';
 test.describe('e2e:pages-seeded-review — the test-case reads on the realistic seed while the coordination lock is held', () => {
   test.describe.configure({ mode: 'serial' });
   let plane: Awaited<ReturnType<typeof seededPlane>>;
-  test.beforeAll(async () => { test.setTimeout(900_000); plane = await seededPlane(); });
+  test.beforeAll(async () => {
+    test.setTimeout(900_000);
+    plane = await seededPlane();
+    // GY-5742: the library's first read parses every case file at the base commit through this checkout's git; on the
+    // loaded trial host (load 73.5 on 24 cores) that cold read took the walk's 15 s before the page ever asked, and the
+    // post-verify sweep failed here. Read it once inside this hook's bound, so the page's read under the lock is the one
+    // the spec judges — the coordination-lock wait GY-5439 removed. The assertions below are unchanged.
+    const read = await fetch(`${plane.url}/api/scenarios/library`, { headers: { authorization: `Bearer ${plane.token}` } });
+    await read.arrayBuffer();
+    if (!read.ok) throw new Error(`the plane's library read failed: ${read.status}`);
+  });
   test.afterAll(async () => { await plane?.close(); });
   for (const width of [1280, 390]) {
     test(`e2e:pages-seeded-review — GY-5439: the Test cases page and the Tests page leave their loading line at ${width} px while a coordination write holds the lock`, async ({ page }) => {
