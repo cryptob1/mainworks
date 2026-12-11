@@ -49,7 +49,7 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
           const output = captured || ended.output;
           if (!ended.ok) throw new Error(`the milestone reviewer's run failed: ${ended.containedStep?.error ?? output.slice(-300)}`);
           return runtimeReport(output).reply ?? output;
-        } finally { await selected.release?.('the goal review ended').catch(() => false); }
+        } finally { await selected.release?.('the milestone review ended').catch(() => false); }
       },
       createWork: deps.createWork,
       served: deps.served,
