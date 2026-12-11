@@ -13,7 +13,7 @@ export const dbCommands = defineCommands([
     readsConnection: () => false,
     help: [
       '  db migrate|status            Migrate or inspect the database named by DATABASE_URL (server host)',
-      '  db backup FILE               Write a verified logical backup of the whole ledger (server host)',
+      '  db backup FILE               Write a verified logical backup of the whole ledger, gzipped when FILE ends in .gz (server host)',
       '  db verify FILE               Check a backup\'s digest and schema generation without restoring',
       '  db restore FILE              Restore a backup into an empty, migrated database (server host)',
       '  db fence [--release]         Make the database read-only for every writer before a migration\'s backup',
