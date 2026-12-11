@@ -28,6 +28,9 @@ const standIn = join(import.meta.dirname, 'fixtures', 'trial-stand-in.ts');
 const files = {
   'package.json': `${JSON.stringify({ name: 'swept', version: '1.0.0', scripts: { build: 'node -e "process.exit(0)"', test: 'node test.js' } })}\n`,
   'package-lock.json': '{"name":"swept","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"swept","version":"1.0.0"}}}\n',
+  'test.js': 'process.exit(0);\n',
+  // As a repository ignores what its build writes, so a built tree stays clean and a later trial reuses it.
+  '.gitignore': 'built.blob\n',
 };
 const probe = async (path: string) => ({ probed: path, volatile: null, freeBytes: 1e12 });
 
@@ -66,7 +69,7 @@ test('e2e:trial-checkouts-swept — a passing, a failing and an aborted trial ea
   }
 });
 
-test('e2e:trial-checkouts-swept — the loop\'s next pass removes a kept checkout older than a day that no running trial holds, keeps one a running trial holds and a newer one, and the caretaker line reports the day\'s sweep count and bytes', { timeout: 180_000 }, async () => {
+test('e2e:trial-checkouts-swept — the loop\'s next pass removes a kept checkout older than a day that no running trial holds, keeps one a running trial holds and a newer one, and the caretaker line reports the day\'s sweep count and bytes', { timeout: 180_000 }, async t => {
   const { root, git } = await gitRepo({ label: 'swept-kept', files });
   const shas = [git('rev-parse', 'HEAD')];
   for (const message of ['second', 'third']) shas.push((git('commit', '-q', '--allow-empty', '-m', message), git('rev-parse', 'HEAD')));
@@ -83,8 +86,8 @@ test('e2e:trial-checkouts-swept — the loop\'s next pass removes a kept checkou
     }
     return defaultChildRun(command, args, { ...options, wrapper: undefined });
   };
-  const trial = (mergeSha: string, signal?: AbortSignal) => runTrialAttempt({ root, base, mergeSha, changedFiles: [], caches: true, timeoutMs: 120_000, secretScan: false, environment: { PATH: process.env.PATH! },
-    temporaryRoots: [temporary], checkoutRoots: [trials!], probe, run, ...(signal ? { signal } : {}) });
+  const trial = (mergeSha: string, extra: Partial<Parameters<typeof runTrialAttempt>[0]> = {}) => runTrialAttempt({ root, base, mergeSha, changedFiles: [], caches: true, timeoutMs: 120_000, secretScan: false, environment: { PATH: process.env.PATH! },
+    temporaryRoots: [temporary], checkoutRoots: [trials!], probe, run, ...extra });
 
   // Three caching merge trials, as the merge writer runs them: each builds its commit's kept tree under the trials folder.
   for (const sha of shas) assert.equal((await trial(sha)).build, 'pass');
@@ -96,8 +99,11 @@ test('e2e:trial-checkouts-swept — the loop\'s next pass removes a kept checkou
   // A running trial takes the second tree and waits in its tests; a day passes for it and the first.
   hang.armed = true;
   const stop = new AbortController();
-  const running = trial(shas[1], stop.signal).then(() => null, (error: unknown) => error);
+  t.after(() => stop.abort(new TrialCancelledError('the proof ended')));
+  const steps: string[] = [];
+  const running = trial(shas[1], { signal: stop.signal, onStep: step => { steps.push(step); } }).then(() => null, (error: unknown) => error);
   await until(() => existsSync(hang.ready), 'the running trial reached its tests holding the kept tree', 60_000, 50);
+  assert.ok(steps.includes('build: reused'), `the running trial took the kept tree it holds: ${steps.join(', ')}`);
   const aged = new Date(Date.now() - keptPlaceAgeMs - 3_600_000);
   for (const directory of [stale, held]) for (const path of [directory, keptPlaceEntry(directory)]) utimesSync(path, aged, aged);
 

@@ -309,6 +309,14 @@ async function pruneTrialBuildCache(run: ChildRun, all: boolean): Promise<{ remo
   return { removed, bytes };
 }
 
+/** GY-5750: every pass, the trials folders' checkouts no trial holds — a dead owner's, an unowned hour-old one, a kept build a day unused: what went and the bytes it held. */
+export async function sweepTrialCheckouts(roots: readonly string[] = trialCheckoutRoots()): Promise<{ removed: string[]; bytes: number }> {
+  const removed: string[] = [];
+  let bytes = 0;
+  for (const root of roots) { const swept = await reclaimTrialCheckouts(root); removed.push(...swept); bytes += swept.bytes; }
+  return { removed, bytes };
+}
+
 async function leftoversBesideImages(run: ChildRun, roots: ReclaimRoots): Promise<string[]> {
   const removed: string[] = [];
   for (const root of roots.temporary ?? trialTemporaryRoots()) removed.push(...await reclaimTrialCheckouts(root, [trialTemporaryPrefix, 'gy-h'], null));
