@@ -54,6 +54,8 @@ export interface TrialE2eCase {
   failedStep?: { index: number; name: string; reason: string };
   /** GY-5608: every failing step of the case's last attempt with the test files it runs, so the batch gate maps each to its culprit. */
   failedSteps?: { index: number; name: string; files: string[] }[];
+  /** GY-5753: the commit whose passing run this case reused; absent when this trial ran the case itself. */
+  reusedFrom?: string;
 }
 
 /** GY-3267: the most bytes of one kept screenshot (a small PNG) and the most cases whose screenshots one trial keeps. GY-4732: the most screenshots one recorded test run keeps. */
