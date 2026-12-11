@@ -89,6 +89,9 @@ async function configure(entries: { name: string; kind: 'pi' | 'claude'; shares?
   const built = await Promise.all(entries.map(async entry => {
     const home = await temporaryDirectory(entry.name, scratch); homes.set(entry.name, home);
     await writeFile(join(home, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_API_KEY: 'fixture-key' } }));
+    // GY-5783: a Pi review starts with its model's key, so each Pi account names one in its login file as a
+    // logged-in account does; the key is the launch's precondition, never what the case exercises.
+    if (entry.kind === 'pi') await writeFile(join(home, 'auth.json'), JSON.stringify({ 'fixture-model': { type: 'api_key', key: 'fixture-key' } }), { mode: 0o600 });
     const runtime = entry.shares ?? entry.name;
     if (!entry.shares) await writeFile(entry.kind === 'pi' ? pi : join(bin, 'claude'), stub(entry.tail ?? approving()), { mode: 0o755 });
     const PATH = `${entry.kind === 'pi' ? join(mise, 'shims') : bin}:${process.env.PATH}`;
