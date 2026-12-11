@@ -11,6 +11,7 @@ import { writeMachines } from '../src/master/verification-slots.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { trialHarness } from '../src/merge-writer/trial-container.js';
 import { caseResultKeysFromGit } from '../src/merge-writer/trial-caches.js';
+import { reportedCases } from '../src/merge-writer/trial-cost.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 
@@ -49,12 +50,15 @@ async function fixture() {
       'web/a.mjs': 'export const a = 1;\n',
       'web/b.mjs': 'export const b = 1;\n',
       'web/c.mjs': 'export const c = 1;\n',
+      // A runner like this repository's tests/helpers/run-tests.ts mentions 'tests' and 'web' beside readdirSync;
+      // its directory strings are for CLI args, so editing web/a.mjs must still reuse case-b.
+      'tests/helpers/run-tests.mjs': `import { readdirSync } from 'node:fs';\nimport { pathToFileURL } from 'node:url';\nconst defaults = () => ['tests', 'web'].flatMap(dir => { try { return readdirSync(dir); } catch { return []; } });\nawait import(pathToFileURL(process.argv[2] ?? defaults()[0]).href);\n`,
       'tests/case-a.test.mjs': `import { appendFileSync } from 'node:fs';\nimport '../web/a.mjs';\nappendFileSync(${JSON.stringify(log)}, 'a\\n');\n`,
-      'tests/case-b.test.mjs': `import { appendFileSync } from 'node:fs';\nimport '../web/b.mjs';\nawait new Promise(done => setTimeout(done, 2_500));\nappendFileSync(${JSON.stringify(log)}, 'b\\n');\n`,
+      'tests/case-b.test.mjs': `import { appendFileSync } from 'node:fs';\nimport '../web/b.mjs';\nawait new Promise(done => setTimeout(done, 3_500));\nappendFileSync(${JSON.stringify(log)}, 'b\\n');\n`,
       'tests/case-c.test.mjs': `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport '../web/c.mjs';\nappendFileSync(${JSON.stringify(log)}, 'c\\n');\nconst count = existsSync(${JSON.stringify(marker)}) ? Number(readFileSync(${JSON.stringify(marker)}, 'utf8')) : 0;\nwriteFileSync(${JSON.stringify(marker)}, String(count + 1));\nif (count < 2) process.exit(1);\n`,
-      'e2e/cases/case-a.json': caseFile('case-a', 'node tests/case-a.test.mjs'),
-      'e2e/cases/case-b.json': caseFile('case-b', 'node tests/case-b.test.mjs'),
-      'e2e/cases/case-c.json': caseFile('case-c', 'node tests/case-c.test.mjs'),
+      'e2e/cases/case-a.json': caseFile('case-a', 'node tests/helpers/run-tests.mjs tests/case-a.test.mjs'),
+      'e2e/cases/case-b.json': caseFile('case-b', 'node tests/helpers/run-tests.mjs tests/case-b.test.mjs'),
+      'e2e/cases/case-c.json': caseFile('case-c', 'node tests/helpers/run-tests.mjs tests/case-c.test.mjs'),
       'tests/case-d.test.mjs': 'export {};\n',
       'scripts/d.mjs': `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, 'd\\n');\n`,
       'e2e/cases/case-d.json': caseFile('case-d', 'node tests/case-d.test.mjs', 'node scripts/d.mjs'),
@@ -126,7 +130,14 @@ test(`${proof} — a changed module runs only the cases reaching it, while a las
   const changed = await trial(f, run, 'changed-a', { 'web/a.mjs': 'export const a = 2;\n' });
   assert.deepEqual(changed.ran, ['a', 'c', 'd'], changed.verdict.logTail);
   assert.match(changed.verdict.logTail, /reused pass from [0-9a-f]{12}.*e2e:case-b/);
+  assert.equal(changed.verdict.e2e?.find(entry => entry.case === 'case-b')?.reusedFrom, warm.mergeSha);
+  assert.equal(reportedCases([], changed.verdict.e2e, ['e2e:case-b'], 'merge trial')[0]?.ran, 'reused');
   assert.equal(changed.verdict.e2e?.find(entry => entry.case === 'case-c')?.failed, 0, changed.verdict.logTail);
+
+  // Changing the runner script itself invalidates every case that runs through it.
+  const runnerChanged = await trial(f, run, 'runner-edit', { 'tests/helpers/run-tests.mjs': `${readFileSync(join(f.root, 'tests/helpers/run-tests.mjs'), 'utf8')}// edited\n` });
+  assert.deepEqual(runnerChanged.ran, ['a', 'b', 'c', 'd'], runnerChanged.verdict.logTail);
+  assert.doesNotMatch(runnerChanged.verdict.logTail, /reused pass from/);
 
   // A doc edit reaches no test: every keyed case is reused, the script case runs, and the trial is faster than the cache-off run.
   const docs = await trial(f, run, 'docs', { 'README.md': 'readme\n' });

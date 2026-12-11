@@ -263,19 +263,19 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const e2eBudgetMs = () => Math.max(1_000, remaining() - (input.key === gateTrialKey && input.timeoutMs >= 3 * shardReportMs ? shardReportMs : 0));
       // GY-5753: a case whose reached files, lockfile and runtime are unchanged since a run that passed it is not run again.
       // The reproduce-on-base probe runs another commit's cases and tests over the base, so it neither reads nor records.
-      const allProofs = input.e2eProofs!, cacheOn = !!input.caches && input.key !== gateTrialKey && !input.e2eFrom && !!dependencies;
+      const allProofs = input.e2eProofs!, cacheOn = !!input.caches && input.key !== gateTrialKey && !input.e2eFrom && !input.rerun && !!dependencies;
       let caseKeys = new Map<string, string>();
       if (cacheOn) try { caseKeys = caseResultKeysFromGit(input.root, input.mergeSha, allProofs.map(proof => proof.slice(4)), dependencies!); } catch { /* an unreadable tree caches nothing */ }
       const earlier = caseKeys.size ? cachedCasePasses(caches, caseKeys) : new Map<string, string>();
       const reused: TrialE2eCase[] = [...earlier].map(([id, sha]) => {
         log.push(`[e2e] reused pass from ${sha.slice(0, 12)}: e2e:${id}`);
-        return { proof: `e2e:${id}`, case: id, executed: 1, failed: 0, durationMs: 0 };
+        return { proof: `e2e:${id}`, case: id, executed: 1, failed: 0, durationMs: 0, reusedFrom: sha };
       });
       const runProofs = allProofs.filter(proof => !earlier.has(proof.slice(4))), order = new Map(allProofs.map((proof, index) => [proof, index]));
       const finish = async (executed: TrialE2eCase[]) => {
         if (caseKeys.size) {
           const passed = executed.filter(entry => entry.executed > 0 && !entry.failed && !entry.missing && !entry.hostFailure).flatMap(entry => { const key = caseKeys.get(entry.case); return key ? [{ key, sha: input.mergeSha }] : []; });
-          const failed = executed.filter(entry => entry.failed > 0 || entry.missing || entry.hostFailure).flatMap(entry => caseKeys.get(entry.case) ?? []);
+          const failed = executed.filter(entry => !entry.hostFailure && (entry.missing || (entry.executed > 0 && entry.failed > 0))).flatMap(entry => caseKeys.get(entry.case) ?? []);
           await recordCaseResults(caches, passed, failed).catch(error => log.push(`the case-result cache was not written: ${errorMessage(error)}`));
         }
         return [...reused, ...executed].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
@@ -332,7 +332,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           return await finish([...remote.cases, ...local]);
         } finally { for (const entry of held) entry.slot?.release(); }
       });
-      const ran = overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
+      const ran = !runProofs.length ? await finish([]) : overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
       // GY-5300: a case the E2E run's budget cut ran out of the trial's time; no step of it failed.
       if (!signal?.aborted && ran.some(entry => entry.failed && (entry.failingStep?.split('\n')[0] ?? '').endsWith(`: ${cancelledStep}`))) throw timeoutError('tests');
       const failures = ran.filter(entry => entry.failed);

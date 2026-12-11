@@ -58,15 +58,19 @@ const skipped = new Set(['.git', 'node_modules']);
 
 interface TreeReader {
   read(relPath: string): string | null;
+  isFile(relPath: string): boolean;
   isDir(relPath: string): boolean;
   listDir(relPath: string): { name: string; isDir: boolean }[];
+  prefetch?(relPaths: readonly string[]): void;
 }
 
-// GY-5753: a test that launches node, a shell, docker or a bin/ script from its own directory runs code no import names.
-const launches = (text: string) => /child_process/.test(text) && /process\.execPath|['"`](?:node|tsx|npx|npm|pnpm|sh|bash|docker)['"`\s]|\bbin\//.test(text);
+// GY-5753: a test that launches node, a shell, docker, a browser or a bin/ or dist/ script from its own directory runs code no import names.
+const launches = (text: string) =>
+  (/(?:child_process|\bdefaultChildRun\b)/.test(text) && /process\.execPath|['"`](?:node|tsx|npx|npm|pnpm|sh|bash|docker)['"`\s]|\bbin\/|\bdist\//.test(text))
+  || /(?:from\s+['"]playwright|chromium\.launch\b)/.test(text);
 
-/** `launching`, when given, collects each file whose reach in its own top-level directory starts such a process. */
-function computeTestResultKeys(reader: TreeReader, files: readonly string[], dependencies: string, launching?: Set<string>): Map<string, string> {
+/** `launching`, when given, collects each file whose reach in its own top-level directory starts such a process. `noData` skips directory-listing data scans for runner scripts whose CLI arguments name the test files. */
+function computeTestResultKeys(reader: TreeReader, files: readonly string[], dependencies: string, launching?: Set<string>, noData?: ReadonlySet<string>): Map<string, string> {
   const contents = new Map<string, string | null>(), trees = new Map<string, string>();
   const norm = (relPath: string) => {
     const normalized = posix.normalize(relPath).replace(/^\.\/+/, '').replace(/\/+$/, '');
@@ -79,23 +83,36 @@ function computeTestResultKeys(reader: TreeReader, files: readonly string[], dep
     if (!contents.has(key)) contents.set(key, reader.read(key));
     return contents.get(key)!;
   };
+  const hasFile = (relPath: string) => {
+    const key = norm(relPath);
+    return inside(key) && reader.isFile(key);
+  };
   const exists = (relPath: string) => {
     const key = norm(relPath);
-    return inside(key) && (read(key) !== null || reader.isDir(key));
+    return inside(key) && (reader.isFile(key) || reader.isDir(key));
   };
   const resolveImport = (from: string, specifier: string) => {
     const base = norm(posix.join(posix.dirname(from), specifier));
     if (!inside(base)) return undefined;
-    return [base, base.replace(/\.js$/, '.ts'), base.replace(/\.js$/, '.tsx'), base.replace(/\.mjs$/, '.mts'), `${base}.ts`, `${base}/index.ts`].find(path => read(path) !== null);
+    return [base, base.replace(/\.js$/, '.ts'), base.replace(/\.js$/, '.tsx'), base.replace(/\.mjs$/, '.mts'), `${base}.ts`, `${base}/index.ts`].find(hasFile);
   };
-  const tree = (directory: string): string => {
+  const collectFiles = (dir: string, out: string[]) => {
+    for (const entry of reader.listDir(dir)) {
+      if (skipped.has(entry.name)) continue;
+      const child = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isDir) collectFiles(child, out);
+      else out.push(child);
+    }
+  };
+  const tree = (directory: string, prefetched = false): string => {
     const key = norm(directory);
     if (!trees.has(key)) {
+      if (!prefetched && reader.prefetch) { const all: string[] = []; collectFiles(key, all); reader.prefetch(all); }
       const hash = createHash('sha256');
       for (const entry of [...reader.listDir(key)].sort((a, b) => a.name < b.name ? -1 : 1)) {
         if (skipped.has(entry.name)) continue;
         const child = key ? `${key}/${entry.name}` : entry.name;
-        hash.update(`\0${entry.name}\0${entry.isDir ? tree(child) : read(child) ?? ''}`);
+        hash.update(`\0${entry.name}\0${entry.isDir ? tree(child, true) : read(child) ?? ''}`);
       }
       trees.set(key, hash.digest('hex'));
     }
@@ -108,33 +125,33 @@ function computeTestResultKeys(reader: TreeReader, files: readonly string[], dep
   const named = new Map<string, [string, string][]>();
   const data = (relPath: string, text: string) => {
     if (named.has(relPath)) return named.get(relPath)!;
-    const lists = /\breaddir(?:Sync)?\b|\bglob\b/.test(text), found: [string, string][] = [], here = posix.dirname(relPath);
-    const add = (target: string | undefined) => {
-      if (!target) return;
-      const key = norm(target);
-      if (!inside(key)) return;
-      const content = read(key);
-      if (content !== null) found.push([key, content]);
-      else if (lists && reader.isDir(key)) found.push([`${key}/`, tree(key)]);
-    };
+    const lists = /\breaddir(?:Sync)?\b|\bglob\b/.test(text), targets: string[] = [], here = posix.dirname(relPath);
+    const pick = (target: string | undefined) => { if (!target) return; const key = norm(target); if (inside(key)) targets.push(key); };
     for (const [, string] of text.matchAll(stringPattern)) {
       // A path from the worktree's root or up from the file, anywhere in the string; or the whole string, beside the file.
       for (const [, up, matchPath] of string!.matchAll(pathPattern)) {
         const candidates = [...(up ? [norm(posix.join(here, up + matchPath!))] : []), norm(matchPath!)];
-        add(candidates.find(candidate => exists(candidate)));
+        pick(candidates.find(candidate => exists(candidate)));
       }
       if (/^[\w@.-]+(?:\/[\w@.-]+)*$/.test(string!)) {
         const beside = norm(posix.join(here, string!));
-        if (exists(beside)) add(beside);
+        if (exists(beside)) pick(beside);
       }
+    }
+    reader.prefetch?.(targets.filter(key => reader.isFile(key)));
+    const found: [string, string][] = [];
+    for (const key of targets) {
+      const content = read(key);
+      if (content !== null) found.push([key, content]);
+      else if (lists && reader.isDir(key)) found.push([`${key}/`, tree(key)]);
     }
     named.set(relPath, found);
     return found;
   };
   // The configuration every test runs under is in every key: a change to it runs them all again.
-  const configuration = tops.length
-    ? topEntries.map(entry => entry.name).filter(name => /^(?:package\.json|\.npmrc|tsconfig[\w.-]*\.json)$/.test(name)).sort().map(name => `\0${name}\0${read(name) ?? ''}`).join('')
-    : '';
+  const configNames = tops.length ? topEntries.map(entry => entry.name).filter(name => /^(?:package\.json|\.npmrc|tsconfig[\w.-]*\.json)$/.test(name)).sort() : [];
+  reader.prefetch?.([...configNames, ...files.map(norm).filter(inside)]);
+  const configuration = configNames.map(name => `\0${name}\0${read(name) ?? ''}`).join('');
   // GY-3787: each file is parsed and hashed once per call, however many tests reach it.
   const parsed = new Map<string, { digest: string; imports: string[] }>();
   const parse = (relPath: string) => {
@@ -148,16 +165,22 @@ function computeTestResultKeys(reader: TreeReader, files: readonly string[], dep
   const digest = (content: string) => { if (!digests.has(content)) digests.set(content, sha(content)); return digests.get(content)!; };
   const keys = new Map<string, string>();
   for (const file of files) {
-    const start = norm(file), seen = new Set<string>([start]), queue = [start], hash = createHash('sha256').update(dependencies).update(configuration);
+    const start = norm(file), seen = new Set<string>([start]), hash = createHash('sha256').update(dependencies).update(configuration);
     const own = `${start.split('/')[0]}/`, reads = new Map<string, string>();
-    while (queue.length) {
-      const relPath = queue.shift()!, text = read(relPath);
-      const { digest: content, imports } = parse(relPath);
-      hash.update(`\0${relPath}\0${content}`);
-      if (text === null) continue;
-      if (launching && relPath.startsWith(own) && launches(text)) launching.add(file);
-      for (const found of imports) if (!seen.has(found)) { seen.add(found); queue.push(found); }
-      if (tops.length && (relPath === start || relPath.startsWith(own))) for (const [name, content] of data(relPath, text)) reads.set(name, content);
+    let wave = [start];
+    while (wave.length) {
+      reader.prefetch?.(wave);
+      const next: string[] = [];
+      for (const relPath of wave) {
+        const text = read(relPath);
+        const { digest: content, imports } = parse(relPath);
+        hash.update(`\0${relPath}\0${content}`);
+        if (text === null) continue;
+        if (launching && relPath.startsWith(own) && launches(text)) launching.add(file);
+        for (const found of imports) if (!seen.has(found)) { seen.add(found); next.push(found); }
+        if (tops.length && !noData?.has(file) && (relPath === start || relPath.startsWith(own))) for (const [name, content] of data(relPath, text)) reads.set(name, content);
+      }
+      wave = next;
     }
     for (const name of [...reads.keys()].sort()) hash.update(`\0data\0${name}\0${digest(reads.get(name)!)}`);
     keys.set(file, hash.digest('hex').slice(0, 40));
@@ -179,6 +202,10 @@ export function testResultKeys(worktree: string, files: readonly string[], depen
       const full = join(worktree, relPath);
       try { return statSync(full).isFile() ? readFileSync(full, 'utf8') : null; } catch { return null; }
     },
+    isFile: relPath => {
+      const full = join(worktree, relPath);
+      try { return statSync(full).isFile(); } catch { return false; }
+    },
     isDir: relPath => {
       const full = relPath ? join(worktree, relPath) : worktree;
       try { return statSync(full).isDirectory(); } catch { return false; }
@@ -190,19 +217,10 @@ export function testResultKeys(worktree: string, files: readonly string[], depen
   }, files, dependencies);
 }
 
-/**
- * GY-4176: the same per-file test-result keys read directly from git commit `sha` in `root`, so a
- * trial placed whole on a build machine consults and updates the exact same cache without checking
- * out a local worktree on the Lead machine.
- */
-export function testResultKeysFromGit(root: string, sha: string, files: readonly string[], dependencies: string, launching?: Set<string>): Map<string, string> {
-  const blobs = new Map<string, string>();
-  const dirs = new Map<string, Map<string, boolean>>();
-  const ensureDir = (dir: string) => {
-    let entries = dirs.get(dir);
-    if (!entries) { entries = new Map(); dirs.set(dir, entries); }
-    return entries;
-  };
+/** A TreeReader backed by commit `sha` in `root`, reading blobs in batches with `git cat-file --batch`. */
+function gitTreeReader(root: string, sha: string): TreeReader & { files: readonly string[] } {
+  const blobs = new Map<string, string>(), dirs = new Map<string, Map<string, boolean>>(), cache = new Map<string, string | null>();
+  const ensureDir = (dir: string) => { let entries = dirs.get(dir); if (!entries) dirs.set(dir, entries = new Map()); return entries; };
   ensureDir('');
   try {
     const raw = execFileSync('git', ['-C', root, 'ls-tree', '-r', '-z', sha], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -225,18 +243,61 @@ export function testResultKeysFromGit(root: string, sha: string, files: readonly
       ensureDir(parent).set(parts[parts.length - 1]!, false);
     }
   } catch { /* unreadable commit: no cached keys */ }
-  return computeTestResultKeys({
+  const load = (paths: readonly string[]) => {
+    const byOid = new Map<string, string[]>();
+    for (const path of paths) {
+      if (cache.has(path)) continue;
+      const oid = blobs.get(path);
+      if (!oid) continue;
+      const list = byOid.get(oid);
+      if (list) list.push(path); else byOid.set(oid, [path]);
+    }
+    const oids = [...byOid.keys()];
+    for (let start = 0; start < oids.length; start += 256) {
+      const chunk = oids.slice(start, start + 256);
+      let output: Buffer;
+      try { output = execFileSync('git', ['-C', root, 'cat-file', '--batch'], { input: `${chunk.join('\n')}\n`, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] }); }
+      catch { for (const oid of chunk) for (const path of byOid.get(oid)!) cache.set(path, null); continue; }
+      let pos = 0;
+      for (const oid of chunk) {
+        const nl = output.indexOf(10, pos);
+        if (nl < 0) break;
+        const header = output.subarray(pos, nl).toString('utf8');
+        pos = nl + 1;
+        if (header.endsWith(' missing')) { for (const path of byOid.get(oid)!) cache.set(path, null); continue; }
+        const size = Number(header.split(' ').at(-1));
+        if (!Number.isFinite(size) || size < 0 || pos + size > output.length) break;
+        const text = output.subarray(pos, pos + size).toString('utf8');
+        pos += size + 1;
+        for (const path of byOid.get(oid)!) cache.set(path, text);
+      }
+      for (const oid of chunk) for (const path of byOid.get(oid)!) if (!cache.has(path)) cache.set(path, null);
+    }
+  };
+  return {
+    files: [...blobs.keys()],
+    prefetch: load,
     read: relPath => {
-      const blob = blobs.get(relPath);
-      if (!blob) return null;
-      try { return execFileSync('git', ['-C', root, 'cat-file', 'blob', blob], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }); } catch { return null; }
+      if (!blobs.has(relPath)) return null;
+      if (!cache.has(relPath)) load([relPath]);
+      return cache.get(relPath) ?? null;
     },
+    isFile: relPath => blobs.has(relPath),
     isDir: relPath => dirs.has(relPath),
     listDir: relPath => {
       const entries = dirs.get(relPath);
       return entries ? [...entries.entries()].map(([name, isDir]) => ({ name, isDir })) : [];
     },
-  }, files, dependencies, launching);
+  };
+}
+
+/**
+ * GY-4176: the same per-file test-result keys read directly from git commit `sha` in `root`, so a
+ * trial placed whole on a build machine consults and updates the exact same cache without checking
+ * out a local worktree on the Lead machine.
+ */
+export function testResultKeysFromGit(root: string, sha: string, files: readonly string[], dependencies: string, launching?: Set<string>): Map<string, string> {
+  return computeTestResultKeys(gitTreeReader(root, sha), files, dependencies, launching);
 }
 
 /** Where passing results live: one directory per UTC day, the last seven read and kept. */
@@ -314,12 +375,14 @@ function computeCaseResultKeys(cases: readonly CaseText[], testKeys: ReadonlyMap
 
 /** GY-4176: the same case result keys read from commit `sha` in `root`, so a trial placed whole on a build machine uses the same cache. */
 export function caseResultKeysFromGit(root: string, sha: string, ids: readonly string[], dependencies: string): Map<string, string> {
-  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
-  const listed = (() => { try { return git('ls-tree', '-r', '--name-only', sha, '--', 'e2e/cases/').split('\n').filter(Boolean); } catch { return []; } })();
-  const read = (path: string) => { try { return git('show', `${sha}:${path}`); } catch { return null; } };
-  const cases = ids.map(id => caseText(id, read, listed.filter(path => path.startsWith(`e2e/cases/${id}.d/`) && path.endsWith('.json')).sort()));
+  const reader = gitTreeReader(root, sha);
+  const listed = reader.files.filter(path => path.startsWith('e2e/cases/') && path.endsWith('.json'));
+  const stepFiles = ids.map(id => listed.filter(path => path.startsWith(`e2e/cases/${id}.d/`)).sort());
+  reader.prefetch?.([...ids.map(id => `e2e/cases/${id}.json`), ...stepFiles.flat(), ...runtimeFiles]);
+  const cases = ids.map((id, index) => caseText(id, path => reader.read(path), stepFiles[index]!));
   const tests = [...new Set(cases.flatMap(entry => entry.tests ?? []))], launching = new Set<string>();
-  return computeCaseResultKeys(cases, testResultKeysFromGit(root, sha, tests, dependencies, launching), launching, dependencies, runtimeKey(read));
+  const runners = new Set(tests.filter(file => runner.test(file)));
+  return computeCaseResultKeys(cases, computeTestResultKeys(reader, tests, dependencies, launching, runners), launching, dependencies, runtimeKey(path => reader.read(path)));
 }
 
 /** Where case results live: one directory per UTC day, as the test-result cache does. */
