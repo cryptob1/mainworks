@@ -89,7 +89,6 @@ function knownRedOnMain(root: string): Set<string> {
   for (const [check, failed] of Object.entries(record?.results?.[record.verified ?? ''] ?? {})) if (failed) known.add(check);
   for (const check of Object.keys(record?.diagnosticFailures ?? {})) known.add(check);
   for (const entry of record?.journeysRed ?? []) known.add(entry.check);
-  for (const [id, verdict] of Object.entries(record?.lastOutcome?.cases ?? {})) if (verdict === 'fail') known.add(`e2e:${id}`);
   for (const check of [...known]) {
     if (!check.startsWith('e2e:')) continue;
     const id = check.slice(4);
