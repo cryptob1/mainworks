@@ -185,7 +185,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   assert.deepEqual(launched, ['Quiet alerts', 'Clear deploys', goal], 'one goal review launch');
   assert.deepEqual(captures.at(-1), { url, pages: ['goals', 'map'], viewports: ['1280x800', '390x844'] }, 'the goal on the Goals page and the page its outcome names, on the install\'s running dashboard, at both viewports');
   const prompt = prompts.at(-1)!, escapedUrl = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  assert.match(prompt, new RegExp(`The goal's stated outcome: ${outcome}`), 'judged against the goal\'s stated outcome');
+  assert.match(prompt, new RegExp(`The milestone's stated outcome: ${outcome}`), 'judged against the goal\'s stated outcome');
   assert.match(prompt, new RegExp(`running dashboard at ${escapedUrl}`), 'on the install\'s running dashboard, with its own repository and data');
   assert.doesNotMatch(prompt, /Item criterion of/, 'not against any item\'s criteria');
   const names = ['goals', 'map'].flatMap(page => [1280, 390].map(width => goalShotName(page, width)));

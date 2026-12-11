@@ -101,7 +101,7 @@ test('unit:goal-review-names-open-item — a finding that repeats an open item n
   assert.equal(review.state, 'shortfalls');
   assert.equal(created.length, 1, 'only the new finding is filed');
   assert.deepEqual(review.shortfalls.map(shortfall => [shortfall.text, shortfall.key]), [[repeated, 'GY-173'], [fresh, created[0]]], 'the report names the open item the repeated finding repeats, and the draft filed for the new one');
-  const drafts = (await all()).filter(work => work.title.startsWith('Goal review:'));
+  const drafts = (await all()).filter(work => work.title.startsWith('Milestone review:'));
   assert.deepEqual(drafts.map(work => [work.title, work.stage, work.goal]), [[`Milestone review: ${fresh}`, 'backlog', goal]], 'no draft repeats the open item');
   // GY-5461: the repeated finding is one line on the open item it repeats.
   assert.deepEqual(((await all()).find(work => work.key === 'GY-173')!.agentRequests ?? []).map(note => [note.type, note.requestedBy, note.reason]),
