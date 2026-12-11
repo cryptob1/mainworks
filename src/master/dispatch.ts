@@ -26,7 +26,7 @@ import type { FleetProbe } from '../fleet.js';
 import { repinPath, type CanaryOffer } from '../model/registry.js';
 import { criteriaListing, featureCaseRule, reviewStandards } from '../review-prompt.js';
 import { launcherCoordinatorRoot, preservePartialWork, prepareConfinedGitPaths, sessionConfinement } from './launch.js';
-import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, remoteLoginFlags, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
+import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, remoteLoginFlags, runLogTail, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
 import { overCores, remoteSessionHost, sourceCommit } from '../remote-session.js';
@@ -34,6 +34,7 @@ import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { checkLoginHomeRemote, createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
 import { readAttemptLaunch } from './session-resume.js';
+import { lastTurnContext } from '../model/token-costs.js';
 import { liveProfileRun } from '../runner/registry.js';
 import { activeCliRoot, releaseOfPath, resolvedLauncher } from '../install/cli-release.js';
 import { cliServerSkew } from '../daemon/environment-blockers.js';
@@ -218,7 +219,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       if (launch.loginHome) await verifyLoginHomeAllowed(launch.loginHome, config, Boolean(options.headless));
       result = await launchWorker(root, config, work, profile, launch, prepare, release, { mockedHeadless: Boolean(options.headless), probe: options.probe, settleReservation: async reason => chosen.release?.(reason), onRun: options.onRun, sandboxProbe: options.sandbox ?? (prepare === prepareWorkerLaunch ? 'host' : null), claimBy: options.claimBy, coordinatorRoot,
         renew: options.renew ?? (prepare === prepareWorkerLaunch ? renewWorkerLaunch : null), renewIntervalMs: options.renewIntervalMs, verificationMaps: options.verificationMaps ?? readVerificationMaps, rework, cycle: observedAt,
-        diagnosis: options.diagnosis ?? '', maskProbe: options.maskProbe, headless: options.headless ?? defaultHeadlessExec(), startupMs: options.startupMs, capacity: options.capacity, continuing: chosen.account?.name === continuing?.account ? continuing : null, remoteHost: options.remoteHost, failedHosts, leadLoad: options.leadLoad });
+        diagnosis: (builder && 'dropped' in builder ? droppedContextNote : '') + (options.diagnosis ?? ''), maskProbe: options.maskProbe, headless: options.headless ?? defaultHeadlessExec(), startupMs: options.startupMs, capacity: options.capacity, continuing: chosen.account?.name === continuing?.account ? continuing : null, remoteHost: options.remoteHost, failedHosts, leadLoad: options.leadLoad });
       fresh = result.fresh ?? (continuing && !result.resumedFrom ? `${chosen.account?.name ?? 'the chosen account'} is not ${continuing.account}` : fresh);
     } catch (error) {
       if (error instanceof RemoteLaunchFaultError) {
@@ -450,12 +451,18 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   }
 }
 export interface Builder { epoch: number; account: string; session: string; path: string }
-export async function lastBuilder(root: string, key: string): Promise<Builder | { fresh: string }> {
+/** A session whose last turn read more context than this starts fresh on rework: each resumed turn re-reads all of it. */
+export const resumeContextLimit = 150_000;
+export const droppedContextNote = 'The previous session\'s context was dropped for size; this worktree and branch hold its work, so read them first. ';
+export async function lastBuilder(root: string, key: string): Promise<Builder | { fresh: string; dropped?: true }> {
   const last = await readAttemptLaunch(root, key);
   if (!last?.account || !last.run || !last.path) return { fresh: 'no earlier launch of this item is recorded' };
   if (!continuable(last.runtime)) return { fresh: `the ${last.runtime ?? 'unknown'} runtime has no continue form` };
   const session = runSessionId(root, last.run);
-  return session ? { epoch: last.epoch, account: last.account, session, path: last.path } : { fresh: 'the last session printed no session id' };
+  if (!session) return { fresh: 'the last session printed no session id' };
+  const context = lastTurnContext(runLogTail(root, last.run, 512 * 1024) ?? '');
+  if (context !== null && context > resumeContextLimit) return { fresh: `the last session's final turn read ${context} tokens of context, over ${resumeContextLimit}`, dropped: true };
+  return { epoch: last.epoch, account: last.account, session, path: last.path };
 }
 /** GY-5106: the continue form of a rework round names the station that sent the head back, a trusted agent of the same owner, and keeps what it quotes from outside as data. */
 export function continuedPrompt(config: Pick<MasterConfig, 'cliPath'> & Partial<Pick<MasterConfig, 'repository'>>, work: Pick<Work, 'key'> & Partial<Pick<Work, 'lastRework'>>, epoch: number, rework: AppliedRework) {
