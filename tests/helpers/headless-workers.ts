@@ -124,7 +124,7 @@ export async function headlessWorkers(label: string, leaseSeconds = 120, agentNa
     process.env.PATH = `${bin}:${process.env.PATH}`;
     engine = new Engine(store, leaseSeconds, 'owner/project'); engine.gitRunner = gitRunnerFor(root);
     ({ url, close } = await listen(server(engine, [coordinator, worker, reader, { id: 'fixture-admin', role: 'admin' } as Principal].map(principal => ({ ...principal, token: token(principal) })))));
-    await setupMaster(root, { url, token: token(coordinator), cliPath: launcher, credentialDirectory: credentials, run: { worktreeRoot: checkouts } });
+    await setupMaster(root, { url, token: token(coordinator), cliPath: launcher, credentialDirectory: credentials, run: { worktreeRoot: checkouts, leadSessions: 64 } });
     hostId = (await loadMasterConfig(root)).hostId;
     await saveWorkerProfile(root, { name: 'launch', principal: worker.id, agentName, mode: 'launch', kind: 'claude', credentialFile }, async () => ({ actor: worker }));
     // The loop's host bridge, which serves run logs to the item page.
