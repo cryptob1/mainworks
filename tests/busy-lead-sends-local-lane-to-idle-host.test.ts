@@ -8,12 +8,10 @@ import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { recordingCase, trialE2eHosts } from './helpers/trial-e2e-hosts.js';
 
-// GY-5449: a trial's local e2e lane (GY-4880: no build machine named) stays on this machine only while
-// this machine is under its core count. At or over it (GY-5542), with a ready build machine, the lane's cases with no
-// local-only reason run on the build machines, the least loaded first, smoke among them; a case with a
-// local-only reason (a compose, fixture or sandbox tag, another environment or a declared secret) always
-// stays here. Under this machine's core count, or with no build machine ready, the lane is unchanged:
-// every case runs here.
+// GY-5449, GY-5749: a trial's local e2e lane (GY-4880: no build machine named), with a ready build machine,
+// runs its cases with no local-only reason on the build machines whatever this machine's load, the least loaded
+// first, smoke among them; a case with a local-only reason (a compose, fixture or sandbox tag, another environment
+// or a declared secret) always stays here. With no build machine ready every case runs here.
 
 const proof = 'unit:busy-lead-sends-local-lane-to-idle-host';
 const repoRoot = join(import.meta.dirname, '..');
@@ -45,10 +43,10 @@ const entry = (ran: Ran, id: string) => ran.result.e2e?.find(item => item.case =
 const e2eAsks = async (marks: Record<string, number>) => (await Promise.all(['a', 'b'].map(async host => (await fixture.commands(host)).slice(marks[host]!).filter(verb => /^(?:run-e2e|run-shard) /.test(verb)).map(verb => `${host}: ${verb.split(' ')[0]}`)))).flat();
 const marks = async () => ({ a: (await fixture.commands('a')).length, b: (await fixture.commands('b')).length });
 
-test(`${proof} — over this machine's core count, a local lane's cases with no local-only reason (smoke too) run on the ready build machines, least loaded first, and every local-only case stays here`, { timeout: 240_000 }, async () => {
+test(`${proof} — whatever this machine's load, a local lane's cases with no local-only reason (smoke too) run on the ready build machines, least loaded first, and every local-only case stays here`, { timeout: 240_000 }, async () => {
   const since = await marks();
-  // This machine: 3 of 2 cores busy. Build machine a: 8 of 8 cores free; b: 2 free.
-  const busy = await fixture.trial([], proofs, reading => ({ busy: reading.name.endsWith('@a') ? 0 : 6 }), { e2eOnly: true, thisMachine: { busy: 3 } });
+  // This machine idle (GY-5749: its load no longer matters). Build machine a: 8 of 8 cores free; b: 2 free.
+  const busy = await fixture.trial([], proofs, reading => ({ busy: reading.name.endsWith('@a') ? 0 : 6 }), { e2eOnly: true, thisMachine: { busy: 0 } });
   const where = places(busy);
   assert.deepEqual([where['e2e:alpha'], where['e2e:beta'], where['e2e:smoke']], [['a'], ['b'], ['a']], `each case ran once on a build machine, the first on the least loaded: ${JSON.stringify(where)}\n${busy.result.logTail}`);
   for (const id of roaming) assert.deepEqual([entry(busy, id)?.executed, entry(busy, id)?.failed, entry(busy, id)?.host], [1, 0, `gy-compute@${where[id]![0]}`], `${id}'s record names the machine it ran on: ${JSON.stringify(entry(busy, id))}`);
@@ -63,10 +61,8 @@ test(`${proof} — over this machine's core count, a local lane's cases with no 
   assert.deepEqual(await e2eAsks(since), ['a: run-e2e', 'b: run-e2e'], 'each ready build machine ran its cases in one shard; smoke took no step lane here');
 });
 
-test(`${proof} — under this machine's core count the lane is unchanged: every case runs here and no build machine runs one; over its core count with no build machine ready, every case runs here too`, { timeout: 240_000 }, async () => {
+test(`${proof} — with no build machine ready, every case runs here and no build machine runs one`, { timeout: 240_000 }, async () => {
   for (const [options, adjust] of [
-    [{ e2eOnly: true, thisMachine: { busy: 1.9 } }, () => ({})],
-    [{ e2eOnly: true, thisMachine: { busy: 0 } }, () => ({})],
     [{ e2eOnly: true, thisMachine: { busy: 3 } }, () => ({ away: true })],
     [{ e2eOnly: true, thisMachine: { busy: 3 } }, () => ({ busy: 9 })],
   ] as const) {

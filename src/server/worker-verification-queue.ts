@@ -14,6 +14,8 @@ export interface WorkerVerificationJob {
 }
 interface Pending {
   job: WorkerVerificationJob; executor?: string; runHost?: string; requestedAt: number;
+  /** GY-5794: settles when a machine starts the run; the time limit counts from then, never from the queue. */
+  started: Promise<void>; start: () => void;
   /** The host's launcher lines so far (GY-3332): what the waiting worker's `verify` prints. */
   lines: string[];
   /** GY-3525: what every caller asking for this same verification awaits. */
@@ -26,10 +28,10 @@ function queue(services: Services) {
   if (!pending) { pending = new Map(); queues.set(services, pending); }
   return pending;
 }
-/** How long a request waits for its verification; a field so a test can shorten it. */
+/** How long a request waits for its verification once a machine starts it; a field so a test can shorten it. */
 export const verificationQueue = { waitMs: workerVerificationTimeoutMs };
 /** GY-3525: a repeated request for the same work, lease epoch, head and inputs joins the pending one; changed inputs run their own.
- * A caller whose time runs out leaves a running verification in place for its repeat to join; a queued one no host took is dropped. */
+ * A caller whose time runs out leaves the running verification in place for its repeat to join. */
 const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value as object).sort().map(key => [key, canonical((value as Record<string, unknown>)[key])])) : value;
 const identityOf = (job: Omit<WorkerVerificationJob, 'id'>) => JSON.stringify(canonical(
@@ -40,19 +42,18 @@ export async function dispatchWorkerVerification<Result extends WorkerVerificati
   let entry = [...pending.values()].find(candidate => candidate.identity === identity);
   if (!entry) {
     const id = randomUUID();
-    let resolve!: Pending['resolve'], reject!: Pending['reject'];
+    let resolve!: Pending['resolve'], reject!: Pending['reject'], start!: () => void;
+    const started = new Promise<void>(yes => { start = yes; });
     const result = new Promise<WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult>((yes, no) => { resolve = yes; reject = no; });
     result.catch(() => undefined); // Every caller may have given up before it settles.
-    entry = { job: { ...job, id }, requestedAt: Date.now(), lines: [], identity, result, resolve, reject };
+    entry = { job: { ...job, id }, requestedAt: Date.now(), lines: [], identity, result, resolve, reject, started, start };
     pending.set(id, entry);
   }
   const joined = entry;
-  let timer: NodeJS.Timeout;
-  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => {
-    const error = new Refusal('Host worker verification timed out', 504);
-    if (!joined.executor && pending.get(joined.job.id) === joined) { pending.delete(joined.job.id); joined.reject(error); }
-    reject(error);
-  }, verificationQueue.waitMs); });
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => void joined.started.then(() => {
+    timer = setTimeout(() => reject(new Refusal('Host worker verification timed out', 504)), verificationQueue.waitMs);
+  }));
   try { return await Promise.race([joined.result, timeout]) as Result; } finally { clearTimeout(timer!); }
 }
 /** A new loop rejects only its predecessor's assigned requests; queued work stays queued. */
@@ -87,6 +88,8 @@ export function takeWorkerVerifications(services: Services, actor: Principal, bo
   for (const pending of queue(services).values()) {
     if (pending.job.host !== host || pending.executor) continue;
     pending.executor = actor.id;
+    // GY-5794: a Builder trial check starts when its build machine does (its host report); every other run starts here.
+    if (pending.job.input.mode !== 'trial') pending.start();
     jobs.push(pending.job);
   }
   return jobs;
@@ -111,7 +114,7 @@ export function progressWorkerVerification(services: Services, actor: Principal,
   const pending = queue(services).get(input.id);
   demand(pending && pending.executor === actor.id, 'No verification assigned to this coordinator', 409);
   if (input.line !== undefined && pending!.lines.length < 100) pending!.lines.push(input.line);
-  if (input.host !== undefined) pending!.runHost = input.host;
+  if (input.host !== undefined) { pending!.runHost = input.host; pending!.start(); }
   return { accepted: true };
 }
 /** The verifications pending for work item `id`, oldest first: their launcher lines, and (GY-5029) what each session waits on. */

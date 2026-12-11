@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { defineCommands } from './registry.js';
 
 /** GY-3407: lend a spare machine's compute, nothing else; merge trials send it test shards (GY-3412). */
@@ -81,7 +81,10 @@ export const hostCommands = defineCommands([{
       const loginHome = lhUrl && lhHost && lhAccount && lhTokenFile && lhDir
         ? { client: createLoginHomeClient({ url: lhUrl, host: lhHost, token: readFileSync(lhTokenFile, 'utf8').trim() }), account: lhAccount, home: lhDir, sessionId: values('--session-id')[0] ?? `session-${process.pid}`, holder: values('--holder')[0] ?? 'lead', conversation: values('--conversation')[0], ...(lhFactory ? { factory: lhFactory } : {}), ...(lhHomeVar ? { homeVariable: lhHomeVar } : {}), ...(lhKind ? { kind: lhKind } : {}) }
         : undefined;
-      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), worktree: process.cwd(), homes: [], ...(loginHome ? { loginHome } : {}), ...(sources.length ? { sources } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
+      // GY-5749: a session whose host preparation fails runs here only while the lead host has room under its cap.
+      const { leadSessionsIn } = await import('../headless-session.js');
+      const leadSessions = values('--lead-sessions')[0], leadRoom = leadSessions !== undefined && record ? () => leadSessionsIn(resolve(record, '../../..')) < Number(leadSessions) : undefined;
+      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), ...(leadRoom ? { leadRoom } : {}), worktree: process.cwd(), homes: [], ...(loginHome ? { loginHome } : {}), ...(sources.length ? { sources } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
         if (record) {
           const session = JSON.parse(readFileSync(record, 'utf8'));
           delete session.host;

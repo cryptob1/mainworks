@@ -5,7 +5,7 @@ import { runChild } from '../child-runner.js';
 import { trialHotCelsius } from '../merge-writer/trial-load.js';
 import { machineName } from '../model/machine-load.js';
 import { flockCommand } from '../flock.js';
-import { heavyJobLimit, machineSlots, readHeavyDrain, readJson, readMachines, readStrictCap, readyHosts, scaledMachines, writeJsonAtomic } from './verification-budget.js';
+import { heavyJobLimit, machineSlots, readHeavyDrain, readJson, readStrictCap, readyHosts, scaledMachines, writeJsonAtomic } from './verification-budget.js';
 import {
   activeTrialCount, declarationSlot, envPollMs, gateSlot, heldSlots, isBuilderTrialSlot, isDeploy, isGateSlot, isTrialSlot, liveWaiters, makeOwner,
   queueDirectory, readOwner, reclaimStaleSlots, running, sleep, slotPath, tryTake, type HeldEntry, type HeldSlot, type SlotOwner,
@@ -160,27 +160,23 @@ export async function takeHostLaneSlot(directory: string, host: string, label: s
     return held;
   });
 }
-/** GY-5147 / GY-5187: while this machine's one-minute load is at or over its cores, take a ready, cool test machine's free trial slot; otherwise null. */
+/** GY-5147, GY-5749: a ready, cool compute host's free trial slot whatever this machine's load, so test work leaves the lead host; null when none has one. */
 export async function tryTakeOffloadHostTrialSlot(directory: string, label: string, project?: string, step?: string): Promise<(HeldSlot & { host: string }) | null> {
-  const local = readMachines(directory)?.[0];
-  return local?.cores && local.busy !== null && local.busy >= local.cores
-    ? tryTakeHostTrialSlot(directory, label, project, step).catch(() => null)
-    : null;
+  return tryTakeHostTrialSlot(directory, label, project, step).catch(() => null);
 }
 /**
- * GY-5517: one try at a heavy-job slot that never waits (the dispatcher retries next cycle): one on this machine
- * while it has room and no job queues ahead, else, with `host`, a ready build machine's free slot.
+ * GY-5517, GY-5749: one try at a heavy-job slot that never waits (the dispatcher retries next cycle): with `host`, a ready
+ * compute host's free slot first, else one on this machine while it has room and no job queues ahead.
  */
 export async function tryTakeHeavySlot(directory: string, label: string, options: { project?: string; step?: string; host?: boolean } = {}): Promise<HeldSlot | null> {
   mkdirSync(queueDirectory(directory), { recursive: true });
   if (readHeavyDrain(directory)) return null;
-  const limit = heavyJobLimit(directory), clear = async () => !(await liveWaiters(directory, false)).length;
-  const local = await clear() ? await tryTake(directory, limit, makeOwner(label, { project: options.project, step: options.step }), 0,
-    async () => (await running(directory)).length <= limit && await clear()) : null;
-  const remote = local || !options.host ? null : await tryTakeHostTrialSlot(directory, label, options.project, options.step);
+  const remote = options.host ? await tryTakeHostTrialSlot(directory, label, options.project, options.step) : null;
   // A build machine's slot counts while active, never reclaimed as idle between host steps: the serve runs until release.
-  if (remote) writeJsonAtomic(activityFile(remote.path), { ownerAt: readOwner(remote.path)?.at, label, active: 1, lastHostAt: new Date().toISOString() }, false);
-  return local ?? remote;
+  if (remote) { writeJsonAtomic(activityFile(remote.path), { ownerAt: readOwner(remote.path)?.at, label, active: 1, lastHostAt: new Date().toISOString() }, false); return remote; }
+  const limit = heavyJobLimit(directory), clear = async () => !(await liveWaiters(directory, false)).length;
+  return await clear() ? await tryTake(directory, limit, makeOwner(label, { project: options.project, step: options.step }), 0,
+    async () => (await running(directory)).length <= limit && await clear()) : null;
 }
 /** GY-3706: the shards `host` accepts at once — while busy cores plus placed shards and whole trials stay under cores less two. */
 export function hostShardRoom(directory: string, host: string): number {

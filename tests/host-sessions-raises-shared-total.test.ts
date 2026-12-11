@@ -9,7 +9,7 @@ import { shardHosts, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
 
 // GY-5502 AC-1: 'host sessions gy-compute@HOST 8' raises totals.sessions in the host's shares.json through its real helper,
-// so the next remote placement admits a fifth Builder while the host's load is under its cores, and still refuses one over them.
+// so the next remote placement admits a fifth Builder whatever the host's load (GY-5749).
 const proof = 'unit:host-sessions-raises-shared-total';
 const target = 'gy-compute@shared-box';
 let hosts: ShardHostsFixture, restoreEnv: (() => void) | undefined;
@@ -24,7 +24,7 @@ before(async () => {
 });
 after(() => restoreEnv?.());
 
-test(`${proof} — host sessions 8 lets placement admit a fifth Builder under the host's cores, and still refuses one over them`, { timeout: 60_000 }, async () => {
+test(`${proof} — host sessions 8 lets placement admit a fifth Builder whatever the host's load`, { timeout: 60_000 }, async () => {
   const withLoad = (load: string): ChildRun => async (command, args, options) =>
     String(await defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, FAKE_SSH_KEY: '' } }))
       .replace(/^cores \d+$/m, 'cores 24').replace(/^load \S+$/m, `load ${load}`).replace(/^temp.*$/gm, '');
@@ -40,8 +40,7 @@ test(`${proof} — host sessions 8 lets placement admit a fifth Builder under th
   const considered: string[] = [];
   assert.equal(await remoteSessionHost('codex', fourRunning, withLoad('3.00'), file, { considered }), target, `a fifth Builder is placed: ${considered.join('; ')}`);
   const loaded: string[] = [];
-  assert.equal(await remoteSessionHost('codex', fourRunning, withLoad('30.00'), file, { considered: loaded }), null, 'a host over its cores still refuses');
-  assert.match(loaded.join('; '), /load/);
+  assert.equal(await remoteSessionHost('codex', fourRunning, withLoad('30.00'), file, { considered: loaded }), target, `GY-5749: a host over its cores still takes it under its session count: ${loaded.join('; ')}`);
 
   const shares = JSON.parse(await readFile(join(hosts.home('shared-box'), '.mainworks', 'shares.json'), 'utf8'));
   assert.equal(shares.totals.sessions, 8, 'the helper wrote the new total into shares.json');
