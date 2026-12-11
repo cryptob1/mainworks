@@ -196,11 +196,13 @@ const providerKeyVariable = (provider: string) => `${provider.toUpperCase().repl
  * An account with none throws why, so a launch moves to the next account instead of starting keyless.
  */
 export async function piLaunchKeyEnvironment(account: Pick<FleetLaunchAccount, 'name' | 'home' | 'key'>, modelId: string | null, environment: Record<string, string> = {}): Promise<Record<string, string>> {
-  const provider = modelId?.split('/')[0];
-  if (!provider) return {};
-  const variable = providerKeyVariable(provider);
+  if (!modelId) return {};
   const own = accountKeyEnvironment(account);
   if (Object.keys(own).length) return own;
+  // GY-5782: a bare model id (no `provider/`) names no provider, so Pi resolves its own key; it is not keyless.
+  const provider = modelId.includes('/') ? modelId.split('/')[0] : null;
+  if (!provider) return {};
+  const variable = providerKeyVariable(provider);
   const auth = await piKeyEnvironment(account.home, modelId);
   if (auth[variable]) return auth;
   const zai = provider === 'zai' ? await accountZaiKey({ name: account.name, credential: {} as FleetAccount['credential'] }, 'pi', account.home) : null;
