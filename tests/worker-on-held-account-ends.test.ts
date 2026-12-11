@@ -14,6 +14,7 @@ import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/rep
 import type { AgentRegistry } from '../src/model/registry.js';
 import { accountSchema, modelSchema, roleSchema, runtimeSchema } from '../src/model-boundary/registry.js';
 import type { Principal, Work } from '../src/model.js';
+import { quotaEnded } from '../src/model/capacity.js';
 
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
@@ -99,6 +100,7 @@ test('unit:sre-fault-pinned — a Builder session whose account turns exhausted 
   assert.match(stops[0]!.why, /opencode-a is exhausted/);
   assert.equal(spentAfter.lease, null, 'its lease is released');
   assert.equal(spentAfter.pipeline?.attempts?.[0]?.end, 'released');
+  assert.ok(quotaEnded(spentAfter.pipeline?.attempts?.[0]?.cause), 'the attempt ends as the quota, so it counts toward no bound of the item (GY-5736)');
   assert.equal(spentAfter.sessions?.find(session => session.id === `${workerA.id}:1`)?.state, 'finished', 'its session is recorded finished');
   assert.ok(closed.includes('pane-spent'), 'its pane is closed');
 
