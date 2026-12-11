@@ -26,7 +26,7 @@ async function world(label: string, knownRed: string[] = []) {
   const head = repo.head;
   // The release check's latest verified batch: `results[verified]` is true for each check that failed on main's tip too.
   await writeGateRecord(gateRecordPath(repo.root), {
-    ...bootstrapGate('cryptob1/graphyard', head), verified: head, verifiedAt: new Date().toISOString(),
+    ...bootstrapGate('cryptob1/project', head), verified: head, verifiedAt: new Date().toISOString(),
     results: { [head]: Object.fromEntries(knownRed.map(check => [check, true])) },
   });
   const run = (failing: string[]) => runBuilderTrial({

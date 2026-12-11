@@ -345,7 +345,7 @@ test('integration:builder-trial-check-yields-to-gate — AC-3: a head whose chec
 
   // Main's latest batch gate records the case red; the same head's check now passes and names it.
   await writeGateRecord(gateRecordPath(coordinator), {
-    ...bootstrapGate('cryptob1/graphyard', head), verified: head, verifiedAt: new Date().toISOString(),
+    ...bootstrapGate('cryptob1/project', head), verified: head, verifiedAt: new Date().toISOString(),
     results: { [head]: { 'e2e:known-red': true } },
   });
   const passing = await checkTrial();
