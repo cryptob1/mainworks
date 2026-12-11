@@ -287,6 +287,9 @@ export const daemonStateSchema = z.object({
     /** GY-5698: swap in use (kB) now, and the readings of the last five minutes a growth is measured against. */
     swapUsedKb: z.number().min(0).nullable().default(null),
     swapSamples: z.array(z.tuple([z.number(), z.number().min(0)])).default([]),
+    /** GY-5797: MemTotal and MemAvailable (kB) from /proc/meminfo; growing swap holds only while MemAvailable is under 10% of MemTotal. */
+    memTotalKb: z.number().min(0).nullable().default(null),
+    memAvailableKb: z.number().min(0).nullable().default(null),
     /** GY-3446: the launch heat limit a temporary `launchHotCelsius` sets while it stands; absent, the default. */
     hotCelsius: z.number().int().optional() }).strict().nullable().default(null),
   /** GY-3418: the host's busy CPU-seconds per UTC day, from the /proc/stat counters above: the first day measured (the baseline) and the last eight. */
