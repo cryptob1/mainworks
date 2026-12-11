@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "a head refused only for a missing Builder trial check returns to its Builder in one loop dispatch (GY-5791)",
+  "run": "test ! -e tests/builder-check-missing-returns-to-builder.test.ts || node --import tsx tests/helpers/run-tests.ts tests/builder-check-missing-returns-to-builder.test.ts",
+  "timeoutSeconds": 300
+}
