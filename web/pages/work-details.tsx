@@ -359,7 +359,8 @@ export default function WorkDetails({ item, work, status, board, token, observed
       <p className="next-line" {...(stuck ? { 'data-stuck-next': true } : {})}><span className="next-label">Next:</span> {trialFailed ? 'It goes back to a Builder with this output, or is tried again if the main branch was at fault.'
         : actor.does && actor.does !== steps.label && actor.does !== why && !waitingOnYou.length ? <><strong>{actor.who}</strong> — {actor.does}</>
           : <><strong>{actor.who.replace(' (automatic)', '')}</strong>{nextAction[actor.who] ? ` ${nextAction[actor.who]}` : null}</>}</p>
-      {waitingOnYou.map(row => <RequestCard key={row.request.id} row={row} refusal={humanOnlyRefusal(row.rule, status?.actor ?? {})} busy={busy} open={() => {}} signIn={signOut}
+      {/* GY-5706: until the status names who is signed in, no request card is offered, so none shows a refusal that is not yours. */}
+      {status && waitingOnYou.map(row => <RequestCard key={row.request.id} row={row} refusal={humanOnlyRefusal(row.rule, status?.actor ?? {})} busy={busy} open={() => {}} signIn={signOut}
         answer={(text, post) => action(row.id, row.answer.post.command, { ...post, [row.answer.post.field]: text })} send={body => action(row.id, row.answer.post.command, body)}/>)}
       {item.violations.map(v => <div className="notice danger" key={v}>{shortShas(v)}</div>)}
     </section>

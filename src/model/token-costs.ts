@@ -237,6 +237,13 @@ export function costSummary(rows: readonly UsageRow[], registry: Pick<AgentRegis
 export const tokenCount = (value: number) => value >= 1_000_000 ? `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 1 : 2)}M` : value >= 10_000 ? `${Math.round(value / 1000)}k` : value.toLocaleString('en-US');
 export const dollars = (value: number) => `$${value >= 100 ? Math.round(value).toLocaleString('en-US') : value.toFixed(2)}`;
 export const lineTokens = (entry: Tokens) => total(entry);
+/** GY-5627: the flow line's cost per merged item, today and over 7 days, read from the Costs summary's per-shipped figure. */
+export function costPerMergeText(windows?: Partial<Pick<CostSummary['windows'], 'today' | 'week'>> | null): string {
+  const today = windows?.today?.perShipped ?? null, week = windows?.week?.perShipped ?? null;
+  if (today === null && week === null) return 'cost per merge not measured';
+  const figure = (value: number | null) => value === null ? 'not measured' : dollars(value);
+  return `cost per merge ${figure(today)} today, ${figure(week)} 7 d`;
+}
 /** A line's cost as one figure: dollars, 'at least' dollars when some of its tokens have no price, 'flat plan' or 'price unknown' when none do. */
 export function costFigure(entry: CostLine): string {
   const tokens = total(entry);

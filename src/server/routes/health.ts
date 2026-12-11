@@ -1,4 +1,4 @@
-import { releaseInfo, schemaVersion } from '../../release.js';
+import { releaseInfoRead, schemaVersion } from '../../release.js';
 import { databaseBoundWarning, planeVerdict, probeWrites, readDatabaseCapacity } from '../plane-health.js';
 import { defineRoutes, parseJson, type Services } from '../routes.js';
 import { demand } from '../../model.js';
@@ -79,6 +79,8 @@ export async function repositoryRootCause(root = setting('REPOSITORY_ROOT')?.tri
 }
 export const healthRoutes = defineRoutes('health', [
   { method: '*', path: '/healthz', handle: async ({ services, send, url }) => {
+    // GY-5706: the release is read off the event loop, beside the probes, never in front of them.
+    const release = releaseInfoRead();
     const pool = services.engine.store.pool;
     const repository = repositoryRootCause();
     // Even the reachability probe is bounded: on a fresh process the reconciliation step can hold
@@ -105,20 +107,20 @@ export const healthRoutes = defineRoutes('health', [
     const observable = (body: { healthy: boolean; causes: string[] } & Record<string, unknown>) => repositoryCause ? { ...body, ok: false, healthy: false, causes: [...body.causes, repositoryCause] } : body;
     // `?strict` answers 503 for every unhealthy verdict, including the busy-pool answers an unreadable root made unhealthy.
     const answer = (body: { healthy: boolean } & Record<string, unknown>) => body.healthy || !url.searchParams.has('strict') ? body : send(503, body);
-    if (!readiness && url.searchParams.has('ready')) return send(503, observable({ ok: true, healthy: true, readiness, causes: ['startup validation has not completed'], ...releaseInfo(), schema: schemaVersion, commit: services.build.commit, protocol: services.build.protocol }));
+    if (!readiness && url.searchParams.has('ready')) return send(503, observable({ ok: true, healthy: true, readiness, causes: ['startup validation has not completed'], ...await release, schema: schemaVersion, commit: services.build.commit, protocol: services.build.protocol }));
     if (!reachable) return answer(observable({ ok: true, healthy: true, readiness, writable: null, causes: [`database probe did not finish within ${healthCheckWaitMs} ms; the pool is busy`], resources: null,
-      ...releaseInfo(), schema: schemaVersion, commit: services.build.commit, protocol: services.build.protocol }));
+      ...await release, schema: schemaVersion, commit: services.build.commit, protocol: services.build.protocol }));
     // Liveness must not wait on a pool the reconciliation jobs have filled: a probe that queued
     // behind them failed every deployment's health check (2026-09-23). The resource checks get a
     // bounded wait; past it the plane answers alive and names the checks it could not finish.
     const checks = Promise.all([probeWrites(pool), readDatabaseCapacity(pool)]);
     const settled = await Promise.race([checks, new Promise<null>(resolve => setTimeout(() => resolve(null), healthCheckWaitMs).unref())]);
     if (!settled) return answer(observable({ ok: true, healthy: true, readiness, writable: null, causes: [`resource checks did not finish within ${healthCheckWaitMs} ms; the database pool is busy`], resources: null,
-      ...releaseInfo(), schema: schemaVersion, commit: services.build.commit, protocol: services.build.protocol }));
+      ...await release, schema: schemaVersion, commit: services.build.commit, protocol: services.build.protocol }));
     const [writeError, database] = settled;
     const verdict = planeVerdict(writeError, { database });
     const body = observable({ ok: verdict.healthy, healthy: verdict.healthy, readiness, writable: verdict.writable, causes: verdict.causes, warning: databaseBoundWarning(database), resources: { database }, compaction: lastCompaction(), largestEventKinds: lastLargestEventKinds(),
-      ...releaseInfo(), schema: schemaVersion, commit: services.build.commit, protocol: services.build.protocol });
+      ...await release, schema: schemaVersion, commit: services.build.commit, protocol: services.build.protocol });
     return answer(body);
   } },
   // GY-4072: the sign-in form names the install it signs into, so a password manager keeps one entry per install.

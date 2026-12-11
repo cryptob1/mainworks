@@ -112,11 +112,13 @@ export const viewFor = (id: string) => views.find(view => view.id === (oldRouteR
  * signed in, what is live or which settings apply, so until it answers it shows its heading and 'Loading…'.
  * GY-5631: the Map reads without it too: its base is the knowledge base's, and /api/status is the slow read on a
  * loaded plane, so waiting for it held the 3D scene back past a test's own wait.
+ * GY-5706: an opened item reads without it unless it is done, whose shipped and live facts are the status's; an
+ * open item's page draws as soon as its document answers, and its request cards wait for the signed-in actor.
  */
 const readsWithoutStatus = new Set(['home', 'work', 'milestones', 'map']);
 
 export function MainPage({ dashboard, item }: { dashboard: Dashboard; item: Work | undefined }) {
-  if (!dashboard.status && (dashboard.selected || !readsWithoutStatus.has(viewFor(dashboard.view).id))) {
+  if (!dashboard.status && (dashboard.selected ? item?.stage === 'done' : !readsWithoutStatus.has(viewFor(dashboard.view).id))) {
     return <div aria-busy="true"><PageHeader title={dashboard.selected ? item?.title ?? 'Item' : viewFor(dashboard.view).label} fact="Loading…"/></div>;
   }
   if (dashboard.selected) {

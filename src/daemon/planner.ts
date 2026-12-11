@@ -78,9 +78,9 @@ const checkLine = <T>(label: string, items: readonly T[] | undefined, format: (i
 const liveText = (hours: number, flow: FlowNumbers) => flow.mergeToLive
   ? `approval to live median ${Math.round(flow.mergeToLive.median)} min, p90 ${Math.round(flow.mergeToLive.p90)} min (${flow.mergeToLive.samples} live)`
   : `no merge went live in ${hours} hours${flow.notYetLive ? ` (${flow.notYetLive} merged, not yet live)` : ''}`;
-const flowLines = (hours: number, flow: FlowNumbers | null, now: number, main?: GateRecord | null): string[] => flow
+const flowLines = (hours: number, flow: FlowNumbers | null, now: number, main?: GateRecord | null, cost?: string): string[] => flow
   ? [
-      `${hours}-hour flow: ${flow.mergesPerHour.toFixed(1)} merges/h (${flow.merges} merges), ${flow.attemptsPerHour.toFixed(1)} attempts/h (${flow.attempts} attempts), first-pass yield ${percent(flow.firstPassYield)}, flaky ${flow.flaky} (${percent(flow.flakyRate)}), reverts ${flow.reverts}, starved ${percent(flow.starvedShare ?? null)}; ${liveText(hours, flow)}; ${flow.leadLoad ? `Lead load peak ${flow.leadLoad.peak} on ${flow.leadLoad.cores} cores (median ${flow.leadLoad.median})` : 'Lead load unmeasured'}.`,
+      `${hours}-hour flow: ${flow.mergesPerHour.toFixed(1)} merges/h (${flow.merges} merges), ${flow.attemptsPerHour.toFixed(1)} attempts/h (${flow.attempts} attempts), first-pass yield ${percent(flow.firstPassYield)}, flaky ${flow.flaky} (${percent(flow.flakyRate)}), reverts ${flow.reverts}, starved ${percent(flow.starvedShare ?? null)}; ${liveText(hours, flow)}; ${flow.leadLoad ? `Lead load peak ${flow.leadLoad.peak} on ${flow.leadLoad.cores} cores (median ${flow.leadLoad.median})` : 'Lead load unmeasured'}${cost ? `; ${cost}` : ''}.`,
       `Rework causes (${hours}h): ${reworkCauses.map(cause => `${cause}: ${flow.rework[cause] ?? 0}`).join(', ')}; top review reasons: ${flow.reviewReasons?.length ? flow.reviewReasons.map(r => `${r.label} (${r.count})`).join(', ') : 'none'}.`,
       ...checkLine(`Attempts ended without a merge or rework (${hours}h)`, flow.endings?.slice(0, 5), r => `${r.reason} (${r.count}: ${r.keys.join(', ')})`),
       ...checkLine(`Lead rework reasons (${hours}h)`, flow.leadReasons?.slice(0, 5), r => `${r.reason.length > 160 ? `${r.reason.slice(0, 159)}…` : r.reason} (${r.count}: ${r.keys.join(', ')})`),
@@ -90,7 +90,7 @@ const flowLines = (hours: number, flow: FlowNumbers | null, now: number, main?: 
       }),
       ...checkLine(`Flaky checks (${hours}h)`, flow.flakyChecks, f => `${f.check} ${f.count}${note(f.assertion)}`),
     ]
-  : [`${hours}-hour flow: unavailable.`, `Rework causes (${hours}h): unavailable.`];
+  : [`${hours}-hour flow: unavailable${cost ? `; ${cost}` : ''}.`, `Rework causes (${hours}h): unavailable.`];
 
 /** GY-4288: top five source files by net line growth from `git log --no-renames --numstat --format=tformat:commit -- src`. GY-5604: a commit's rows count only when its net under src/ is positive, so lines it only moved grow nothing. */
 export function parseGrowingSourceFiles(numstat: string): GrowingSourceFile[] {
@@ -128,6 +128,8 @@ export interface PlannerPromptContext {
   growingSourceFiles?: readonly GrowingSourceFile[];
   openTitles: readonly string[]; deliveredTitles?: readonly string[]; closedDrafts?: readonly string[]; closedItems?: readonly string[];
   now?: number; main?: GateRecord | null; freeSlots?: number;
+  /** GY-5627: cost per merged item today and over 7 days (costPerMergeText), on the 6-hour flow line. */
+  costPerMerge?: string;
 }
 function compactOpenTitles(titles: readonly string[]): string[] {
   const out: string[] = [];
@@ -165,7 +167,7 @@ export function plannerPrompt(context: PlannerPromptContext): string {
     ...fromBrief('Current bets'),
     ...fromBrief('Open questions'),
     '',
-    ...flowLines(6, context.flow6h, now, context.main),
+    ...flowLines(6, context.flow6h, now, context.main, context.costPerMerge),
     ...flowLines(24, context.flow24h ?? null, now, context.main),
     ...section('Five source files that grew most in 7 days:', top5(context.growingSourceFiles, e => `${e.file} (+${e.netLines} lines)`)),
     ...bullets('Latest daily-diagnostics failures:', diagnosticFailureLines(context.main, now)),
