@@ -81,7 +81,19 @@
   },
   "gate": {
     "core": [
-      "create-work-item",
+      "work-item-intake",
+      "slots-and-hosts",
+      "planner",
+      "release-gate",
+      "reviews",
+      "accounts",
+      "loop-and-status",
+      "sre-and-faults",
+      "install-and-deploy",
+      "worktrees",
+      "knowledge-and-guides",
+      "ui",
+      "trial-and-e2e",
       "smoke",
       "upgrade-from-live-release"
     ]

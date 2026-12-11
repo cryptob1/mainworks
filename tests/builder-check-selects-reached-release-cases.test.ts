@@ -66,8 +66,8 @@ test('unit:builder-check-selects-reached-release-cases — a head changing a fil
   assert.deepEqual(await check(repo.change({ 'docs/notes.md': '# Notes, edited\n' })), ['e2e:own']);
 });
 
-test('unit:builder-check-selects-reached-release-cases — on this repository, design/map/reference.html reaches create-work-item and an unrelated doc reaches no release case', async () => {
+test('unit:builder-check-selects-reached-release-cases — on this repository, design/map/reference.html reaches knowledge-and-guides and an unrelated doc reaches no release case', async () => {
   const root = process.cwd(), head = git(root, 'rev-parse', 'HEAD');
-  assert.deepEqual(await reachedReleaseCases(root, head, ['design/map/reference.html']), ['create-work-item']);
+  assert.deepEqual(await reachedReleaseCases(root, head, ['design/map/reference.html']), ['knowledge-and-guides']);
   assert.deepEqual(await reachedReleaseCases(root, head, ['docs/no-such-notes.md']), []);
 });

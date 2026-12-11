@@ -74,7 +74,7 @@ export async function startDeployWatchHarness(label: string) {
   git(checkout, 'config', 'core.compression', '0');
   await Promise.all([
     ...['src', 'bin', 'scripts', 'fixtures'].map(name => cp(join(source, name), join(checkout, name), { recursive: true })),
-    ...['package.json', 'package-lock.json', 'mainworks.json', 'README.md', ...['fixture-static-home', 'fixture-compose-app', 'create-work-item', 'smoke'].map(name => `e2e/cases/${name}.json`)].map(name => cp(join(source, name), join(checkout, name))),
+    ...['package.json', 'package-lock.json', 'mainworks.json', 'README.md', ...['fixture-static-home', 'fixture-compose-app', 'work-item-intake', 'smoke'].map(name => `e2e/cases/${name}.json`)].map(name => cp(join(source, name), join(checkout, name))),
   ]);
   const upgradeSource = await readFile(join(checkout, 'src', 'cli', 'upgrade.ts'), 'utf8');
   const fastWatch = upgradeSource
