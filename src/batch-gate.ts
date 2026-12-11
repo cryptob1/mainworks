@@ -201,7 +201,7 @@ export interface GatePorts {
   item?(key: string): Work | undefined;
   catalog(commit: string): Promise<string[]>;
   core(commit: string): Promise<string[]>;
-  run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void, rerun?: boolean): Promise<string[]>;
+  run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void, rerun?: boolean, reason?: string): Promise<string[]>;
   waiting?(): boolean;
   without?(commit: string, reverted: readonly ServeLanding[]): Promise<string | null>;
   /** `alreadyRevertedAt` (GY-5046): main's tip already reverts this landing; the gate records it and verifies that tip. */
@@ -488,8 +488,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       if (now - saved >= 30_000) { saved = now; void ports.checkpoint?.(); }
     };
     const stop = new AbortController();
+    const reason = batchRun ? 'batch gate check' : commit === tip ? 'batch gate rerun' : commit === verified ? 'verified probe' : 'bisect';
     try {
-      const failed = await Promise.race([ports.run(commit, runChecks, files, left, stop.signal, onStep), new Promise<string[]>((resolve, reject) => { timer = setInterval(() => {
+      const failed = await Promise.race([ports.run(commit, runChecks, files, left, stop.signal, onStep, undefined, reason), new Promise<string[]>((resolve, reject) => { timer = setInterval(() => {
         tick();
         if (ports.now() > deadline()) { reject(new GateTimeout()); stop.abort(new GateTimeout()); }
         else if (probe && !reachedRunner && setupMs > trialFileTimeoutMs) { resolve([...runChecks]); stop.abort(new Error(`the verified-commit probe setup ran past the ${minutes(trialFileTimeoutMs)}-minute per-step timeout`)); }

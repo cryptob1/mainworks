@@ -4,11 +4,13 @@
 // or the trial's own failure — to the run's directory, where whichever loop watches the run reads
 // it. It holds no credential the loop did not already pass every trial child.
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
 import { proofTestFiles, runMergeTrial } from './executor.js';
 import { serializeTrialError, trialRunFiles, type TrialRunSpec } from './trial-run.js';
 import { TrialCancelledError } from './trial-log.js';
+import { reportedCases } from './trial-cost.js';
 import { ensureTrialImage } from '../install/trial-image.js';
 
 const directory = process.argv[2];
@@ -16,6 +18,8 @@ if (!directory) throw new Error('the detached trial run names no directory');
 const spec: TrialRunSpec = JSON.parse(await readFile(join(directory, 'spec.json'), 'utf8'));
 const files = trialRunFiles(directory);
 const record = async (line: object) => { try { await appendFile(files.steps, `${JSON.stringify(line)}\n`); } catch { /* a step that cannot be recorded never stops the trial */ } };
+// GY-5752: what this run spends and what it selected, written beside its verdict so the next one can target the costliest cases.
+const began = Date.now(), cores = spec.cores ?? availableParallelism();
 
 // GY-3316: a cancelled run is signalled SIGTERM; aborting the trial lets it remove its Compose
 // stacks — containers and networks — before the SIGKILL that follows, instead of dying with them up.
@@ -36,10 +40,11 @@ try {
     environment: process.env, signal: stop.signal, runDirectory: directory, caches: true,
     ensureTrialImage: () => ensureTrialImage(),
   });
-  await writeFile(`${files.result}.tmp`, `${JSON.stringify({ ok: true, run } as const)}\n`);
+  const reason = spec.reason ?? 'trial', cases = reportedCases(run.cases ?? [], run.e2e, spec.e2eProofs, reason);
+  await writeFile(`${files.result}.tmp`, `${JSON.stringify({ ok: true, run: { ...run, cases }, cores, wallMs: Date.now() - began } as const)}\n`);
 } catch (error) {
   // The trial's own failure is the run's outcome (GY-1832): every attempt it made travels with it.
   const { trialAttempts } = await import('./trial-log.js');
-  await writeFile(`${files.result}.tmp`, `${JSON.stringify({ ok: false, error: serializeTrialError(error, trialAttempts(error)) } as const)}\n`);
+  await writeFile(`${files.result}.tmp`, `${JSON.stringify({ ok: false, error: serializeTrialError(error, trialAttempts(error)), cores, wallMs: Date.now() - began } as const)}\n`);
 }
 await rename(`${files.result}.tmp`, files.result);
