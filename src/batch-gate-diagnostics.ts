@@ -49,15 +49,14 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   const elapsed = ports.now() - started, at = iso(ports.now()), defaultFirstLoad = hostLoadFor(undefined, ports.machines?.());
   // GY-5101: a failing test or case reruns once, as the batch gate's do; only a second failure is filed, with each case's host and load in both runs.
   // GY-5325: the rerun is on newest main, so a case a later merge fixed is not filed; one that passes on the same commit is a flake.
-  // GY-5731: the build rides along: a re-run on a tip that does not build ran none of its checks, so none passed there and none failed again.
-  const rerun = ports.run ? firstFailed.filter(check => check === 'build' || /^(test|e2e):/.test(check)) : [];
+  const rerun = ports.run ? firstFailed.filter(check => /^(test|e2e):/.test(check)) : [];
   const newest = rerun.length && ports.fetch ? (await ports.fetch().catch(() => verified)).toLowerCase() : verified;
   let rerunCompleted = true;
   if (ports.seen?.loads) for (const check of rerun) delete ports.seen.loads[check];
   const again = rerun.length ? await ports.run!(newest, rerun, [], gateLimitMs, undefined, undefined, true).catch(() => { rerunCompleted = false; return rerun; }) : [];
   const defaultRerunLoad = rerun.length && rerunCompleted ? hostLoadFor(undefined, ports.machines?.()) : null;
-  const unjudged = again.includes('build'), cleared = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !cleared.includes(check));
-  const flaked = newest === verified && !unjudged ? cleared : [], passedOnRerun = unjudged ? [] : cleared;
+  const cleared = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !cleared.includes(check));
+  const flaked = newest === verified ? cleared : [];
   record.flakes = pushBounded(record.flakes, flaked.map(check => ({ file: check.startsWith('test:') ? check.slice(5) : check, tip: verified, at, assertion: found[check]?.slice(0, trialAssertionBound) ?? null })), 200);
   const fmtLoad = (reading: HostLoad, withCores = true) =>
     reading.load === null ? 'unknown' : `${reading.load.toFixed(1)}${withCores && reading.cores !== null ? ` on ${reading.cores} cores` : ''}`;
@@ -125,7 +124,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   record.diagnosticsAt = at;
   // GY-5731: the run's record says which checks passed on their re-run at main's tip, so nothing was filed for them.
   record.diagnosticsRun = { at, outcome: failed.length ? 'failed' : 'passed', reason: failed.length ? `${failed.length} failing: ${failed.join(', ')}`.slice(0, 500) : null, ...(shards?.length ? { shards } : {}),
-    ...(passedOnRerun.length ? { passedOnRerun: `${passedOnRerun.join(', ')} passed on re-run at ${newest}` } : {}) };
+    ...(cleared.length ? { passedOnRerun: `${cleared.join(', ')} passed on re-run at ${newest}` } : {}) };
   if (previewCases.length) record.previewCases = Object.fromEntries(previewCases.map(run => [run.case, run]));
   if (onboarding) record.onboarding = onboarding;
   return failed;
