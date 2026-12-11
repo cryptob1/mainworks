@@ -36,11 +36,11 @@ const defaultPinText = 'The fault is fixed at its cause, not skipped or weakened
 /** GY-3821: flaky-check items tell their Builder how to pin a race deterministically through a test seam. */
 const flakyPinText = 'The fault is fixed at its cause, not skipped or weakened; a new test pins it and reproduces the race by injecting the one condition the test waits on through a test seam, never by loading the host or lengthening a wait, timeout or poll bound, and fails on the base tip on every run';
 
-const faultItem = (input: { faultKey: string; title: string; description: string; proof: string; reason: string; type?: 'bug' | 'chore'; ac1Text?: string; plannedFiles?: string[]; repaired?: { text: string; proof: string }; e2e?: { proof: string; clause: string } }) => {
+const faultItem = (input: { faultKey: string; title: string; description: string; proof: string; reason: string; type?: 'bug' | 'chore'; priority?: number; ac1Text?: string; plannedFiles?: string[]; repaired?: { text: string; proof: string }; e2e?: { proof: string; clause: string } }) => {
   const e2e = input.e2e ?? { proof: 'e2e:create-work-item', clause: 'creating a work item still works' };
   return {
   faultKey: input.faultKey,
-  title: input.title.slice(0, 200), type: input.type ?? ('bug' as const), priority: 1, description: input.description, dependencies: [],
+  title: input.title.slice(0, 200), type: input.type ?? ('bug' as const), priority: input.priority ?? 1, description: input.description, dependencies: [],
   ...(input.plannedFiles?.length ? { plannedFiles: input.plannedFiles } : {}),
   why: 'A fault in Mainworks slows or stops delivery for everyone using this install until it is fixed.',
   simplest: 'Fix the one cause the description names and pin it with a test; nothing else changes.',
@@ -406,4 +406,18 @@ export const gateFiledItem = (
     ...(plannedFile ? { plannedFiles: [plannedFile] } : {}),
   });
 };
+
+/**
+ * GY-5626: the priority-0 hotfix the batch gate files before it holds on a culprit's revert that does not
+ * apply on main's tip. It is the gate filing for its check — its fix binds the proof `gateFiledItem` picks —
+ * under a key per culprit and check, so a later hold notes the open item instead of filing another. Its
+ * second criterion is the loop's own word that the check passes on main again. Titled `Hotfix: …`, it lands
+ * while main is red (model/merge-queue.ts `isHotfix`).
+ */
+export function heldRevertItem(input: { title: string; description: string; key: string; heldRevert: { culprit: string; check: string } }, baseBranch: string, repository: string, capabilities?: ProjectProofCapabilities): FaultItem {
+  const { culprit, check } = input.heldRevert, filed = gateFiledItem({ title: input.title, description: input.description, key: `held-revert:${check}` }, baseBranch, repository, capabilities);
+  const e2e = gateFiledE2e(`held-revert:${check}`, repository, capabilities);
+  return { ...filed, faultKey: input.key, priority: 0,
+    criteria: [filed.criteria[0]!, { id: 'AC-2', text: `The batch gate passes ${check} on main again and ${e2e.clause}`, proofs: [repairedProof, e2e.proof] }] };
+}
 
