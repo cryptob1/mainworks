@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Page, type Response, type Route } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -337,12 +337,18 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
   // GY-5395: nobody renews these claims, as the loop would; the last Working here check runs minutes after them, so each
   // lease outlasts the test's whole budget rather than the engine's 120 s, which lapsed the earliest Builders under load.
   world.engine.leaseSeconds = 3600;
-  /** The page's reads of one /api path from now until `off()`: how many, and a wait for the first. */
+  // GY-5741: these counters outlive the reloads below, and the page being left asks one more read on its 5 s poll before the
+  // reload takes it. Counted, that made a slow read look like two and started the wait for the header before the page
+  // reloaded to had asked anything, so on a loaded host the header was still 'Reading the map…' 12 s later. The document
+  // the reload serves starts the count again, so a counter holds the reads of the page now shown.
+  /** The page's reads of one /api path since the page's document was last served: how many, and a wait for the first. */
   const reads = (path: string) => {
     let count = 0, firstAt = 0;
     const listener = (request: { url(): string }) => { if (new URL(request.url()).pathname === path) { count++; firstAt ||= Date.now(); } };
+    const served = (response: Response) => { if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) { count = 0; firstAt = 0; } };
     page.on('request', listener);
-    return { count: () => count, firstAt: () => firstAt, arrived: () => expect.poll(() => firstAt, { timeout: 15_000 }).toBeGreaterThan(0), off: () => { page.off('request', listener); } };
+    page.on('response', served);
+    return { count: () => count, firstAt: () => firstAt, arrived: () => expect.poll(() => firstAt, { timeout: 15_000 }).toBeGreaterThan(0), off: () => { page.off('request', listener); page.off('response', served); } };
   };
   /** A busy control plane: the read is answered only after `ms`. */
   const delayed = (ms: number) => async (route: Route) => { await new Promise(resolve => setTimeout(resolve, ms)); await route.fallback().catch(() => {}); };
@@ -351,6 +357,9 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
   /** A read that is never answered. */
   const hung = () => { /* never fulfilled */ };
   const slowLabel = 'Reading the map… The control plane has not answered in 10 seconds; it keeps waiting.';
+  // GY-5741: the page says so 10 s after its own read began, and a loaded host runs that timer late, so each wait for the
+  // line allows 20 s; the answer that draws still comes first, or the line never shows and the wait fails.
+  const slowWait = { timeout: 20_000 };
   const whoUnread = 'Who is working could not be read (The fleet is closed); it retries every 5 seconds.';
   /** The page's line for who is working while it is being read, or could not be read. */
   const whoNote = page.locator('[data-map-who]');
@@ -393,7 +402,7 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
     await context.route('**/api/architecture', slow);
     await page.reload();
     await slowReads.arrived();
-    await expect(header(page)).toHaveText(slowLabel, { timeout: 12_000 });
+    await expect(header(page)).toHaveText(slowLabel, slowWait);
     mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: `${shots}/slow-read-1280.png`, fullPage: true });
     await page.waitForTimeout(1_500);
@@ -408,7 +417,7 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
     await context.route('**/api/architecture', hung);
     await page.reload();
     await never.arrived();
-    await expect(header(page)).toHaveText(slowLabel, { timeout: 12_000 });
+    await expect(header(page)).toHaveText(slowLabel, slowWait);
     await page.waitForTimeout(1_500);
     expect(never.count(), 'no read is asked behind one that was never answered').toBe(1);
     await expect(header(page)).toHaveText(givenUp, { timeout: 60_000 });
@@ -455,7 +464,7 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
     const late = delayed(14_000);
     await context.route('**/api/architecture', late);
     await page.reload();
-    await expect(header(page)).toHaveText(slowLabel, { timeout: 20_000 });
+    await expect(header(page)).toHaveText(slowLabel, slowWait);
     await noSideScroll(page, 'a slow read at 390');
     await page.screenshot({ path: `${shots}/slow-read-390.png`, fullPage: true });
     await context.unroute('**/api/architecture', late);
