@@ -24,6 +24,7 @@ import type { selectAccount } from '../src/master/environments.js';
 import { goalShotsTool, qaWalkOnInstall } from '../src/master/goal-review.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
+import { mainworksRepository } from '../src/scenarios.js';
 import type { QaWalkInput } from '../src/qa-walk.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
@@ -114,6 +115,8 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     const note = (item: Pick<Work, 'id'>, text: string, key: string) => apiOk(url, tokenOf(coordinator), `work/${item.id}/request`, { body: { type: 'note', reason: text }, key });
     // The walk signs in to the dashboard the owner opens; the loop's writes go to the plane.
     const config = loopConfig({ url: dashboard.url, credentialFile, cliPath: '/bin/mainworks' });
+    // GY-5787: the Mainworks repository's walk is of its dashboard routes.
+    config.repository = mainworksRepository;
     const state = loopState(config);
     let skew = 0;
     const cycle = async (served: string) => {

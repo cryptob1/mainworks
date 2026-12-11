@@ -30,6 +30,19 @@ export function changedRoutes(files: readonly string[]): string[] {
     return route ? [route] : [];
   }))];
 }
+/**
+ * GY-5787: the pages a repository other than Mainworks has walked after each deploy: each featureMap entry with a
+ * url, as `route=path` (the route a lowercase slug of its name, under which its defects are filed).
+ */
+export function featurePages(config: { featureMap?: unknown } | null | undefined): string[] {
+  const features = Array.isArray(config?.featureMap) ? config.featureMap : [];
+  return [...new Map(features.flatMap((feature: any) => typeof feature?.url === 'string' && feature.url.startsWith('/') && typeof feature.name === 'string'
+    ? [[feature.name.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-+|-+$/g, '') || 'page', feature.url] as const] : [])).entries()].map(([route, path]) => `${route}=${path}`);
+}
+/** Why lead status says a repository's app is not walked. */
+export const qaPagesMissing = (file: string) => `no featureMap entry in ${file} has a url`;
+/** `route` → path of the `route=path` pages a walk opens on a project's app. */
+export const pagePaths = (pages: readonly string[]) => Object.fromEntries(pages.flatMap(page => page.includes('=') ? [page.split(/=(.*)/s).slice(0, 2)] : []));
 /** The changed routes plus the next two rotating pages not among them. */
 export function walkPages(changed: readonly string[], walk: number): string[] {
   const rest = qaRotation.filter(page => !changed.includes(page));
@@ -59,7 +72,7 @@ const listed = (routes: readonly string[]) => routes.length > 1 ? `${routes.slic
  * The item one fault key files: a bug fixing every page that showed the symptom, and extending the guard
  * that catches its kind. `defects` share a key (defectGroups); the first stands for them.
  */
-export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: string) {
+export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: string, paths: Record<string, string> = {}) {
   const [lead] = defects;
   const routes = defects.map(defect => defect.route), several = routes.length > 1, shared = !pageSymptoms.includes(lead.symptom);
   const [page, pages] = symptomText[lead.symptom], subject = several ? `The ${listed(routes)} pages` : `The ${lead.route} page`;
@@ -67,7 +80,7 @@ export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: str
     faultKey: qaFaultKey(lead),
     title: `${subject} ${several ? pages : page} on the live dashboard`,
     type: 'bug' as const, priority: 1, dependencies: [],
-    description: `The QA walk after the deploy of ${sha} saw this on the live dashboard:\n\n${defects.map(defect => `- ${url}/#${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`).join('\n')}\n\nKey: ${shared ? '' : `route ${lead.route}, `}symptom ${lead.symptom}.`,
+    description: `The QA walk after the deploy of ${sha} saw this on the live dashboard:\n\n${defects.map(defect => `- ${url}${paths[defect.route] ?? `/#${defect.route}`}: ${defect.detail} (screenshot ${defect.screenshot})`).join('\n')}\n\nKey: ${shared ? '' : `route ${lead.route}, `}symptom ${lead.symptom}.`,
     why: 'A defect only real data shows reaches the owner unless a walk of the live dashboard catches it.',
     simplest: shared ? `Fix the one cause behind ${several ? 'these pages' : 'this page'}, and extend the shared page guard so its kind is caught before merge.` : `Fix only what the walk saw on the ${lead.route} page, and extend the shared page guard so its kind is caught before merge.`,
     criteria: [

@@ -508,8 +508,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
         nextAction: 'Wait: the revert lands on its own and the held items resume after it' }
       : { state: state?.mergeWriter.inFlight ? 'validating' : 'no shared base failure', reason: null, nextAction: null },
     deliverySpeed: deliverySpeed(merged, open, now),
-    // GY-5267: bugs the owner found this week, and the share of the QA walk's settled filings that merged as fixes.
-    qa: qaFigures(snapshot.work, now).line,
+    // GY-5267: bugs the owner found this week, and the share of the QA walk's settled filings that merged as fixes; GY-5787: why the app is not walked.
+    qa: `${qaFigures(snapshot.work, now).line}${state?.qaWalk.missing ? ` · not walked: ${state.qaWalk.missing}` : ''}`,
     flow: flow ? {
       '6h': { ...flow['6h'], starvedShare: starvedShare(state?.supplyHistory ?? [], 6, now) },
       '24h': { ...flow['24h'], starvedShare: starvedShare(state?.supplyHistory ?? [], 24, now) },

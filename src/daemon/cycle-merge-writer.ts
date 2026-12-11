@@ -49,7 +49,7 @@ export interface MergeWriterReads extends MergePorts {
   machines?(): readonly import('../model/flake-burst.js').FlakeBurstMachine[];
   itemPreviews?: ItemPreviewPorts;
   git?: (args: string[], env?: Record<string, string>) => Promise<string>;
-  serveRecord?(): Promise<{ commit: string; check: { verified: boolean; case: string | null; step: string | null; reason: string | null } | null } | null>;
+  serveRecord?(): Promise<{ commit: string; url?: string | null; check: { verified: boolean; case: string | null; step: string | null; reason: string | null } | null } | null>;
   createWork?(input: RelandInput, idempotencyKey: string): Promise<{ key?: string } | null>;
   attest?(work: Work, proof: string, reason: string, idempotencyKey: string): Promise<unknown>;
   /** GY-4732: record a completed batch-gate E2E case run with step evidence and screenshots. */
