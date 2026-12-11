@@ -76,16 +76,16 @@ test('unit:goal-review-skips-covered-finding — a finding an open goal-review i
   /** The judge's rule for the same finding: both quote the same line of the page. It reads the findings the prompt lists. */
   const quoted = (finding: string) => /'([^']+)'/.exec(finding)?.[1];
   const headless: HeadlessExec = async (_command, args, options) => {
-    const prompt = options.stdin ?? args.find(arg => arg.includes('You are the goal reviewer')) ?? '';
+    const prompt = options.stdin ?? args.find(arg => arg.includes('You are the milestone reviewer')) ?? '';
     prompts.push(prompt);
     // The launcher wraps the reviewer's request in its own preamble; the request names the goal it judges.
-    const goal = /You are the goal reviewer for the goal "([^"]+)"/.exec(prompt)?.[1];
+    const goal = /You are the milestone reviewer for the milestone "([^"]+)"/.exec(prompt)?.[1];
     assert.ok(goal && goal in waits, `the review names its goal: ${goal}`);
     const seen = [
       { finding: waits[goal!], screenshot: goalShot },
       ...(goal === releases ? [{ finding: fresh, screenshot: goalShotName('releases', 390) }] : []),
     ];
-    const listed = [...prompt.matchAll(/^- (GY-\d+) (Goal review: .+)$/gm)];
+    const listed = [...prompt.matchAll(/^- (GY-\d+) ((?:Milestone|Goal) review: .+)$/gm)];
     return JSON.stringify({ shortfalls: seen.map(entry => ({ ...entry, repeats: quoted(entry.finding) ? listed.find(([, , title]) => quoted(title) === quoted(entry.finding))?.[1] : undefined })) });
   };
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
@@ -122,20 +122,20 @@ test('unit:goal-review-skips-covered-finding — a finding an open goal-review i
   // Nothing is open yet: the first review files its finding.
   await cycle();
   assert.equal(prompts.length, 1, 'one goal review ran');
-  assert.doesNotMatch(prompts[0]!, /^- GY-\d+ Goal review: /m, 'no goal-review finding is open yet');
-  const [first] = await titled(`Goal review: ${waits[deploys]}`);
+  assert.doesNotMatch(prompts[0]!, /^- GY-\d+ Milestone review: /m, 'no goal-review finding is open yet');
+  const [first] = await titled(`Milestone review: ${waits[deploys]}`);
   assert.deepEqual([first.goal, first.stage], [deploys, 'backlog'], 'a finding nothing covers is filed as a draft under its goal');
   assert.deepEqual(await shortfalls(goals[0]!), [[waits[deploys], first.key]], 'the review names the item it filed');
 
   // The same fault on another goal's page, worded for that page: noted on the open item, filed nowhere; the goal's own finding is filed.
   await cycle();
   assert.equal(prompts.length, 2, 'the next owed goal is reviewed once the first settles');
-  assert.deepEqual(await titled(`Goal review: ${waits[releases]}`), [], 'the same finding on another goal\'s page files no second item');
-  assert.ok(prompts[1]!.includes(`\n- ${first.key} Goal review: ${waits[deploys]}\n`), 'the reviewer is given the open goal-review finding by key and title');
-  const [second] = await titled(`Goal review: ${fresh}`);
+  assert.deepEqual(await titled(`Milestone review: ${waits[releases]}`), [], 'the same finding on another goal\'s page files no second item');
+  assert.ok(prompts[1]!.includes(`\n- ${first.key} Milestone review: ${waits[deploys]}\n`), 'the reviewer is given the open goal-review finding by key and title');
+  const [second] = await titled(`Milestone review: ${fresh}`);
   assert.deepEqual([second.goal, second.stage], [releases, 'backlog'], 'a finding no open item covers is still filed');
   assert.deepEqual(await shortfalls(goals[1]!), [[waits[releases], first.key], [fresh, second.key]], 'the review names the open item the finding repeats and the item filed for the new one');
-  assert.deepEqual((await notes(first)).map(note => [note.requestedBy, note.state, note.reason]), [[coordinator.id, 'open', `The goal review of "${releases}" saw this again on its goal page: ${waits[releases]} (screenshot ${goalShot})`]],
+  assert.deepEqual((await notes(first)).map(note => [note.requestedBy, note.state, note.reason]), [[coordinator.id, 'open', `The milestone review of "${releases}" saw this again on its goal page: ${waits[releases]} (screenshot ${goalShot})`]],
     'one line is added to the open item, naming the goal and the screenshot');
 
   // The item is done, here closed by the Lead: nothing open covers the finding, so the next review files it again.
@@ -143,7 +143,7 @@ test('unit:goal-review-skips-covered-finding — a finding an open goal-review i
   await cycle();
   assert.equal(prompts.length, 3, 'the third goal is reviewed');
   assert.doesNotMatch(prompts[2]!, new RegExp(`^- ${first.key} `, 'm'), 'a done item is not given to the reviewer');
-  const [again] = await titled(`Goal review: ${waits[map]}`);
+  const [again] = await titled(`Milestone review: ${waits[map]}`);
   assert.deepEqual([again.goal, again.stage, await shortfalls(goals[2]!)], [map, 'backlog', [[waits[map], again.key]]], 'a finding whose item is done is filed again');
   assert.deepEqual(filed, [first.key, second.key, again.key], 'three reviews filed three items: one per finding no open item covered');
   assert.equal((await notes(first)).length, 1, 'the done item is not noted again');
@@ -166,7 +166,7 @@ test('unit:goal-review-skips-covered-finding — a note the plane refuses fails 
     note: async (item, text, requestId) => { calls.push([item.key, text, requestId]); throw new RefusedResponse(`Mainworks refused work/${item.id}/request (503)`, 503, { error: 'Startup validation has not completed' }); },
   });
   await assert.rejects(review(), /Mainworks refused work\/id-173\/request \(503\)/, 'the run fails, so the loop logs the refused note');
-  assert.deepEqual(calls.map(([item, text]) => [item, text]), [['filed', 'GY-51'], ['GY-173', `The goal review of "${goal}" saw this again on its goal page: Cramped. (screenshot goal-review-goals-1280.png)`]],
+  assert.deepEqual(calls.map(([item, text]) => [item, text]), [['filed', 'GY-51'], ['GY-173', `The milestone review of "${goal}" saw this again on its goal page: Cramped. (screenshot goal-review-goals-1280.png)`]],
     'the new finding is filed before the note is tried, and the note is the open item\'s line');
   assert.deepEqual([calls[0]![2].endsWith(':1'), calls[1]![2].endsWith(':note:0')], [true, true], 'each call is keyed to the review run and the shortfall it is for: the second filed, the first noted');
   assert.deepEqual(records.map(entry => [entry.state, (entry.shortfalls ?? []).map(shortfall => shortfall.key)]), [['running', []], ['shortfalls', ['GY-173', undefined]], ['shortfalls', ['GY-173', 'GY-51']]],

@@ -52,7 +52,7 @@ export default function HomePage(dashboard: Dashboard) {
   const { work, status, observedAt, api, setView, setFilter, setSelected } = dashboard;
   const [detail, setDetail] = useState<string | null>(() => checklistShown() && ((dashboard.counts?.delivered ?? 0) > 0 || hasMergedWork(work)) ? 'Guide' : null);
   const [closed, setClosed] = useState<Work[]>([]);
-  const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(false);
   // GY-5456: the flow report the strip shows, with when this page read it: the last one stands through a failed read, marked so it shows its age; before the first one the strip says the flow is not measured yet.
   const [flow, setFlow] = useState<{ report: FlowReport; readAt: number; failed: boolean } | null | 'loading'>('loading');
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
@@ -96,14 +96,14 @@ export default function HomePage(dashboard: Dashboard) {
   const owner = bottleneck ? bottleneckOwner(bottleneck) : '';
 
   useEffect(() => {
-    if (detail !== 'Awaiting release') { setLoading(false); return; }
+    if (detail !== 'Awaiting release') return;
     let active = true;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 13_000);
-    setLoading(true); setFailed(false);
+    setFailed(false);
     void api('work-snapshot?view=closed&unreleased=1', undefined, controller.signal)
       .then(result => { if (active) setClosed(result.work); }, () => { if (active) setFailed(true); })
-      .finally(() => { clearTimeout(timer); if (active) setLoading(false); });
+      .finally(() => clearTimeout(timer));
     return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, [detail, api]);
   useEffect(() => {
@@ -171,7 +171,8 @@ export default function HomePage(dashboard: Dashboard) {
     </div>
     <section className="overview-details" aria-label="Details" hidden={!detail}>{detail && <div className="overview-details-head"><h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}</h2><button type="button" className="text-button" onClick={() => setDetail(null)}>Close</button></div>}
       {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd>{bottleneck.item && <><dt>Change</dt><dd>{bottleneck.item.title}</dd></>}<dt>Next action</dt><dd data-bottleneck-next>{bottleneck.next}</dd></dl><div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
-      {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
+      {/* GY-5725: the panel never sits on a loading line while its narrow read comes back 10-30 s late on a loaded control plane; it names the merges it is waiting for, then lists them. */}
+      {rows && (needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : needsClosed && waitingCount > 0 ? <p className="muted" data-awaiting-release-read>{waitingCount} merged {waitingCount === 1 ? 'change is' : 'changes are'} not live yet.</p> : <p className="muted">No changes.</p>)}
       {/* GY-5434: why no Builder starts, the same account refusals lead status's Builders line names, once above the items waiting for one. */}
       {detail === 'Queued' && status?.buildersWait && lists.Queued.some(item => label(item).label === 'Waiting for a Builder') && <p className="muted" data-builders-wait>No new Builder can start: {status.buildersWait}</p>}
       {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={read} setView={setView} setSelected={setSelected}/>}

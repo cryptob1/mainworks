@@ -32,6 +32,14 @@ export const sessionExpiredCode = 'session_expired';
 /** GY-4532: the 409 body's code when a heartbeat or release targets an epoch whose lease ended on submission. */
 export const submittedEpochCode = 'lease-ended-submitted';
 export const duplicateTitleCode = 'duplicate-title';
+/**
+ * The open item a create was refused for already holding its title (src/engine/commands/create.ts) — the item of a
+ * finding worded alike filed just before — else null: the item was filed, or the plane refused for any other reason.
+ */
+export const itemAlreadyFiled = (error: unknown): { key: string } | null => {
+  const body = (error as { body?: { code?: unknown; key?: unknown } } | null)?.body;
+  return body?.code === duplicateTitleCode && typeof body.key === 'string' ? { key: body.key } : null;
+}
 
 export function demandWork<T>(work: T | undefined | null): asserts work is T {
   if (!work) throw new Refusal('Work item not found', 404, { code: unknownWorkCode });
