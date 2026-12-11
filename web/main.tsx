@@ -60,7 +60,9 @@ function App() {
   const [opened, setOpened] = useState(false);
   // GY-5444, GY-5726: the page also opens once the status read accepts the token, so a slow or failed first snapshot
   // (the control plane starting, a loaded host) never holds a signed-in owner on the sign-in screen.
-  useEffect(() => { if (status) setOpened(true); }, [status]);
+  // GY-5657: a tokenless first read that failed waits on its own status read.
+  const [awaitingStatus, setAwaitingStatus] = useState(false);
+  useEffect(() => { if (status) { setAwaitingStatus(false); setOpened(true); } }, [status]);
   const [board, setBoard] = useState<Board | null>(null), keepBoard = (value: unknown) => { if (isBoard(value)) setBoard(value); }; // GET /api/board (GY-200): the Work page's groups; the last one read stands through a failed read
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -131,7 +133,7 @@ function App() {
   /** Drop this browser's stored session and return to the sign-in page, without asking the server. An open item closes first,
    * so its address returns to the page it was opened from and signing back in lands there (GY-5702). */
   function forget() {
-    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setSelected(null); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
+    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setAwaitingStatus(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setSelected(null); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
   /**
    * The dashboard's first read: the open snapshot and the board together, whose answer opens the page (GY-5423).
@@ -146,7 +148,7 @@ function App() {
     ]);
     // GY-5423: the same verdict as the sign-in page's status read (web/pages/login.tsx), whichever answers first.
     if (await endedSession(response) || (!token && response.status === 401)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
-    if (!response.ok) return;
+    if (!response.ok) { if (epoch === sessionEpoch.current) setAwaitingStatus(true); return; }
     const items = await response.json(); if (signal.aborted || epoch !== sessionEpoch.current) throw new Error('Superseded');
     keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setOpened(true); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
   }
