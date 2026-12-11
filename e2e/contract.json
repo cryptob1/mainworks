@@ -18,7 +18,7 @@
         "A created work item appears in the board's backlog group"
       ],
       "cases": [
-        "create-work-item",
+        "work-item-intake",
         "board"
       ]
     },

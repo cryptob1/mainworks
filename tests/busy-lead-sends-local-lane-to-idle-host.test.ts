@@ -81,5 +81,5 @@ test(`${proof} — under this machine's core count the lane is unchanged: every 
 
 test(`${proof} — the local-only reasons are compose, fixture, sandbox, another environment and declared secrets; the repository's own cases with one stay here and every other case is hostable`, async () => {
   for (const id of ['fixture-compose-app', 'headless-pinned-binary', 'previews-for-declared-apps']) assert.ok(await localOnlyTrialCaseReason(repoRoot, id), `${id} has a local-only reason`);
-  for (const id of ['smoke', 'create-work-item']) assert.equal(await localOnlyTrialCaseReason(repoRoot, id), null, `${id} has no local-only reason`);
+  for (const id of ['smoke', 'work-item-intake']) assert.equal(await localOnlyTrialCaseReason(repoRoot, id), null, `${id} has no local-only reason`);
 });

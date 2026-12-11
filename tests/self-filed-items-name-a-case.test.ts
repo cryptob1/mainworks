@@ -36,7 +36,7 @@ useTestStore('self-filed-items-name-a-case', {}, ctx => {
 
 const selfFiled = () => [
   ['the post-merge follow-up', postMergeFollowUp(delivered, sha('b'), finding, 0)],
-  ['the onboarding item', onboardingWorkRequest(sha('c'), ['test', 'typecheck'], 'create-work-item')],
+  ['the onboarding item', onboardingWorkRequest(sha('c'), ['test', 'typecheck'], 'work-item-intake')],
 ] as const;
 
 test('unit:self-filed-items-name-a-case — a post-merge follow-up and onboarding work are each accepted and name a case that exists on the head', async () => {

@@ -27,9 +27,9 @@ import { mainworksRepository } from '../src/release.js';
 
 
 // GY-2969: Mainworks's own mainworks.json declares e2e.serve, so its user-facing items can carry
-// e2e: proofs. AC-1: the declared command serves this head's control plane and create-work-item
+// e2e: proofs. AC-1: the declared command serves this head's control plane and work-item-intake
 // passes against it; stopping it removes its database directory. AC-2: create accepts a feature
-// carrying e2e:create-work-item under this head's policy.
+// carrying e2e:work-item-intake under this head's policy.
 
 const checkout = process.cwd();
 const policy = checkoutRepositoryPolicy(checkout);
@@ -84,7 +84,7 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
   const main = await startServe('e2e-serve', token, port);
   const other = await startServe('e2e-serve-other', `other-${randomUUID()}`, otherPort);
   const { scratch, url } = main;
-  const ids = ['capacity-limit-redispatch', 'create-work-item', 'every-item-owes-e2e', 'board', 'work-item-detail', 'single-case-criterion-warned'];
+  const ids = ['capacity-limit-redispatch', 'work-item-intake', 'every-item-owes-e2e', 'board', 'work-item-detail', 'single-case-criterion-warned'];
   const cases = ids.map(id => {
     const file = `e2e/cases/${id}.json`;
     return { file, definition: parseCase(file, readFileSync(join(checkout, file), 'utf8')) };
@@ -189,12 +189,12 @@ useTestStore('mainworks-e2e-serve', { repository: mainworksRepository }, ctx => 
 });
 after(() => { setRepositoryPolicy(defaultRepositoryPolicy); });
 
-test('unit:mainworks-feature-with-e2e-proof-accepted — create accepts a feature for cryptob1/mainworks whose criterion carries e2e:create-work-item under this head’s policy', async () => {
+test('unit:mainworks-feature-with-e2e-proof-accepted — create accepts a feature for cryptob1/mainworks whose criterion carries e2e:work-item-intake under this head’s policy', async () => {
   setRepositoryPolicy(policy);
-  await defineScenario(store, operator, { id: 'create-work-item', title: 'An operator creates a work item and finds it in the work list', purpose: 'An operator creates a work item',
-    steps: ['POST /api/work', 'GET /api/work'], expected: ['the item is listed'], environment: 'any', runner: 'mainworks-e2e', testPath: 'e2e/cases/create-work-item.json' }, randomUUID());
+  await defineScenario(store, operator, { id: 'work-item-intake', title: 'An operator creates a work item and finds it in the work list', purpose: 'An operator creates a work item',
+    steps: ['POST /api/work', 'GET /api/work'], expected: ['the item is listed'], environment: 'any', runner: 'mainworks-e2e', testPath: 'e2e/cases/work-item-intake.json' }, randomUUID());
   const work = await engine.execute(operator, 'create', null, { title: 'A user-visible change', type: 'feature',
-    criteria: [{ id: 'AC-1', text: 'An operator creates a work item', proofs: ['e2e:create-work-item'] }] }, randomUUID());
+    criteria: [{ id: 'AC-1', text: 'An operator creates a work item', proofs: ['e2e:work-item-intake'] }] }, randomUUID());
   assert.equal(work.type, 'feature');
-  assert.deepEqual(work.criteria[0].proofs, ['e2e:create-work-item']);
+  assert.deepEqual(work.criteria[0].proofs, ['e2e:work-item-intake']);
 });

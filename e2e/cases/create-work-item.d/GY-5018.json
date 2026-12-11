@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "a new repository lands its first release and lead status shows the event-based minutes (GY-5018)",
-  "run": "test ! -e tests/first-item-minutes-in-status.test.ts || node --import tsx tests/helpers/run-tests.ts tests/first-item-minutes-in-status.test.ts",
-  "timeoutSeconds": 300
-}

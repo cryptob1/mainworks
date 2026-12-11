@@ -68,7 +68,7 @@ import { collectUsage } from '../usage-capture.js';
 import { upstreamFiler } from './control-plane.js';
 import { trialRunsDirectory } from '../merge-writer/trial-run.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
-import { mainworksVolumes, measureDiskUseByKind, reclaimMainworksLeftovers, reclaimJobLeftovers, stopOrphanTrialContainers, trialContainerMaxAgeMs } from './disk-headroom.js';
+import { mainworksVolumes, measureDiskUseByKind, reclaimMainworksLeftovers, reclaimJobLeftovers, stopOrphanTrialContainers, sweepTrialCheckouts, trialContainerMaxAgeMs } from './disk-headroom.js';
 import { dataDirectory } from '../install/worktree-root.js';
 import { durableTemporaryRoot, trialCheckoutRoots } from '../merge-writer/trial-environment.js';
 import { installDirectory, readInstallRecord } from '../install/secrets.js';
@@ -286,8 +286,10 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     },
     refreshHostHelper: (host, login) => refreshHostHelper(host, { run, login }),
     stopOrphanTrials: () => stopOrphanTrialContainers(run, trialContainerMaxAgeMs(current().run)),
-    // GY-3188: hourly, so the builder and Docker are not asked every cycle.
-    reclaimJobLeftovers: async () => { if (Date.now() - leftoversSweptAt < 3_600_000) return null; leftoversSweptAt = Date.now(); return reclaimJobLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }); },
+    // GY-5750: every pass takes back the trials folders' checkouts no trial holds (a readdir and a few stats).
+    sweepTrialCheckouts: () => sweepTrialCheckouts(),
+    // GY-3188: hourly, so the builder and Docker are not asked every cycle; the trials folders are swept every pass above.
+    reclaimJobLeftovers: async () => { if (Date.now() - leftoversSweptAt < 3_600_000) return null; leftoversSweptAt = Date.now(); return reclaimJobLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' }, checkouts: [] }); },
     usage: master => collectUsage(root, current(), master),
     // GY-3334: hourly, like the job leftovers: the walk reads /proc and every release copy.
     sweepCliReleases: async () => {

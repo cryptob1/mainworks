@@ -145,6 +145,8 @@ export interface DaemonEffects {
   /** Takes back what ended jobs left: owner-gone trial and verification scratch, stopped trial containers with their volumes, unused warm and preview images and build cache older than 12 hours (GY-3188, GY-5100), answering what was removed. */
   /** Null when the hourly sweep is not due. */
   reclaimJobLeftovers?: () => Promise<import('./disk-headroom.js').Reclaimed | null>;
+  /** GY-5750: every pass, the trials folders' checkouts no trial holds (a dead owner's, an unowned hour-old one, a kept build a day unused): what went and the bytes it held. */
+  sweepTrialCheckouts?: () => Promise<{ removed: string[]; bytes: number }>;
   /** Removes the install's CLI release copies nothing uses (GY-3334), answering what went, the bytes freed and the copies left with why. */
   sweepCliReleases?: () => Promise<{ removed: string[]; bytes: number; left: string[] }>;
   /** GY-3553: restamps the served CLI release when its commit stamp names another commit than it holds; what it rewrote, or null. */
