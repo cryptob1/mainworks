@@ -116,6 +116,9 @@ test('e2e:qa-walk-any-app — a deploy of a repository declaring featureMap urls
     ]) }, app.url);
     await w.cycle(w.base);
     assert.equal(w.walks.length, 0, 'the first served commit read is where the walk starts');
+    // A served commit the checkout has not fetched yet is read again next cycle.
+    await w.cycle('f'.repeat(40));
+    assert.equal(w.state.qaWalk.served, w.base, 'an unfetched deploy is not skipped');
     // A deploy that changed no dashboard page: the project's app is still walked.
     const deployed = await w.commit('src/a.ts', '2\n', 'GY-1: orders query');
     await w.cycle(deployed);

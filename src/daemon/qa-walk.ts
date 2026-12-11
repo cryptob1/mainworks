@@ -19,7 +19,9 @@ export async function qaWalkStep(cycle: Pick<Cycle, 'config' | 'state' | 'effect
   const record = await reads.serveRecord?.().catch(() => null);
   const served = record?.commit ?? (await Promise.resolve(effects.servingCommit?.()).catch(() => null)) ?? null;
   const dashboard = config.repository.toLowerCase() === mainworksRepository;
-  if (!dashboard && served && served !== cursor.served) {
+  // A checkout that has not fetched the deploy reads it again next cycle; a commit with no declaration declares no url.
+  const fetched = !dashboard && served && served !== cursor.served && await git(['rev-parse', '--verify', '--quiet', `${served}^{commit}`]).then(() => true, () => false);
+  if (fetched && served) {
     const declared = await readConfigWithName(file => git(['show', `${served}:${file}`])).catch(() => ({ file: configFile, value: 'null' }));
     let pages: string[] = [];
     try { pages = featurePages(JSON.parse(declared.value)); } catch { /* an unparseable declaration declares no url */ }
