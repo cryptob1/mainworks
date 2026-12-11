@@ -124,7 +124,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   record.diagnosticsAt = at;
   // GY-5731: the run's record says which checks passed on their re-run at main's tip, so nothing was filed for them.
   record.diagnosticsRun = { at, outcome: failed.length ? 'failed' : 'passed', reason: failed.length ? `${failed.length} failing: ${failed.join(', ')}`.slice(0, 500) : null, ...(shards?.length ? { shards } : {}),
-    ...(cleared.length ? { passedOnRerun: `${cleared.join(', ')} passed on re-run at ${newest}` } : {}) };
+    ...(cleared.length ? { passedOnRerun: `${cleared.join(', ')} passed on re-run at ${newest}`.slice(-500) } : {}) };
   if (previewCases.length) record.previewCases = Object.fromEntries(previewCases.map(run => [run.case, run]));
   if (onboarding) record.onboarding = onboarding;
   return failed;
