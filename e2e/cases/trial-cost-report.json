@@ -14,7 +14,7 @@
     },
     {
       "kind": "command",
-      "name": "a detached run of a repository with no checks records its cases, cores and wall time, and sums per merged item",
+      "name": "trialCostSummary caps costliest at five, separates median and p90, and batchGatePorts passes distinct selection reasons",
       "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=unit:trial-cost tests/trial-cost.test.ts",
       "timeoutSeconds": 300
     }

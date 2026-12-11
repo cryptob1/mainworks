@@ -35,11 +35,11 @@ export const caseSeconds = (ms: number | undefined) => Math.round(Math.max(0, ms
  * trial's own runs recorded, then each bound e2e case it selected, one entry per case.
  */
 export function reportedCases(cases: readonly TrialCaseCost[], e2e: readonly TrialE2eCase[] | undefined, proofs: readonly string[], reason: string): TrialCaseCost[] {
-  const listed: TrialCaseCost[] = cases.map(entry => ({ ...entry, reason }));
-  for (const proof of proofs) {
+  const listed: TrialCaseCost[] = cases.map(entry => ({ ...entry, reason: entry.reason ?? reason }));
+  for (const proof of new Set(proofs)) {
     const recorded = e2e?.find(one => one.proof === proof);
     const ran = !!recorded && recorded.executed > 0;
-    listed.push({ case: proof.slice('e2e:'.length), reason, ran: ran ? 'run' : 'not run', seconds: ran ? caseSeconds(recorded!.durationMs) : 0 });
+    listed.push({ case: proof.startsWith('e2e:') ? proof.slice('e2e:'.length) : proof, reason, ran: ran ? 'run' : 'not run', seconds: ran ? caseSeconds(recorded!.durationMs) : 0 });
   }
   return listed;
 }
@@ -65,7 +65,8 @@ export function trialCostSummary(runsRoot: string, mergedAt: readonly string[], 
     if (!spec || !within(spec.startedAt as string | undefined)) continue;
     const result = json(files.result);
     if (!result) continue; // a run still going has not spent what it can count
-    runs.push({ cases: ((result.run as { cases?: TrialCaseCost[] } | undefined)?.cases ?? []), cores: typeof result.cores === 'number' ? result.cores : 0,
+    const rawCases = (result.run as { cases?: unknown } | undefined)?.cases;
+    runs.push({ cases: Array.isArray(rawCases) ? rawCases as TrialCaseCost[] : [], cores: typeof result.cores === 'number' ? result.cores : 0,
       wallMs: typeof result.wallMs === 'number' ? Math.max(0, result.wallMs) : 0, verdict: result.ok === true });
   }
   const merges = mergedAt.filter(within).length;
@@ -77,11 +78,11 @@ export function trialCostSummary(runsRoot: string, mergedAt: readonly string[], 
   const byCase = new Map<string, TrialCostCase>();
   for (const run of runs) for (const entry of run.cases) {
     const cost = byCase.get(entry.case) ?? { case: entry.case, seconds: 0, selected: 0, reasons: {} };
-    const reason = entry.reason ?? 'trial';
-    byCase.set(entry.case, { ...cost, seconds: round1(cost.seconds + entry.seconds), selected: cost.selected + 1, reasons: { ...cost.reasons, [reason]: (cost.reasons[reason] ?? 0) + 1 } });
+    const reason = entry.reason ?? 'trial', seconds = typeof entry.seconds === 'number' && Number.isFinite(entry.seconds) ? Math.max(0, entry.seconds) : 0;
+    byCase.set(entry.case, { ...cost, seconds: round1(cost.seconds + seconds), selected: cost.selected + 1, reasons: { ...cost.reasons, [reason]: (cost.reasons[reason] ?? 0) + 1 } });
   }
-  // The costliest first; cases at the same cost by name, so the five are the same whenever the numbers are.
-  const costliest = [...byCase.values()].sort((a, b) => b.seconds - a.seconds || a.case.localeCompare(b.case)).slice(0, 5);
+  // The costliest first; cases at the same cost by selection count then name, so the five are the same whenever the numbers are.
+  const costliest = [...byCase.values()].sort((a, b) => b.seconds - a.seconds || b.selected - a.selected || a.case.localeCompare(b.case)).slice(0, 5);
   const line = `${coreHoursPerMergedItem === null ? 'No merged item in the last 24 h, so no core-hours per merged item' : `${coreHoursPerMergedItem} core-hours per merged item over ${plural(merges, 'merged item')}`}`
     + ` (${plural(runs.length, 'trial')} spent ${coreHours} core-hours${withoutVerdict ? `, ${withoutVerdict} without a verdict` : ''}); ${plural(median, 'case')} per trial at the median, ${p90} at p90`
     + `${costliest.length ? `; costliest: ${costliest.map(entry => `${entry.case} ${entry.seconds} s over ${plural(entry.selected, 'selection')}`).join(', ')}` : ''}`;

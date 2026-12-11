@@ -149,10 +149,10 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const run = input.run ?? defaultChildRun, now = input.now ?? Date.now, startedAt = now(), deadline = startedAt + input.timeoutMs;
   let signal = input.signal, joined: Promise<void> | undefined; const log: string[] = [], e2e: TrialE2eCase[] = []; // GY-4881: the gate's lanes share one signal, and its verdict awaits `joined`, the e2e lane's end
   let e2eDone = false, e2eShare: { cases: number; remote: number } | undefined, testCache = { cached: 0, ran: 0 };
-  // GY-5752: the cases this attempt selected, each with whether it ran or came from the test-result cache and how long it took.
-  const selectedCases = new Map<string, { ran: 'run' | 'reused'; durationMs?: number }>();
-  const noteCases = (files: Iterable<string>, ran: 'run' | 'reused') => {
-    for (const file of files) { const known = selectedCases.get(file); if (known?.ran === 'run' && ran === 'reused') continue; selectedCases.set(file, { ran, ...(known?.durationMs !== undefined ? { durationMs: known.durationMs } : {}) }); }
+  // GY-5752: the cases this attempt selected, each with why it was selected (when narrower than the trial's own reason), whether it ran or came from the test-result cache, and how long it took.
+  const selectedCases = new Map<string, { ran: 'run' | 'reused'; durationMs?: number; reason?: string }>();
+  const noteCases = (files: Iterable<string>, ran: 'run' | 'reused', reason?: string) => {
+    for (const file of files) { const known = selectedCases.get(file); if (known?.ran === 'run' && ran === 'reused') continue; selectedCases.set(file, { ran, ...(known?.durationMs !== undefined ? { durationMs: known.durationMs } : {}), ...(reason ?? known?.reason ? { reason: reason ?? known?.reason } : {}) }); }
   };
   const remaining = () => Math.max(1000, deadline - now()), tail = () => log.join('\n').slice(-tailLength);
   const isTimedOut = (error: unknown) => !!(error as { timedOut?: boolean }).timedOut;
@@ -365,6 +365,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         continue;
       }
       files++;
+      const checkAt = now();
       const useRemoteCheck = !localOnly && !!remoteTrial && !check.services?.length && await remoteTrialReady(check.check);
       enterStep(stepLabelFor(`tests: ${check.check}`, localOnly || !useRemoteCheck));
       const ran = useRemoteCheck
@@ -372,6 +373,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         : (!localOnly && check.services?.length ? await onHost(check) : null) ?? await runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : `local-only check ${check.check}`, () => withServices(check, () => onThisMachine(() => child('tests', check.argv[0]!, check.argv.slice(1)))));
       if ('services' in ran) { failServices(check.check, ran.services); break; }
       if (hostEnded(ran)) throw runnerFailure('tests', ran);
+      selectedCases.set(check.check, { ran: 'run', durationMs: Math.max(0, now() - checkAt), ...(requestedChecks.has(check.check) ? { reason: 'bound check' } : check.paths ? { reason: 'path match' } : {}) });
       if (!ran.ok) {
         checkResults[check.check] = 'fail';
         const parsed = repositoryCheckFailure(ran.out);
@@ -456,7 +458,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     let files = selected;
     try { if (input.selectFiles && !reruns) files = await input.selectFiles(selected, remaining()); }
     catch (error) { if (isTimedOut(error)) throw timeoutError('selection'); throw runnerFailure('selection', endedOf(error, output(error))); }
-    noteCases(files, 'run');
+    const selectedSet = new Set(selected);
+    noteCases(files.filter(file => selectedSet.has(file)), 'run');
+    noteCases(files.filter(file => !selectedSet.has(file)), 'run', 'bound proof');
     const counted = new Set([...files, ...cached]).size;
     if (dependencies) testCache = { cached: testCache.cached + counted - files.length, ran: testCache.ran + files.length };
     if (!files.length) return result({ passed: counted, failed: [], files: counted });
@@ -585,6 +589,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const fileDurations = settledShards.flatMap(settled => settled ? durationRecords(settled.records) : []);
       // GY-5752: a file the shards recorded a run for ran; the rest of the selected files never started.
       for (const { file, durationMs } of fileDurations) { const known = selectedCases.get(file); if (known) selectedCases.set(file, { ...known, durationMs }); }
+      for (const settled of settledShards) if (settled) for (const file of [...settled.passed, ...settled.group.failed]) { const known = selectedCases.get(file); if (known && known.durationMs === undefined) selectedCases.set(file, { ...known, durationMs: 0 }); }
       if (input.onMetrics) {
         const shardsPerHost: Record<string, number> = {};
         for (const host of placement.ran) { const name = host === 'local' ? hostname() : host; shardsPerHost[name] = (shardsPerHost[name] ?? 0) + 1; }
@@ -618,6 +623,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       failingOutput.length && log.join('\n').length > tailLength ? failureTail(failingOutput) : tail()), ...(slowest ? { slowest } : {}) };
   };
   const runBody = async (): Promise<TrialRun> => {
+    selectedCases.clear();
     const early = await scan() ?? await installAndBuild({ remote: remoteTrial !== null });
     if (early) return early;
     let preMerge: TrialCheckDeclaration[] | null = null;
@@ -688,5 +694,5 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     throw cleanup;
   }
   if ('error' in settled) throw settled.error;
-  return { ...settled.verdict, ...(selectedCases.size ? { cases: [...selectedCases].map(([file, entry]): TrialCaseCost => ({ case: file, ran: entry.durationMs === undefined ? 'not run' : entry.ran, seconds: entry.ran === 'run' ? caseSeconds(entry.durationMs) : 0 })) } : {}) };
+  return { ...settled.verdict, ...(selectedCases.size ? { cases: [...selectedCases].map(([file, entry]): TrialCaseCost => ({ case: file, ...(entry.reason ? { reason: entry.reason } : {}), ran: entry.ran === 'reused' ? 'reused' : entry.durationMs === undefined ? 'not run' : 'run', seconds: entry.ran === 'run' && entry.durationMs !== undefined ? caseSeconds(entry.durationMs) : 0 })) } : {}) };
 }
