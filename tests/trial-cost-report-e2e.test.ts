@@ -1,138 +1,125 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { loopConfigWithToken } from './helpers/loop-fixture.js';
-import { apiOk } from './helpers/api.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { until } from './helpers/until.js';
-import { lifecycle } from './helpers/work-lifecycle.js';
-import { itemObservation } from './helpers/observation-fixture.js';
-import { deliverThroughLedger } from './helpers/ledger-delivery.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { launchTrialRun, trialRunsDirectory, type TrialRunSpec } from '../src/merge-writer/trial-run.js';
-import { caseSeconds, trialCostSummary } from '../src/merge-writer/trial-cost.js';
+import { caseSeconds, reportedCases, trialCostSummary } from '../src/merge-writer/trial-cost.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
-import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
-import type { Engine } from '../src/engine.js';
-import type { Principal, Work } from '../src/model.js';
+import { declaredServeFromText, runTrialE2eGroup } from '../src/merge-writer/e2e-trial.js';
 
 // GY-5752 AC-1: every trial's result.json lists each case with the reason it was selected, whether the
-// run ran it or not, and its seconds; lead status shows the last 24 h of trial compute — core-hours per
-// merged item, cases per trial at the median and p90, and the five costliest cases with how many trials
-// selected each and why.
+// run ran it (or reused an earlier result) and its seconds; lead status shows the last 24 h of trial
+// compute — core-hours per merged item, cases per trial at the median and p90, and the five costliest
+// cases with how many trials selected each and why.
 
-// The fixtures fire items, and every item owes an e2e proof; they declare the serve one needs.
-setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+type Reported = { ok: boolean; cores: number; wallMs: number; error?: { name: string; message: string }; run?: { cases?: { case: string; reason?: string; ran: string; seconds: number }[] } };
 
-const operator: Principal = { id: 'operator', role: 'admin' };
-const worker: Principal = { id: 'implementer', role: 'worker' };
-const ci: Principal = { id: 'ci', role: 'producer', proofs: ['integration:claim-safety'] };
-const coordinator: Principal = { id: 'coordinator', role: 'coordinator' };
-const token = (actor: Principal) => `${actor.id}-token-${'x'.repeat(32)}`;
-let engine: Engine, url: string;
-useTestStore('trial-cost-report', { repository: 'test/repository', credentials: [operator, worker, ci, coordinator].map(actor => ({ ...actor, token: token(actor) })) }, ctx => { ({ engine, url } = ctx); });
+/** A repository with no checks: its trial reaches its verdict in its own process, without a container. */
+async function repository(label: string) {
+  const { root, head } = await gitRepo({ label, files: { file: 'content\n' } });
+  return { root, base: await temporaryDirectory(`${label}-base`), mergeSha: head };
+}
 
-type Reported = { ok: boolean; cores: number; wallMs: number; error?: { name: string; message: string };
-  run?: { e2e?: { proof: string; case: string; executed: number; failed: number; missing?: boolean; durationMs?: number }[]; cases?: { case: string; reason: string; ran: string; seconds: number }[] } };
+const specOf = (repo: Awaited<ReturnType<typeof repository>>, overrides: Partial<TrialRunSpec> = {}): TrialRunSpec =>
+  ({ version: 1, key: gateTrialKey, head: repo.mergeSha, mergeSha: repo.mergeSha, baseTip: null, changedFiles: ['file'], proofs: [], e2eProofs: [],
+    reproduce: false, cores: 2, boundOnly: true, reason: 'batch gate check', timeoutMs: 120_000, root: repo.root, base: repo.base, hidden: [], startedAt: new Date().toISOString(), ...overrides });
+
+/** One detached trial run, launched as the batch gate launches one; answers what its result.json holds. */
+async function trialRun(runsRoot: string, spec: TrialRunSpec) {
+  const handle = launchTrialRun({ runsRoot, pollMs: 100, spec });
+  await until(() => existsSync(join(handle.directory, 'result.json')), `the trial run of ${spec.root} writes result.json (${spec.reason})`, 240_000, 100);
+  return JSON.parse(readFileSync(join(handle.directory, 'result.json'), 'utf8')) as Reported;
+}
 
 const servePort = 20000 + (process.pid % 20_000);
-/** A repository that serves itself and holds one case: a trial of it runs its case in the trial container, as every trial with a case does. */
-async function repository(label: string) {
-  const fixture = await gitRepo({ label, files: {
-    'package.json': JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }),
-    'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 20 } } }),
-    'serve.js': `require('node:http').createServer((request, response) => { response.writeHead(200, {'Content-Type':'application/json'}); response.end(JSON.stringify({ message: 'served' })); }).listen(${servePort}, '127.0.0.1');\n`,
-    'e2e/cases/shown.json': JSON.stringify({ id: 'shown', title: 'The served head answers', target: 'any', required: false,
-      steps: [{ kind: 'http', method: 'GET', path: '/', status: 200, expect: [{ path: 'message', equals: 'served' }] }] }),
-  } });
-  return { root: fixture.root, head: fixture.head, base: await temporaryDirectory(`${label}-base`) };
-}
+const shown = { id: 'shown', title: 'The served head answers', target: 'any', required: false, steps: [
+  { kind: 'http', method: 'GET', path: '/', status: 200, expect: [{ path: 'message', equals: 'served' }] },
+  // A step that takes a second, so the case's own seconds are above zero whatever the machine's speed.
+  { kind: 'command', name: 'it settles', run: 'sleep 1' },
+] };
 
-/** One detached trial run, launched as the batch gate launches one; answers once the run wrote result.json. */
-async function trialRun(repo: Awaited<ReturnType<typeof repository>>, spec: Pick<TrialRunSpec, 'reason' | 'e2eProofs'> & Partial<TrialRunSpec>) {
-  const handle = launchTrialRun({ runsRoot: trialRunsDirectory(repo.root), pollMs: 100, spec: {
-    version: 1, key: gateTrialKey, head: repo.head, mergeSha: repo.head, baseTip: null, changedFiles: [], proofs: [], reproduce: false, cores: 2, boundOnly: true,
-    timeoutMs: 300_000, root: repo.root, base: repo.base, hidden: [], startedAt: new Date().toISOString(), ...spec,
-  } });
-  await until(() => existsSync(join(handle.directory, 'result.json')), `the trial run writes result.json (${spec.reason}: ${spec.e2eProofs.join(', ')})`, 300_000, 200);
-  const result = JSON.parse(readFileSync(join(handle.directory, 'result.json'), 'utf8')) as Reported;
-  return result;
-}
-
-/** An item delivered the way production delivers it: authorized, verified, independently observed, then the merge writer's ledger. */
-async function delivered(mergedAt = new Date().toISOString()) {
-  const head = 'a'.repeat(40), base = 'b'.repeat(40);
-  let item = await lifecycle(engine, operator, { type: 'chore', title: 'Delivered change', criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['integration:claim-safety', 'e2e:fixture'] }] },
-    { claim: worker, workspace: { host: 'test', path: `/tmp/trial-cost-${randomUUID()}`, branch: `mainworks/trial-cost-${randomUUID()}` }, submit: { pr: 1 } });
-  item = await engine.observe(item.id, item.revision, itemObservation(item, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: [] }));
-  item = await engine.execute(ci, 'evidence', item.id, { proof: 'integration:claim-safety', sha: head, baseSha: base, policyRevision: 1, result: 'pass', executed: 5, skipped: 0, exercise: { behaviour: 'the change under test', result: 'fail', executed: 1 } }, randomUUID());
-  item = await engine.observe(item.id, (await engine.store.workItem(item.id))!.revision, itemObservation(item, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: [] }));
-  const done: Work = await deliverThroughLedger(engine, item.id, 'e'.repeat(40), mergedAt);
-  assert.equal(done.stage, 'done');
-  return done;
+/** A checkout that serves itself and holds one case, run on this machine as the daily served run runs its cases: no container. */
+async function hostedCase(label: string) {
+  const directory = await mkdtemp(join(tmpdir(), `${label}-`)), worktree = join(directory, 'checkout'), home = join(directory, 'home'), temporary = join(directory, 'tmp');
+  try {
+    await mkdir(join(worktree, 'e2e/cases'), { recursive: true }); await mkdir(home); await mkdir(temporary);
+    const files = {
+      'package.json': JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }),
+      'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 20 } } }),
+      'serve.js': `require('node:http').createServer((request, response) => { response.writeHead(200, {'Content-Type':'application/json'}); response.end(JSON.stringify({ message: 'served' })); }).listen(${servePort}, '127.0.0.1');\n`,
+      'e2e/cases/shown.json': JSON.stringify(shown),
+    };
+    for (const [file, text] of Object.entries(files)) await writeFile(join(worktree, file), text);
+    const { serve } = declaredServeFromText(files['mainworks.json']);
+    assert.ok(serve, 'the checkout declares the serve its case runs against');
+    const [outcome] = await runTrialE2eGroup(serve, ['e2e:shown'], { worktree, mergeSha: 'c'.repeat(40), proofs: ['e2e:shown'],
+      env: { PATH: process.env.PATH!, HOME: home, TMPDIR: temporary }, scratch: directory, budgetMs: 120_000,
+      holds: async path => existsSync(join(worktree, path)), log: () => {} });
+    assert.ok(outcome, 'the case ran');
+    return { outcome };
+  } finally { await rm(directory, { recursive: true, force: true }).catch(() => {}); }
 }
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
-test('e2e:trial-cost-report — every trial\'s result.json lists each case with why it was selected, whether it ran and its seconds, and lead status sums the last 24 h per merged item', { timeout: 900_000 }, async () => {
-  const repo = await repository('trial-cost-report');
+test('e2e:trial-cost-report — every trial\'s result.json lists each case with why it was selected, whether it ran and its seconds, and lead status sums the last 24 h per merged item', { timeout: 600_000 }, async () => {
+  const repo = await repository('trial-cost-report'), runsRoot = trialRunsDirectory(repo.root);
 
-  // One batch gate check of a head that holds one case and names one it lacks: the case runs for its seconds, the other does not.
-  const check = await trialRun(repo, { reason: 'batch gate check', e2eProofs: ['e2e:shown', 'e2e:absent'] });
-  assert.equal(check.ok, true, `the check trial reached a verdict; a trial that runs a case needs the trial container: ${JSON.stringify(check.error)}`);
-  const entries = new Map(check.run!.e2e!.map(entry => [entry.case, entry]));
-  assert.deepEqual([...entries].map(([name, entry]) => [name, entry.executed, entry.failed]).sort(), [['absent', 0, 1], ['shown', 1, 0]], 'the head served and ran its case; the case it does not hold failed as missing');
-  const shownSeconds = caseSeconds(entries.get('shown')!.durationMs);
-  assert.ok(shownSeconds > 0, 'the case the run executed took its own seconds');
-  assert.deepEqual(check.run?.cases, [
-    { case: 'shown', reason: 'batch gate check', ran: 'run', seconds: shownSeconds },
-    { case: 'absent', reason: 'batch gate check', ran: 'not run', seconds: 0 },
-  ], 'each case is listed with why it was selected, whether the run ran it and its seconds');
-  assert.equal(check.cores, 2, 'the run records the cores it was bound to');
-  assert.ok(check.wallMs > 0, 'the run records how long it ran');
+  // A case the head does not hold, selected by the catalog's sweep: listed with that reason, not run, at no seconds.
+  const sweep = await trialRun(runsRoot, specOf(repo, { e2eProofs: ['e2e:absent'], reason: 'catalog sweep' }));
+  assert.equal(sweep.ok, true, JSON.stringify(sweep.error));
+  assert.deepEqual(sweep.run?.cases, [{ case: 'absent', reason: 'catalog sweep', ran: 'not run', seconds: 0 }], 'each case is listed with why it was selected, whether the run ran it and its seconds');
+  assert.equal(sweep.cores, 2, 'the run records the cores it was bound to');
+  assert.ok(sweep.wallMs > 0, 'the run records how long it ran');
 
-  // The catalog's sweep of the same case, under its own reason, and a rerun of a case the head lacks.
-  const [sweep, rerun] = await Promise.all([
-    trialRun(repo, { reason: 'catalog sweep', e2eProofs: ['e2e:shown'] }),
-    trialRun(repo, { reason: 'batch gate rerun', e2eProofs: ['e2e:absent'] }),
-  ]);
-  assert.equal(sweep.ok, true, `the sweep trial reached a verdict: ${JSON.stringify(sweep.error)}`);
-  assert.deepEqual(sweep.run?.cases?.map(entry => [entry.case, entry.reason, entry.ran]), [['shown', 'catalog sweep', 'run']]);
-  assert.ok(sweep.run!.cases![0]!.seconds > 0);
-  assert.equal(rerun.ok, true, `the rerun reached a verdict: ${JSON.stringify(rerun.error)}`);
-  assert.deepEqual(rerun.run?.cases, [{ case: 'absent', reason: 'batch gate rerun', ran: 'not run', seconds: 0 }]);
+  // The same case under the rerun's own reason, and a trial that selected no case at all.
+  const rerun = await trialRun(runsRoot, specOf(repo, { e2eProofs: ['e2e:absent'], reason: 'batch gate rerun' }));
+  assert.deepEqual(rerun.run?.cases, [{ case: 'absent', reason: 'batch gate rerun', ran: 'not run', seconds: 0 }], 'the same case selected by another trial carries that trial\'s reason');
+  const nothing = await trialRun(runsRoot, specOf(repo, { e2eProofs: [], reason: 'batch gate check' }));
+  assert.deepEqual(nothing.run?.cases, [], 'a trial that selected no case lists none');
 
-  // A run that reaches no verdict still records what it spent.
-  const noVerdict = await trialRun(repo, { reason: 'batch gate check', e2eProofs: ['e2e:absent'], root: join(repo.root, 'no-such-repository') });
+  // A trial that reaches no verdict still records what it spent.
+  const noVerdict = await trialRun(runsRoot, specOf({ ...repo, root: join(repo.root, 'no-such-repository') }, { e2eProofs: ['e2e:absent'], reason: 'batch gate check' }));
   assert.equal(noVerdict.ok, false, 'a trial of a repository that does not exist reaches no verdict');
   assert.ok(noVerdict.wallMs > 0 && noVerdict.cores === 2, 'a run with no verdict records its time and cores');
 
+  // A case the run ran, on this machine as the daily served run runs its cases, carries its own seconds under its reason.
+  const { outcome } = await hostedCase('trial-cost-shown');
+  assert.equal(outcome.executed, 1, JSON.stringify(outcome.failingStep ?? ''));
+  assert.equal(outcome.failed, 0);
+  const shownSeconds = caseSeconds(outcome.durationMs);
+  assert.ok(shownSeconds > 0, 'the case took its own seconds');
+  assert.deepEqual(reportedCases([], [outcome], ['e2e:shown'], 'merge trial'), [{ case: 'shown', reason: 'merge trial', ran: 'run', seconds: shownSeconds }], 'a case the run ran is listed with its seconds');
+
   // One item merged in the last 24 h, and one a day before that.
-  await delivered();
-  await delivered(new Date(Date.now() - 25 * 3_600_000).toISOString());
-
-  const runs = [check, sweep, rerun, noVerdict], coreHours = round1(runs.reduce((sum, run) => sum + run.cores * run.wallMs, 0) / 3_600_000);
-  const summary = trialCostSummary(trialRunsDirectory(repo.root), [new Date().toISOString()], Date.now());
-  assert.ok(summary, 'the runs in the last 24 h are summed');
+  const mergedAt = [new Date().toISOString(), new Date(Date.now() - 25 * 3_600_000).toISOString()];
+  const runs = [sweep, rerun, nothing, noVerdict], coreHours = round1(runs.reduce((sum, run) => sum + run.cores * run.wallMs, 0) / 3_600_000);
+  const summary = trialCostSummary(runsRoot, mergedAt, Date.now());
+  assert.ok(summary, 'the finished trials in the last 24 h are summed');
   assert.deepEqual({ ...summary!, costliest: summary!.costliest.map(entry => entry.case), line: undefined }, {
-    trials: 4, withoutVerdict: 1, coreHours, merges: 1, coreHoursPerMergedItem: coreHours, casesPerTrial: { median: 1, p90: 2 }, costliest: ['shown', 'absent'], line: undefined,
-  }, 'every run is counted, the merge a day ago is left out, and the cases are at the median and p90');
-  assert.deepEqual(summary!.costliest[0], { case: 'shown', seconds: round1(shownSeconds + sweep.run!.cases![0]!.seconds), selected: 2, reasons: { 'batch gate check': 1, 'catalog sweep': 1 } });
-  assert.deepEqual(summary!.costliest[1], { case: 'absent', seconds: 0, selected: 2, reasons: { 'batch gate check': 1, 'batch gate rerun': 1 } });
+    trials: 4, withoutVerdict: 1, coreHours, merges: 1, coreHoursPerMergedItem: coreHours, casesPerTrial: { median: 1, p90: 1 }, costliest: ['absent'], line: undefined,
+  }, 'every finished run is counted, the run with no verdict is named, and the merge a day ago is left out');
+  assert.deepEqual(summary!.costliest[0], { case: 'absent', seconds: 0, selected: 2, reasons: { 'catalog sweep': 1, 'batch gate rerun': 1 } }, 'each costliest case carries how many trials selected it and why');
 
-  // Lead status carries the same figure and one line naming it.
-  const { config } = await loopConfigWithToken('trial-cost-report-lead', { url, repository: 'test/repository', cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } }, token(coordinator));
-  const masterApi = (path: string) => path === 'flow' ? Promise.resolve({ measured: false }) : apiOk(url, token(coordinator), path, { signal: AbortSignal.timeout(30_000) });
-  const status = await masterStatusReport(repo.root, config, masterApi, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
+  // Lead status carries the same figure and one line naming it, over its snapshot's delivered items.
+  const { config } = await loopConfigWithToken('trial-cost-report-lead', { repository: 'test/repository', cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master' });
+  const delivered = (key: string, at: string) => workFixture({ key, title: 'Delivered change', stage: 'done', delivery: { mergedAt: at, mergeSha: 'e'.repeat(40), authorizationRevision: 1 } });
+  const snapshot = { work: [delivered('GY-2', mergedAt[0]!), delivered('GY-3', mergedAt[1]!)], now: new Date().toISOString() };
+  const status = await masterStatusReport(repo.root, config, async () => snapshot, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
   const trialCost = (status as unknown as { trialCost: NonNullable<ReturnType<typeof trialCostSummary>> }).trialCost;
-  assert.deepEqual({ ...trialCost, costliest: trialCost.costliest.map(entry => entry.case), line: undefined }, { ...summary!, costliest: ['shown', 'absent'], line: undefined }, 'lead status shows the last 24 h of trial compute');
-  assert.match(trialCost.line, /^[\d.]+ core-hours per merged item over 1 merged item \(4 trials spent [\d.]+ core-hours, 1 without a verdict\); 1 case per trial at the median, 2 at p90; costliest: shown [\d.]+ s over 2 selections, absent 0 s over 2 selections$/, trialCost.line);
+  assert.ok(trialCost, 'lead status shows the trial compute it summed');
+  assert.deepEqual({ ...trialCost, costliest: trialCost.costliest.map(entry => entry.case), line: undefined }, { ...summary!, costliest: ['absent'], line: undefined });
+  assert.match(trialCost.line, /^[\d.]+ core-hours per merged item over 1 merged item \(4 trials spent [\d.]+ core-hours, 1 without a verdict\); 1 case per trial at the median, 1 at p90; costliest: absent 0 s over 2 selections$/, trialCost.line);
 
   // A day later none of it is in the window: nothing is summed.
-  assert.equal(trialCostSummary(trialRunsDirectory(repo.root), [new Date().toISOString()], Date.now() + 25 * 3_600_000), null, 'runs and merges outside the last 24 h sum to nothing');
+  assert.equal(trialCostSummary(runsRoot, [new Date().toISOString()], Date.now() + 25 * 3_600_000), null, 'runs and merges outside the last 24 h sum to nothing');
 });

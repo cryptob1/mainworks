@@ -72,7 +72,8 @@ export function trialCostSummary(runsRoot: string, mergedAt: readonly string[], 
   if (!runs.length && !merges) return null;
   const hours = runs.reduce((sum, run) => sum + run.cores * run.wallMs, 0) / 3_600_000, coreHours = round1(hours), withoutVerdict = runs.filter(run => !run.verdict).length;
   const coreHoursPerMergedItem = merges ? round1(hours / merges) : null;
-  const counts = runs.map(run => run.cases.length).sort((a, b) => a - b), median = nearestRank(counts, 0.5), p90 = nearestRank(counts, 0.9);
+  // A run that reached no verdict recorded no case, so only the runs that did say how many cases a trial costs.
+  const counts = runs.filter(run => run.verdict).map(run => run.cases.length).sort((a, b) => a - b), median = nearestRank(counts, 0.5), p90 = nearestRank(counts, 0.9);
   const byCase = new Map<string, TrialCostCase>();
   for (const run of runs) for (const entry of run.cases) {
     const cost = byCase.get(entry.case) ?? { case: entry.case, seconds: 0, selected: 0, reasons: {} };
