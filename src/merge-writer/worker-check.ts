@@ -83,7 +83,6 @@ export async function reachedReleaseCases(root: string, head: string, changedFil
   return core.filter(id => runs.get(id)!.some(run => changedFiles.some(file => namings(file).some(text => run.includes(text))) || testsOf(run).some(test => reading.has(test))));
 }
 
-
 /** GY-5799: the checks main's latest release check saw fail. A case it names red is the browser spec a Builder's browser check names, so both are known. */
 function knownRedOnMain(root: string): Set<string> {
   const record = readGateRecord(gateRecordPath(root)), known = new Set<string>();
