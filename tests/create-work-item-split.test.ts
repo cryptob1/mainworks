@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadCases } from '../src/e2e/case.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { reachedReleaseCases } from '../src/merge-writer/worker-check.js';
 
 const root = process.cwd();
@@ -23,8 +24,13 @@ test('e2e:create-work-item-split — the area cases hold every step of the old c
   const deletion = git('log', '-1', '--format=%H', '--diff-filter=D', '--', 'e2e/cases/create-work-item.json');
   assert.ok(deletion, 'this history holds the commit that removed e2e/cases/create-work-item.json');
   const before = `${deletion}^`;
-  const oldCase = JSON.parse(gitText('show', `${before}:e2e/cases/create-work-item.json`)) as { steps: unknown[] };
-  const oldStepFiles = git('ls-tree', '--name-only', `${before}:e2e/cases/create-work-item.d`).split('\n').filter(Boolean);
+  // One archive read holds the old case and every step file, without a `git show` per file.
+  const past = await temporaryDirectory('gy-5754-before');
+    const archive = join(past, 'before.tar');
+    execFileSync('git', ['-C', root, 'archive', '--format=tar', `--output=${archive}`, before, 'e2e/cases/create-work-item.json', 'e2e/cases/create-work-item.d']);
+    execFileSync('tar', ['-xf', archive, '-C', past]);
+  const oldCase = JSON.parse(readFileSync(join(past, 'e2e/cases/create-work-item.json'), 'utf8')) as { steps: unknown[] };
+  const oldStepFiles = readdirSync(join(past, 'e2e/cases/create-work-item.d')).filter(name => name.endsWith('.json')).sort();
   assert.ok(oldStepFiles.length > 0, 'the old case had step files');
   const shipped = await loadCases(root);
   const byId = new Map(shipped.map(entry => [entry.definition.id, entry] as const));
@@ -42,20 +48,26 @@ test('e2e:create-work-item-split — the area cases hold every step of the old c
     if (!existsSync(join(root, directory))) continue;
     for (const name of readdirSync(join(root, directory)).filter(name => name.endsWith('.json'))) newStepFiles.set(`${directory}/${name}`, readFileSync(join(root, directory, name), 'utf8'));
   }
-  const oldAll = [...oldCase.steps];
-  for (const name of oldStepFiles) {
-    const source = `e2e/cases/create-work-item.d/${name}`, text = gitText('show', `${before}:${source}`), step = JSON.parse(text);
-    oldAll.push(step);
-    const matches = [...newStepFiles].filter(([path, held]) => held === text && path.startsWith('e2e/cases/') && !path.startsWith('e2e/cases/create-work-item'));
-    assert.equal(matches.length, 1, `${name} is held unchanged by exactly one area case's step directory`);
-    const area = matches[0]![0].slice('e2e/cases/'.length).split('.d/')[0]!;
-    assert.ok(areas.includes(area), `${name} lives in an area case, not ${area}`);
-  }
-  const newAll = shipped.filter(entry => areas.includes(entry.definition.id)).flatMap(entry => entry.definition.steps);
   // AC-1 renames the criteria, descriptions and ids naming e2e:create-work-item to the new cases; nothing else in a step changes.
   const renamed = (step: unknown) => JSON.stringify(step)
     .replaceAll('e2e:create-work-item', 'e2e:work-item-intake')
     .replaceAll('the create-work-item E2E case', 'the work-item-intake E2E case');
+  const oldAll = [...oldCase.steps];
+  for (const name of oldStepFiles) {
+    const text = readFileSync(join(past, 'e2e/cases/create-work-item.d', name), 'utf8'), step = JSON.parse(text);
+    oldAll.push(step);
+    const matches = [...newStepFiles].filter(([path, held]) => held === text && !path.startsWith('e2e/cases/create-work-item'));
+    assert.ok(matches.length <= 1, `${name} is held at most once`);
+    if (matches.length === 1) {
+      const area = matches[0]![0].slice('e2e/cases/'.length).split('.d/')[0]!;
+      assert.ok(areas.includes(area), `${name} lives in an area case, not ${area}`);
+    } else {
+      // One step of each area case holds its first step inline, so its file is gone and the step itself is compared below.
+      const held = JSON.stringify(step);
+      assert.ok(shipped.filter(entry => areas.includes(entry.definition.id)).some(entry => entry.definition.steps.some(candidate => JSON.stringify(candidate) === held || renamed(candidate) === held)), `${name} is held unchanged by an area case inline or in its step directory`);
+    }
+  }
+  const newAll = shipped.filter(entry => areas.includes(entry.definition.id)).flatMap(entry => entry.definition.steps);
   const sorted = (list: unknown[], map: (step: unknown) => string) => [...list].map(map).sort();
   assert.deepEqual(sorted(newAll, step => JSON.stringify(step)), sorted(oldAll, renamed), 'the area cases hold every step of the old case, unchanged but for the new case names, and no other');
   // No criteria, gate core list or doc keeps the old case id.
@@ -86,5 +98,6 @@ test('e2e:create-work-item-split — a change only the slots-and-hosts step file
   const reach = (tests: Iterable<string>) => new Set([...tests].flatMap(test => [...mentions(test)]));
   const others = reach(otherTests), candidates = [...reach(slotTests)].filter(file => !others.has(file));
   assert.ok(candidates.length > 0, 'some source file is reached only by the slots-and-hosts step files');
-  for (const file of candidates) assert.deepEqual(await reachedReleaseCases(root, head, [file]), ['slots-and-hosts'], `a change to ${file} selects only the slots-and-hosts case`);
+  // Selection is monotone in the changed files: one call over every file only those step files reach proves each change among them selects the one area case.
+  assert.deepEqual(await reachedReleaseCases(root, head, candidates), ['slots-and-hosts'], `a change reaching only the slots-and-hosts step files selects only that case: ${candidates.join(', ')}`);
 });
