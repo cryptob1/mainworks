@@ -151,7 +151,7 @@ test(`${proof} — a changed module runs only the cases reaching it, while a las
   assert.doesNotMatch(gate.verdict.logTail, /reused pass from/);
   const uncached = await trial(f, run, 'uncached-docs', { 'README.md': 'readme once more\n' }, { caches: false });
   assert.deepEqual(uncached.ran, ['a', 'b', 'c', 'd'], uncached.verdict.logTail);
-  assert.ok(uncached.verdict.durationMs > docs.verdict.durationMs + 1_000, `the cache-off run takes case-b's 2.5 s again: cached ${docs.verdict.durationMs} ms, uncached ${uncached.verdict.durationMs} ms`);
+  assert.ok(uncached.verdict.durationMs > docs.verdict.durationMs + 1_000, `the cache-off run takes case-b's 3.5 s again: cached ${docs.verdict.durationMs} ms, uncached ${uncached.verdict.durationMs} ms`);
 
   // The lockfile invalidates every case's reuse.
   const lock = await trial(f, run, 'lockfile', { 'package-lock.json': '{"lockfileVersion":3,"v":2}\n' });
@@ -211,7 +211,7 @@ test(`${proof} — a Builder check of a change to one web/ file reuses every unr
   assert.match(changed.result.output, new RegExp(`reused pass from ${first.head.slice(0, 12)}: e2e:case-b`));
   assert.deepEqual(caseFailures(changed), [], changed.result.output);
 
-  // The same change with the cache off runs every case and takes case-b's 2.5 s again.
+  // The same change with the cache off runs every case and takes case-b's 3.5 s again.
   const off = await check('web-a-off', { 'web/a.mjs': 'export const a = 3;\n' }, true);
   assert.deepEqual(off.ran, ['a', 'b', 'e'], off.result.output);
   assert.doesNotMatch(off.result.output, /reused pass from/);
