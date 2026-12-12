@@ -353,7 +353,7 @@ async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: str
   }
   if (effects.release) {
     let pipelineRoom = allowed - snapshot.work.filter(item => inPipeline(item, snapshot.work, clock)).length;
-    const queue = testQueueStatus(snapshot.work, state.mergeWriter, state.hosts, clock);
+    const queue = testQueueStatus(snapshot.work, state.mergeWriter, state.hosts, clock, undefined, snapshot.workerVerifications);
     let queued = queue.count, queueRoom = queue.limit - queued;
     let landsAloneInFlight = snapshot.work.some(item => item.landsAlone && inPipeline(item, snapshot.work, clock));
     for (const item of releasableBacklog(snapshot.work, identity)) {
