@@ -302,7 +302,9 @@ export async function launchReview(root: string, work: Work, profileName: string
           if (ask?.remote) await checkLoginHomeRemote({ ...loginHome, account: ask.account ?? loginHome.account });
         });
         let host: string | null = null, remoteAllowed = false;
-        if (!realData) {
+        const hostReasons: string[] = [];
+        if (realData) hostReasons.push('pages review runs on lead host');
+        else {
           const loginHome = prepared.loginHome;
           let lendable = true;
           if (loginHome) {
@@ -313,7 +315,8 @@ export async function launchReview(root: string, work: Work, profileName: string
             }
           }
           remoteAllowed = lendable && remoteRuntimes.includes(prepared.kind);
-          if (lendable) host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
+          if (lendable) host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined, reasons: hostReasons })))(prepared.kind).catch(() => null);
+          else hostReasons.push('login not lent to compute hosts');
         }
         if (host) await ensureWorktree();
         if (product) {
@@ -336,8 +339,8 @@ export async function launchReview(root: string, work: Work, profileName: string
                 if (!serveSlot) throw new ServeTurnTakenError('every heavy-job slot is taken; it serves its head when one frees');
                 if (serveSlot.host) { host = serveSlot.host; await ensureWorktree(); }
               }
-              // GY-5749: a review the lead host runs (no compute host took it, or it serves the install's own data) takes a place under its cap first, else waits for the next pass.
-              if (!host) leadPlace = reserveLeadSession(root, leadSessionsOf(config.run));
+              // GY-5749, GY-5836: a review the lead host runs (no compute host took it, or it serves the install's own data) takes a place under its cap first, else waits naming each host's refusal.
+              if (!host) leadPlace = reserveLeadSession(root, leadSessionsOf(config.run), hostReasons);
               const prepareLocalServe = async () => {
                 const { env } = await buildHead();
                 // A snapshot that cannot be taken is the review's environment failing, never the head's: could not run, and another reviewer is tried.
@@ -356,7 +359,7 @@ export async function launchReview(root: string, work: Work, profileName: string
             }
           }
         }
-        if (!host && !leadPlace) leadPlace = reserveLeadSession(root, leadSessionsOf(config.run));
+        if (!host && !leadPlace) leadPlace = reserveLeadSession(root, leadSessionsOf(config.run), hostReasons);
         headlessContext = { id, sha: binding.sha, reviewer: reviewerIdentity, kind: prepared.kind, cliPath: cli,
           GH_CONFIG_DIR: sessionDirectory, MAINWORKS_REVIEW: `${binding.key}@${binding.sha}`, MAINWORKS_URL: config.url,
           ...(serving ? { serve: serving.directory } : {}) };

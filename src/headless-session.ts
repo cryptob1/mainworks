@@ -29,6 +29,8 @@ import { runtimeReport, runtimeSessionId } from './model/token-costs.js';
 import { noteRunUsage } from './usage-capture.js';
 import { stateDirectory } from './install/layout.js';
 import { leadRoomRefusal, leadRoomWait, remoteFallbackExit, remoteRuntimes } from './remote-session.js';
+import { heavyJobsDirectory, hostTrialsText } from './master/verification-slots.js';
+import { machineName } from './model/machine-load.js';
 import type { LoginHomeHandover } from './fleet.js';
 import { loginHomeRunPrefix } from './login-home.js';
 import { legacyPrefix } from '../bin/legacy-names.mjs';
@@ -300,8 +302,13 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
         startupActive = false;
         clearTimeout(startup);
         if (host && input.remote?.onLocalFallback && !forceLocal && !controller.signal.aborted && (error as { exitCode?: number | null })?.exitCode === remoteFallbackExit) {
-          // GY-5749: the review comes here only while the lead host has room under its cap; else it waits for the next pass.
-          const full = input.remote.leadSessions === undefined ? null : leadRoomRefusal(leadSessionsRunning(input.root), input.remote.leadSessions, leadHold);
+          // GY-5749, GY-5836: the review comes here only while the lead host has room under its cap; else it waits for the next pass.
+          const full = input.remote.leadSessions === undefined ? null : leadRoomRefusal(
+            leadSessionsRunning(input.root),
+            input.remote.leadSessions,
+            leadHold,
+            [`${machineName(host)}: preparation failed, sessions ${liveSessionHosts(input.root).filter(target => target === host).length}, ${hostTrialsText(heavyJobsDirectory(), host)}`],
+          );
           if (full) throw leadRoomWait(full);
           forceLocal = true;
           attempt--;
@@ -530,10 +537,10 @@ let leadHold: string | null = null;
 /** GY-5698, GY-5749: the lead host's load hold, set by the loop each cycle; it stops only launches on the lead host. */
 export const holdLeadLaunches = (hold: string | null) => { leadHold = hold; };
 export const leadLaunchHold = () => leadHold;
-/** GY-5749: a place on the lead host for one builder or review while fewer than `limit` run there and no load hold stands; the launch waits (leadRoomWait) otherwise. Release it once the run's record is written. */
-export function reserveLeadSession(root: string, limit: number): () => void {
+/** GY-5749, GY-5836: a place on the lead host for one builder or review while fewer than `limit` run there and no load hold stands; the launch waits (leadRoomWait) otherwise. Release it once the run's record is written. */
+export function reserveLeadSession(root: string, limit: number, hostReasons: readonly string[] = []): () => void {
   const reserved = leadReservations.get(root) ?? new Set<symbol>();
-  const refusal = leadRoomRefusal(leadSessionsRunning(root) + reserved.size, limit, leadHold);
+  const refusal = leadRoomRefusal(leadSessionsRunning(root) + reserved.size, limit, leadHold, hostReasons);
   if (refusal) throw leadRoomWait(refusal);
   const place = Symbol('lead session');
   leadReservations.set(root, reserved.add(place));

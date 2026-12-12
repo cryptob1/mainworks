@@ -307,6 +307,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   let keepAlive = null as ReturnType<typeof launchLeaseKeepAlive> | null;
   const keep = (epoch: number) => { keepAlive ??= launchLeaseKeepAlive(renew ? () => renew(root, work.key, epoch, profile.name) : null, renewIntervalMs); return () => keepAlive!.stop(); };
   const loginHomes = launch.loginHome ? undefined : runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind);
+  const hostReasons: string[] = [];
   const rawHost = await (remoteHost
     ? remoteHost(launch.kind!, launch.account ?? null)
     : remoteSessionHost(launch.kind!, () => liveSessionHosts(root), defaultChildRun, undefined, {
@@ -315,13 +316,14 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         hasLoginHome: Boolean(launch.loginHome),
         factory: config.repository,
         failedHosts,
+        reasons: hostReasons,
       })
   ).catch(() => null);
   const host = rawHost && !failedHosts?.has(rawHost) ? rawHost : null;
   // GY-5114: the login home is asked before the claim costs an attempt, so a home it refuses (403) is known here.
   if (host && launch.loginHome) await verifyLoginHomeAllowed(launch.loginHome, config, mockedHeadless, true);
-  // GY-5749: with no compute host taking it, the Builder starts on the lead host only under its cap and with no load hold standing; else it waits for the next pass.
-  const leadPlace = host ? null : reserveLeadSession(root, leadSessionsOf(config.run));
+  // GY-5749, GY-5836: with no compute host taking it, the Builder starts on the lead host only under its cap and with no load hold standing; else it waits naming each host's own refusal.
+  const leadPlace = host ? null : reserveLeadSession(root, leadSessionsOf(config.run), hostReasons);
   // GY-5185: a session on a build machine takes an item's source refs from this repository; one it lacks refuses before the claim spends an attempt.
   if (host) for (const source of work.sourceRefs ?? []) await sourceCommit(defaultChildRun, root, source);
   let prepared: PreparedWorker;
