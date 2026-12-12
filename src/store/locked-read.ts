@@ -287,6 +287,8 @@ export function coordinationProjection(document: Work): Work {
   const out: Record<string, any> = { ...rest };
   // Of the timeline its rework-round count, kept beside it: the review-round cap reads it (GY-1389).
   if (isObject(pipeline) && 'reworkRounds' in pipeline) out.reworkRounds = pipeline.reworkRounds;
+  // GY-5833: epochs spent on claims that never started, which the stall alarm takes off the epoch.
+  if (isObject(pipeline) && typeof pipeline.notStarted === 'number') out.notStarted = pipeline.notStarted;
   // The count of attempts made, which worker dispatch reads (GY-1746), and the last attempt's end,
   // which the loop reads to preserve an attempt its lapsed lease ended (GY-2956).
   if (isObject(pipeline) && Array.isArray(pipeline.attempts)) {

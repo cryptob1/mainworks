@@ -34,6 +34,7 @@ import { builderFixture } from './helpers/builder-fixture.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { stallAlarm } from '../src/daemon/stall-alarm.js';
 import { dashboardWork } from '../src/store/dashboard-snapshot.js';
+import { coordinationWork } from '../src/server/work-view.js';
 
 // GY-5833: a build machine's Builder sessions are paused only when a session's own launch on it fails. A test shard
 // that goes silent or whose connection closes says nothing about whether a session can run there. And an attempt that
@@ -401,7 +402,10 @@ test(`${proof} — AC-2: three attempts that never started for want of room are 
   assert.equal(item.epoch, 3, 'three epochs were spent');
   assert.deepEqual(attemptsOf(item), [], 'none of them counts as an attempt');
   const readings = (open: Work) => ({ now: Date.now(), open: [open], ready: [open], freeSlots: 0, state: { actions: {}, lock: null } });
-  for (const shape of [item, dashboardWork(item)]) assert.equal(stallAlarm(readings({ ...shape, priority: 0 })), null, 'no P0 loop is reported for attempts that never started');
+  // The Lead loop reads the coordination view (store.coordinationSnapshot, its SQL form), which drops the timeline; its TS form must agree.
+  const coordinated = (await workers.store.coordinationSnapshot()).work.find(entry => entry.id === work.id)!;
+  assert.equal((coordinated as Work & { notStarted?: number }).notStarted, 3, 'the Lead loop reads how many epochs never started');
+  for (const shape of [item, dashboardWork(item), coordinated, coordinationWork(item, { evidence: 0, dispatchHistory: 0, queueHistory: 0, actionHistory: 0, sessions: 0 })]) assert.equal(stallAlarm(readings({ ...shape, priority: 0 })), null, 'no P0 loop is reported for attempts that never started');
   // One attempt that did start after them is the item's first.
   await hosts.mode('omarchypc', 'ok');
   await hosts.mode('msi', 'ok');
