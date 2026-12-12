@@ -11,7 +11,7 @@ import { underTestRunner } from '../runtime-environment.js';
 import { trialContainerBoundary } from './trial-container.js';
 import { type HeldSlot } from '../master/verification-slots.js';
 import { HostBusyError, type ShardSshSession, remoteShardSession, type HostReading } from './remote-shards.js';
-import { heatWaitSeconds, TrialHeatError, trialContainerFault, missingImageFault } from './trial-load.js';
+import { containerWaitSteps, heatWaitSeconds, TrialHeatError, trialContainerFault, missingImageFault } from './trial-load.js';
 import { nestedSandboxDenied } from './trial-apparmor.js';
 import { wrapReport } from '../proof-runner.js';
 import { type Ended, type TrialPhase, ansiEscape, failureTail, networkFaultHost, readOnlyPath, repositoryCheckFailure, runnerDiagnosticTailLength, TrialHostFaultError, TrialReadOnlyError, TrialRunnerError, TrialSandboxFaultError, TrialTimeoutError } from './trial-log.js';
@@ -125,7 +125,7 @@ export function trialAttemptLog(a: TrialAttempt) {
     const entries = options.entries ?? a.log, cpuBefore = a.cpu.sample();
     let out: string;
     if (a.signal?.aborted) throw a.signal.reason;
-    try { out = String(await a.run(command, args, { group: true, cwd: a.worktree, env: (options.env ?? a.env) as Record<string, string>, timeoutMs: a.remaining(), ...(options.wrapper ?? a.wrapper ? { wrapper: options.wrapper ?? a.wrapper } : {}), ...(a.signal ? { signal: a.signal } : {}) })); }
+    try { out = String(await a.run(command, args, { group: true, cwd: a.worktree, env: (options.env ?? a.env) as Record<string, string>, timeoutMs: a.remaining(), ...(options.wrapper ?? a.wrapper ? { wrapper: options.wrapper ?? a.wrapper } : {}), ...(a.signal ? { signal: a.signal } : {}), onStderr: containerWaitSteps(a.input.onStep, () => a.stepLabel) })); }
     catch (error) {
       const out = output(error), ended = endedOf(error, out);
       const timedOut = a.isTimedOut(error) || a.now() >= a.deadline || repositoryCheckFailure(out).timedOut || /Timed out waiting \d+ms from config\.webServer|file timed out|file timeout/i.test(out);
