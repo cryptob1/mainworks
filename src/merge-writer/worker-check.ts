@@ -7,6 +7,7 @@
 // GY-5609: a pass is what the build gate wants on the submitted head; the check also runs the release cases the head reaches.
 import { posix } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
+import { parseCase } from '../e2e/case.js';
 import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
@@ -89,16 +90,47 @@ export async function reachedReleaseCases(root: string, head: string, changedFil
   return core.filter(id => runs.get(id)!.some(run => changedFiles.some(file => namings(file).some(text => run.includes(text))) || testsOf(run).some(test => reading.has(test))));
 }
 
-/** GY-5799: the checks main's latest release check saw fail. A case it names red is the browser spec a Builder's browser check names, so both are known. */
-function knownRedOnMain(root: string): Set<string> {
+const singleTestCommand = /^(?:npm[ \t]+run[ \t]+test:browser[ \t]+--[ \t]+(browser-tests\/[\w./-]+\.spec\.[cm]?[jt]sx?)|node[ \t]+(?:--import[ \t]+tsx[ \t]+)?(?:tests\/helpers\/run-tests\.ts|--test)[ \t]+(tests\/[\w./-]+\.test\.[cm]?[jt]sx?))$/;
+const safeCaseId = /^[a-z0-9][a-z0-9._-]*$/;
+
+/** GY-5839: the one test or browser spec an e2e case explicitly wraps at `commit` (one whole-file command step, no `.d/` drop-ins, no filter). */
+async function explicitCaseTestFile(root: string, commit: string, id: string): Promise<string | null> {
+  if (!safeCaseId.test(id) || id.includes('..') || !/^[0-9a-f]{7,40}$/i.test(commit)) return null;
+  const git = (...args: string[]) => defaultChildRun('git', ['-C', root, ...args]);
+  const file = `e2e/cases/${id}.json`;
+  let source: string;
+  try { source = await git('show', `${commit}:${file}`); } catch { return null; }
+  let parsed: ReturnType<typeof parseCase>;
+  try { parsed = parseCase(file, source); } catch { return null; }
+  if (parsed.steps.length !== 1 || parsed.steps[0]!.kind !== 'command') return null;
+  let dropInList: string;
+  try { dropInList = await git('ls-tree', '--name-only', commit, '--', `e2e/cases/${id}.d/`); } catch { return null; }
+  if (dropInList.split('\n').some(line => line.trim().endsWith('.json'))) return null;
+  const match = singleTestCommand.exec(parsed.steps[0]!.run.trim());
+  const testFile = match?.[1] ?? match?.[2] ?? null;
+  return testFile && !testFile.includes('..') ? testFile : null;
+}
+
+/** GY-5799, GY-5839: the checks main's latest release check saw fail, plus any single test file an e2e case explicitly wraps at its recorded commit (never guessed by basename). */
+async function knownRedOnMain(root: string): Promise<Set<string>> {
   const record = readGateRecord(gateRecordPath(root)), known = new Set<string>();
-  for (const [check, failed] of Object.entries(record?.results?.[record.verified ?? ''] ?? {})) if (failed) known.add(check);
-  for (const check of Object.keys(record?.diagnosticFailures ?? {})) known.add(check);
-  for (const entry of record?.journeysRed ?? []) known.add(entry.check);
-  for (const check of [...known]) {
-    if (!check.startsWith('e2e:')) continue;
-    const id = check.slice(4);
-    known.add(`test:browser-tests/${id}.spec.ts`); known.add(`test:tests/${id}.test.ts`);
+  const cases = new Map<string, Set<string>>();
+  const note = (check: string, commit?: string | null) => {
+    known.add(check);
+    if (check.startsWith('e2e:') && commit) {
+      const id = check.slice(4), commits = cases.get(id) ?? new Set<string>();
+      commits.add(commit);
+      cases.set(id, commits);
+    }
+  };
+  for (const [check, failed] of Object.entries(record?.results?.[record.verified ?? ''] ?? {})) if (failed) note(check, record?.verified);
+  for (const [check, failure] of Object.entries(record?.diagnosticFailures ?? {})) note(check, failure.commit ?? record?.verified);
+  for (const entry of record?.journeysRed ?? []) note(entry.check, entry.commit ?? record?.verified);
+  for (const [id, commits] of cases) {
+    for (const commit of commits) {
+      const file = await explicitCaseTestFile(root, commit, id);
+      if (file) known.add(`test:${file}`);
+    }
   }
   return known;
 }
@@ -163,15 +195,19 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
       proofs, e2eProofs: [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])], checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });
+    const reportedE2e = new Set((run.e2e ?? []).map(entry => entry.proof));
     const failures = [
-      ...(run.build === 'fail' ? [{ check: 'build', text: 'the install or build failed' }] : []),
+      ...(run.build === 'fail' ? [{ check: '', text: 'the install or build failed' }] : []),
       ...run.tests.failed.map(file => ({ check: `test:${file}`, text: `test ${file}${run.assertions?.[file] ? `: ${run.assertions[file]}` : ''}` })),
       ...(run.e2e ?? []).filter(entry => entry.failed || entry.missing || !entry.executed)
         .map(entry => ({ check: entry.missing || !entry.executed ? '' : `e2e:${entry.case}`, text: `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}` })),
+      ...(run.build === 'pass' ? Object.entries(run.proofs ?? {})
+        .filter(([proof, counts]) => counts.executed === 0 && !reportedE2e.has(proof))
+        .map(([proof, counts]) => ({ check: '', text: `${proof}: ${counts.reason ?? 'it did not run'}` })) : []),
     ];
-    // GY-5799: a check main's latest batch gate already knows red never fails a Builder check; the check names it as already red on main.
-    // A case the head lacks or never ran has no check key, so it still fails.
-    const known = knownRedOnMain(root);
+    // GY-5799, GY-5839: a check main's latest batch gate already knows red never fails a Builder check; the check names it as already red on main.
+    // A missing or unexecuted required check, or a failed build, has no check key, so it always fails even when its name appears known red.
+    const known = failures.some(failure => failure.check) ? await knownRedOnMain(root) : new Set<string>();
     const alreadyRed = failures.filter(failure => known.has(failure.check)), remaining = failures.filter(failure => !known.has(failure.check)).map(failure => failure.text);
     return { head, host, passed: remaining.length === 0, failures: remaining,
       output: alreadyRed.length ? [run.logTail.trimEnd(), ...alreadyRed.map(failure => `already red on main: ${failure.text}`)].filter(Boolean).join('\n') : run.logTail };

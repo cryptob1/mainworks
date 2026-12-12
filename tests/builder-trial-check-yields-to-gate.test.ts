@@ -362,6 +362,97 @@ test('integration:builder-trial-check-yields-to-gate — AC-3: a head whose chec
   assert.equal(submitted.submission?.epoch, 1);
 });
 
+// GY-5839: seeding only e2e:fresh as red on main must never excuse an independent failing
+// tests/fresh.test.ts through runBuilderTrial / check trial — no guessed basename alias.
+test('integration:builder-trial-check-yields-to-gate — GY-5839: seeding only e2e:fresh as red never exempts an independent failing tests/fresh.test.ts with 1 !== 2 through check trial', { timeout: 180_000 }, async t => {
+  const root = await temporaryDirectory('builder-known-red-fresh-e2e', process.cwd());
+  const slots = await temporaryDirectory('slots', root), base = await temporaryDirectory('trials', root);
+  writeMachines(slots, [
+    { name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 },
+    { name: buildA, away: false, cores: 6, busy: 0, celsius: 40 },
+  ]);
+  let work = await lifecycle(engine, operator, {
+    type: 'bug', title: 'Same basename failure', criteria: [{ id: 'AC-1', text: 'Fails honestly', proofs: ['e2e:ok'] }],
+  }, { claim: worker });
+  const coordinator = await temporaryDirectory('coordinator', root);
+  const branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
+  await gitRepo({ root: coordinator, files: {} });
+  git(coordinator, 'worktree', 'add', '-qb', branch, repository);
+  writeFileSync(join(repository, '.gitignore'), '.mainworks/\n');
+  writeFileSync(join(repository, 'package.json'), JSON.stringify({
+    name: 'fresh-fixture', version: '1.0.0', type: 'module',
+    scripts: { build: 'node -e "0"' },
+  }));
+  writeFileSync(join(repository, 'select.mjs'), "console.log('tests/fresh.test.ts');\n");
+  writeFileSync(join(repository, 'run-tests.mjs'), `import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+const files = readFileSync(process.argv[process.argv.indexOf('--files-from') + 1], 'utf8').split('\\n').filter(Boolean);
+const results = files.map(file => {
+  const ran = spawnSync(process.execPath, ['--test', '--test-reporter=tap', file], { stdio: 'inherit' });
+  return { file, durationMs: 1, passed: ran.status === 0 };
+});
+writeFileSync(process.argv[process.argv.indexOf('--durations') + 1], results.map(r => JSON.stringify(r)).join('\\n') + '\\n');
+process.exit(results.every(r => r.passed) ? 0 : 1);
+`);
+  writeFileSync(join(repository, 'mainworks.json'), mergeGateConfigFixture([{
+    check: 'test',
+    command: 'node run-tests.mjs',
+    selection: { command: 'node select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' },
+  }]));
+  mkdirSync(join(repository, 'tests'), { recursive: true });
+  writeFileSync(join(repository, 'tests', 'fresh.test.ts'), "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('fresh fails', () => { assert.strictEqual(1, 2); });\n");
+  mkdirSync(join(repository, 'e2e', 'cases'), { recursive: true });
+  writeFileSync(join(repository, 'e2e', 'cases', 'ok.json'), JSON.stringify({
+    id: 'ok', title: 'Ok', tags: ['api'], target: 'any', required: false,
+    steps: [{ kind: 'command', name: 'pass', run: 'node -e "0"', timeoutSeconds: 30 }],
+  }));
+  git(repository, 'add', '-A');
+  git(repository, 'commit', '-qm', 'independent failing tests/fresh.test.ts');
+  const head = git(repository, 'rev-parse', 'HEAD');
+  work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: repository, branch }, randomUUID());
+
+  // Seed ONLY e2e:fresh as red on main (no e2e/cases/fresh.json maps it to tests/fresh.test.ts).
+  await writeGateRecord(gateRecordPath(coordinator), {
+    ...bootstrapGate('cryptob1/project', head), verified: head, verifiedAt: new Date().toISOString(),
+    results: { [head]: { 'e2e:fresh': true } },
+  });
+
+  const run: ChildRun = async (command, args, options = {}) => {
+    if (command === 'git') return defaultChildRun(command, args, options);
+    const script = args.find(arg => arg.endsWith('.mjs') && !arg.includes('loader'));
+    if (script?.includes('/e2e-')) writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, process.cwd()));
+    return defaultChildRun(command, args.map(arg => arg.replaceAll(trialHarness, process.cwd())), { ...options, wrapper: undefined });
+  };
+  const onBuildMachine = (input: MergeTrialInput) => runMergeTrial({ ...input, trialHost: undefined, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, e2eOrigins: { ok: 'http://127.0.0.1:1' } });
+  const mutate = (path: string, data: unknown) => apiOk(url, 'host-test-token', path, { method: 'POST', body: data });
+  const pump = workerVerificationPump(
+    coordinator,
+    () => 'test',
+    mutate,
+    () => base,
+    undefined,
+    undefined,
+    request => runBuilderTrial({ ...request, slots, pollMs: 20, trial: onBuildMachine }),
+  );
+  const pumping = setInterval(() => { void pump().catch(() => {}); }, 50);
+  t.after(() => clearInterval(pumping));
+
+  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-test-token' };
+  const result = await new Promise<{ code: number; out: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, 'check', 'trial'], { cwd: repository, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.stderr.on('data', chunk => { out += chunk; });
+    child.once('error', reject);
+    child.once('close', code => resolve({ code: code ?? 1, out }));
+  });
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /FAILED test tests\/fresh\.test\.ts/, result.out);
+  assert.match(result.out, /1 !== 2/, result.out);
+  assert.doesNotMatch(result.out, /already red on main/, result.out);
+  assert.equal(heldSlots(slots).length, 0);
+});
+
 // GY-5591: a priority-0 item (the fix for a red main) does not wait behind the release check that keeps
 // re-finding the same failure. Through the Builder's own `check trial`, the control plane's queue and the
 // loop's pump, the item's priority is the one thing the slot order reads.
