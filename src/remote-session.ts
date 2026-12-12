@@ -152,10 +152,10 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     errors.write(`Preparing ${input.target}: sending this commit and any test image it lacks\n`);
     let runName: string;
     try { runName = await shards.ready(input.target); }
-    // GY-5833: two preparation failures are no fault of the machine's sessions, so they pause nothing: its SSH connection dropped or never opened on
-    // the way there (a trial shard's fault too, which shard placement already handles), and a warm image the Lead could not make. The attempt starts
-    // elsewhere, and the next one may still start here. Any other preparation failure (an old or missing helper, an image transfer it needs) still
-    // pauses the machine's sessions, as a failed `run-session` does. A silent shard's bench holds a session out of nothing (`ignoreBench`).
+    // GY-5833: a dropped or never opened SSH connection on the way to the machine is no fault of its sessions (a trial shard's fault too, which shard
+    // placement already handles), so it pauses nothing: the attempt starts elsewhere and the next one may still start here. Any other preparation
+    // failure of the launch itself (an old or missing helper, the image it needs or its warm image) still pauses the machine's sessions, as a failed
+    // `run-session` does. A silent shard's bench holds a session out of nothing (`ignoreBench`).
     catch (error) {
       const notHost = error instanceof HostDroppedError ? error.notHost : null;
       throw new SessionPreparationError(`${input.target} could not be prepared for this session: ${String(error instanceof Error ? error.message : error).replace(/\.+$/, '')}`, notHost ? 'full' : 'host');

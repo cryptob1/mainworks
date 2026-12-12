@@ -207,7 +207,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     // GY-4812: a host on another release's helper takes this release's before its first shard, as it takes the image it lacks; one that cannot keeps its shard.
     const installed = hostsByName.get(target)?.shim;
     if (installed && installed !== hostShimDigest) { const problem = await refreshHostHelper(target, { run: input.run }).catch((error: Error) => error.message); input.onLog?.(`[remote] ${target} ${problem ? `keeps an older helper: ${problem}` : "runs this release's helper before its first shard"}`); }
-    const image = await warmImage(supportsWarmImageV2(verbsOf(target)) ? 'v2' : 'v1').catch(error => { throw new HostDroppedError(target, error instanceof Error ? error.message : String(error), 'lead'); });
+    const image = await warmImage(supportsWarmImageV2(verbsOf(target)) ? 'v2' : 'v1').catch(error => { throw new HostDroppedError(target, error instanceof Error ? error.message : String(error)); });
     return withHostStep(target, async () => {
       for (let step = 0; step < 3; step++) {
         const answer = lastLine(await shim(target, `prepare-run ${repo} ${input.sha} ${image}`));
