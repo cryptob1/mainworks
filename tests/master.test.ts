@@ -264,7 +264,8 @@ test('worker preparation claims and creates the assigned worktree from the curre
   assert.equal(prepared.epoch, 4); assert.equal(prepared.path, join(root, 'assigned'));
   const fetchCall = calls.find(call => call.args[0] === 'fetch'); const verifyCall = calls.find(call => call.args[0] === 'rev-parse' && call.args[1] === '--verify'); const claimCall = calls.find(call => call.args[1] === 'claim'); const worktreeCall = calls.find(call => call.args[1] === 'worktree');
   assert.ok(fetchCall && verifyCall && claimCall && worktreeCall, 'the fetch, the base verify, the claim and the worktree are all run');
-  assert.deepEqual(fetchCall.args.slice(0, 5), ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']); assert.ok(calls.indexOf(fetchCall) < calls.indexOf(verifyCall), 'the fetch precedes the base verify');
+  assert.deepEqual(fetchCall.args.slice(0, 5), ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+  assert.ok(calls.indexOf(fetchCall) < calls.indexOf(verifyCall) && calls.indexOf(verifyCall) < calls.indexOf(claimCall) && calls.indexOf(claimCall) < calls.indexOf(worktreeCall), 'fetch precedes base verify, which precedes claim and worktree');
   assert.equal(claimCall.args[1], 'claim'); assert.equal(worktreeCall.args[1], 'worktree'); assert.equal(worktreeCall.args[4], base);
   assert.equal(claimCall.options.env.MAINWORKS_TOKEN, undefined); assert.equal(claimCall.options.env.MAINWORKS_TOKEN_FILE, credential); assert.equal(claimCall.options.env.MAINWORKS_REQUEST_ID, undefined);
   restoreRequestId();
