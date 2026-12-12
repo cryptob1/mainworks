@@ -132,9 +132,11 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
     // limit notice is failed over below rather than counted as a refusal.
     launchReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, ...(deps.headlessStartupMs !== undefined ? { headlessStartupMs: deps.headlessStartupMs } : {}), ...(deps.probe ? { probe: deps.probe } : {}), coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, ...clock }),
     syncBeforeReview: async (work, request) => {
-      const tip = work.observation?.baseTip ?? request.baseSha;
-      const merged = await trialMerge(async (args, env) => String(await run('git', ['-C', root, ...args], env ? { env: { ...process.env, ...env } } : undefined)),
-        { head: request.sha, baseTip: tip, ref: null }).catch(() => null);
+      const git = async (args: string[], env?: Record<string, string>) => String(await run('git', ['-C', root, ...args], env ? { env: { ...process.env, ...env } } : undefined));
+      // Main's current tip: the ref the merge writer fetches, else the tip last observed.
+      const fetched = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${current().baseBranch}^{commit}`]).catch(() => '')).trim();
+      const tip = /^[0-9a-f]{40}$/.test(fetched) ? fetched : work.observation?.baseTip ?? request.baseSha;
+      const merged = await trialMerge(git, { head: request.sha, baseTip: tip, ref: null }).catch(() => null);
       if (!merged || !('conflict' in merged)) return null;
       const reason = `${work.key}: candidate ${request.sha.slice(0, 12)} conflicts with main tip ${tip.slice(0, 12)} in ${merged.conflict.join(', ')}. The base moved: run sync ${work.key}, resolve, then complete ${work.key} EPOCH --head NEWSHA.`;
       const config = current(), binding = `${request.sha}:sync:${tip}`;

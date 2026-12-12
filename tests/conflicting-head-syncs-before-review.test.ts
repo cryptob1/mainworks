@@ -59,13 +59,14 @@ test('e2e:conflicting-head-syncs-before-review — a head conflicting with main 
   await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(join(root, '.mainworks/master.json'), JSON.stringify(config), { mode: 0o600 });
 
-  // Two submitted items whose code review is requested, observed against main's current tip.
+  // Two submitted items whose code review is requested. Their last observation still names the base they were cut
+  // from, which both merge onto cleanly (GY-5799's shape): only main's current tip, fetched at dispatch, shows the conflict.
   const item = async (key: string, head: string) => {
     const candidate = { sha: head, baseSha: base, pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-claude-1' };
     const at = new Date().toISOString();
     const work = workFixture({ id: randomUUID(), key, stage: 'review', epoch: 1, candidate, submission: { epoch: 1, pr: 7 }, implementers: ['mainworks-claude-1'],
       workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
-      observation: { source: 'control-plane', at, candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, files: [], baseTip: mainTip, baseTipContained: false } as never,
+      observation: { source: 'control-plane', at, candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, files: [], baseTip: base, baseTipContained: true } as never,
       autoDispatch: { review: { id: randomUUID(), kind: 'review', provider: 'github', sha: head, baseSha: base, policyRevision: 1, pr: 7, state: 'requested', requestedAt: at, reason: 'the head needs a review' }, producers: [], history: [] } as never });
     await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
     return work;
