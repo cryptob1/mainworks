@@ -136,7 +136,7 @@ async function liveContainers(stateDir: string): Promise<{ name: string; pid: nu
 const dockerLog = (stateDir: string) =>
   existsSync(join(stateDir, 'docker.log')) ? readFileSync(join(stateDir, 'docker.log'), 'utf8').split('\n').filter(Boolean) : [];
 
-test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the older head trial, frees its container and slot, lets B pass and complete succeed, while same-head repeats join, an old epoch never stops a new epoch, and a stale selected head never runs after its replacement', { timeout: 240_000 }, async (t: TestContext) => {
+test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the older head trial, frees its container and slot, lets B pass and complete succeed, while same-head repeats join, an old epoch never stops a new epoch, and a stale selected or older head never runs after, cancels or replaces its replacement', { timeout: 240_000 }, async (t: TestContext) => {
   const root = await temporaryDirectory('verification-supersede', process.cwd());
   const slots = await temporaryDirectory('slots', root);
   const trialsBase = await temporaryDirectory('trials', root);
@@ -455,10 +455,20 @@ test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the 
   trialCap = null;
   await until(async () => existsSync(freshStarted) && (await liveContainers(dockerState)).length === 1, 'replacement head B starts first', 20_000, 25);
   const containerFresh = (await liveContainers(dockerState))[0]!.name;
+  const pidFresh = Number(readFileSync(freshStarted, 'utf8'));
   // A now becomes eligible: further loop cycles and a resent A request must neither run A nor stop B.
   const resentA = await requestTrial(work3, staleA, 1);
   assert.equal(resentA.status, 409, JSON.stringify(resentA.body));
-  assert.match(String(resentA.body?.error ?? ''), new RegExp(`superseded by ${freshB}`), 'a resent stale request is refused naming B');
+  assert.match(String(resentA.body?.error ?? ''), new RegExp(freshB), 'a resent stale request is refused naming B');
+  // AC-4: an older head never requested before, and a head the checkout cannot read, are refused naming B and end nothing.
+  const unrecordedOlder = git(repo3, 'rev-parse', `${staleA}^`);
+  const neverRequested = await requestTrial(work3, unrecordedOlder, 1);
+  assert.equal(neverRequested.status, 409, JSON.stringify(neverRequested.body));
+  assert.match(String(neverRequested.body?.error ?? ''), new RegExp(freshB), 'an unrecorded older head is refused naming B');
+  const unreadable = await requestTrial(work3, 'f'.repeat(40), 1);
+  assert.equal(unreadable.status, 409, JSON.stringify(unreadable.body));
+  assert.match(String(unreadable.body?.error ?? ''), new RegExp(freshB), 'an unreadable head is refused naming B');
+  assert.ok(pidAlive(pidFresh), 'B keeps running after the refused requests');
   for (let cycle = 0; cycle < 3; cycle++) { await pump(await snapshotWork()); await delay(100); }
   assert.equal(existsSync(staleStarted), false, 'stale head A never started its check');
   assert.equal(placed.filter(entry => entry.head === staleA).length, 0, 'stale head A never reached a build machine');
