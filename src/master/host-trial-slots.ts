@@ -185,9 +185,8 @@ export function hostShardRoom(directory: string, host: string): number {
   const reading = readyHosts(machines).find(machine => machine.name === host);
   if (!reading || (reading.busy !== null && reading.busy > reading.cores)) return 0;
   const free = Math.max(0, Math.ceil(reading.cores - 2 - (reading.busy ?? 0) - trialsOnHost(directory, host) * 6));
-  if (!reading.share) return free;
-  const borrowable = Math.max(0, reading.share.shardsTotal - reading.share.shardsOthers);
-  return Math.min(reading.share.shardsTotal, Math.max(reading.share.shards, Math.min(borrowable, free)));
+  // GY-5798: its free cores count, not only the share slots other installs leave; its own share is the floor.
+  return Math.max(reading.share?.shards ?? 0, free);
 }
 /** GY-3528: a slot on `host`'s share for one shard placed there, or null when its share is spent (never waits). */
 export async function takeHostSlot(directory: string, host: string, label: string, project?: string): Promise<HeldSlot | null> {
