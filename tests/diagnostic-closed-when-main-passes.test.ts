@@ -16,7 +16,7 @@ import { daemonEffects } from '../src/daemon/effects.js';
 import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { fileLoopFault, gateFiledItem } from '../src/daemon/control-plane.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { bootstrapGate, gateRecordPath, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
+import { bootstrapGate, gateRecordPath, runGate, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
 import { runDiagnostics, type DiagnosePort } from '../src/batch-gate-diagnostics.js';
 import { isClosed } from '../src/model/closure.js';
 import { type MasterConfig, type WorkerProfile } from '../src/master/profiles.js';
@@ -63,9 +63,9 @@ useTestStore('diagnostic-closed-when-main-passes', { leaseSeconds: 300, reposito
 after(async () => { await close?.(); });
 
 /** A real merge of `branch` on main, pushed to the base branch the control plane's checkout reads. */
-function land(branch: string, file: string, message: string) {
+async function land(branch: string, file: string, message: string) {
   git(checkout, 'checkout', '-q', '-b', branch);
-  writeFile(join(checkout, file), `${file}\n`);
+  await writeFile(join(checkout, file), `${file}\n`);
   git(checkout, 'add', '-A'); git(checkout, 'commit', '-q', '-m', message);
   git(checkout, 'checkout', '-q', 'main'); git(checkout, 'merge', '-q', '--no-ff', '-m', message, branch);
   git(checkout, 'push', '-q', 'origin', 'main');
@@ -98,16 +98,19 @@ test(`${proof} — the loop closes a diagnostic item whose failing case passed o
   assert.ok(widget && red, `one item per failing case: ${JSON.stringify(filed.map(item => [item.key, item.faultKey]))}`);
   for (const item of [widget, red]) await call(token(operator.id), 'POST', `work/${item.id}/ready`, {});
 
-  // Another item's fix lands, and the release check verifies the merge.
+  // Two fixes land between the failing and passing commits, and the release check verifies the second merge.
+  const prep = await lifecycle(engine, operator, { type: 'bug', title: 'Prep helper for widget export', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
   const fix = await lifecycle(engine, operator, { type: 'bug', title: 'Repair the widget export', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
   await new Promise(done => setTimeout(done, 5));
-  const passing = land('mainworks/gy-fix-1', 'fix.txt', `Merge ${fix.key}: Repair the widget export`);
+  const intermediate = await land('mainworks/gy-prep-1', 'prep.txt', `Merge ${prep.key}: Prep helper for widget export`);
+  const passing = await land('mainworks/gy-fix-1', 'fix.txt', `Merge ${fix.key}: Repair the widget export`);
   record.verified = passing; record.verifiedAt = new Date().toISOString();
   // Its post-verify sweep passes the fixed case; the other still fails.
   const sweep: DiagnosePort = async (commit, since) => { calls.push(`sweep ${commit} since ${since}`); return { failed: ['e2e:still-red'], passed: ['e2e:widget-export'], catalogMs: 1, details: { 'e2e:still-red': 'step 1 failed' } }; };
   await runDiagnostics(diagnosticsPorts(sweep), record);
+  const expectedMerges = [`${prep.key} (${intermediate.slice(0, 12)})`, `${fix.key} (${passing.slice(0, 12)})`];
   assert.deepEqual(Object.keys(record.fixedOnMain ?? {}), ['diagnostic:e2e:widget-export'], 'only the filing whose case passed is fixed on main');
-  assert.deepEqual(record.fixedOnMain!['diagnostic:e2e:widget-export']!.merges, [`${fix.key} (${passing.slice(0, 12)})`]);
+  assert.deepEqual(record.fixedOnMain!['diagnostic:e2e:widget-export']!.merges, expectedMerges);
   await writeGateRecord(gateRecordPath(gateRoot), record);
   const stored = await readFile(gateRecordPath(gateRoot), 'utf8');
 
@@ -126,11 +129,11 @@ test(`${proof} — the loop closes a diagnostic item whose failing case passed o
     dispatch: async item => { launched.push(item.key); } });
   await runCycle(config, state, effects, Date.now, undefined, () => {});
 
-  // AC-1: closed as superseded by the passing commit, the reason naming it, the failing commit and the merge between.
+  // AC-1: closed as superseded by the passing commit, the reason naming it, the failing commit and every merge between.
   const closed = await reload(widget.id);
   assert.ok(isClosed(closed), `${widget.key} is closed: ${closed.stage}`);
   assert.deepEqual([closed.closure!.kind, closed.closure!.ref, closed.closure!.by], ['superseded', passing, loopId]);
-  assert.equal(closed.closure!.reason, `Fixed on main: its failing case passed on verified commit ${passing.slice(0, 12)}, after failing on ${failing.slice(0, 12)}; merged between: ${fix.key} (${passing.slice(0, 12)})`);
+  assert.equal(closed.closure!.reason, `Fixed on main: its failing case passed on verified commit ${passing.slice(0, 12)}, after failing on ${failing.slice(0, 12)}; merged between: ${expectedMerges.join(', ')}`);
   assert.ok(!launched.includes(widget.key), `no Builder launched on ${widget.key}`);
   assert.equal(closed.epoch, 0, 'it was never claimed');
   // AC-2: the item whose case has no passing result on a newer verified commit is dispatched as today.
@@ -145,9 +148,81 @@ test(`${proof} — the loop closes a diagnostic item whose failing case passed o
   await runCycle(config, state, effects, Date.now, undefined, () => {});
   assert.deepEqual(closes.length, 1);
 
+  // A diagnostic item filed after the passing record is NOT closed and IS dispatched.
+  await new Promise(done => setTimeout(done, 5));
+  const newer = await call(token(operator.id), 'POST', 'work', gateFiledItem({ key: 'diagnostic:e2e:widget-export', title: 'Diagnostic failure on main: e2e:widget-export (newer)', description: 'Newer recurrence' }, 'main', repository)) as Work;
+  await call(token(operator.id), 'POST', `work/${newer.id}/ready`, {});
+  launched.length = 0;
+  await runCycle(config, state, effects, Date.now, undefined, () => {});
+  assert.equal((await reload(newer.id)).closure ?? null, null, 'item filed after the passing record stays open');
+  assert.ok(launched.includes(newer.key), `newer item ${newer.key} is dispatched`);
+  await call(token(operator.id), 'POST', `work/${newer.id}/close`, { kind: 'obsolete', reason: 'cleanup' });
+
   // A case failing again on a later verified commit loses its fixed-on-main record, so a refiled item is dispatched.
   const again: DiagnosePort = async commit => { calls.push(`nightly ${commit}`); return { failed: ['e2e:widget-export', 'e2e:still-red'], passed: [], catalogMs: 1 }; };
   record.diagnosticsAt = null;
   await runDiagnostics(diagnosticsPorts(again), record);
   assert.deepEqual(record.fixedOnMain, {});
+  await call(token(operator.id), 'POST', `work/${red.id}/close`, { kind: 'obsolete', reason: 'cleanup' });
+});
+
+test(`${proof} — a release check verifying a commit closes a previously failing case before any sweep, respects live leases, and retries after a transient close failure`, { timeout: 120_000 }, async () => {
+  const failing = git(checkout, 'rev-parse', 'HEAD');
+  const record: GateRecord = bootstrapGate(repository, failing);
+  const nightly: DiagnosePort = async () => ({ failed: ['e2e:gate-healed', 'e2e:leased-case'], passed: [], catalogMs: 1 });
+  assert.deepEqual(await runDiagnostics(diagnosticsPorts(nightly), record), ['e2e:gate-healed', 'e2e:leased-case']);
+  const filed = await snapshotWork();
+  const healed = filed.find(item => item.faultKey === 'diagnostic:e2e:gate-healed' && item.stage !== 'done')!;
+  const leased = filed.find(item => item.faultKey === 'diagnostic:e2e:leased-case' && item.stage !== 'done')!;
+  for (const item of [healed, leased]) await call(token(operator.id), 'POST', `work/${item.id}/ready`, {});
+  // Claim the second item so it holds a live lease when main heals it.
+  await call(token(worker.id), 'POST', `work/${leased.id}/claim`, {});
+
+  const gateFix = await lifecycle(engine, operator, { type: 'bug', title: 'Fix both gate cases', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
+  await new Promise(done => setTimeout(done, 5));
+  const verified = await land('mainworks/gy-gate-fix-1', 'gate-fix.txt', `Merge ${gateFix.key}: Fix both gate cases`);
+
+  // runGate itself verifies the commit with both cases passing — no post-verify sweep runs at all.
+  const runner = async (args: string[]) => git(checkout, ...args);
+  const outcome = await runGate({
+    now: () => Date.now(), fetch: async () => verified,
+    landings: async (from, to) => serveLandings(await serveRangeCommits(runner, from, to), await snapshotWork()),
+    files: async () => ['gate-fix.txt'], catalog: async () => ['gate-healed', 'leased-case'], core: async () => ['gate-healed', 'leased-case'],
+    run: async () => [], revert: async () => { throw new Error('unexpected revert'); }, file: async () => ({ item: null }),
+  }, record);
+  assert.equal(outcome.outcome, 'verified');
+  assert.ok(record.fixedOnMain?.['diagnostic:e2e:gate-healed'], 'runGate records fixedOnMain on verify without waiting for a sweep');
+  await writeGateRecord(gateRecordPath(gateRoot), record);
+
+  const launched: string[] = [], closes: { path: string; status: number }[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (String(input).endsWith('/close')) closes.push({ path: new URL(String(input)).pathname.replace('/api/', ''), status: response.status });
+    return response;
+  };
+  const snapshot = async () => ({ work: await snapshotWork(), now: new Date().toISOString() });
+  const production = daemonEffects(checkout, () => config, { snapshot, fetcher, mutate: async (path, data) => call(token(coordinator.id), 'POST', path, data) });
+  const state = emptyDaemonState(config);
+  const effects = loopEffects({ snapshot, close: production.close!, credentials: async () => ({}), dispatchTick: async () => {},
+    mergeWriter: { gate: { root: gateRoot, repository } } as unknown as MergeWriterReads,
+    dispatch: async item => { launched.push(item.key); } });
+
+  // Without a git checkout the control plane answers 503: the item stays open and records a failed note.
+  const savedRunner = engine.gitRunner; engine.gitRunner = null;
+  try { await runCycle(config, state, effects, Date.now, undefined, () => {}); } finally { engine.gitRunner = savedRunner; }
+  assert.equal((await reload(healed.id)).stage, 'ready');
+  assert.equal(closes.at(-1)?.status, 503);
+  assert.equal(state.actions[`fixed-on-main-close:${healed.id}:${verified}`]?.state, 'failed');
+
+  // On the next cycle with the checkout back, the unleased item closes and the leased item is untouched.
+  launched.length = 0;
+  await runCycle(config, state, effects, Date.now, undefined, () => {});
+  const closedHealed = await reload(healed.id);
+  assert.ok(isClosed(closedHealed), `${healed.key} closes on retry`);
+  assert.equal(closedHealed.closure!.ref, verified);
+  assert.match(closedHealed.closure!.reason, new RegExp(`${gateFix.key} \\(${verified.slice(0, 12)}\\)`));
+  assert.ok(!launched.includes(healed.key));
+  const stillLeased = await reload(leased.id);
+  assert.equal(stillLeased.closure ?? null, null, 'a leased diagnostic item is not closed under its Builder');
+  assert.ok(!closes.some(entry => entry.path === `work/${leased.id}/close`));
 });

@@ -98,10 +98,14 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
       const { groups: tests, rest: unalike } = partitionChecks(individual, check => { const base = checkBase(check); return base ? { key: base, value: base } : null; }, 2);
       // GY-5101: cases failing on the same assertion share one item.
       const { groups: shared, rest: alone } = partitionChecks(unalike, check => detailOf(check) ? { key: detailOf(check)!, value: detailOf(check)! } : null, 2);
-      return alone.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}`)).concat(groups.map(({ value: step, checks: hit }) => ({
-          key: sharedBuildKey(step), title: `Diagnostic failure on main: ${step} (${hit.length} cases)`,
-          description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
-        })), tests.map(({ value: base, checks: hit }) => {
+      return alone.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}`)).concat(groups.map(({ value: step, checks: hit }) => {
+          const key = sharedBuildKey(step);
+          for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
+          return {
+            key, title: `Diagnostic failure on main: ${step} (${hit.length} cases)`,
+            description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
+          };
+        }), tests.map(({ value: base, checks: hit }) => {
           const key = sharedTestKey(base);
           for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
           return {
@@ -119,7 +123,8 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
     },
     hit => `${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''}${loadLine(hit)}${formatOutput(hit[0]!)}`,
   );
-  await recordFixedOnMain(ports, record, previous, new Set([...passed, ...gated]), at);
+  const passedPreview = previewCases.filter(run => run.verdict === 'passed').map(run => `e2e:${run.case}`);
+  await recordFixedOnMain(ports, record, previous, new Set([...passed, ...gated, ...passedPreview]), at);
   if (since) return failed;
   record.catalogMs = checks.length ? Math.max(catalogMs, elapsed) : catalogMs;
   record.diagnosticsAt = at;
@@ -134,15 +139,16 @@ type Failures = NonNullable<GateRecord['diagnosticFailures']>;
  * GY-5764: a filing whose failing checks all passed on the verified commit is fixed on main: it records the failing and passing
  * commits and the merges between them, read from git, so the loop closes its item before any Builder launch. A filing failing again loses it.
  */
-async function recordFixedOnMain(ports: Partial<Pick<GatePorts, 'landings'>>, record: GateRecord, previous: Failures, passed: ReadonlySet<string>, at: string) {
+export async function recordFixedOnMain(ports: Partial<Pick<GatePorts, 'landings'>>, record: GateRecord, previous: Failures, passed: ReadonlySet<string>, at: string, clearFailing = true) {
   const verified = record.verified!, keyOf = ([check, failure]: [string, Failures[string]]) => failure.filedKey ?? `diagnostic:${check}`;
-  const failing = new Set(Object.entries(record.diagnosticFailures ?? {}).map(keyOf));
+  const failing = clearFailing ? new Set(Object.entries(record.diagnosticFailures ?? {}).map(keyOf)) : new Set<string>();
   for (const key of failing) delete record.fixedOnMain?.[key];
   const byKey = new Map<string, [string, Failures[string]][]>();
   for (const entry of Object.entries(previous)) byKey.set(keyOf(entry), [...byKey.get(keyOf(entry)) ?? [], entry]);
   for (const [key, entries] of byKey) {
     if (failing.has(key) || !entries.every(([check, failure]) => passed.has(check) && failure.commit !== verified)) continue;
-    const failed = entries[0]![1].commit;
+    const failed = entries.reduce((earliest, [, failure]) => failure.at < earliest.at ? failure : earliest, entries[0]![1]).commit;
+    if (record.fixedOnMain?.[key]?.passed === verified && record.fixedOnMain[key]!.failed === failed) continue;
     const landings = ports.landings ? await ports.landings(failed, verified).catch(() => []) : [];
     (record.fixedOnMain ??= {})[key] = { failed, passed: verified, merges: landings.map(landing => landing.item ? `${landing.item.key} (${landing.sha.slice(0, 12)})` : landing.sha.slice(0, 12)), at };
   }

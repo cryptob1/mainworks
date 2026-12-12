@@ -34,7 +34,7 @@ import { maskSecrets } from './redaction.js';
 import { gatedCases, rerunKey, stepKey, type CaseFailure, type CaseVerdict } from './model/gate-steps.js';
 import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
-import type { HostLoad } from './batch-gate-diagnostics.js';
+import { recordFixedOnMain, type HostLoad } from './batch-gate-diagnostics.js';
 import { backfillBreakages, forgetInnocent, recordBreakage, recordNamedBreakage, revertedLanding, type Breakage } from './breakages.js';
 
 export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeoutAttention, mainRed, mergesPaused, waitsForGreenMain } from './batch-gate-status.js';
@@ -330,6 +330,26 @@ export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null,
   const own = (note: string) => (writer === 'diagnostics') === isDiagnosticNote(note);
   const kept = [...(latest?.notes ?? []).filter(note => !own(note)), ...(mine.notes ?? []).filter(own)];
   return { filed: { ...latest?.filed, ...mine.filed }, notes: [...new Set(kept)].slice(-filingNotesWindow) };
+}
+
+/** GY-5764: merges fixedOnMain across concurrent gate and diagnostics writers so a gate's newly verified pass survives a concurrent older diagnostics write and a diagnostics re-failure stays cleared. */
+export function mergeFixedOnMain(latest: Pick<GateRecord, 'fixedOnMain' | 'diagnosticFailures' | 'verified'> | null, mine: Pick<GateRecord, 'fixedOnMain' | 'diagnosticFailures' | 'verified'>, writer: 'gate' | 'diagnostics' = 'gate'): GateRecord['fixedOnMain'] {
+  const base = writer === 'gate' ? latest?.fixedOnMain : mine.fixedOnMain;
+  const extra = writer === 'gate' ? mine.fixedOnMain : latest?.fixedOnMain;
+  if (!base && !extra) return undefined;
+  const out = { ...base };
+  const failures = new Map<string, string>();
+  for (const [check, failure] of Object.entries((writer === 'gate' ? latest?.diagnosticFailures : mine.diagnosticFailures) ?? {})) {
+    const key = failure.filedKey ?? `diagnostic:${check}`;
+    if (!failures.has(key) || failure.at > failures.get(key)!) failures.set(key, failure.at);
+  }
+  for (const [key, entry] of Object.entries(extra ?? {})) {
+    if (writer === 'gate' ? entry.passed !== mine.verified : entry.passed === mine.verified) continue;
+    const failedAt = failures.get(key);
+    if (failedAt && failedAt >= entry.at) continue;
+    if (!out[key] || entry.at > out[key]!.at) out[key] = entry;
+  }
+  return out;
 }
 
 /** `resumed` (GY-5592): the finished steps of the previous run past the same verified commit that this run read instead of running, named in its outcome. */
@@ -813,6 +833,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     record.swept ??= verified; // the first verified commit after an upgrade sweeps from its predecessor
     record.verified = tip; record.verifiedAt = at(); record.attempt = { recuts: 0, timeouts: 0 };
     record.results = Object.fromEntries(Object.entries(record.results).filter(([commit]) => commit === tip));
+    const gatePassed = checks.filter(check => !knownRed.includes(check) && !knownFlaky.some(entry => entry.check === check) && !flakes.includes(check));
+    await recordFixedOnMain(ports, record, record.diagnosticFailures ?? {}, new Set(gatePassed), record.verifiedAt, false);
     if (ports.codeSize) await noteFailure(record, 'code-size', async () => {
       const reading = await ports.codeSize!(tip);
       if (reading) record.codeSize = recordCodeSize(record.codeSize, { day: record.verifiedAt!.slice(0, 10), commit: tip, ...reading });
