@@ -20,7 +20,7 @@ export function productReviewNeed(work: Work): { needed: boolean; reason: string
   // GY-5812: product review is the slow, heavy one, so it starts only once code review approved this
   // head (with no outstanding change request on it) and the Builder check passed on it — a head that
   // will still change never holds its slot.
-  if (observation.reviews.some(review => review.sha === candidate.sha && review.state === 'CHANGES_REQUESTED'))
+  if ((observation.reviews ?? []).some(review => review.sha === candidate.sha && review.state === 'CHANGES_REQUESTED'))
     return { needed: false, state: 'waiting', reason: `product review of ${short(candidate.sha)} waits: code review requested changes on it` };
   if (!exactApproval(work) && !carriedApproval(work)) return { needed: false, state: 'waiting', reason: `product review of ${short(candidate.sha)} starts once code review approves it` };
   if (work.passedTrialCheck?.head !== candidate.sha) return { needed: false, state: 'waiting', reason: `product review of ${short(candidate.sha)} starts once its Builder check passes` };

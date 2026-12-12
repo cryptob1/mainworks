@@ -21,7 +21,7 @@ export const postMergeWaitReason = 'normal-risk delta in control-plane mode: it 
 export const reviewedAfterMerge = (work: Work) =>
   work.observation?.source === 'control-plane'
   && work.postMergeReview === 'owed'
-  && !(productReviewNeed(work).state === 'waiting' && work.passedTrialCheck?.head === work.candidate?.sha);
+  && !(productReviewNeed(work).state === 'waiting' && !!work.candidate && work.passedTrialCheck?.head === work.candidate.sha);
 /**
  * The dispatch request a post-merge review is launched under: one per delivered merge commit, bound
  * to nothing else. Its base is the merge commit's first parent, the tip the merge writer's ledger
