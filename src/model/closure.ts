@@ -39,37 +39,6 @@ export const isDelivered = (work: Terminal) => work.stage === 'done' && !work.cl
 export const commitRef = /^[0-9a-f]{7,40}$/i;
 export const itemRef = /^GY-\d+$/;
 
-/**
- * GY-5160: a blocker saying the base branch already carries the fix, in the ways a worker writes
- * it: "Already fixed on main by GY-5152", "already landed on main", "Fixed on main in merge
- * 2cb5e80f", "main already has the fix". One that names a person, a fault of the change, a fix that
- * is only in its own branch, or something that merely already happened on main ("the test already
- * failed on main") does not match.
- */
-const alreadyOnBase = new RegExp([
-  String.raw`\balready\s+(?:fixed|landed|merged|shipped|handled|addressed|resolved)(?:\s+\w+){0,3}\s+(?:on|in|into|to|onto)\s+(?:the\s+)?(?:main|base)\b`,
-  String.raw`\balready\s+(?:on|in)\s+(?:the\s+)?(?:main|base)\b`,
-  String.raw`\b(?:fixed|landed|merged|shipped)\s+(?:on|in|into|to|onto)\s+(?:the\s+)?(?:main|base)\b`,
-  String.raw`\bmain\s+(?:already\s+)?(?:has|contains|holds|includes|fixes|carries)\s+(?:the\s+)?(?:fix|it|this|one)\b`,
-].join('|'), 'i');
-/** The merge commit a blocker names as the fix; never a commit it only mentions ("the sweep of 404aa4 failed"). */
-const namedMerge = /\b(?:merge(?:\s+commit)?|(?:merged|landed|fixed|shipped)\s+(?:as|in))\s+([0-9a-f]{7,40})\b/i;
-
-/**
- * GY-5160: the closure a worker's blocker asks for when it says main already fixes the item: the
- * fixing item it names (the first other than the item itself, as a hold's reason names the item it
- * waits on), else the merge commit it names. The close route judges the reference it is given — a
- * delivered item, or a commit on the base branch — so nothing closes on the worker's word alone.
- * Null for any other blocker, or one that names no fix.
- */
-export function alreadyFixedClosure(blocker: string, key: string): { ref: string } | null {
-  if (!alreadyOnBase.test(blocker)) return null;
-  const item = blocker.match(new RegExp(`\\b${key.split('-')[0]}-\\d+\\b`, 'gi'))?.map(candidate => candidate.toUpperCase()).find(candidate => candidate !== key);
-  if (item) return { ref: item };
-  const commit = namedMerge.exec(blocker)?.[1];
-  return commit ? { ref: commit } : null;
-}
-
 /** Why this item may not be closed now, or null. Pure over the item and the clock. */
 export function closeRefusal(work: Work): string | null {
   if (work.closure) return `${work.key} is already closed as ${work.closure.kind}`;
