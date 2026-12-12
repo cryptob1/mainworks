@@ -357,7 +357,7 @@ test('integration:builder-trial-check-yields-to-gate — AC-3: a head whose chec
 
   // The Builder submits the head the check passed: the control plane observes it and binds it as the candidate.
   engine.gitRunner = gitRunnerFor(coordinator);
-  const submitted = await engine.execute(worker, 'submit', work.id, { epoch: 1, head }, randomUUID());
+  const submitted = await engine.execute(worker, 'submit', work.id, { epoch: 1, head }, randomUUID()).finally(() => { engine.gitRunner = null; });
   assert.equal(submitted.candidate?.sha, head, 'the head whose only failure was known red on main is submitted');
   assert.equal(submitted.submission?.epoch, 1);
 });

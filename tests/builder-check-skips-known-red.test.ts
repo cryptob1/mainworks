@@ -7,6 +7,7 @@ import { writeMachines } from '../src/master/verification-slots.js';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
 import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
 import type { MergeTrialInput, MergeTrialRun } from '../src/merge-writer/executor.js';
+import type { TrialE2eCase } from '../src/merge-writer/e2e-trial.js';
 
 // GY-5799: a Builder trial check does not fail a head for a check that is already known red on
 // main's latest batch gate. runBuilderTrial already lists each failure; the ones whose check is
@@ -29,12 +30,12 @@ async function world(label: string, knownRed: string[] = []) {
     ...bootstrapGate('cryptob1/project', head), verified: head, verifiedAt: new Date().toISOString(),
     results: { [head]: Object.fromEntries(knownRed.map(check => [check, true])) },
   });
-  const run = (failing: string[]) => runBuilderTrial({
+  const run = (failing: string[], e2e: TrialE2eCase[] = []) => runBuilderTrial({
     root: repo.root, base, baseBranch: 'main', head, slots, pollMs: 10,
     work: { key: 'GY-5799', criteria: [] },
     trial: async (_input: MergeTrialInput): Promise<MergeTrialRun> => ({
       build: 'pass', tests: { passed: 0, failed: failing, files: failing.length }, durationMs: 5,
-      logTail: 'the trial ran the two test files', files: [], proofs: {},
+      logTail: 'the trial ran the two test files', files: [], proofs: {}, e2e,
       assertions: { [red]: 'AssertionError: the heading is empty', [fresh]: 'AssertionError: 1 !== 2' },
     }),
   });
@@ -81,4 +82,31 @@ test('unit:tests/builder-check-skips-known-red.test.ts — AC-1: a release check
   const mixed = await run([spec, other]);
   assert.equal(mixed.passed, false, 'another spec in the same browser check still fails the Builder check');
   assert.deepEqual(mixed.failures, [`test ${other}`]);
+});
+
+test('unit:tests/builder-check-skips-known-red.test.ts — AC-2: a test file named only in the output of a case red on main still fails the Builder check', async () => {
+  const { repo, head, run } = await world('builder-known-red-detail');
+  const at = new Date().toISOString();
+  // A timed-out command step keeps its last output, which names every test file the runner started, passing or not.
+  await writeGateRecord(gateRecordPath(repo.root), {
+    ...bootstrapGate('cryptob1/project', head), verified: head, verifiedAt: at,
+    diagnosticFailures: { 'e2e:slow-case': { commit: head, detail: `still running: npm test\nmainworks: test file started: ${fresh}\nmainworks: test file ended: ${fresh}`, at } },
+  });
+  const result = await run([fresh]);
+  assert.equal(result.passed, false, JSON.stringify(result));
+  assert.deepEqual(result.failures, [`test ${fresh}: AssertionError: 1 !== 2`]);
+  assert.doesNotMatch(result.output, /already red on main/);
+});
+
+test('unit:tests/builder-check-skips-known-red.test.ts — AC-2: a head that has no file for a case red on main still fails the Builder check', async () => {
+  const { run } = await world('builder-known-red-missing', ['e2e:known-red']);
+  const missing = await run([], [{ proof: 'e2e:known-red', case: 'known-red', executed: 0, failed: 1, missing: true }]);
+  assert.equal(missing.passed, false, JSON.stringify(missing));
+  assert.deepEqual(missing.failures, ['e2e case known-red: the head has no e2e/cases/known-red.json']);
+  assert.doesNotMatch(missing.output, /already red on main/);
+
+  // The same case run and failed on the head is excused, as main already has it red.
+  const ran = await run([], [{ proof: 'e2e:known-red', case: 'known-red', executed: 1, failed: 1, failingStep: 'step 2 map destination' }]);
+  assert.equal(ran.passed, true, JSON.stringify(ran));
+  assert.match(ran.output, /already red on main: e2e case known-red: step 2 map destination/);
 });

@@ -94,8 +94,6 @@ function knownRedOnMain(root: string): Set<string> {
     const id = check.slice(4);
     known.add(`test:browser-tests/${id}.spec.ts`); known.add(`test:tests/${id}.test.ts`);
   }
-  for (const failure of Object.values(record?.diagnosticFailures ?? {}))
-    for (const match of (failure.detail ?? '').matchAll(/((?:browser-tests|tests)\/[\w./-]+\.(?:spec|test)\.[cm]?[jt]sx?)/g)) known.add(`test:${match[1]}`);
   return known;
 }
 
@@ -157,9 +155,10 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
       ...(run.build === 'fail' ? [{ check: 'build', text: 'the install or build failed' }] : []),
       ...run.tests.failed.map(file => ({ check: `test:${file}`, text: `test ${file}${run.assertions?.[file] ? `: ${run.assertions[file]}` : ''}` })),
       ...(run.e2e ?? []).filter(entry => entry.failed || entry.missing || !entry.executed)
-        .map(entry => ({ check: `e2e:${entry.case}`, text: `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}` })),
+        .map(entry => ({ check: entry.missing || !entry.executed ? '' : `e2e:${entry.case}`, text: `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}` })),
     ];
     // GY-5799: a check main's latest batch gate already knows red never fails a Builder check; the check names it as already red on main.
+    // A case the head lacks or never ran has no check key, so it still fails.
     const known = knownRedOnMain(root);
     const alreadyRed = failures.filter(failure => known.has(failure.check)), remaining = failures.filter(failure => !known.has(failure.check)).map(failure => failure.text);
     return { head, host, passed: remaining.length === 0, failures: remaining,
