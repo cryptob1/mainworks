@@ -5,12 +5,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
-import { TrialHeatError, trialStartOrder, trialStartWho, gateTrialKey } from '../src/merge-writer/trial-load.js';
+import { containerWaitSteps, TrialHeatError, trialStartOrder, trialStartWho, gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { serializeTrialError } from '../src/merge-writer/trial-run.js';
 import { trialAttemptLog, type TrialAttempt } from '../src/merge-writer/trial-attempt-log.js';
-import { defaultChildRun } from '../src/child-runner.js';
+import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { containerTrialE2e } from '../src/merge-writer/trial-container.js';
 import { acquireVerificationSlot, projectVariable } from '../src/master/verification-slots.js';
 import { gateWorld, passingTrial } from './helpers/gate-world.js';
+import { gitRepo } from './helpers/git-repo.js';
 import { hwmonFixture } from './helpers/heat-hold.js';
 import { trialDockerHost } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -171,6 +173,34 @@ test('e2e:batch-gate-slot-priority — a release check queued behind a running d
     await flight;
     assert.equal(yard.record().verified, yard.tip, 'the release check verified main');
   } finally { stopRelease(); await host.close(); }
+});
+
+test('unit:batch-gate-slot-priority — each e2e group\'s container wait reaches the trial\'s step on its own: an earlier group\'s last unterminated launcher line never swallows the next group\'s wait', { timeout: 60_000 }, async () => {
+  const scratch = await temporaryDirectory('gy-5810-group-waits');
+  const { root, head } = await gitRepo({ root: join(scratch, 'repo'), files: { 'package.json': JSON.stringify({ name: 'fixture' }), ...Object.fromEntries(['alpha', 'beta'].map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, title: id, target: 'any', steps: [] })])) } });
+  // Two groups, each its own child under its provisioned environment. The first ends on an unterminated launcher line, as a killed runner can; the second's container waits on the cap, then starts.
+  const verdict = (id: string) => `process.stdout.write('\\n' + 'mainworks-verdict:' + nonce.trim() + ' ' + JSON.stringify([{ proof: 'e2e:${id}', case: '${id}', executed: 1, failed: 0 }]) + '\\n');`;
+  const child = (body: string) => `
+    let nonce = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', chunk => { nonce += chunk; });
+    process.stdin.on('end', () => { ${body} });
+  `;
+  const scripts = [
+    child(`process.stderr.write('mainworks trial container: starti'); ${verdict('alpha')}`),
+    child(`process.stderr.write('mainworks trial container: waiting: the machine-wide cap of 6 trial containers is reached (held by sweep 7)\\n');
+      setTimeout(() => { process.stderr.write('mainworks trial container: starting\\n'); ${verdict('beta')} }, 50);`),
+  ];
+  let group = 0;
+  const run: ChildRun = (command, args, options) => args.at(-1)?.endsWith('run.mjs')
+    ? defaultChildRun(process.execPath, ['-e', scripts[group++]!], { ...options, wrapper: undefined })
+    : defaultChildRun(command, args, { ...options, wrapper: undefined });
+  const steps: string[] = [];
+  const cases = await containerTrialE2e({ worktree: root, mergeSha: head, proofs: ['e2e:alpha', 'e2e:beta'], origins: { alpha: 'http://127.0.0.1:1', beta: 'http://127.0.0.1:2' },
+    env: { PATH: process.env.PATH! }, scratch, budgetMs: 20_000, wrapper: [], networkWrapper: () => [], run, log: () => {},
+    containerWait: () => containerWaitSteps(step => steps.push(step), () => 'tests: e2e') });
+  assert.deepEqual(cases.map(entry => [entry.case, entry.failed]), [['alpha', 0], ['beta', 0]], 'both groups ran their case');
+  assert.deepEqual(steps, ['waiting for a trial container: the machine-wide cap of 6 trial containers is reached (held by sweep 7)', 'tests: e2e'], 'the second group\'s wait is the step, naming its holder, and its start puts the step back');
 });
 
 test('unit:trial-heat-error-serialization — TrialHeatError carries its failed files through serializeTrialError', () => {
