@@ -166,7 +166,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       // GY-5795: a slot the sweep grew onto goes back the moment a Builder check waits or the release check runs: its part stops and its cases wait for a held slot.
       const yielding = new Set<AbortController>();
       const watchYields = () => {
-        if (watching || !extras) return;
+        if (watching || !extras || !sweep.yielding) return;
         watching = setInterval(() => { void sweep.yielding?.().then(yieldNow => { if (yieldNow) for (const controller of yielding) controller.abort(); }).catch(() => undefined); }, 1000);
         watching.unref?.();
       };
@@ -205,6 +205,8 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       running.push(work(sweep, true));
       const local = Promise.all(lanesOf(here).map(async group => shard('local', group, await runHere(group))));
       while (running.length) await Promise.all(running.splice(0));
+      // A part an extra slot handed back after the held slot's last pass waits for the held slot, never this machine.
+      if (parts.length) await work(sweep, true);
       // A part no held slot could run (its host dropped it) runs here, as a dropped shard does; one past the deadline is not started.
       const after = await Promise.all(lanesOf([...left, ...reads.now() < deadline ? parts.flat() : []]).map(async group => shard('local', group, await runHere(group))));
       const all = [...ran, ...await local, ...after];
