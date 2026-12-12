@@ -9,6 +9,7 @@ import type { Services } from './routes.js';
 import type { WorkerVerificationResult } from '../cli/worker-verification.js';
 import { workerVerificationTimeoutMs, type WorkerVerificationInput } from '../merge-writer/worker-verification.js';
 import type { BuilderTrialResult, WorkerCheckResult } from '../merge-writer/worker-check.js';
+import { checkoutRoot, gitRunnerFor } from '../merge-writer/local-observation.js';
 
 export interface WorkerVerificationJob {
   id: string; host: string; branch: string; work: Work; input: WorkerVerificationInput; baseBranch: string;
@@ -26,6 +27,8 @@ interface Pending {
   resolve: (result: Result) => void; reject: (error: Error) => void;
   /** GY-5811: how many callers wait on it now; a run that ends with none is kept for the caller's resent request. */
   waiting: number; ended?: boolean; persisting?: boolean;
+  /** GY-5835: why a newer head ended it while its record was still being written. */
+  superseded?: string;
 }
 const adoptions = new WeakMap<Services, Promise<Map<string, Pending>>>();
 const runState = (): Pending['run'] => {
@@ -60,6 +63,8 @@ function queue(services: Services) {
   return adopted;
 }
 const record = (services: Services, sql: string, values: unknown[]) => services.engine.store.pool.query(sql, values);
+const endSuperseded = (services: Services, id: string, error: string) =>
+  record(services, `UPDATE worker_checks SET ended_at = now(), job = jsonb_build_object('input', job->'input'), outcome = 'error', error = $2 WHERE id = $1 AND ended_at IS NULL`, [id, error]);
 const outcomeOf = (result: Result) => ('passed' in result ? result.passed : result.record.ran.length > 0 && result.record.ran.every(run => run.result === 'pass')) ? 'pass' : 'fail';
 /** How long a request waits for its verification once a machine starts it; a field so a test can shorten it. */
 export const verificationQueue = { waitMs: workerVerificationTimeoutMs };
@@ -71,6 +76,20 @@ const identityOf = (job: Omit<WorkerVerificationJob, 'id'>) => JSON.stringify(ca
   [job.work.id, job.work.criteria, job.host, job.branch, job.baseBranch, { ...job.input, preserves: job.input.preserves?.length ? job.input.preserves : undefined }]));
 export async function dispatchWorkerVerification<R extends Result = WorkerVerificationResult>(services: Services, job: Omit<WorkerVerificationJob, 'id'>): Promise<R> {
   const pending = await queue(services);
+  // GY-5835: a newer head under the same item and lease epoch ends every older head still queued or running; the loop stops a running one on its next take.
+  // Only a head the control plane's checkout shows descending from each of them replaces them; any other (older, unrelated or unreadable) is refused and ends nothing.
+  const older = [...pending].filter(([, other]) => !other.ended && other.job.work.id === job.work.id && other.job.input.epoch === job.input.epoch && other.job.input.head !== job.input.head);
+  if (older.length && services.engine.gitRunner === undefined) services.engine.gitRunner = gitRunnerFor(checkoutRoot());
+  for (const [, other] of older) {
+    const descends = await services.engine.gitRunner?.(['merge-base', '--is-ancestor', other.job.input.head, job.input.head]).then(run => run.status === 0, () => false);
+    if (!descends) throw new Refusal(`Head ${job.input.head.slice(0, 12)} is not a commit on top of ${other.job.input.head}, which this lease is already checking: check that head or one built on it`, 409);
+  }
+  for (const [id, other] of older) {
+    const error = `Verification superseded by ${job.input.head}`;
+    pending.delete(id);
+    other.reject(new Refusal(error, 409));
+    if (other.persisting) other.superseded = error; else await endSuperseded(services, id, error);
+  }
   const identity = identityOf(job);
   let entry = [...pending.values()].find(candidate => candidate.identity === identity);
   if (!entry) {
@@ -82,6 +101,7 @@ export async function dispatchWorkerVerification<R extends Result = WorkerVerifi
       await record(services, `INSERT INTO worker_checks (id, work_id, job, identity, requested_at, host) VALUES ($1, $2, $3, $4, $5, $6)`,
         [id, job.work.id, JSON.stringify(entry.job), identity, new Date(entry.requestedAt), job.host]);
       entry.persisting = false;
+      if (entry.superseded) await endSuperseded(services, id, entry.superseded);
     } catch (error) {
       pending.delete(id);
       entry.reject(error instanceof Error ? error : new Error(String(error)));
