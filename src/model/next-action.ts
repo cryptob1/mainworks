@@ -8,6 +8,8 @@ import { attestationWait } from './unproduced-attestation.js';
 import { loopObservationProofs, loopObservation, observationPass } from './loop-observation.js';
 import { dispatchIneligibility } from './mechanical-proofs.js';
 import { reviewNeed } from './dispatch.js';
+import { exactApproval } from './review.js';
+import { carriedApproval } from './carry.js';
 import { leadHoldRefusal } from './delegation.js';
 import { answerCommand, describeHumanRequest, parkedOnHuman } from './human-request.js';
 import { humanAsk } from './human-ask.js';
@@ -217,7 +219,9 @@ export function computeAccount(work: Work, all: Work[], now: Date): Computed {
       // may already be approved) asks for that product review instead of stalling on attention.
       // GY-3684: bind a product review's action to the head and policy revision, not the base tip,
       // so a main move neither resets the request nor discards a review in flight.
-      if (/^Product review (?:of the current commit is required|could not run on )/.test(refusal)) {
+      // GY-5812: product review starts only after code review approves the head, so an unapproved
+      // head (including a normal-risk UI change) asks for code review first.
+      if (/^Product review (?:of the current commit is required|could not run on )/.test(refusal) && (exactApproval(work) || carriedApproval(work))) {
         const request = work.autoDispatch?.product ?? null;
         const productBinding = `${failing.name}:${work.policyRevision}:${short(work.candidate?.sha)}:${refusal}`;
         return make('request-review', `${key}: ${request?.reason ?? refusal}`,
