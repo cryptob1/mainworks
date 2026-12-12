@@ -235,3 +235,14 @@ test('unit:knowledge-blob-cache — AC-3: a second extraction of the same revisi
   const two = knowledgeAt(third, [], []).components.find(c => c.name === 'src/two')!;
   assert.deepEqual(two.keyFiles[0]?.exports, ['b', 'c']);
 });
+
+test('e2e:knowledge-and-guides — Planner and Lead size work by independently useful outcomes (GY-5838)', async () => {
+  const { guideText } = await import('../src/guide.js');
+  const { masterGuide } = await import('../src/master/guide.js');
+  const { plannerPrompt } = await import('../src/daemon/planner.js');
+  for (const text of [masterGuide, guideText('lead'), plannerPrompt({ brief: null, flow6h: null, openTitles: [] })]) {
+    assert.match(text, /one independently useful outcome per item/i);
+    assert.match(text, /keep .*implementation.*integration.*documentation.*proof.*together/i);
+    assert.match(text, /separate independent outcomes/i);
+  }
+});
