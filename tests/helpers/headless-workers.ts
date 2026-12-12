@@ -47,6 +47,10 @@ const launcher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.ur
 export interface HeadlessWorkers {
   /** The coordinator root the dispatch launches from; `workerRunsDirectory(root)` holds each run's record. */
   root: string;
+  /** The fixture's store, for what only the coordination tables show. */
+  store: Store;
+  /** The directory first on PATH here and in each account's run: what a test writes here reaches a launch, its `watch` and its `host session`. */
+  bin: string;
   /** The launch profile's agent name, distinct per fixture so fixtures can run at once in one process. */
   agentName: string;
   url: string;
@@ -59,8 +63,8 @@ export interface HeadlessWorkers {
   readyItem: (key: string) => Promise<Work>;
   /** One registry account per entry, each with a stub model executable for its runtime kind. */
   configure: (entries: { name: string; kind: string; failure?: string; result?: string; printed?: string; exit?: number; smokePass?: boolean; wait?: boolean; afterWait?: string }[]) => Promise<void>;
-  /** One host dispatch invocation: the real launcher, its origin fetch answered from the local base; `startupMs` is how long its start is watched, `exclude` the accounts the registry must pass over. */
-  dispatch: (work: Work, startupMs?: HeadlessWorker['startupMs'], overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number; probe?: DispatchOptions['probe'] }) => Promise<Awaited<ReturnType<typeof dispatchWork>>>;
+  /** One host dispatch invocation: the real launcher, its origin fetch answered from the local base; `startupMs` is how long its start is watched, `exclude` the accounts the registry must pass over, `remoteHost` its placement (absent: no compute host). */
+  dispatch: (work: Work, startupMs?: HeadlessWorker['startupMs'], overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number; probe?: DispatchOptions['probe']; remoteHost?: DispatchOptions['remoteHost'] }) => Promise<Awaited<ReturnType<typeof dispatchWork>>>;
   submitted: (id: string, epoch: number, liveAgentName?: string) => Promise<Work>;
   started: (name: string) => Promise<{ args: string[]; cwd: string; tty: boolean }>;
   runLog: (work: Work, run: string) => Promise<{ status: number; body: any }>;
@@ -240,7 +244,7 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
       roles: [{ name: 'worker', accounts: entries.map(entry => entry.name), concurrency: Math.max(4, entries.length) }], reason: 'fixture runtime matrix' }, randomUUID());
     await registry.observe(coordinator, { host: hostId, observations: entries.map(entry => ({ account: entry.name, quota: { loggedIn: true, state: 'available' }, smoke: { result: 'pass', reason: null } })) }, randomUUID());
   }
-  async function dispatch(work: Work, startupMs: HeadlessWorker['startupMs'] = 5000, overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number; probe?: DispatchOptions['probe'] }) {
+  async function dispatch(work: Work, startupMs: HeadlessWorker['startupMs'] = 5000, overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number; probe?: DispatchOptions['probe']; remoteHost?: DispatchOptions['remoteHost'] }) {
     const config = await loadMasterConfig(root);
     const profile = { ...config.workers[0]!, ...(overrides?.agentName ? { agentName: overrides.agentName } : {}), ...(overrides?.accounts ? { accounts: overrides.accounts } : {}) };
     const exclude = overrides?.exclude ?? (overrides?.accounts ? [...homes.keys()].filter(name => !overrides.accounts!.includes(name)) : undefined);
@@ -253,7 +257,8 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
         const workerToken = (await readFile(options!.env!.MAINWORKS_TOKEN_FILE!, 'utf8')).trim();
         const target = await apiOk(url, workerToken, `work/${encodeURIComponent(args[2]!)}`) as { id: string };
         const endpoint = args[1] === 'claim' ? 'claim' : 'release';
-        const body = args[1] === 'claim' ? {} : { epoch: Number(args[3]) };
+        // GY-5833: the launcher's `unclaim --not-started REASON` releases an attempt that never started as no attempt.
+        const body = args[1] === 'claim' ? {} : { epoch: Number(args[3]), ...(args[4] === '--not-started' ? { notStarted: true } : {}) };
         return JSON.stringify(await apiOk(url, workerToken, `work/${target.id}/${endpoint}`, { method: 'POST', body }));
       }
       if (command === process.execPath && args[0] === launcher && args[1] === 'worktree') {
@@ -275,13 +280,13 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
     };
     // GY-3715: a short startup observation. Every fixture run that ends at once (a limit exit) has
     // ended well inside it, and a live successor no longer holds each dispatch for the full ten seconds.
-    return dispatchWork(root, work, profile, { allWork: [work], observedAt: now(), headless: spawnHeadless, startupMs, exclude, remoteHost: async () => null, verificationMaps: async () => [], onRuntime: overrides?.onRuntime, ...(overrides?.probe ? { probe: overrides.probe } : {}),
+    return dispatchWork(root, work, profile, { allWork: [work], observedAt: now(), headless: spawnHeadless, startupMs, exclude, ...(overrides && 'remoteHost' in overrides ? { remoteHost: overrides.remoteHost } : { remoteHost: async () => null }), verificationMaps: async () => [], onRuntime: overrides?.onRuntime, ...(overrides?.probe ? { probe: overrides.probe } : {}),
       prepare: async (at, key, profileName, _run, claimBy, keep, cycle) => {
         const prepared = await prepareWorkerLaunch(at, key, profileName, inProcessWorkerCommand, claimBy, keep, cycle);
         if (overrides?.watchLeaseSeconds !== undefined) engine.leaseSeconds = overrides.watchLeaseSeconds;
         return prepared;
       },
-      release: (at, key, epoch, profileName, blocker) => releaseWorkerLaunch(at, key, epoch, profileName, blocker, inProcessWorkerCommand),
+      release: (at, key, epoch, profileName, blocker, _run, _cause, notStarted) => releaseWorkerLaunch(at, key, epoch, profileName, blocker, inProcessWorkerCommand, undefined, notStarted),
       capacity: async event => { const result = await api(coordinator, 'POST', `work/${work.id}/capacity`, event); assert.equal(result.status, 200, JSON.stringify(result.body)); },
       // The loop records each run on the item as it starts (daemon/cycle.ts), as the coordinator.
       onRun: async run => { const result = await api(coordinator, 'POST', `work/${work.id}/session`, workerRunHandle(work, profile, hostId, run)); assert.equal(result.status, 200, JSON.stringify(result.body)); } });
@@ -296,7 +301,7 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
   }
   const started = async (name: string) => JSON.parse(await readFile(join(homes.get(name)!, 'started.json'), 'utf8'));
   const runLog = async (work: Work, run: string) => api(reader, 'GET', `work/${work.key}/runs/${run}/log`);
-  return { root, agentName, url, hostId, herdrCalls, homes, registry, api, stored, readyItem, configure, dispatch, submitted, started, runLog,
+  return { root, bin, store, agentName, url, hostId, herdrCalls, homes, registry, api, stored, readyItem, configure, dispatch, submitted, started, runLog,
     stop: async () => { bridged.abort(); await close?.(); await store.close(); } };
 }
 
