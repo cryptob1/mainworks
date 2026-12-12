@@ -18,12 +18,20 @@ export function activeMergeEntries(work: readonly Work[], mergeWriter: MergeWrit
     return !item || (item.id !== excludeId && item.stage !== 'done' && !item.reworkRequested);
   });
 }
-/** GY-3694: current test-queue count beside its limit (twice the available trial slots). */
-export function testQueueStatus(work: readonly Work[], mergeWriter: MergeWriterQueue, hosts: readonly { local?: boolean; away: boolean }[] = [], now: number = Date.now(), localLimit: number = heavyJobLimit(heavyJobsDirectory())) {
+/** GY-3694, GY-5836: current test-queue merge count and pending/running Builder checks beside the limit (twice the available trial slots). */
+export function testQueueStatus(
+  work: readonly Work[],
+  mergeWriter: MergeWriterQueue,
+  hosts: readonly { local?: boolean; away: boolean }[] = [],
+  now: number = Date.now(),
+  localLimit: number = heavyJobLimit(heavyJobsDirectory()),
+  workerVerifications: readonly { state?: string }[] = [],
+) {
   const slots = localLimit + hosts.filter(host => !host.local && !host.away).length, ledger = snapshotLedger(work);
   const keys = new Set(work.filter(item => awaitsMerge(item, ledger)).map(item => item.key));
   for (const entry of activeMergeEntries(work, mergeWriter)) keys.add(entry.key);
-  return { count: keys.size, limit: slots * 2, slots };
+  const builderChecks = workerVerifications.filter(entry => !entry.state || entry.state === 'queued' || entry.state === 'running').length;
+  return { count: keys.size, builderChecks, limit: slots * 2, slots };
 }
 
 /** GY-2991, GY-3694, GY-3102: backlog items eligible for auto-release, ordered by yardRepair, priority, then age. */
