@@ -190,7 +190,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   }), () => ({ notMoving: [] as NotMovingItem[], held: [] as HeldItem[] }));
   // GY-5720: the read names the settled-deliveries view in its own path. A caller that forwards no view header (a
   // stand-in answering by path alone) then still receives the closed items lead status counts.
-  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot?view=bounded') as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
+  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot?view=bounded') as Promise<{ work: Work[]; now: string; workerVerifications?: Awaited<ReturnType<typeof pendingWorkerVerifications>> }>).catch(error => {
     if (typeof error?.status === 'number') throw error;
     unreachable = error instanceof Error ? error.message : String(error);
     return { work: [] as Work[], now: new Date().toISOString(), workerVerifications: [] };
