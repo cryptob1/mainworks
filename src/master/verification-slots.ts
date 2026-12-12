@@ -21,8 +21,8 @@ export {
 } from './verification-budget.js';
 import { hostSlot, hostTrialSlot, readHostActivity, tryTakeHostTrialSlot, tryTakeOffloadHostTrialSlot } from './host-trial-slots.js';
 export {
-  hostShardRoom, hostSlot, hostTrialSlot, hostTrialSteps, readyTrialHosts, reclaimIdleHostSlots, remoteTrialSlots, shardsOnHost,
-  sweepLabel, takeHostLaneSlot, takeHostSlot, takeIdleSlot, takeSweepSlot, totalTrialBudget, trialsOnHost, tryTakeHeavySlot, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot,
+  clearBuilderWait, hostShardRoom, hostSlot, hostTrialSlot, hostTrialSteps, readyTrialHosts, reclaimIdleHostSlots, remoteTrialSlots, shardsOnHost,
+  sweepExtraShouldYield, sweepLabel, takeHostLaneSlot, takeHostSlot, takeIdleSlot, takeSweepSlot, totalTrialBudget, trialsOnHost, tryTakeHeavySlot, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot,
   type IdleTrialSlotOptions,
 } from './host-trial-slots.js';
 

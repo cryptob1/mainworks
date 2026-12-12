@@ -223,20 +223,24 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
   };
   const ready = new Map<string, Promise<string>>(), runs = new Map<string, string>(), ensureReady = (target: string) => ready.get(target) ?? ready.set(target, prepare(target).then(run => { runs.set(target, run); return run; })).get(target)!;
   const readHost = input.readHost ?? (async (name: string) => (await readRemoteHosts([name], input.run, transport, undefined, input.hostsFile))[0] ?? null);
-  const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean, timeoutMs?: number): Promise<RemoteShardEnd> => {
+  const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean, timeoutMs?: number, signal?: AbortSignal): Promise<RemoteShardEnd> => {
+    const runSignal = signal && input.signal ? AbortSignal.any([input.signal, signal]) : (signal ?? input.signal);
+    runSignal?.throwIfAborted();
     const run = await ensureReady(target);
     const execute = async () => {
+    runSignal?.throwIfAborted();
     const nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null, stepTimeoutMs = timeoutMs === undefined ? remainingMs(input.deadline) : Math.min(remainingMs(input.deadline), Math.max(1, timeoutMs));
     // `{budget}` is read here, after the host is prepared, from the same bound the run is killed at.
     const request = JSON.stringify({ files, argv: argv.map(word => word === '{budget}' ? String(Math.max(1_000, stepTimeoutMs - shardReportMs)) : word), cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...hotOverride(target) });
     const silenceMs = input.silenceMs ?? remoteShardSilenceMs, pollMs = input.silencePollMs ?? Math.min(30_000, Math.max(50, Math.floor(silenceMs / 3)));
-    const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, input.signal, input.hostsFile, input.onLog) : null;
+    const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, runSignal, input.hostsFile, input.onLog) : null;
     let end: Omit<RemoteShardEnd, 'records'>;
     try {
-      const opts = watcher ? { timeoutMs: stepTimeoutMs, ...watcher.opts } : { timeoutMs: stepTimeoutMs, ...(timeoutMs !== undefined ? { group: true } : {}), ...(input.signal ? { signal: input.signal } : {}) };
+      const opts = watcher ? { timeoutMs: stepTimeoutMs, ...watcher.opts } : { timeoutMs: stepTimeoutMs, ...(timeoutMs !== undefined ? { group: true } : {}), ...(runSignal ? { signal: runSignal } : {}) };
       end = { ok: true, out: String(await transport.session(target, words => input.run('sh', ['-c', sshPipe(`printf '%s' ${shellQuote(request)}`, words, `${verb} ${run} ${id}`, false)], opts))), status: 0 };
     } catch (error) {
       if (watcher?.reason() != null) throw new HostDroppedError(target, watcher.reason()!);
+      if (runSignal?.aborted) throw error;
       const failed = error as { status?: number | null; stdout?: unknown; stderr?: unknown; timedOut?: boolean };
       if (failed.timedOut) throw remoteRunTimeoutError(kind, stepTimeoutMs, failed);
       end = { ok: false, out: `${String(failed.stdout ?? '')}${String(failed.stderr ?? '')}`, status: failed.status ?? null };
@@ -263,8 +267,8 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
   };
   return {
     ready: ensureReady,
-    run: (target: string, index: number, files: readonly string[], argv: (list: string, records: string) => string[], cpus: number, verb: 'run-shard' | 'run-e2e' = 'run-shard'): Promise<RemoteShardEnd> =>
-      executeRemote(target, verb, index + 1, files, argv('{list}', '{records}'), cpus, 'shard', true),
+    run: (target: string, index: number, files: readonly string[], argv: (list: string, records: string) => string[], cpus: number, verb: 'run-shard' | 'run-e2e' = 'run-shard', signal?: AbortSignal): Promise<RemoteShardEnd> =>
+      executeRemote(target, verb, index + 1, files, argv('{list}', '{records}'), cpus, 'shard', true, undefined, signal),
     async step(target: string, index: number, argv: readonly string[], cpus: number, options?: { network?: boolean; timeoutMs?: number }): Promise<RemoteStepEnd> {
       const network = options?.network === true;
       if (network && !supportsNetworkedE2e(verbsOf(target))) throw new HostDroppedError(target, 'host helper lacks run-e2e:1 for networked trial steps');
@@ -402,9 +406,9 @@ export async function catalogHosts(input: { withHostStep?: HostStep; root: strin
   const session = remoteShardSession({ withHostStep: input.withHostStep, root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, onLog: input.onLog, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
   return {
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),
-    run: async (host: string, index: number, cases: readonly string[]): Promise<TrialE2eCase[]> => {
+    run: async (host: string, index: number, cases: readonly string[], signal?: AbortSignal): Promise<TrialE2eCase[]> => {
       const files = cases.map(proof => `e2e/cases/${proof.slice(4)}.json`), reading = readings.find(entry => entry.name === host);
-      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, '{budget}', input.screenshots ? 'screenshots' : 'none', ...(input.keepGoing ? ['keep-going'] : [])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e');
+      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, '{budget}', input.screenshots ? 'screenshots' : 'none', ...(input.keepGoing ? ['keep-going'] : [])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e', signal);
       // GY-4929: the e2e container's own reading of its load and cores reaches the trial log; the harness prints it last, so the last match is never a case's text.
       const cpu = ended.out.split('\n').map(line => line.trim()).filter(line => /^\[cpu\] e2e: load [\d.]+ \/ \d+ cores \(/.test(line)).at(-1);
       if (cpu) input.onLog?.(cpu.replace(/^\[cpu\] /, `[cpu] [${host}] `));

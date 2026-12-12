@@ -12,7 +12,7 @@ import { batchGatePorts } from '../src/daemon/batch-gate-ports.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
-import { acquireVerificationSlot, heldSlots, slotHolders, slotsDirectoryVariable, sweepLabel, testMergeLabel, writeMachines, type HeldSlot } from '../src/master/verification-slots.js';
+import { acquireVerificationSlot, heldSlots, slotHolders, slotsDirectoryVariable, sweepLabel, takeSweepSlot, testMergeLabel, tryTakeIdleHostTrialSlot, writeMachines, type HeldSlot } from '../src/master/verification-slots.js';
 import type { MergeTrialRun, runMergeTrial } from '../src/merge-writer/executor.js';
 import type { HostReading } from '../src/merge-writer/remote-shards.js';
 import { machineName } from '../src/model/machine-load.js';
@@ -21,7 +21,8 @@ const build = 'gy-compute@build-a', commit = 'b'.repeat(40), since = 'a'.repeat(
 const ids = Array.from({ length: 6 }, (_, index) => `case-${index + 1}`);
 
 /** A loop whose slots live in `slots`, a 12-core Lead and a 24-core build machine (4 heavy-job slots), with the catalog `ids`, each case about 3.5 minutes. */
-async function world(label: string) {
+async function world(label: string, options: { caseCount?: number; remoteHosts?: () => HostReading[] } = {}) {
+  const caseIds = options.caseCount ? Array.from({ length: options.caseCount }, (_, index) => `case-${index + 1}`) : ids;
   const root = await temporaryDirectory(label);
   const slots = await temporaryDirectory('slots', root);
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 }, { name: build, away: false, cores: 24, busy: 0, celsius: 40 }]);
@@ -31,13 +32,13 @@ async function world(label: string) {
     for (const [name, value] of [[slotsDirectoryVariable, saved.slots], ['MAINWORKS_VERIFICATION_POLL_MS', saved.poll]] as const) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   };
   const sweepSlots = () => heldSlots(slots).filter(entry => entry.owner?.label === sweepLabel);
-  const suites: { trialHost?: string; files: readonly string[] }[] = [], here: string[] = [], parts: { host: string; cases: string[]; sweepSlots: number }[] = [];
-  let open = true, running = 0, mostAtOnce = 0;
+  const suites: { trialHost?: string; files: readonly string[] }[] = [], here: string[] = [], parts: { host: string; cases: string[]; sweepSlots: number }[] = [], completed: { host: string; cases: string[] }[] = [];
+  let open = true, running = 0, mostAtOnce = 0, abortedParts = 0;
   const reading: HostReading = { name: build, cores: 24, busy: 0, steal: 0, celsius: null, limit: 90, away: false };
   const reads = mergeWriterReadsFixture({
     git: async args => {
       if (args[0] === 'diff') return 'src/a.ts\n';
-      if (args[0] === 'ls-tree') return ids.map(id => `${args.includes('-r') ? 'e2e/cases/' : ''}${id}.json`).join('\n');
+      if (args[0] === 'ls-tree') return caseIds.map(id => `${args.includes('-r') ? 'e2e/cases/' : ''}${id}.json`).join('\n');
       const path = args[0] === 'show' ? args[1]!.slice(args[1]!.indexOf(':') + 1) : '';
       if (path === 'tests/helpers/timing-baseline.json') return JSON.stringify({ files: { 'tests/slow.test.ts': 200_000 } });
       if (path.startsWith('e2e/cases/')) return JSON.stringify({ id: path.slice(10, -5), steps: [{ kind: 'command', name: 'runs', run: 'node tests/slow.test.ts' }] });
@@ -53,19 +54,39 @@ async function world(label: string) {
       } }).trial,
     gate: {
       root, repository: 'o/r',
-      catalogHosts: async () => ({ hosts: [reading], close: async () => {},
-        run: async (host, _index, cases) => {
+      catalogHosts: async () => ({ hosts: options.remoteHosts ? options.remoteHosts() : [reading], close: async () => {},
+        run: async (host: string, _index: number, cases: readonly string[], signal?: AbortSignal) => {
+          signal?.throwIfAborted();
           parts.push({ host, cases: [...cases], sweepSlots: sweepSlots().length });
           mostAtOnce = Math.max(mostAtOnce, ++running);
-          await until(() => open, 'the test lets the part finish', 30_000);
-          await new Promise(resolve => setTimeout(resolve, 30));
-          running--;
-          return cases.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 }));
+          try {
+            await new Promise<void>((resolve, reject) => {
+              if (signal?.aborted) { reject(signal.reason ?? new Error('aborted')); return; }
+              let done = false;
+              const onAbort = () => { if (done) return; done = true; clearInterval(poll); reject(signal?.reason ?? new Error('aborted')); };
+              signal?.addEventListener('abort', onAbort, { once: true });
+              const poll = setInterval(() => {
+                if (open && !done) { done = true; clearInterval(poll); signal?.removeEventListener('abort', onAbort); resolve(); }
+              }, 10);
+              poll.unref();
+            });
+            await new Promise<void>((resolve, reject) => {
+              if (signal?.aborted) { reject(signal.reason ?? new Error('aborted')); return; }
+              const onAbort = () => { clearTimeout(timer); reject(signal?.reason ?? new Error('aborted')); };
+              const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, 30);
+              signal?.addEventListener('abort', onAbort, { once: true });
+            });
+            completed.push({ host, cases: [...cases] });
+            return cases.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 }));
+          } catch (error) {
+            if (signal?.aborted) abortedParts++;
+            throw error;
+          } finally { running--; }
         } }),
     },
   });
-  const diagnose = () => batchGatePorts({ ...reads, git: reads.git! }, []).diagnose(commit, since);
-  return { root, slots, restore, sweepSlots, suites, here, parts, diagnose, mostAtOnce: () => mostAtOnce, hold: () => { open = false; }, open: () => { open = true; } };
+  const diagnose = (daily = false) => batchGatePorts({ ...reads, git: reads.git! }, []).diagnose(commit, daily ? undefined : since);
+  return { root, slots, restore, sweepSlots, suites, here, parts, completed, diagnose, caseIds, mostAtOnce: () => mostAtOnce, running: () => running, abortedParts: () => abortedParts, hold: () => { open = false; }, open: () => { open = true; } };
 }
 
 test('unit:tests/sweep-yields-to-builder-checks.test.ts — with Builder checks and a merge trial queued, the sweep holds at most one build-machine slot and each of them takes a freed slot ahead of it; nothing of the sweep runs on the Lead', { timeout: 90_000 }, async () => {
@@ -172,4 +193,126 @@ test('unit:tests/sweep-yields-to-builder-checks.test.ts — with no other heavy 
     assert.deepEqual(line.parts.flatMap(part => part.cases).sort(), ids.map(id => `e2e:${id}`).sort(), 'every case ran once');
     assert.equal(line.sweepSlots().length, 0, 'the sweep gives its slots back');
   } finally { line.restore(); }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — a sweep that grew onto every build-machine slot while idle yields its extra slots at once when a Builder check starts waiting, then finishes every case on the build machine', { timeout: 60_000 }, async () => {
+  const line = await world('sweep-yields-after-grow', { caseCount: 8 });
+  const builders = new Map<string, { waiting: boolean; finish?: () => void }>();
+  const started: string[] = [], results: Promise<unknown>[] = [], stop = new AbortController();
+  let sweep: ReturnType<typeof line.diagnose> | null = null, stopped = false;
+  try {
+    line.hold();
+    sweep = line.diagnose();
+    // With nothing else queued, the sweep grows onto all 4 build-machine slots.
+    await until(() => line.sweepSlots().length === 4 && line.running() === 4, 'the sweep expands onto all four build-machine slots', 10_000);
+
+    // Three Builder checks arrive while all 4 parts are still mid-flight (line.hold() stays closed).
+    const repo = await gitRepo({ root: `${line.root}/repo`, files: { 'a.txt': 'a\n' } });
+    repo.git('commit', '-q', '--allow-empty', '-m', 'head');
+    const head = repo.git('rev-parse', 'HEAD');
+    const trial = (async (input: Parameters<typeof runMergeTrial>[0]) => {
+      const check = builders.get(input.key!)!;
+      check.waiting = false; started.push(input.key!);
+      if (!stopped) await new Promise<void>(done => { check.finish = done; });
+      return { build: 'pass', tests: { passed: ['a.test.ts'], failed: [], files: 1 }, logTail: '' };
+    }) as unknown as typeof runMergeTrial;
+    for (const key of ['GY-B1', 'GY-B2', 'GY-B3']) {
+      builders.set(key, { waiting: true });
+      results.push(runBuilderTrial({ root: repo.root, base: line.root, baseBranch: 'main', head, work: { key, criteria: [] }, trial, slots: line.slots, pollMs: 50, signal: stop.signal }));
+    }
+
+    // Extra sweep slots abort and release immediately while the base slot keeps running; two Builder checks take freed slots ahead of the sweep.
+    await until(() => line.sweepSlots().length === 1 && line.running() === 1, 'the sweep yields its extra slots down to one while its base part is still held', 5_000);
+    assert.ok(line.abortedParts() >= 3, `all three extra parts yielded immediately (${line.abortedParts()})`);
+    await until(() => started.length === 2, 'two waiting Builder checks start on the freed slots', 5_000);
+    // The third Builder check is still waiting (capped at half the machine): the sweep stays at 1 slot even though slot 4 is free.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(line.sweepSlots().length, 1, 'the sweep holds at most one slot while the third Builder check waits');
+
+    // Finish all Builder checks and let the sweep finish every case (including the yielded parts) on the build machine.
+    const [first] = [...builders].find(([, check]) => check.finish)!;
+    builders.get(first)!.finish!();
+    await until(() => started.length === 3, 'the third Builder check takes the freed slot ahead of the sweep', 5_000);
+    for (const check of builders.values()) await until(() => !!check.finish, 'every check runs').then(() => check.finish!());
+    line.open();
+    const verdict = await sweep;
+    await Promise.all(results);
+    assert.deepEqual(verdict.failed, [], 'the sweep finishes with nothing failing after yielding');
+    assert.deepEqual(line.here, [], 'no yielded or remaining catalog case ran on the Lead');
+    assert.ok(line.completed.every(part => part.host === build), 'every completed part ran on the build machine');
+    assert.deepEqual(line.completed.flatMap(part => part.cases).sort(), line.caseIds.map(id => `e2e:${id}`).sort(), 'every case completed once including yielded parts');
+    assert.equal(line.sweepSlots().length, 0, 'the sweep gives its slots back');
+  } finally {
+    stopped = true; stop.abort();
+    line.open();
+    for (const check of builders.values()) check.finish?.();
+    await Promise.allSettled([...results, ...sweep ? [sweep] : []]);
+    line.restore();
+  }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — the daily full run stays off the Lead while a build machine is ready, and falls back to the Lead instead of hanging when the build host is hot or has no free cores', { timeout: 30_000 }, async () => {
+  // 1. Daily full run (no since, no stop) with a ready build machine stays off the Lead.
+  const readyLine = await world('sweep-daily-ready');
+  const violations: string[] = [];
+  const sampler = setInterval(() => {
+    for (const holder of slotHolders(readyLine.slots)) if (holder.label === sweepLabel && holder.host !== machineName(build)) violations.push(`daily run held a slot on ${holder.host}`);
+  }, 5);
+  sampler.unref();
+  try {
+    const verdict = await readyLine.diagnose(true);
+    assert.deepEqual(verdict.failed, []);
+    assert.deepEqual(readyLine.suites, [{ trialHost: build, files: ['package.json'] }], 'the daily full suite runs whole on the build machine');
+    assert.deepEqual(readyLine.here, [], 'no daily catalog case runs on the Lead while a build machine is ready');
+    assert.deepEqual(violations, []);
+    assert.equal(readyLine.sweepSlots().length, 0);
+  } finally { clearInterval(sampler); readyLine.restore(); }
+
+  // 2. Configured build host over its heat limit: daily full run (no stop signal) falls back to the Lead instead of sleeping forever.
+  const hotLine = await world('sweep-daily-hot', { remoteHosts: () => [] });
+  try {
+    writeMachines(hotLine.slots, [{ name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 }, { name: build, away: false, cores: 24, busy: 0, celsius: 95, limit: 90 }]);
+    const verdict = await Promise.race([
+      hotLine.diagnose(true),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('daily run hung while build host was over heat limit')), 3_000)),
+    ]);
+    assert.deepEqual(verdict.failed, []);
+    assert.deepEqual(hotLine.suites, [{ files: ['package.json'] }], 'falls back to the Lead when the build host is over its heat limit');
+    assert.deepEqual(hotLine.here.sort(), hotLine.caseIds.map(id => `e2e:${id}`).sort(), 'catalog runs locally when no build host is usable');
+  } finally { hotLine.restore(); }
+
+  // 3. Configured build host with no free cores: sweep falls back to the Lead instead of sleeping forever.
+  const saturatedLine = await world('sweep-no-free-cores', { remoteHosts: () => [] });
+  try {
+    writeMachines(saturatedLine.slots, [{ name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 }, { name: build, away: false, cores: 24, busy: 24, celsius: 40 }]);
+    const verdict = await Promise.race([
+      saturatedLine.diagnose(false),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('sweep hung while build host had no free cores')), 3_000)),
+    ]);
+    assert.deepEqual(verdict.failed, []);
+    assert.deepEqual(saturatedLine.suites, [{ files: ['src/a.ts'] }], 'falls back to the Lead when the build host has no free cores');
+  } finally { saturatedLine.restore(); }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — builder wait files are scoped by project so one project taking a slot never clears another project\'s waiting check', { timeout: 30_000 }, async () => {
+  const line = await world('sweep-wait-project-scope');
+  const held: HeldSlot[] = [];
+  try {
+    // Fill all four slots on the build machine.
+    for (const key of ['GY-M1', 'GY-M2', 'GY-M3', 'GY-M4']) held.push(await acquireVerificationSlot({ directory: line.slots, label: testMergeLabel(key), step: 'merge trial', preferHost: true, pollMs: 10 }));
+    // Two projects wait with the exact same work key and label.
+    assert.equal(await tryTakeIdleHostTrialSlot(line.slots, 'builder trial check GY-1', 'owner/project-a'), null);
+    assert.equal(await tryTakeIdleHostTrialSlot(line.slots, 'builder trial check GY-1', 'owner/project-b'), null);
+    // Free two slots: project-a takes one, leaving one free slot that project-b can take.
+    held.pop()!.release();
+    held.pop()!.release();
+    const takenA = await tryTakeIdleHostTrialSlot(line.slots, 'builder trial check GY-1', 'owner/project-a');
+    assert.ok(takenA, 'project-a takes one freed slot');
+    held.push(takenA);
+    // The sweep must still yield the remaining free slot to project-b's waiting check.
+    assert.equal(await takeSweepSlot(line.slots, 'owner/project-a', { once: true }), null, 'project-a taking its slot must not clear project-b\'s wait file');
+  } finally {
+    held.splice(0).forEach(slot => slot.release());
+    line.restore();
+  }
 });

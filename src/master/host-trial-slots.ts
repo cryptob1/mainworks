@@ -1,4 +1,5 @@
 // Concern: host trial-slot accounting — whole merge trials and shards placed on build machines, counted against each host's share.
+import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runChild } from '../child-runner.js';
@@ -242,8 +243,8 @@ const builderTakes = new Map<string, Promise<unknown>>();
 async function takeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
   let reason: Parameters<NonNullable<IdleTrialSlotOptions['onReason']>>[0] | null = null;
   const held = await idleHostTrialSlot(directory, label, project, { ...options, onReason: (why, detail) => { reason = why; options?.onReason?.(why, detail); } });
-  if (held || reason === 'drain' || reason === 'trialCap') rmSync(builderWaitFile(directory, label), { force: true });
-  else { mkdirSync(builderWaitsDirectory(directory), { recursive: true }); writeFileSync(builderWaitFile(directory, label), project ?? ''); }
+  if (held || reason === 'drain' || reason === 'trialCap') clearBuilderWait(directory, label, project);
+  else { mkdirSync(builderWaitsDirectory(directory), { recursive: true }); writeFileSync(builderWaitFile(directory, label, project), project ?? ''); }
   return held;
 }
 async function idleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
@@ -282,9 +283,13 @@ function builderRoom(directory: string, entries: readonly HeldEntry[], candidate
   return trialsOnHost(directory, candidate.name) - taken < allowed && buildersOnHost(entries, candidate.name) - taken < builderAllowedSlots(candidate.slots);
 }
 
-/** GY-5795: Builder checks waiting for a build machine, one file each, fresh for four of their 15-second polls. */
+/** GY-5795: Builder checks waiting for a build machine, one file per project+label, fresh for four of their 15-second polls. */
 const builderWaitsDirectory = (directory: string) => join(directory, 'builder-waits');
-const builderWaitFile = (directory: string, label: string) => join(builderWaitsDirectory(directory), label.replace(/[^\w.-]/g, '_'));
+const builderWaitFile = (directory: string, label: string, project?: string) => {
+  const scope = createHash('sha1').update(`${project ?? ''}\0${label}`).digest('hex').slice(0, 12);
+  return join(builderWaitsDirectory(directory), `${label.replace(/[^\w.-]/g, '_')}-${scope}`);
+};
+export const clearBuilderWait = (directory: string, label: string, project?: string) => { rmSync(builderWaitFile(directory, label, project), { force: true }); };
 const builderWaitMs = 60_000;
 /** Whether a Builder check waits now; a check that ended without a slot (its lease lost) leaves a stale file, removed here. */
 const builderWaiting = (directory: string) => {
@@ -297,29 +302,49 @@ const builderWaiting = (directory: string) => {
   } catch { /* no check has waited */ }
   return waiting;
 };
+const sweepQueueYields = async (directory: string) =>
+  !!readHeavyDrain(directory) || (await liveWaiters(directory, false)).some(waiter => waiter.name.startsWith('0-') || waiter.name.includes('-host'));
+/** GY-5795: whether an extra sweep slot must yield now: heavy work is drained, a deploy/release check/merge trial queues, the release check is running, or a Builder check waits. */
+export async function sweepExtraShouldYield(directory: string): Promise<boolean> {
+  if (await sweepQueueYields(directory)) return true;
+  if (builderWaiting(directory)) return true;
+  return gateClaims(heldSlots(directory)) && gateClaims(await reclaimStaleSlots(directory));
+}
 /** GY-5795: the diagnostics sweep's label on the slots it holds. */
 export const sweepLabel = 'diagnostics sweep';
 /**
  * GY-5795: one build-machine slot for the diagnostics sweep at the lowest priority: it takes a free slot only while no merge trial, deploy or release check
- * queues, within the release check's half of each machine while it runs, and while no waiting Builder check could take that slot. Null at once when no build machine is ready (the sweep then runs here as before), or with `once` when none is free now.
+ * queues, within the release check's half of each machine while it runs, and while no waiting Builder check could take that slot. With `extra`, takes a slot
+ * only while nothing waits and no release check runs. Null at once when no usable build machine is ready (the sweep then runs here as before), or with `once` when none is free now.
  */
-export async function takeSweepSlot(directory: string, project?: string, options: { signal?: AbortSignal; pollMs?: number; once?: boolean } = {}): Promise<(HeldSlot & { host: string }) | null> {
+export async function takeSweepSlot(directory: string, project?: string, options: { signal?: AbortSignal; pollMs?: number; once?: boolean; extra?: boolean } = {}): Promise<(HeldSlot & { host: string }) | null> {
   mkdirSync(queueDirectory(directory), { recursive: true });
-  const yields = async () => !!readHeavyDrain(directory) || (await liveWaiters(directory, false)).some(waiter => waiter.name.startsWith('0-') || waiter.name.includes('-host'));
-  const room = (entries: readonly HeldEntry[], host: { name: string; slots: number }, taken: 0 | 1) => trialsOnHost(directory, host.name) - taken < (gateClaims(entries) ? gateAllowedNonGateSlots(host.slots) : host.slots);
+  const room = (entries: readonly HeldEntry[], host: { name: string; slots: number }, taken: 0 | 1) =>
+    trialsOnHost(directory, host.name) - taken < (gateClaims(entries) ? gateAllowedNonGateSlots(host.slots) : host.slots);
+  // Whether a waiting Builder check could take this slot (excluding the sweep's own non-builder `taken` slot).
+  const builderCouldTake = (entries: readonly HeldEntry[], host: { name: string; slots: number }, taken: 0 | 1) =>
+    room(entries, host, taken) && buildersOnHost(entries, host.name) < builderAllowedSlots(host.slots);
   for (;;) {
     options.signal?.throwIfAborted();
-    const machines = scaledMachines(directory);
-    if (!machines || !readyHosts(machines).length) return null;
-    if (!await yields()) {
+    if (!readyTrialHosts(directory).length) return null;
+    if (!await sweepQueueYields(directory)) {
       await reclaimIdleHostSlots(directory);
       const live = await reclaimStaleSlots(directory), builders = builderWaiting(directory);
-      for (const candidate of readyTrialHosts(directory).filter(host => room(live, host, 0) && !(builders && builderRoom(directory, live, host, 0))).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
-        const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(sweepLabel, { host: candidate.name, project, step: sweepLabel }), hostTrialSlot,
-          async () => room(heldSlots(directory), candidate, 1) && !await yields());
-        const owner = held && readOwner(held.path);
-        // Held active until released: an idle-reservation reclaim never stops counting it.
-        if (owner) { writeJsonAtomic(activityFile(held!.path), { ownerAt: owner.at, label: sweepLabel, active: 1, lastHostAt: new Date().toISOString() }, false); return { ...held!, host: candidate.name }; }
+      const hosts = readyTrialHosts(directory);
+      if (!hosts.length) return null;
+      if (!(options.extra && (builders || gateClaims(live)))) {
+        for (const candidate of hosts.filter(host => room(live, host, 0) && !(builders && builderCouldTake(live, host, 0))).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
+          const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(sweepLabel, { host: candidate.name, project, step: sweepLabel }), hostTrialSlot,
+            async () => {
+              if (await sweepQueueYields(directory)) return false;
+              const current = heldSlots(directory), waiting = builderWaiting(directory);
+              if (options.extra && (waiting || gateClaims(current))) return false;
+              return room(current, candidate, 1) && !(waiting && builderCouldTake(current, candidate, 1));
+            });
+          const owner = held && readOwner(held.path);
+          // Held active until released: an idle-reservation reclaim never stops counting it.
+          if (owner) { writeJsonAtomic(activityFile(held!.path), { ownerAt: owner.at, label: sweepLabel, active: 1, lastHostAt: new Date().toISOString() }, false); return { ...held!, host: candidate.name }; }
+        }
       }
     }
     if (options.once) return null;

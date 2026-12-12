@@ -11,7 +11,7 @@ import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
 import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTrial } from './executor.js';
-import { enqueuePriorityBuilder, heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
+import { clearBuilderWait, enqueuePriorityBuilder, heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
 import type { Work } from '../model.js';
 import { readConfig } from '../model/repository-policy.js';
@@ -106,21 +106,27 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials; GY-5591: a priority-0 item's check yields to everything but the batch gate; GY-5818: while one waits, every other Builder check yields to it.
   // GY-4969: the check holds its build-machine slot only while it runs there; it says so, and gives the slot up on any wait.
   const take = async (host?: string) => {
-    let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
-    // GY-5818: a waiting priority-0 check holds a ticket every other Builder check yields to, so it takes the next freed slot.
-    const ticket = !taken && ahead ? await enqueuePriorityBuilder(directory, setting(projectVariable)) : null;
+    const project = setting(projectVariable);
     try {
-      while (!taken) {
-        input.signal?.throwIfAborted();
-        if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
-        await sleep(input.pollMs ?? 15_000);
-        taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
-      }
-    } finally { ticket?.leave(); }
-    const resumed = host !== undefined || waited.size > 0;
-    waited.clear();
-    if (resumed) input.onWait?.(`running on ${taken.host}`);
-    return taken;
+      let taken = await tryTakeIdleHostTrialSlot(directory, label, project, { trialCap: readCap(), onReason: notify, host, ahead });
+      // GY-5818: a waiting priority-0 check holds a ticket every other Builder check yields to, so it takes the next freed slot.
+      const ticket = !taken && ahead ? await enqueuePriorityBuilder(directory, project) : null;
+      try {
+        while (!taken) {
+          input.signal?.throwIfAborted();
+          if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
+          await sleep(input.pollMs ?? 15_000);
+          taken = await tryTakeIdleHostTrialSlot(directory, label, project, { trialCap: readCap(), onReason: notify, host, ahead });
+        }
+      } finally { ticket?.leave(); }
+      const resumed = host !== undefined || waited.size > 0;
+      waited.clear();
+      if (resumed) input.onWait?.(`running on ${taken.host}`);
+      return taken;
+    } catch (error) {
+      clearBuilderWait(directory, label, project);
+      throw error;
+    }
   };
   input.signal?.throwIfAborted();
   let held: Awaited<ReturnType<typeof take>> | null = await take();
