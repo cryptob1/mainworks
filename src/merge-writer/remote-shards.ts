@@ -190,7 +190,9 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     } catch (error) {
       if ((error as { timedOut?: boolean }).timedOut && verb.startsWith('run-check ')) throw error;
       const detail = errorTail(error, 500), missing = await noteMissingImage(target, detail);
-      throw new HostDroppedError(target, missing ? missing.reason : detail, (error as { status?: unknown } | null)?.status === 255 ? 'transport' : null);
+      // A failed image transfer is a failure of the image this launch needs, even when SSH closed.
+      const transportOnly = !verb.startsWith('receive-image ') && (error as { status?: unknown } | null)?.status === 255;
+      throw new HostDroppedError(target, missing ? missing.reason : detail, transportOnly ? 'transport' : null);
     }
   };
   const sendImage = (target: string, args: string, image: string) => withHostStep(target, () => shim(target, `receive-image ${args}`, `docker save ${image}`));

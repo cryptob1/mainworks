@@ -61,7 +61,12 @@ case "$verb" in
   prepare-run)
     if [ "$mode" = prepare-closed ]; then echo "Connection to $target closed by remote host." >&2; exit 255; fi
     if [ "$mode" = old-helper ]; then echo "mainworks-host-shim refuses: unknown verb prepare-run" >&2; exit 1; fi
+    if [ "$mode" = image-closed ]; then echo "need-image"; exit 0; fi
     echo "run trial-1" ;;
+  receive-image)
+    cat >/dev/null
+    echo "Connection to $target closed during image transfer." >&2
+    exit 255 ;;
   run-session)
     IFS= read -r request
     IFS= read -r handover
@@ -200,6 +205,14 @@ async function sessionTest() {
     assert.equal(paused.local, false, 'nothing ran on the Lead machine');
     assert.equal(noRoomReason(paused.last), `Sessions on gy-compute@omarchypc are paused until ${pause!.until}: helper Docker launch failed`);
     assert.deepEqual(await sessionCooldown(target, file), pause, 'a pause that stands is not written again');
+  });
+
+  test(`${proof} — AC-1: a failed transfer of the image the session needs still pauses its Builder sessions`, { timeout: 60_000 }, async () => {
+    await hosts.clear();
+    await hosts.mode('omarchypc', 'image-closed');
+    const run = await attempt(true);
+    assert.ok(run.local, run.printed);
+    assert.match((await sessionCooldown(target, file))?.reason ?? '', /closed during image transfer/, run.printed);
   });
 
 }
