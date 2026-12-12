@@ -2,6 +2,7 @@
 import { schedulesPaused } from '../master/profiles.js';
 import type { Work } from '../model.js';
 import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateOutcomeReason, gateRecordPath, mergeFilings, mergeFlakes, readGateRecord, runDiagnostics, runGate, writeGateRecord, type GateRecord } from '../batch-gate.js';
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { mainworksRepository } from '../scenarios.js';
 import { releaseNotesPath, releaseNote, appendReleaseNote } from '../release-notes.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
@@ -28,6 +29,12 @@ import { runFiles } from '../runner/pi.js';
 import { batchGatePorts } from './batch-gate-ports.js';
 
 export { batchGatePorts };
+
+// Existing self-installs can retain the original GitHub slug in either record.
+function isReleaseRepository(repository?: string | null) {
+  const slug = repository?.toLowerCase();
+  return slug === mainworksRepository || slug === `cryptob1/${legacyName}`;
+}
 
 /** Diagnostics job identity; keep the historic digest for runs without e2e cases, and separate reruns from first runs (GY-5101). */
 const trialInput = (proofs: readonly string[], files: readonly string[], e2e: readonly string[], rerun = false) =>
@@ -321,8 +328,8 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
   // Retire the former host publisher blocker.
   delete cycle.state.actions['publish-verified:blocker'];
   const deployed = readDeployRecord(deployRecordPath(gate.root));
-  if (reads.pushReleaseTag && gate.repository.toLowerCase() === mainworksRepository &&
-      deployed?.repository?.toLowerCase() === mainworksRepository && (deployed.verified || deployed.tip === record.verified) &&
+  if (reads.pushReleaseTag && deployed && isReleaseRepository(gate.repository) && isReleaseRepository(deployed.repository) &&
+      (deployed.verified || deployed.tip === record.verified) &&
       deployed.tip && !deployed.reason && !deployed.failed && !deployed.restore && record.releaseTagged !== deployed.tip && !tagPushes.has(cycle.state)) {
     // GY-3957: the push runs beside the cycle — a slow remote outlasts the step's timeout — one at a time.
     const tagged = record, tip = deployed.tip, push = reads.pushReleaseTag;

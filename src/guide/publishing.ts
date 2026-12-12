@@ -1,4 +1,6 @@
-export default `When a verified commit deploys, Mainworks pushes its \`vYYYY.M.D-<sha12>\` tag. GitHub Actions then publishes \`@cryptob1/mainworks\` with npm OIDC provenance, and both GHCR images (\`mainworks\`, \`mainworks-trial\`) with \`GITHUB_TOKEN\`; the host holds no publish token. Publishing runs apart from merge and deploy, and \`mainworks lead status\` shows npm's latest version.
+export default `Merging into \`main\` starts verification. Mainworks deploys verified commits directly from main without a release branch. After a healthy self-deploy, the coordinator pushes a \`vYYYY.M.D-<sha12>\` tag. Both the coordinator and deployment records must identify the official repository. Either record can still use its original name after the rename.
+
+The tag starts the Publish workflow on GitHub Actions. It pushes both GHCR images (\`mainworks\`, \`mainworks-trial\`) with \`GITHUB_TOKEN\`, then publishes \`@cryptob1/mainworks\` with npm OIDC provenance. The host holds no publish token. Check the workflow result and \`mainworks lead status\` for the latest npm version.
 
 One-time owner setup:
 
