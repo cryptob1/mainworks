@@ -165,6 +165,7 @@ test('e2e:worker-verification-error-details — forced runner failure surfaces e
   const passed = await run(verifyCommand, []);
   assert.equal(passed.error, null, String(passed.error));
   assert.equal(passed.failed, false, 'passing proofs pass verify');
+  work.passedTrialCheck = { head, host: 'test', at: new Date().toISOString() };
   const completed = await run(completeCommand, ['1', '--head', head]);
   assert.equal(completed.error, null, `passing proofs should submit: ${String(completed.error)}`);
   assert.equal((completed.printed[0] as any).selfVerification.state, 'passing');
