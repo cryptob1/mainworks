@@ -377,7 +377,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
         const held = await catalog(commit), cases = held.map(id => `e2e:${id}`), started = reads.now();
         // GY-3874: the whole catalog, sharded across the ready test machines and this one, within the 45-minute limit.
         const { failed, passed = [], details, outputs, loads, shards } = cases.length ? await shardedCatalog(reads, commit, cases, started + gateLimitMs,
-          group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, stop, undefined, true, false, machines, 'catalog sweep')), machines,
+          (group, host) => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, stop, undefined, !host, false, machines, 'catalog sweep', host)), machines,
           sweep && slots ? { host: sweep.host, more: () => takeSweepSlot(slots, setting(projectVariable), { once: true, extra: true }), yielding: () => sweepExtraShouldYield(slots) } : undefined) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
         const previews = reads.gate?.previews;
         const previewCases = since || !servedPreviewCases.some(id => held.includes(id)) ? []

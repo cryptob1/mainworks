@@ -82,9 +82,10 @@ export interface SweepSlots { host: string; more(): Promise<{ host: string; rele
 /** GY-5795: the length of one part of the sweep's catalog, by the cases' timing weights. */
 const sweepPartMs = 5 * 60_000;
 
-/** The catalog's `cases` at `commit` over the test machines and this one; `runHere` runs a group of cases on this machine; `sweep`: the diagnostics sweep's slots (GY-5795). */
+/** The catalog's `cases` at `commit` over the test machines and this one; `runHere` runs a group of cases as one trial, on this machine or, given `host`, whole on that
+ * build machine; `sweep`: the diagnostics sweep's slots (GY-5795). */
 export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> }, commit: string, cases: readonly string[], deadline: number,
-  runHere: (group: readonly string[]) => Promise<CatalogRun>, machines: () => readonly FlakeBurstMachine[] = () => reads.machines?.() ?? [], sweep?: SweepSlots): Promise<CatalogRun & { shards: CatalogShard[] }> {
+  runHere: (group: readonly string[], host?: string) => Promise<CatalogRun>, machines: () => readonly FlakeBurstMachine[] = () => reads.machines?.() ?? [], sweep?: SweepSlots): Promise<CatalogRun & { shards: CatalogShard[] }> {
   const remote = await reads.gate?.catalogHosts?.(commit, deadline).catch(() => undefined);
   try {
     const ready = [...remote?.hosts ?? []].sort((a, b) => realFreeCores(b) - realFreeCores(a));
@@ -202,14 +203,21 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
           running.push(work(extra, false, controller).then(grow));
         }
       };
-      running.push(work(sweep, true));
-      const local = Promise.all(lanesOf(here).map(async group => shard('local', group, await runHere(group))));
-      while (running.length) await Promise.all(running.splice(0));
-      // A part an extra slot handed back after the held slot's last pass waits for the held slot, never this machine.
-      if (parts.length) await work(sweep, true);
-      // A part no held slot could run (its host dropped it) runs here, as a dropped shard does; one past the deadline is not started.
-      const after = await Promise.all(lanesOf([...left, ...reads.now() < deadline ? parts.flat() : []]).map(async group => shard('local', group, await runHere(group))));
-      const all = [...ran, ...await local, ...after];
+      // A part an extra slot handed back after the held slot's last pass waits for the held slot, never this machine; every slot's work,
+      // extras grown on the way included, ends before the run does. The held slot goes again until a pass starts no part.
+      for (let before = -1; before !== index;) {
+        before = index;
+        running.push(work(sweep, true));
+        while (running.length) await Promise.all(running.splice(0));
+      }
+      // The cases no build-machine part may take (Docker, nested confinement, a named environment) and a part a dropped host left run as
+      // whole trials on the held build machine, one at a time on its slot; only when that machine dropped too do they run here, as a
+      // dropped shard does. A part past the deadline is not started.
+      const home = ready.find(entry => machineName(entry.name) === machineName(sweep.host)), rest = lanesOf([...here, ...left, ...reads.now() < deadline ? parts.flat() : []]);
+      const after: Awaited<ReturnType<typeof remoteRun>>[] = [];
+      if (home && !dropped.has(home.name)) for (const group of rest) after.push(shard(home.name, group, await runHere(group, sweep.host)));
+      else after.push(...await Promise.all(rest.map(async group => shard('local', group, await runHere(group)))));
+      const all = [...ran, ...after];
       return { failed: [...new Set(all.flatMap(entry => entry.failed))], passed: all.flatMap(entry => entry.passed ?? []), outputs: Object.assign({}, ...all.map(entry => entry.outputs)),
         loads: Object.assign({}, ...all.map(entry => entry.loads ?? {})), details: joinDetails(all), shards: all.filter(entry => entry.cases).map(({ host, cases, ms }) => ({ host, cases, ms })) };
     }

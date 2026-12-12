@@ -16,12 +16,13 @@ import { acquireVerificationSlot, heldSlots, slotHolders, slotsDirectoryVariable
 import type { MergeTrialRun, runMergeTrial } from '../src/merge-writer/executor.js';
 import type { HostReading } from '../src/merge-writer/remote-shards.js';
 import { machineName } from '../src/model/machine-load.js';
+import { shardedCatalog } from '../src/daemon/catalog-shards.js';
 
 const build = 'gy-compute@build-a', commit = 'b'.repeat(40), since = 'a'.repeat(40);
 const ids = Array.from({ length: 6 }, (_, index) => `case-${index + 1}`);
 
 /** A loop whose slots live in `slots`, a 12-core Lead and a 24-core build machine (4 heavy-job slots), with the catalog `ids`, each case about 3.5 minutes. */
-async function world(label: string, options: { caseCount?: number; remoteHosts?: () => HostReading[] } = {}) {
+async function world(label: string, options: { caseCount?: number; remoteHosts?: () => HostReading[]; dockerCases?: readonly string[] } = {}) {
   const caseIds = options.caseCount ? Array.from({ length: options.caseCount }, (_, index) => `case-${index + 1}`) : ids;
   const root = await temporaryDirectory(label);
   const slots = await temporaryDirectory('slots', root);
@@ -32,7 +33,7 @@ async function world(label: string, options: { caseCount?: number; remoteHosts?:
     for (const [name, value] of [[slotsDirectoryVariable, saved.slots], ['MAINWORKS_VERIFICATION_POLL_MS', saved.poll]] as const) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   };
   const sweepSlots = () => heldSlots(slots).filter(entry => entry.owner?.label === sweepLabel);
-  const suites: { trialHost?: string; files: readonly string[] }[] = [], here: string[] = [], parts: { host: string; cases: string[]; sweepSlots: number }[] = [], completed: { host: string; cases: string[] }[] = [];
+  const suites: { trialHost?: string; files: readonly string[] }[] = [], here: string[] = [], onBuild: { host: string; proofs: string[]; sweepSlots: number }[] = [], parts: { host: string; cases: string[]; sweepSlots: number }[] = [], completed: { host: string; cases: string[] }[] = [];
   let open = true, running = 0, mostAtOnce = 0, abortedParts = 0;
   const reading: HostReading = { name: build, cores: 24, busy: 0, steal: 0, celsius: null, limit: 90, away: false };
   const reads = mergeWriterReadsFixture({
@@ -41,15 +42,17 @@ async function world(label: string, options: { caseCount?: number; remoteHosts?:
       if (args[0] === 'ls-tree') return caseIds.map(id => `${args.includes('-r') ? 'e2e/cases/' : ''}${id}.json`).join('\n');
       const path = args[0] === 'show' ? args[1]!.slice(args[1]!.indexOf(':') + 1) : '';
       if (path === 'tests/helpers/timing-baseline.json') return JSON.stringify({ files: { 'tests/slow.test.ts': 200_000 } });
-      if (path.startsWith('e2e/cases/')) return JSON.stringify({ id: path.slice(10, -5), steps: [{ kind: 'command', name: 'runs', run: 'node tests/slow.test.ts' }] });
+      if (path.startsWith('e2e/cases/')) return JSON.stringify({ id: path.slice(10, -5), steps: [{ kind: 'command', name: 'runs', run: `node tests/${options.dockerCases?.includes(path.slice(10, -5)) ? 'docker' : 'slow'}.test.ts` }] });
       if (path === 'tests/slow.test.ts') return 'export const ok = true;\n';
+      // A test that starts a Docker container: no catalog part on a build machine may run it.
+      if (path === 'tests/docker.test.ts') return "spawnSync('docker', ['run', 'alpine']);\n";
       return '';
     },
     // The loop's own merge-writer trial, its runMergeTrial substituted: a trial on this machine queues for a heavy-job slot there.
     trial: mergeWriterReads(loopConfig({ repository: 'o/r' }), root, async () => '', { base: `${root}/managed`, record: async () => ({}),
       trial: async input => {
         const proofs = input.e2eProofs ?? [];
-        if (proofs.length) here.push(...proofs); else suites.push({ ...(input.trialHost ? { trialHost: input.trialHost } : {}), files: input.changedFiles });
+        if (proofs.length && input.trialHost) onBuild.push({ host: input.trialHost, proofs: [...proofs], sweepSlots: sweepSlots().length }); else if (proofs.length) here.push(...proofs); else suites.push({ ...(input.trialHost ? { trialHost: input.trialHost } : {}), files: input.changedFiles });
         return mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: input.changedFiles.length }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
       } }).trial,
     gate: {
@@ -86,7 +89,7 @@ async function world(label: string, options: { caseCount?: number; remoteHosts?:
     },
   });
   const diagnose = (daily = false) => batchGatePorts({ ...reads, git: reads.git! }, []).diagnose(commit, daily ? undefined : since);
-  return { root, slots, restore, sweepSlots, suites, here, parts, completed, diagnose, caseIds, mostAtOnce: () => mostAtOnce, running: () => running, abortedParts: () => abortedParts, hold: () => { open = false; }, open: () => { open = true; } };
+  return { root, slots, restore, sweepSlots, suites, here, onBuild, parts, completed, diagnose, caseIds, mostAtOnce: () => mostAtOnce, running: () => running, abortedParts: () => abortedParts, hold: () => { open = false; }, open: () => { open = true; } };
 }
 
 test('unit:tests/sweep-yields-to-builder-checks.test.ts — with Builder checks and a merge trial queued, the sweep holds at most one build-machine slot and each of them takes a freed slot ahead of it; nothing of the sweep runs on the Lead', { timeout: 90_000 }, async () => {
@@ -193,6 +196,71 @@ test('unit:tests/sweep-yields-to-builder-checks.test.ts — with no other heavy 
     assert.deepEqual(line.parts.flatMap(part => part.cases).sort(), ids.map(id => `e2e:${id}`).sort(), 'every case ran once');
     assert.equal(line.sweepSlots().length, 0, 'the sweep gives its slots back');
   } finally { line.restore(); }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — the cases no catalog part may run on a build machine (a Docker test) run as a whole trial on the build machine the sweep holds, on its one slot, never on the Lead', { timeout: 60_000 }, async () => {
+  const docker = ['case-2', 'case-5'];
+  for (const daily of [false, true]) {
+    const line = await world(`sweep-docker-${daily}`, { dockerCases: docker });
+    try {
+      const result = await line.diagnose(daily);
+      assert.deepEqual(result.failed, []);
+      assert.deepEqual(line.here, [], 'no catalog case ran on the Lead');
+      assert.deepEqual(line.onBuild.map(run => run.host), [build], 'the Docker cases ran as one trial on the held build machine');
+      assert.deepEqual(line.onBuild.flatMap(run => run.proofs).sort(), docker.map(id => `e2e:${id}`), 'every Docker case ran there');
+      assert.ok(line.onBuild.every(run => run.sweepSlots === 1), 'on the one slot the sweep holds');
+      assert.deepEqual(line.parts.flatMap(part => part.cases).sort(), ids.filter(id => !docker.includes(id)).map(id => `e2e:${id}`).sort(), 'the rest ran in parts on the build machine');
+      assert.equal(line.sweepSlots().length, 0, 'the sweep gives its slots back');
+    } finally { line.restore(); }
+  }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — parts that extra slots hand back after the held slot finished run to the end, extras grown for them included, before the catalog closes its hosts', { timeout: 30_000 }, async () => {
+  const root = await temporaryDirectory('sweep-drain'), caseIds = ['d-1', 'd-2', 'd-3', 'd-4'];
+  let yielding = false, aborted = 0, running = 0, closedWhileRunning = 0;
+  const finished: string[] = [], local: string[] = [];
+  const reads = mergeWriterReadsFixture({
+    git: async args => {
+      if (args[0] === 'ls-tree') return caseIds.map(id => `e2e/cases/${id}.json`).join('\n');
+      const path = args[1]?.slice(args[1].indexOf(':') + 1) ?? '';
+      if (path === 'tests/helpers/timing-baseline.json') return JSON.stringify({ files: { 'tests/slow.test.ts': 400_000 } });
+      if (path.startsWith('e2e/cases/')) return JSON.stringify({ id: path.slice(10, -5), steps: [{ kind: 'command', name: 'runs', run: 'node tests/slow.test.ts' }] });
+      if (path === 'tests/slow.test.ts') return 'export const ok = true;\n';
+      return '';
+    },
+    gate: {
+      root, repository: 'o/r',
+      catalogHosts: async () => ({ hosts: [{ name: build, cores: 24, busy: 0, steal: 0, celsius: null, limit: 90, away: false }],
+        close: async () => { if (running) closedWhileRunning++; },
+        run: async (_host: string, _index: number, cases: readonly string[], signal?: AbortSignal) => {
+          running++;
+          try {
+            // The held slot's part ends at once; before the hand-back an extra slot's part runs until it yields, after it a while.
+            const handedBack = aborted >= 3;
+            await new Promise<void>((resolve, reject) => {
+              if (!signal) { setTimeout(resolve, handedBack ? 100 : 20); return; }
+              if (handedBack) { setTimeout(resolve, 300); return; }
+              // The Builder check that made them yield takes its slot a moment later: only then is a free slot more for the sweep again.
+              signal.addEventListener('abort', () => { if (++aborted === 3) setTimeout(() => { yielding = false; }, 50); reject(signal.reason ?? new Error('aborted')); }, { once: true });
+            });
+            finished.push(...cases);
+            return cases.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 }));
+          } finally { running--; }
+        } }),
+    },
+  });
+  let extras = 0;
+  const run = shardedCatalog({ ...reads, git: reads.git! }, commit, caseIds.map(id => `e2e:${id}`), Date.now() + 600_000, async group => { local.push(...group); return { failed: [], details: {}, outputs: {} }; }, () => [],
+    { host: build, more: async () => { if (yielding) return null; extras++; return { host: build, release: () => {} }; }, yielding: async () => yielding });
+  // Every part is taken: the held slot's ends, the three extra slots' run on; then a Builder check waits and they yield.
+  await until(() => extras >= 3 && running === 3, 'three extra slots run a part each after the held slot finished');
+  yielding = true;
+  const result = await run;
+  assert.equal(aborted, 3, 'the three extra parts yielded');
+  assert.deepEqual(local, [], 'no handed-back part ran on the Lead');
+  assert.deepEqual([...finished].sort(), caseIds.map(id => `e2e:${id}`).sort(), 'every handed-back part ran to the end');
+  assert.deepEqual([...result.passed ?? []].sort(), caseIds.map(id => `e2e:${id}`).sort(), 'and its result is kept');
+  assert.equal(closedWhileRunning, 0, 'the hosts close only after every part ended');
 });
 
 test('unit:tests/sweep-yields-to-builder-checks.test.ts — a sweep that grew onto every build-machine slot while idle yields its extra slots at once when a Builder check starts waiting, then finishes every case on the build machine', { timeout: 60_000 }, async () => {
