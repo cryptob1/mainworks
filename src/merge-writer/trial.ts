@@ -19,7 +19,7 @@ import { hostTrialSteps, slotsDirectoryVariable, projectVariable, takeHostLaneSl
 import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, computeLaneHosts, type HostReading, type PlacedHost } from './remote-shards.js';
 import { TrialRepositoryImageError } from './repository-trial-image.js';
 import { startCheckServices } from '../compose-preview.js';
-import { gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
+import { containerWaitSteps, gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
 import { maskSecrets } from '../redaction.js';
 import { setting } from '../setting.js';
 import { cancelledStep } from '../e2e/runner.js';
@@ -116,6 +116,8 @@ export interface RunTrialInput {
   onMetrics?: (metrics: TrialRunMetrics) => void;
   /** GY-5591: a priority-0 item's check trial: its parts on this machine start ahead of the release check's first claim on trial slots. */
   ahead?: boolean;
+  /** GY-5810: a post-verify diagnostic sweep: its containers queue with the merge trials, never in the release check's half of the slots. */
+  sweep?: boolean;
   keepGoing?: boolean; // GY-4908 check trial: every check and e2e step runs and reports; a local part takes only an idle slot.
   /** GY-4969: a check trial's build-machine slot, given up while a local part waits for this machine and taken back before the run goes on. */
   yieldHost?: { release: (line: string) => void; retake: () => Promise<void> };
@@ -283,6 +285,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env: casesKeepGoing(input) ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
         networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
+        containerWait: () => containerWaitSteps(input.onStep, () => e2eStep.label || stepLabel),
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
       const hereOnLanes = async (proofs: readonly string[], hosts: readonly string[]) => {
@@ -307,11 +310,13 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         const lanes = !overlay.length && !remoteTrial && (!named.length || runProofs.includes(smokeProof)) ? await computeLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
           .catch(error => { log.push(`[remote] e2e cases stay on this machine: ${errorMessage(error)}`); return []; }) : [];
         // GY-5712: a lane sent to compute hosts holds one of a build machine's heavy-job slots while its cases run there; a machine with none free (the
-        // catalog's other lanes fill it) is not sent this lane's cases, which stay here.
+        // catalog's other lanes fill it) is not sent this lane's cases, which stay here. GY-5810: the release check is the deploy path: its hostable
+        // cases go to the ready compute hosts whether or not a sweep's lane holds their heavy-job slots.
         const laneSlots = input.slotsDirectory ?? setting(slotsDirectoryVariable), label = input.localSlot ?? testMergeLabel(input.key ?? input.mergeSha.slice(0, 12));
-        const held = named.length || overlay.length || !laneSlots ? [] : await Promise.all(lanes.map(async host => ({ host, slot: await takeHostLaneSlot(laneSlots, host, label, setting(projectVariable)).catch(() => null) })));
+        const releaseCheck = input.key === gateTrialKey && !input.sweep;
+        const held = releaseCheck || named.length || overlay.length || !laneSlots ? [] : await Promise.all(lanes.map(async host => ({ host, slot: await takeHostLaneSlot(laneSlots, host, label, setting(projectVariable)).catch(() => null) })));
         try {
-          const hosts = named.length || overlay.length ? [...named] : laneSlots ? held.filter(entry => entry.slot).map(entry => entry.host) : [...lanes];
+          const hosts = named.length || overlay.length ? [...named] : releaseCheck || !laneSlots ? [...lanes] : held.filter(entry => entry.slot).map(entry => entry.host);
           if (held.some(entry => !entry.slot)) log.push(`[remote] no free heavy-job slot on ${held.filter(entry => !entry.slot).map(entry => machineName(entry.host)).join(', ')}; its share of the e2e cases stays on this machine`);
           const hostable: string[] = [], stay: string[] = [];
           for (const proof of hosts.length ? runProofs : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
