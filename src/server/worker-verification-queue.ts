@@ -150,7 +150,8 @@ export async function finishWorkerVerification(services: Services, actor: Princi
   const queued = await queue(services), pending = queued.get(input.id);
   demand(pending && !pending.ended && pending.executor === actor.id, 'No verification assigned to this coordinator', 409);
   demand(!!input.result !== !!input.error, 'Return a result or a runner error', 400);
-  await record(services, `UPDATE worker_checks SET ended_at = now(), outcome = $2, error = $3, host = COALESCE($4, host) WHERE id = $1`,
+  // An ended check keeps only what its record shows, not the work document it ran against.
+  await record(services, `UPDATE worker_checks SET ended_at = now(), job = jsonb_build_object('input', job->'input'), outcome = $2, error = $3, host = COALESCE($4, host) WHERE id = $1`,
     [input.id, input.error ? 'error' : outcomeOf(input.result!), input.error?.slice(0, 2000) ?? null, (input.result as BuilderTrialResult | undefined)?.host || null]);
   pending!.ended = true;
   if (pending!.waiting) queued.delete(input.id);
