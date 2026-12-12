@@ -99,7 +99,7 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     // GY-5833: a session pauses its machine's sessions only when its own launch there failed, and a pause that already stands is not written again.
     const pause = error.scope === 'host' ? paused ?? await coolSessionHost(input.target, error.message, input.hostsFile) : null;
     // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
-    if (error.scope === 'account' && input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
+    if (error.scope !== 'full' && error.scope !== 'lead' && input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
     // GY-5833: with no room on the lead host the attempt has not started anywhere. Its last line says why the machine it was sent to could not take it,
     // and the launch returns the claim to the queue as no attempt.
     const leadClaim = !input.noLocal ? input.leadRoom?.() : true;
