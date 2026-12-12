@@ -2,12 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { coolSessionHost, type HostRecord } from '../src/hosts.js';
 import { dispatchWork } from '../src/master/dispatch.js';
-import { holdLeadLaunches, leadSessionsRunning } from '../src/headless-session.js';
+import { holdLeadLaunches, leadSessionsRunning, spawnHeadless, workerRunsDirectory } from '../src/headless-session.js';
+import { readRunMeta, signalRun } from '../src/runner/pi.js';
 import { loadRefusal, loadWaitDetailOf, loadWaitPhrase, leadRoomRefusal } from '../src/remote-session.js';
 import { acquireVerificationSlot, slotsDirectoryVariable, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, writeMachines, type HeldSlot } from '../src/master/verification-slots.js';
 import { emptyDaemonState, writeDaemonState } from '../src/daemon/state.js';
@@ -461,4 +463,259 @@ test(`${proof} — AC-2: with two Builder checks pending or running in the worke
   const after = await readStatus();
   assert.equal(after.testQueue.count, 0);
   assert.equal((after.testQueue as { builderChecks?: number }).builderChecks, 0, 'finishing both Builder checks drops builderChecks to 0');
+});
+
+test(`${proof} — AC-3: with leadSessions 2 and two compute hosts that fail preparation, five concurrent launches leave at most 2 running on the lead host and 3 waiting with the lead-host reason`, { timeout: 120_000 }, async t => {
+  await engine.store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
+
+  const world = await temporaryDirectory('gy-5836-ac3-world');
+  const bin = await temporaryDirectory('gy-5836-ac3-bin', process.cwd());
+  const machine = join(world, 'config', 'mainworks', 'machine');
+  const slotsDir = join(world, 'heavy-jobs');
+  const credsDir = join(world, 'creds');
+  const startedDir = join(world, 'started-local');
+  const claudeHome = join(world, 'claude-b-home');
+  await Promise.all([
+    mkdir(machine, { recursive: true }),
+    mkdir(slotsDir, { recursive: true }),
+    mkdir(credsDir, { recursive: true }),
+    mkdir(startedDir, { recursive: true }),
+    mkdir(claudeHome, { recursive: true }),
+  ]);
+
+  const hostsFile = join(machine, 'hosts.json');
+  await writeFile(hostsFile, JSON.stringify([
+    { target: hostA, addedAt: added, sessions: 1, factories: [repository] },
+    { target: hostB, addedAt: added, sessions: 1, factories: [repository] },
+  ]));
+
+  // Both compute hosts answer probe as ready/cool, but every preparation call fails after a brief SSH step,
+  // overlapping with concurrent lead-host launches within the same second (the exact 03:18Z race).
+  const healthyProbe = probeLines({ cores: 24, load: 1, runs: 0 });
+  await writeFile(
+    join(bin, 'ssh'),
+    `#!/bin/sh
+last=""
+for arg; do last="$arg"; done
+if [ "$last" = "probe" ]; then
+  cat <<'EOF'
+${healthyProbe}
+EOF
+  exit 0
+fi
+sleep 0.35
+echo "prepare-run refused: image storage read-only" >&2
+exit 1
+`,
+    { mode: 0o755 },
+  );
+
+  // Local fallback runtime: records its own launch and stays alive until stopped.
+  await writeFile(
+    join(bin, 'claude'),
+    `#!/bin/sh
+echo "$$" > ${JSON.stringify(startedDir)}/proc-"$$"-"$(date +%s%N)"
+exec sleep 60
+`,
+    { mode: 0o755 },
+  );
+
+  // Real CLI wrapper invoking src/cli.ts (dispatch launches `[process.execPath, config.cliPath, 'host', 'session', ...]`).
+  const tsxEntry = createRequire(join(process.cwd(), 'package.json')).resolve('tsx');
+  const cli = join(bin, 'mainworks-cli.mjs');
+  await writeFile(
+    cli,
+    `import { spawnSync } from 'node:child_process';
+const result = spawnSync(process.execPath, ['--import', ${JSON.stringify(tsxEntry)}, ${JSON.stringify(join(process.cwd(), 'src', 'cli.ts'))}, ...process.argv.slice(2)], { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`,
+    { mode: 0o755 },
+  );
+
+  const repo = await gitRepo({ root: join(world, 'repo'), files: { 'README.md': '# repo\n' } });
+  const base = execFileSync('git', ['-C', repo.root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  await writeFile(join(claudeHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok' } }), { mode: 0o600 });
+
+  const coordTokenFile = join(credsDir, 'coordinator.token');
+  await writeFile(coordTokenFile, `${tokenOf(coordinator)}\n`, { mode: 0o600 });
+  const workers = await Promise.all(Array.from({ length: 5 }, async (_, index) => {
+    const tf = join(credsDir, `worker-${index + 1}.token`);
+    await writeFile(tf, `${tokenOf(worker1)}\n`, { mode: 0o600 });
+    return {
+      name: `worker-${index + 1}`,
+      mode: 'launch' as const,
+      agentName: `worker-${index + 1}`,
+      principal: `worker-${index + 1}`,
+      credentialFile: tf,
+      kind: 'claude' as const,
+      agentArgs: [],
+      approvals: 'auto' as const,
+      args: ['claude', '-p', '{prompt}'],
+      environment: { CLAUDE_CONFIG_DIR: claudeHome, PATH: `${bin}:${process.env.PATH}` },
+    };
+  }));
+
+  const masterConfig = {
+    version: 1 as const,
+    url,
+    hostId: 'vishrog',
+    masterAgentName: 'lead',
+    repository,
+    baseBranch: 'main',
+    credentialFile: coordTokenFile,
+    cliPath: cli,
+    workers,
+    reviewers: [],
+    producers: [],
+    run: { intervalSeconds: 20, producerTimeoutMinutes: 120, launchConcurrency: 5, leadSessions: 2 },
+  };
+  await mkdir(join(repo.root, '.mainworks'), { recursive: true });
+  await writeFile(join(repo.root, '.mainworks', 'master.json'), JSON.stringify(masterConfig), { mode: 0o600 });
+
+  const claudeModel = { name: 'claude-sonnet', id: 'claude-sonnet', tier: 'strong' as const };
+  const claudeAccount = {
+    name: 'claude-b',
+    runtime: 'claude',
+    model: 'claude-sonnet',
+    enabled: true,
+    credential: { host: 'vishrog', home: claudeHome },
+    quota: { loggedIn: true, state: 'available' as const, usage: [], resetsAt: null, reason: null, since: added },
+    smoke: { result: 'pass' as const, reason: null },
+  };
+  const claudeRuntime = {
+    name: 'claude',
+    launch: { kind: 'claude', command: join(bin, 'claude'), args: ['-p', '{prompt}'], headlessArgs: ['-p', '{request}'], homeVariable: 'CLAUDE_CONFIG_DIR', environment: { PATH: `${bin}:${process.env.PATH}` } },
+  };
+  const probe = {
+    cacheMs: 0,
+    registry: {
+      document: async () => ({
+        version: 1,
+        revision: 1,
+        runtimes: [claudeRuntime],
+        accounts: [claudeAccount],
+        models: [claudeModel],
+        sessions: [],
+        roles: [{ name: 'worker', accounts: [claudeAccount.name], runtimes: [claudeRuntime.name], concurrency: 5 }],
+      }),
+      select: async (input: { exclude?: string[] }) => {
+        if ((input.exclude ?? []).includes(claudeAccount.name)) return { selected: false, reason: 'no eligible accounts', skipped: [], revision: 1 };
+        return {
+          selected: true,
+          account: claudeAccount,
+          runtime: claudeRuntime,
+          model: claudeModel,
+          session: { id: `sess-${randomUUID()}`, role: 'worker', account: claudeAccount.name, host: 'vishrog', startedAt: added },
+          reason: `selected ${claudeAccount.name}`,
+          skipped: [],
+          revision: 1,
+        };
+      },
+      end: async () => {},
+    } as any,
+  };
+
+  // Stop any detached local fallback child processes on test teardown.
+  const stopRuns = async (count = Infinity) => {
+    const dirs = await readdir(workerRunsDirectory(repo.root)).catch(() => [] as string[]);
+    let stopped = 0;
+    for (const name of dirs) {
+      if (stopped >= count) break;
+      const runDir = join(workerRunsDirectory(repo.root), name);
+      const meta = readRunMeta(runDir);
+      if (!meta || meta.pid === null) continue;
+      try { process.kill(meta.pid, 0); } catch { continue; }
+      signalRun(meta, 'SIGKILL');
+      await writeFile(runFiles(runDir).exit, '137').catch(() => {});
+      stopped++;
+    }
+  };
+  t.after(async () => { await stopRuns(); });
+
+  // File five real ready work items in the control plane.
+  const items: Work[] = [];
+  for (let i = 1; i <= 5; i++) {
+    items.push(await lifecycle(engine, admin, {
+      type: 'bug',
+      title: `Concurrent lead-cap launch ${i}`,
+      criteria: [{ id: 'AC-1', text: 'Respects leadSessions cap', proofs: [proof] }],
+    }));
+  }
+
+  const env = { MAINWORKS_CLUSTER_HOME: dirname(hostsFile), [slotsDirectoryVariable]: slotsDir, PATH: `${bin}:${process.env.PATH}` };
+  const state = emptyDaemonState(masterConfig as any);
+  const journal: string[] = [];
+
+  // Strip the `watch KEY EPOCH --` prefix and run the real command (`mainworks-cli host session ...` or `claude ...`) through real spawnHeadless.
+  const realLocalExec: typeof spawnHeadless = (command, args, opts) => {
+    const sep = args.indexOf('--');
+    const [actualCmd, ...actualArgs] = sep >= 0 && args.includes('watch') ? args.slice(sep + 1) : [command, ...args];
+    return spawnHeadless(actualCmd!, actualArgs, { ...opts, env: { ...opts.env, ...env } });
+  };
+
+  let dispatchIndex = 0;
+  const effects = loopEffects({
+    credentials: async () => Object.fromEntries(workers.map(w => [w.name, { available: true, reason: null }])),
+    snapshot: async () => {
+      const snap = await apiOk(url, tokenOf(coordinator), 'work-snapshot', { headers: { [coordinationViewHeader]: 'coordination' } });
+      return { work: snap.work as Work[], now: snap.now, workerVerifications: snap.workerVerifications };
+    },
+    dispatch: async (item, prof) => {
+      // Stagger within one second so the first two start on hostA/hostB while the next three enter launchWorker before hostA/hostB fail preparation.
+      const rank = ++dispatchIndex;
+      if (rank === 2) await new Promise(resolve => setTimeout(resolve, 150));
+      else if (rank >= 3 && rank <= 5) await new Promise(resolve => setTimeout(resolve, 350));
+      return withEnv(env, () => dispatchWork(repo.root, item, prof as any, {
+        probe,
+        allWork: items,
+        observedAt: new Date().toISOString(),
+        verificationMaps: async () => [],
+        startupMs: 3_000,
+        prepare: async () => {
+          if (rank >= 3) await new Promise(resolve => setTimeout(resolve, 600));
+          return { epoch: 1, path: repo.root, branch: `mainworks/${item.key.toLowerCase()}-1`, base };
+        },
+        release: async () => {},
+        headless: realLocalExec,
+      }));
+    },
+    persist: async next => writeDaemonState(masterConfig as any, next),
+  });
+
+  // Launch all 5 ready items concurrently in the same second via one real loop pass (launchConcurrency: 5).
+  await withEnv(env, () => runDaemon(masterConfig as any, state, effects, {
+    once: true,
+    intervalMs: 20_000,
+    identity: { pid: process.pid, host: 'vishrog' },
+    log: line => journal.push(line),
+  }));
+
+  const localStarted = await readdir(startedDir);
+  assert.ok(localStarted.length <= 2, `at most 2 local sessions may ever start on the lead host, started ${localStarted.length}:\n${journal.join('\n')}`);
+  assert.equal(localStarted.length, 2, `expected exactly 2 local sessions running on the lead host, got ${localStarted.length}:\n${journal.join('\n')}`);
+  assert.equal(leadSessionsRunning(repo.root), 2, `leadSessionsRunning must be 2:\n${journal.join('\n')}`);
+
+  const dispatchActions = items.map(item => state.actions[`dispatch:${item.id}:${item.epoch}`]);
+  const doneActions = dispatchActions.filter(action => action?.state === 'done');
+  const waitingActions = dispatchActions.filter(action => action?.state === 'waiting');
+  assert.equal(doneActions.length, 2, `expected 2 launched and 3 waiting, got states=${JSON.stringify(dispatchActions.map(a => a && { work: a.work, state: a.state, detail: a.detail }))}`);
+  assert.equal(waitingActions.length, 3, `expected 3 waiting with the lead-host reason, got states=${JSON.stringify(dispatchActions.map(a => a && { work: a.work, state: a.state, detail: a.detail }))}`);
+  for (const action of waitingActions) {
+    assert.ok(action!.detail.includes(loadWaitPhrase), `waiting action must be a load wait: ${action!.detail}`);
+    assert.match(action!.detail, /lead host runs 2 of 2/, `waiting action must name the lead-host cap: ${action!.detail}`);
+  }
+
+  // Inverse: stop 1 running lead session -> slot is released -> next cycle starts 1 of the 3 waiting items on the lead host (still capped at 2).
+  await stopRuns(1);
+  await until(() => leadSessionsRunning(repo.root) === 1, 'leadSessionsRunning drops to 1 after one session ends', 3_000, 50);
+  await withEnv(env, () => runDaemon(masterConfig as any, state, effects, {
+    once: true,
+    intervalMs: 20_000,
+    identity: { pid: process.pid, host: 'vishrog' },
+    log: line => journal.push(line),
+  }));
+  assert.equal(leadSessionsRunning(repo.root), 2, 'lead host refills to 2 and never exceeds 2');
+  const afterActions = items.map(item => state.actions[`dispatch:${item.id}:${item.epoch}`]);
+  assert.equal(afterActions.filter(action => action?.state === 'done').length, 3, 'one waiting item launched once a place freed');
+  assert.equal(afterActions.filter(action => action?.state === 'waiting').length, 2, 'the other two stay waiting at 2 of 2');
 });

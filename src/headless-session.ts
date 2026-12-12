@@ -5,7 +5,7 @@ export { continuable, HeadlessConfigurationError } from './headless-argv.js';
 // can adopt it without losing its output or verdict.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { withAutonomyContract } from './autonomy.js';
@@ -178,6 +178,8 @@ export interface HeadlessSession<T> {
   onRun?: (run: { id: string; kind: string; reason?: string }) => Promise<void>;
   /** GY-5749: `leadSessions` is the lead host's cap: a session whose host preparation fails runs here only under it. */
   remote?: { host: string; cli: string; prefix?: string[]; onLocalFallback?: () => Promise<string | void>; leadSessions?: number };
+  /** GY-5836: binds the caller's cross-process lead-session reservation to this run directory once created. */
+  bindLeadRun?: (runDir: string) => void;
   startupMs?: number | ((run: { account: string | null; kind: string }) => number | Promise<void>);
 }
 
@@ -255,86 +257,92 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
     writeFileSync(join(runDirectory, sessionFile), JSON.stringify(currentRecord), { mode: 0o600 });
   };
   persist();
+  if (!input.remote) input.bindLeadRun?.(runDirectory);
   let settled!: Promise<T>, ready!: () => void;
   registerHeadlessRun({ id, name: input.name, role: 'reviewer', work: input.work, subject: input.subject, agent: input.kind, directory: runDirectory, cancel: controller, detach: detached, outcome: () => settled });
   const started = new Promise<void>(resolve => { ready = resolve; });
   settled = (async () => {
     let refused = '', runs = 0, forceLocal = false, fellBackToLocal = false, containedStep: ContainedStepInput | null = null;
+    let fallbackLeadRelease: (() => void) | null = null;
     const withContained = (error: Error) => containedStep ? attachContainedStep(error, containedStep) : error;
     const noteUsage = () => {
       const printed = readText(runFiles(runDirectory).stdout);
       if (printed) noteRunUsage(input.root, { id: `${id}:${++runs}`, work: input.work, role: 'reviewer', account: launch.account, runtime: launch.kind, at: new Date().toISOString() }, printed);
     };
-    for (let attempt = 1; ; attempt++) {
-      const formatPrompt = () => attempt === 1 ? launch.request : `${launch.request}\n\nYour previous answer was not accepted: ${refused}. Answer again with the one JSON object asked for.`;
-      let prompt = formatPrompt();
-      const env = runEnvironment(process.env, launch.environment);
-      let delivery = promptDelivery(launch, prompt, runDirectory);
-      const host = !forceLocal && input.remote && delivery.stdin === undefined && !delivery.promptFile && remoteRuntimes.includes(launch.kind) ? input.remote.host : undefined;
-      if (!host && input.remote?.onLocalFallback && !fellBackToLocal) {
-        fellBackToLocal = true;
-        const replaced = await input.remote.onLocalFallback();
-        if (replaced) {
-          currentPrompt = replaced;
-          launch = { ...launch, request: carriedRequest(replaced, launch.role) };
-          prompt = formatPrompt();
-          delivery = promptDelivery(launch, prompt, runDirectory);
-        }
-      }
-      const argv = await buildLaunchArgv(launch, prompt, env, {
-        promptFile: delivery.promptFile,
-        ...(host ? { remote: { includeLocal: !input.remote!.onLocalFallback, prefix: localArgv => [...remoteSessionWords(host, input.remote!.cli, launch, localArgv, join(runDirectory, sessionFile), input.remote!.leadSessions), ...(input.remote?.prefix ?? [])] } } : {}),
-      });
-      const active = liveRun(input.name);
-      if (active) active.agent = launch.kind;
-      await input.onRun?.({ id, kind: launch.kind, ...(refused ? { reason: refused } : {}) });
-      persist(host);
-      let output: string | null = null, startup: NodeJS.Timeout | undefined, startupActive = true;
-      try {
-        const running = input.exec(argv[0]!, argv.slice(1), { cwd: input.directory, env, timeoutMs: headlessReviewRunMs, signal: controller.signal, run: runDirectory, detached: detached.signal, ...(delivery.stdin !== undefined ? { stdin: delivery.stdin } : {}), transcript });
-        const startupWait = typeof input.startupMs === 'function' ? input.startupMs({ account: launch.account, kind: launch.kind }) : (input.startupMs ?? headlessStartupMs);
-        if (typeof startupWait === 'number') startup = setTimeout(ready, startupWait);
-        else void startupWait.then(() => { if (startupActive) ready(); });
-        output = await running.finally(() => { startupActive = false; clearTimeout(startup); });
-        noteUsage();
-        return await input.answer(runtimeReport(output).reply ?? output);
-      } catch (error) {
-        startupActive = false;
-        clearTimeout(startup);
-        if (host && input.remote?.onLocalFallback && !forceLocal && !controller.signal.aborted && (error as { exitCode?: number | null })?.exitCode === remoteFallbackExit) {
-          // GY-5749, GY-5836: the review comes here only while the lead host has room under its cap; else it waits for the next pass.
-          const full = input.remote.leadSessions === undefined ? null : leadRoomRefusal(
-            leadSessionsRunning(input.root),
-            input.remote.leadSessions,
-            leadHold,
-            [`${machineName(host)}: preparation failed, sessions ${liveSessionHosts(input.root).filter(target => target === host).length}, ${hostTrialsText(heavyJobsDirectory(), host)}`],
-          );
-          if (full) throw leadRoomWait(full);
-          forceLocal = true;
-          attempt--;
-          continue;
-        }
-        if (output === null && !detached.signal.aborted) noteUsage();
-        refused = firstLine(error);
-        containedStep = containedStepOf(error) ?? containedStep;
-        const raw = output ?? (error as { output?: string })?.output ?? String((error as Error)?.message ?? error), printed = runtimeReport(raw).reply ?? raw;
-        const notice = detectHeadlessExhaustion(raw, launch.kind, Date.now(), output !== null);
-        if (notice) {
-          const hold = await input.holdAccount?.(notice);
-          if (!hold?.until || Date.parse(hold.until) > Date.now()) {
-            const reason = hold?.reason ?? notice.reason, resetsAt = hold?.until ?? notice.resetsAt;
-            if (input.moveAccount && !controller.signal.aborted) { launch = await prepareAccount(await input.moveAccount(`the headless run stopped on its provider's limit notice: ${reason}`, 'limit')); attempt = 0; continue; }
-            throw withContained(new Error(`the headless run stopped on its provider's limit notice: ${reason}; its account is held until ${resetsAt ?? 'its reset'}`));
+    try {
+      for (let attempt = 1; ; attempt++) {
+        const formatPrompt = () => attempt === 1 ? launch.request : `${launch.request}\n\nYour previous answer was not accepted: ${refused}. Answer again with the one JSON object asked for.`;
+        let prompt = formatPrompt();
+        const env = runEnvironment(process.env, launch.environment);
+        let delivery = promptDelivery(launch, prompt, runDirectory);
+        const host = !forceLocal && input.remote && delivery.stdin === undefined && !delivery.promptFile && remoteRuntimes.includes(launch.kind) ? input.remote.host : undefined;
+        if (!host && input.remote?.onLocalFallback && !fellBackToLocal) {
+          fellBackToLocal = true;
+          const replaced = await input.remote.onLocalFallback();
+          if (replaced) {
+            currentPrompt = replaced;
+            launch = { ...launch, request: carriedRequest(replaced, launch.role) };
+            prompt = formatPrompt();
+            delivery = promptDelivery(launch, prompt, runDirectory);
           }
         }
-        const loggedOut = output === null && input.moveAccount && !controller.signal.aborted ? detectLoggedOut(printed) : null;
-        if (loggedOut) { launch = await prepareAccount(await input.moveAccount!(loggedOut, 'login')); attempt = 0; continue; }
-        // GY-5260: the runtime binary never started — the confinement's own line, on the run's stderr — is a launch failure of that runtime on this host, so the run moves to another account at once.
-        const unlaunched = output === null && input.moveAccount && !controller.signal.aborted ? confinedExecFailure((error as { stderr?: string } | null)?.stderr ?? '') : null;
-        if (unlaunched) { launch = await prepareAccount(await input.moveAccount!(unlaunched, 'runtime')); attempt = 0; continue; }
-        if (controller.signal.aborted || attempt >= headlessAttempts) throw withContained(new Error(`no answer accepted after ${attempt} run${attempt === 1 ? '' : 's'}: ${refused}`));
+        const argv = await buildLaunchArgv(launch, prompt, env, {
+          promptFile: delivery.promptFile,
+          ...(host ? { remote: { includeLocal: !input.remote!.onLocalFallback, prefix: localArgv => [...remoteSessionWords(host, input.remote!.cli, launch, localArgv, join(runDirectory, sessionFile), input.remote!.leadSessions), ...(input.remote?.prefix ?? [])] } } : {}),
+        });
+        const active = liveRun(input.name);
+        if (active) active.agent = launch.kind;
+        await input.onRun?.({ id, kind: launch.kind, ...(refused ? { reason: refused } : {}) });
+        persist(host);
+        let output: string | null = null, startup: NodeJS.Timeout | undefined, startupActive = true;
+        try {
+          const running = input.exec(argv[0]!, argv.slice(1), { cwd: input.directory, env, timeoutMs: headlessReviewRunMs, signal: controller.signal, run: runDirectory, detached: detached.signal, ...(delivery.stdin !== undefined ? { stdin: delivery.stdin } : {}), transcript });
+          const startupWait = typeof input.startupMs === 'function' ? input.startupMs({ account: launch.account, kind: launch.kind }) : (input.startupMs ?? headlessStartupMs);
+          if (typeof startupWait === 'number') startup = setTimeout(ready, startupWait);
+          else void startupWait.then(() => { if (startupActive) ready(); });
+          output = await running.finally(() => { startupActive = false; clearTimeout(startup); });
+          noteUsage();
+          return await input.answer(runtimeReport(output).reply ?? output);
+        } catch (error) {
+          startupActive = false;
+          clearTimeout(startup);
+          if (host && input.remote?.onLocalFallback && !forceLocal && !controller.signal.aborted && (error as { exitCode?: number | null })?.exitCode === remoteFallbackExit) {
+            // GY-5749, GY-5836: the review comes here only while the lead host has room under its cross-process cap; else it waits for the next pass.
+            if (input.remote.leadSessions !== undefined) {
+              const claim = tryClaimLeadSession(stateDirectory(input.root), input.remote.leadSessions, {
+                hold: leadHold,
+                hostReasons: [`${machineName(host)}: preparation failed, sessions ${liveSessionHosts(input.root).filter(target => target === host).length}, ${hostTrialsText(heavyJobsDirectory(), host)}`],
+                run: runDirectory,
+              });
+              if (!claim.ok) throw leadRoomWait(claim.refusal);
+              fallbackLeadRelease = claim.release;
+            }
+            forceLocal = true;
+            attempt--;
+            continue;
+          }
+          if (output === null && !detached.signal.aborted) noteUsage();
+          refused = firstLine(error);
+          containedStep = containedStepOf(error) ?? containedStep;
+          const raw = output ?? (error as { output?: string })?.output ?? String((error as Error)?.message ?? error), printed = runtimeReport(raw).reply ?? raw;
+          const notice = detectHeadlessExhaustion(raw, launch.kind, Date.now(), output !== null);
+          if (notice) {
+            const hold = await input.holdAccount?.(notice);
+            if (!hold?.until || Date.parse(hold.until) > Date.now()) {
+              const reason = hold?.reason ?? notice.reason, resetsAt = hold?.until ?? notice.resetsAt;
+              if (input.moveAccount && !controller.signal.aborted) { launch = await prepareAccount(await input.moveAccount(`the headless run stopped on its provider's limit notice: ${reason}`, 'limit')); attempt = 0; continue; }
+              throw withContained(new Error(`the headless run stopped on its provider's limit notice: ${reason}; its account is held until ${resetsAt ?? 'its reset'}`));
+            }
+          }
+          const loggedOut = output === null && input.moveAccount && !controller.signal.aborted ? detectLoggedOut(printed) : null;
+          if (loggedOut) { launch = await prepareAccount(await input.moveAccount!(loggedOut, 'login')); attempt = 0; continue; }
+          // GY-5260: the runtime binary never started — the confinement's own line, on the run's stderr — is a launch failure of that runtime on this host, so the run moves to another account at once.
+          const unlaunched = output === null && input.moveAccount && !controller.signal.aborted ? confinedExecFailure((error as { stderr?: string } | null)?.stderr ?? '') : null;
+          if (unlaunched) { launch = await prepareAccount(await input.moveAccount!(unlaunched, 'runtime')); attempt = 0; continue; }
+          if (controller.signal.aborted || attempt >= headlessAttempts) throw withContained(new Error(`no answer accepted after ${attempt} run${attempt === 1 ? '' : 's'}: ${refused}`));
+        }
       }
-    }
+    } finally { fallbackLeadRelease?.(); }
   })().finally(ready);
   void settled.catch(() => {})
     .then(() => input.settle?.(settled))
@@ -445,7 +453,9 @@ export interface HeadlessWorker extends HeadlessAccountLaunch {
   timeoutMs: number;
   startupMs?: number | ((run: { account: string | null; epoch: number }) => number | Promise<void>);
   remote?: { host: string; words: string[] };
-  settle?: (ended: { output: string; ok: boolean; containedStep?: ContainedStepInput | null }) => Promise<unknown>;
+  /** GY-5836: binds the caller's cross-process lead-session reservation to this run directory once created. */
+  bindLeadRun?: (runDir: string) => void;
+  settle?: (ended: { output: string; ok: boolean; exitCode?: number | null; containedStep?: ContainedStepInput | null }) => Promise<unknown>;
 }
 
 function stripLeadingSubsequence(argv: readonly string[], sub: readonly string[]): string[] {
@@ -454,7 +464,7 @@ function stripLeadingSubsequence(argv: readonly string[], sub: readonly string[]
 }
 
 /** Start one worker run under `mainworks watch`; returns early if it exits within `startupMs`, otherwise lists it live. */
-export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: string; ended: { output: string; ok: boolean; containedStep?: ContainedStepInput | null } | null }> {
+export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: string; ended: { output: string; ok: boolean; exitCode?: number | null; containedStep?: ContainedStepInput | null } | null }> {
   const persistConversation = input.work !== 'caretaker' && input.work !== 'planner' && input.work !== 'goal-review' && continuable(input.kind, input.contract);
   const launch = await prepareHeadlessRun({ ...input, ...(input.loginHome && persistConversation ? { loginHome: { ...input.loginHome, conversation: `${input.loginHome.factory ?? input.loginHome.holder}:${input.work}` } } : {}) }, input.prompt, input.directory, input.coordinatorRoot, false, input.cores);
   const id = randomUUID(), directory = resolve(workerRunsDirectory(input.root), id);
@@ -470,6 +480,7 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
     : undefined;
   const record: HeadlessWorkerRecord = { id, name: input.name, work: input.work, epoch: input.epoch, principal: input.principal, account: input.account, kind: launch.kind, subject: input.subject.slice(0, 300), startedAt: new Date().toISOString(), ...(input.profileAgentName ? { profileAgentName: input.profileAgentName } : {}), ...(remoteBase && input.remote ? { host: input.remote.host } : {}) };
   writeFileSync(join(directory, sessionFile), JSON.stringify(record), { mode: 0o600 });
+  if (!record.host) input.bindLeadRun?.(directory);
   const workerRemote = remoteBase ? { includeLocal: true, prefix: (localArgv: string[] | null) => [...remoteBase, '--local', JSON.stringify(localArgv), '--record', join(directory, sessionFile), '--'] } : undefined;
   const confinedArgv = await buildLaunchArgv(launch, request, env, { session: input.session, promptFile, remote: workerRemote });
   const argv = [...input.supervisor, ...confinedArgv];
@@ -487,7 +498,8 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
   const outcome = running.then(() => ({ ok: true as const, error: null as unknown }), (error: unknown) => ({ ok: false as const, error }));
   const finish = (result: { ok: boolean; error: unknown }) => {
     const containedStep = result.ok ? null : workerContainedStep(result.error);
-    return { ok: result.ok, output: runLogTail(input.root, id) ?? '', ...(containedStep ? { containedStep } : {}) };
+    const exitCode = result.ok ? 0 : ((result.error as { exitCode?: number | null } | null)?.exitCode ?? null);
+    return { ok: result.ok, output: runLogTail(input.root, id) ?? '', exitCode, ...(containedStep ? { containedStep } : {}) };
   };
   const startupWait = typeof input.startupMs === 'function' ? input.startupMs({ account: input.account, epoch: input.epoch }) : (input.startupMs ?? workerStartupMs);
   const ended = await Promise.race([
@@ -526,25 +538,148 @@ export const runningWorkerPlaces = (root: string): (string | null)[] => scanRuns
 export const liveWorkerHosts = (root: string) => remoteWorkerRuns(root).filter(run => run.running).map(run => run.host);
 export const runningReviewPlaces = (root: string): { work: string; host: string | null }[] =>
   scanRuns(headlessRunsDirectory(root), sessionRecordSchema).filter(entry => entry.running).map(entry => ({ work: entry.record.work, host: entry.record.host ?? null }));
-/** GY-5749: the builders and reviews running on the lead host now; the caretaker, planner and onboarding runs are the Lead's own and not counted. */
+const leadSlotsDirectory = (state: string) => resolve(state, 'lead-sessions');
+const leadSlotLock = (state: string) => join(leadSlotsDirectory(state), '.lock');
+const leadSlotLockStaleMs = 10_000;
+const syncWaitArray = new Int32Array(new SharedArrayBuffer(4));
+
+interface LeadSlotRecord { id: string; pid: number; identity: string | null; run?: string; at: string }
+
+function withLeadSlotLock<T>(state: string, body: () => T): T {
+  const dir = leadSlotsDirectory(state);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lock = leadSlotLock(state);
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > leadSlotLockStaleMs) { rmSync(lock, { recursive: true, force: true }); continue; }
+      } catch { continue; }
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for lead-session lock at ${lock}`);
+      Atomics.wait(syncWaitArray, 0, 0, 2);
+    }
+  }
+  try { return body(); }
+  finally { rmSync(lock, { recursive: true, force: true }); }
+}
+
+function liveLeadRunDirs(state: string): Set<string> {
+  const dirs = new Set<string>();
+  for (const entry of scanRuns(resolve(state, 'worker-runs'), workerRecordSchema)) {
+    if (entry.running && !entry.record.host && /-\d+$/.test(entry.record.work)) dirs.add(resolve(entry.directory));
+  }
+  for (const entry of scanRuns(resolve(state, 'headless-runs'), sessionRecordSchema)) {
+    if (entry.running && !entry.record.host) dirs.add(resolve(entry.directory));
+  }
+  return dirs;
+}
+
+function leadSlotAlive(slot: LeadSlotRecord): boolean {
+  if (slot.run) {
+    if (readText(runFiles(slot.run).exit) !== null) return false;
+    const meta = readRunMeta(slot.run);
+    if (meta) return runAlive(meta);
+  }
+  return runAlive({ pid: slot.pid, identity: slot.identity });
+}
+
+function liveLeadSlotCount(state: string, prune = false): number {
+  const liveRuns = liveLeadRunDirs(state);
+  let names: string[];
+  try { names = readdirSync(leadSlotsDirectory(state)); } catch { return liveRuns.size; }
+  let extra = 0;
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const file = join(leadSlotsDirectory(state), name);
+    let slot: LeadSlotRecord | null = null;
+    try { slot = JSON.parse(readFileSync(file, 'utf8')) as LeadSlotRecord; } catch { slot = null; }
+    if (!slot || typeof slot.pid !== 'number' || !leadSlotAlive(slot)) {
+      if (prune) rmSync(file, { force: true });
+      continue;
+    }
+    if (slot.run && liveRuns.has(resolve(slot.run))) continue;
+    extra += 1;
+  }
+  return liveRuns.size + extra;
+}
+
+/** GY-5749, GY-5836: the builders and reviews running or reserved on the lead host now; the caretaker, planner and onboarding runs are the Lead's own and not counted. */
 export const leadSessionsRunning = (root: string) => leadSessionsIn(stateDirectory(root));
-/** The same count read from an install's state directory, as `host session` finds it beside a run's record. */
-export const leadSessionsIn = (state: string) =>
-  scanRuns(resolve(state, 'worker-runs'), workerRecordSchema).filter(entry => entry.running && !entry.record.host && /-\d+$/.test(entry.record.work)).length
-  + scanRuns(resolve(state, 'headless-runs'), sessionRecordSchema).filter(entry => entry.running && !entry.record.host).length;
-const leadReservations = new Map<string, Set<symbol>>();
+/** The same cross-process count read from an install's state directory, as `host session` and `reserveLeadSession` share it. */
+export const leadSessionsIn = (state: string) => liveLeadSlotCount(state, false);
 let leadHold: string | null = null;
 /** GY-5698, GY-5749: the lead host's load hold, set by the loop each cycle; it stops only launches on the lead host. */
 export const holdLeadLaunches = (hold: string | null) => { leadHold = hold; };
 export const leadLaunchHold = () => leadHold;
-/** GY-5749, GY-5836: a place on the lead host for one builder or review while fewer than `limit` run there and no load hold stands; the launch waits (leadRoomWait) otherwise. Release it once the run's record is written. */
-export function reserveLeadSession(root: string, limit: number, hostReasons: readonly string[] = []): () => void {
-  const reserved = leadReservations.get(root) ?? new Set<symbol>();
-  const refusal = leadRoomRefusal(leadSessionsRunning(root) + reserved.size, limit, leadHold, hostReasons);
-  if (refusal) throw leadRoomWait(refusal);
-  const place = Symbol('lead session');
-  leadReservations.set(root, reserved.add(place));
-  return () => { reserved.delete(place); };
+
+function writeLeadSlotAtomic(file: string, record: LeadSlotRecord): void {
+  const pending = `${file}.${process.pid}.tmp`;
+  writeFileSync(pending, JSON.stringify(record), { mode: 0o600 });
+  renameSync(pending, file);
+}
+
+/** GY-5836: atomically claim one cross-process lead-host session slot under `state`, or return the refusal when `limit` is reached or `hold` stands. */
+export function tryClaimLeadSession(
+  state: string,
+  limit: number,
+  options: { hold?: string | null; hostReasons?: readonly string[]; run?: string; onClaimed?: () => void; slotsDirectory?: string } = {},
+): { ok: true; release: () => void; bindRun: (runDir: string) => void } | { ok: false; refusal: string } {
+  const hold = options.hold ?? null;
+  if (!Number.isFinite(limit)) {
+    const refusal = leadRoomRefusal(0, limit, hold, options.hostReasons, options.slotsDirectory);
+    if (refusal) return { ok: false, refusal };
+    options.onClaimed?.();
+    return { ok: true, release: () => {}, bindRun: () => {} };
+  }
+  if (limit <= 0 || hold) {
+    const refusal = leadRoomRefusal(liveLeadSlotCount(state, false), limit, hold, options.hostReasons, options.slotsDirectory)!;
+    return { ok: false, refusal };
+  }
+  return withLeadSlotLock(state, () => {
+    const running = liveLeadSlotCount(state, true);
+    const refusal = leadRoomRefusal(running, limit, hold, options.hostReasons, options.slotsDirectory);
+    if (refusal) return { ok: false, refusal };
+    const id = randomUUID();
+    const file = join(leadSlotsDirectory(state), `${id}.json`);
+    const record: LeadSlotRecord = {
+      id,
+      pid: process.pid,
+      identity: processIdentity(process.pid),
+      ...(options.run ? { run: resolve(options.run) } : {}),
+      at: new Date().toISOString(),
+    };
+    writeLeadSlotAtomic(file, record);
+    try { options.onClaimed?.(); }
+    catch (error) { rmSync(file, { force: true }); throw error; }
+    let released = false;
+    return {
+      ok: true as const,
+      bindRun: (runDir: string) => {
+        if (released) return;
+        withLeadSlotLock(state, () => {
+          if (released || !existsSync(file)) return;
+          record.run = resolve(runDir);
+          writeLeadSlotAtomic(file, record);
+        });
+      },
+      release: () => {
+        if (released) return;
+        released = true;
+        rmSync(file, { force: true });
+      },
+    };
+  });
+}
+
+/** GY-5749, GY-5836: a cross-process place on the lead host for one builder or review while fewer than `limit` run there and no load hold stands; the launch waits (leadRoomWait) otherwise. Release it once the run's record is written. */
+export function reserveLeadSession(root: string, limit: number, hostReasons: readonly string[] = []): (() => void) & { bindRun: (runDir: string) => void } {
+  const claim = tryClaimLeadSession(stateDirectory(root), limit, { hold: leadHold, hostReasons });
+  if (!claim.ok) throw leadRoomWait(claim.refusal);
+  return Object.assign(claim.release, { bindRun: claim.bindRun });
 }
 export const liveSessionHosts = (root: string) => [...liveWorkerHosts(root), ...runningReviewPlaces(root).flatMap(run => run.host ? [run.host] : [])];
 

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { defineCommands } from './registry.js';
 
 /** GY-3407: lend a spare machine's compute, nothing else; merge trials send it test shards (GY-3412). */
@@ -81,16 +81,22 @@ export const hostCommands = defineCommands([{
       const loginHome = lhUrl && lhHost && lhAccount && lhTokenFile && lhDir
         ? { client: createLoginHomeClient({ url: lhUrl, host: lhHost, token: readFileSync(lhTokenFile, 'utf8').trim() }), account: lhAccount, home: lhDir, sessionId: values('--session-id')[0] ?? `session-${process.pid}`, holder: values('--holder')[0] ?? 'lead', conversation: values('--conversation')[0], ...(lhFactory ? { factory: lhFactory } : {}), ...(lhHomeVar ? { homeVariable: lhHomeVar } : {}), ...(lhKind ? { kind: lhKind } : {}) }
         : undefined;
-      // GY-5749: a session whose host preparation fails runs here only while the lead host has room under its cap.
-      const { leadSessionsIn } = await import('../headless-session.js');
-      const leadSessions = values('--lead-sessions')[0], leadRoom = leadSessions !== undefined && record ? () => leadSessionsIn(resolve(record, '../../..')) < Number(leadSessions) : undefined;
-      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), ...(leadRoom ? { leadRoom } : {}), worktree: process.cwd(), homes: [], ...(loginHome ? { loginHome } : {}), ...(sources.length ? { sources } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
-        if (record) {
-          const session = JSON.parse(readFileSync(record, 'utf8'));
-          delete session.host;
-          writeFileSync(record, JSON.stringify(session), { mode: 0o600 });
-        }
-      } });
+      // GY-5749, GY-5836: a session whose host preparation fails runs here only while the lead host has room under its cross-process cap.
+      const { tryClaimLeadSession } = await import('../headless-session.js');
+      const leadSessions = values('--lead-sessions')[0];
+      const clearRecordHost = () => {
+        if (!record || !existsSync(record)) return;
+        const session = JSON.parse(readFileSync(record, 'utf8'));
+        delete session.host;
+        writeFileSync(record, JSON.stringify(session), { mode: 0o600 });
+      };
+      const leadRoom = leadSessions !== undefined && record
+        ? () => {
+            const claim = tryClaimLeadSession(resolve(record, '../../..'), Number(leadSessions), { run: dirname(record), onClaimed: clearRecordHost });
+            return claim.ok ? claim.release : false;
+          }
+        : undefined;
+      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), ...(leadRoom ? { leadRoom } : {}), worktree: process.cwd(), homes: [], ...(loginHome ? { loginHome } : {}), ...(sources.length ? { sources } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), ...(!leadRoom ? { onLocal: clearRecordHost } : {}) });
     } else if (context.id === 'login-home' && target === 'serve') {
       const { homedir, hostname } = await import('node:os');
       const { mkdirSync } = await import('node:fs');

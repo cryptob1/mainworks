@@ -33,8 +33,8 @@ const marker = '\u001emainworks-';
 export interface RemoteSession {
   target: string; worktree: string; hostsFile?: string; account?: string; startupTimeoutMs?: number;
   localArgv?: string[]; noLocal?: boolean; onLocal?: () => void;
-  /** GY-5749: whether the lead host has room for this session under its cap; without room a failed preparation ends with remoteFallbackExit instead of running here. */
-  leadRoom?: () => boolean;
+  /** GY-5749, GY-5836: whether the lead host has room for this session under its cap; without room a failed preparation ends with remoteFallbackExit instead of running here. May return a release callback held until the local run ends. */
+  leadRoom?: () => boolean | (() => void);
   homes?: string[];
   loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; kind?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
@@ -67,6 +67,8 @@ export function borrowedSessionHome(lent: string, borrowed: { files: Record<stri
 }
 /** GY-4131: exit code when `noLocal` is set and host preparation failed (distinct from 75 release handover). */
 export const remoteFallbackExit = 76;
+/** GY-5836: stderr line written when a failed remote preparation finds the lead host at its leadSessions cap and exits with remoteFallbackExit. */
+export const leadHostFullLine = 'The lead host is full, so this attempt waits for room on a compute host.';
 
 function remoteSettingsFiles(argv: readonly string[], worktree: string): string[] {
   const root = resolve(worktree), paths: string[] = [];
@@ -101,24 +103,28 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
         (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
       }
     }
-    if (!input.noLocal && input.leadRoom?.() === false) { (input.errors ?? process.stderr).write('The lead host is full, so this attempt waits for room on a compute host.\n'); return remoteFallbackExit; }
-    input.onLocal?.();
-    if (input.noLocal) return remoteFallbackExit;
-    const [command, ...args] = input.localArgv ?? [...input.confine ?? [], ...input.argv];
-    const spawnLocal = (cmd: string, cmdArgs: string[], env: Record<string, string>) => new Promise<number>((done, fail) => {
-      const child = spawn(cmd, cmdArgs, { cwd: input.worktree, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-      child.stdout.on('data', chunk => (input.output ?? process.stdout).write(chunk));
-      child.stderr.on('data', chunk => (input.errors ?? process.stderr).write(chunk));
-      child.on('error', fail);
-      child.on('close', code => done(code ?? droppedExit));
-    });
-    if (!input.loginHome) return spawnLocal(command!, args, input.env);
-    const lh = input.loginHome;
-    return withBorrowedLogin(lh.client, { account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) }, ({ memoryHome }) => {
-      const localEnv = borrowedEnvironment(input.env, lh.home, memoryHome);
-      if (lh.homeVariable) localEnv[lh.homeVariable] = memoryHome;
-      return spawnLocal(command!, injectMemoryHomeIntoBwrap(command!, args, memoryHome, lh.homeVariable ?? undefined, lh.home), localEnv);
-    }, { log: line => { (input.errors ?? process.stderr).write(line); } });
+    const leadClaim = !input.noLocal ? input.leadRoom?.() : true;
+    if (leadClaim === false) { (input.errors ?? process.stderr).write(`${leadHostFullLine}\n`); return remoteFallbackExit; }
+    const releaseLead = typeof leadClaim === 'function' ? leadClaim : null;
+    try {
+      input.onLocal?.();
+      if (input.noLocal) return remoteFallbackExit;
+      const [command, ...args] = input.localArgv ?? [...input.confine ?? [], ...input.argv];
+      const spawnLocal = (cmd: string, cmdArgs: string[], env: Record<string, string>) => new Promise<number>((done, fail) => {
+        const child = spawn(cmd, cmdArgs, { cwd: input.worktree, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        child.stdout.on('data', chunk => (input.output ?? process.stdout).write(chunk));
+        child.stderr.on('data', chunk => (input.errors ?? process.stderr).write(chunk));
+        child.on('error', fail);
+        child.on('close', code => done(code ?? droppedExit));
+      });
+      if (!input.loginHome) return await spawnLocal(command!, args, input.env);
+      const lh = input.loginHome;
+      return await withBorrowedLogin(lh.client, { account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) }, ({ memoryHome }) => {
+        const localEnv = borrowedEnvironment(input.env, lh.home, memoryHome);
+        if (lh.homeVariable) localEnv[lh.homeVariable] = memoryHome;
+        return spawnLocal(command!, injectMemoryHomeIntoBwrap(command!, args, memoryHome, lh.homeVariable ?? undefined, lh.home), localEnv);
+      }, { log: line => { (input.errors ?? process.stderr).write(line); } });
+    } finally { releaseLead?.(); }
   }
 }
 

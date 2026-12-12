@@ -29,8 +29,8 @@ import { launcherCoordinatorRoot, preservePartialWork, prepareConfinedGitPaths, 
 import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, reserveLeadSession, remoteLoginFlags, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
-import { leadSessionsOf, loadRefusal, remoteSessionHost, sourceCommit } from '../remote-session.js';
-import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
+import { leadHostFullLine, leadSessionsOf, loadRefusal, remoteFallbackExit, remoteSessionHost, sourceCommit } from '../remote-session.js';
+import { coolSessionHost, remoteLaunchCooldownMs, sessionCooldown } from '../hosts.js';
 import { checkLoginHomeRemote, createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
 import { readAttemptLaunch } from './session-resume.js';
@@ -221,7 +221,9 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     } catch (error) {
       if (error instanceof RemoteLaunchFaultError) {
         await chosen.release?.(`worker launch for ${work.key} retrying off ${error.host}: ${error.cooldownReason.slice(0, 300)}`);
-        await coolSessionHost(error.host, error.cooldownReason, undefined, { durationMs: remoteLaunchCooldownMs, step: error.stepLabel }).catch(() => {});
+        if (error.cool && !await sessionCooldown(error.host).catch(() => null)) {
+          await coolSessionHost(error.host, error.cooldownReason, undefined, { durationMs: remoteLaunchCooldownMs, step: error.stepLabel }).catch(() => {});
+        }
         failedHosts.add(error.host);
         continue;
       }
@@ -364,7 +366,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       const loginFlags = host && launch.loginHome ? remoteLoginFlags(launch.loginHome, launch.kind, continuable(launch.kind, launch.contract) ? `${launch.loginHome.factory ?? launch.loginHome.holder}:${work.key}` : undefined) : [];
       const remote = host ? { host, words: [process.execPath, config.cliPath, 'host', 'session', host, '--lead-sessions', String(leadSessionsOf(config.run)), ...(launch.account ? ['--account', launch.account] : []), ...loginFlags, ...forwarded.flatMap(name => ['--env', name]), ...(work.sourceRefs ?? []).flatMap(source => ['--source', source]), '--cli', config.cliPath, '--'] } : undefined;
       const sessionAgent = workerSessionName(profile, launch, work.key, prepared.epoch);
-      const start = (session: string | null) => startHeadlessWorker({ remote, ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}), name: sessionAgent, ...(sessionAgent !== profile.agentName ? { profileAgentName: profile.agentName } : {}), work: work.key, subject: `${work.key}: ${work.title}`, epoch: prepared.epoch, principal: profile.principal, account: launch.account ?? null,
+      const start = (session: string | null) => startHeadlessWorker({ remote, ...(leadPlace ? { bindLeadRun: leadPlace.bindRun } : {}), ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}), name: sessionAgent, ...(sessionAgent !== profile.agentName ? { profileAgentName: profile.agentName } : {}), work: work.key, subject: `${work.key}: ${work.title}`, epoch: prepared.epoch, principal: profile.principal, account: launch.account ?? null,
         kind: launch.kind!, args: [...args, ...sessionHarness.args], contract: launch.contract, credentialMask, role: sessionHarness.role, directory: prepared.path, prompt: session ? continuedPrompt(config, work, prepared.epoch, rework!) : prompt, session, freshPrompt: prompt, root, exec: headless, coordinatorRoot,
         environment, supervisor: [process.execPath, config.cliPath, 'watch', work.key, String(prepared.epoch), '--'], timeoutMs: attemptCeilingMs(config.run), startupMs,
         settle: outcome => settleHeadless(outcome, undefined, host) });
@@ -401,7 +403,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     return notice;
   }
   async function settleHeadless(
-    { output, ok, containedStep }: { output: string; ok: boolean; containedStep?: ContainedStepInput | null },
+    { output, ok, exitCode, containedStep }: { output: string; ok: boolean; exitCode?: number | null; containedStep?: ContainedStepInput | null },
     early?: { id: string; host: string | null; onError: (error: unknown) => Promise<void> },
     lateHost: string | null = null,
   ) {
@@ -410,7 +412,9 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     const remoteTarget = early ? early.host : lateHost;
     const hostFault = !ok && !signedOut && !loginUnavailable && remoteTarget ? classifyRemoteLaunchFault(output.trim() ? output : (containedStep?.error ?? '')) : null;
     if (!early && hostFault && remoteTarget) {
-      await coolSessionHost(remoteTarget, hostFault.cooldownReason, undefined, { durationMs: remoteLaunchCooldownMs, step: hostFault.stepLabel }).catch(() => {});
+      if (exitCode !== remoteFallbackExit && !await sessionCooldown(remoteTarget).catch(() => null)) {
+        await coolSessionHost(remoteTarget, hostFault.cooldownReason, undefined, { durationMs: remoteLaunchCooldownMs, step: hostFault.stepLabel }).catch(() => {});
+      }
       await settleReservation?.(`the ${launch.kind} worker launch on ${remoteTarget} failed during ${hostFault.stepLabel}`);
       return;
     }
@@ -436,6 +440,9 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       const notice = await check();
       if (notice) throw exit(detectLoggedOut(notice.reason) ? `exited at once: ${notice.reason}` : `stopped at once on its provider's limit notice: ${notice.reason}`, true);
       if (!ok) {
+        if (remoteTarget && (exitCode === remoteFallbackExit || output.includes(leadHostFullLine))) {
+          throw new RemoteLaunchFaultError(remoteTarget, 'container-boot', 'remote preparation', output.trim().slice(-300) || 'remote preparation failed while lead host was full', prepared.epoch, false);
+        }
         if (hostFault && remoteTarget) throw new RemoteLaunchFaultError(remoteTarget, hostFault.step, hostFault.stepLabel, hostFault.cooldownReason, prepared.epoch);
         const loggedOut = detectLoggedOut(output);
         throw exit(loggedOut ? `exited at once: ${loggedOut}` : `exited at once${output.trim() ? `: ${output.trim().slice(-300)}` : ' without output'}`, Boolean(loggedOut));

@@ -288,7 +288,7 @@ export async function launchReview(root: string, work: Work, profileName: string
       let remoteServe: { url: string; prefix: string[]; prepareLocal: () => Promise<{ url: string; directory: string; close: () => Promise<void> }> } | null = null;
       // GY-5517: the heavy-job slot the head's serve holds from its start until it stops.
       let serveSlot: HeldSlot | null = null;
-      let leadPlace: (() => void) | null = null;
+      let leadPlace: ReturnType<typeof reserveLeadSession> | null = null;
       const abortLaunch = async (reason: string) => { leadPlace?.(); await serving?.close(); serveSlot?.release(); await on.current.release?.(reason); await cleanupSession(); };
       let approvals: ReturnType<typeof accountLaunch>['plan']['approvals'];
       try {
@@ -416,6 +416,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         const diffAndAnswer = `${await reviewDiff(root, binding.baseSha, binding.sha, dependencies.run)}\n${headlessReviewAnswer(binding.key, product, headlessContext.screenshots)}`;
         const context = headlessContext;
         const startSession = () => startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,
+          ...(leadPlace ? { bindLeadRun: leadPlace.bindRun } : {}),
           ...(prepared.loginHome ? { loginHome: prepared.loginHome } : {}),
           contract: prepared.contract, coordinatorRoot: dependencies.coordinatorRoot, credentialMask: prepared.credentialMask, role: prepared.role, exec: headless, moveAccount,
           ...(dependencies.headlessStartupMs !== undefined ? { startupMs: dependencies.headlessStartupMs } : {}),
