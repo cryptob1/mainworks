@@ -335,3 +335,76 @@ test('integration:builder-check-budget — a build machine\'s shard defers the c
   const deadline = Date.now() + 60_000;
   assert.deepEqual((await argvOf(deadline)).slice(-3), ['none', 'keep-going', `case-deadline=${deadline}`], 'a Builder check\'s shard is sent the deadline');
 });
+
+import { loadCase, type CaseFile } from '../src/e2e/case.js';
+import { runCases } from '../src/e2e/runner.js';
+import blockedGuide from '../src/guide/blocked.js';
+import { run as runResubmit } from '../src/engine/commands/resubmit.js';
+import { buildFamily } from '../src/model/landability.js';
+import type { Work } from '../src/model.js';
+
+test('unit:builder-check-budget — AC-4: pages-seeded-review runs browser-tests/seeded once and keeps the GY-5439 node test as its own step', async () => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  const loaded = await loadCase(repoRoot, 'e2e/cases/pages-seeded-review.json');
+  const commands = loaded.definition.steps.filter(step => step.kind === 'command').map(step => step.run);
+  assert.deepEqual(commands, [
+    'npm run test:browser -- browser-tests/seeded',
+    'node --import tsx tests/helpers/run-tests.ts tests/tests-read-indexed.test.ts',
+  ]);
+  assert.equal(commands.some(cmd => /browser-tests\/seeded\/[\w.-]+\.spec\.ts/.test(cmd)), false, 'no fragment re-runs an individual seeded spec');
+});
+
+test('integration:builder-check-budget — AC-5: a Builder check runs each identical step command once across all its selected cases and reports defined and distinct step counts', async () => {
+  const ran: string[] = [];
+  const progress: string[] = [];
+  const mkCase = (id: string, commands: string[]): CaseFile => ({
+    file: `e2e/cases/${id}.json`,
+    definition: {
+      id, title: id, description: id, tags: [], target: 'any', environment: 'any', required: false, secrets: [],
+      steps: commands.map((run, i) => ({ kind: 'command' as const, name: `${id}-${i}`, run, timeoutSeconds: 30 })),
+    },
+  });
+  const sharedA = 'node --import tsx tests/helpers/run-tests.ts tests/shared-a.test.ts';
+  const sharedB = 'npm run test:browser -- browser-tests/seeded';
+  const cases = [
+    mkCase('bound-1', [sharedA, 'node --import tsx tests/helpers/run-tests.ts tests/only-1.test.ts']),
+    mkCase('bound-2', [sharedA, sharedB, 'node --import tsx tests/helpers/run-tests.ts tests/only-2.test.ts']),
+    mkCase('review', [sharedB, 'node --import tsx tests/helpers/run-tests.ts tests/only-3.test.ts']),
+    mkCase('smoke', [sharedA, sharedB, 'node --import tsx tests/helpers/run-tests.ts tests/only-4.test.ts']),
+  ];
+  const report = await runCases(cases, {
+    url: 'http://127.0.0.1:1', token: 't', caseDeadline: Date.now() + 60_000,
+    onProgress: line => progress.push(line),
+    fetcher: (async () => new Response('{}', { status: 200 })) as typeof fetch,
+    processRunner: async (command) => { ran.push(command); return { code: 0, output: 'ok', timedOut: false }; },
+  });
+  assert.deepEqual(report.steps, { defined: 10, distinct: 6 }, 'reports defined and distinct step counts');
+  assert.ok(progress.some(line => line.includes('[e2e] steps: 10 defined, 6 distinct')), `progress reports counts: ${progress.join('\n')}`);
+  assert.equal(ran.length, 6, `each distinct command ran once: ${JSON.stringify(ran)}`);
+  assert.equal(report.passed, 4, 'all 4 cases pass');
+  assert.equal(report.failed, 0);
+});
+
+test('unit:builder-check-budget — AC-6: resubmitting a finished head records passedTrialCheck so the build gate never rejects it with No passing Builder trial check, and the blocked guide states this path', async () => {
+  assert.match(blockedGuide, /runs the Builder trial check on that same head and submits it on a pass/, 'blocked guide states the exact resubmit path');
+  const head = 'a'.repeat(40), baseSha = 'b'.repeat(40);
+  const now = new Date();
+  const work = {
+    id: 'w-ac6', key: 'GY-5848', title: 'Test', description: '', type: 'feature', priority: 1, criteria: [], policyRevision: 1,
+    ready: true, epoch: 1, stage: 'build', revision: 1, blocker: null, lease: null, submission: null, reworkRequested: false,
+    candidate: null, observation: null, evidence: [], reviewHistory: [], containedFailures: [],
+    workspaces: [{ host: 'vishrog', path: '/tmp/wt', branch: 'mainworks/gy-5848-1', epoch: 1, owner: 'worker-1' }],
+    finishedBlockerHead: { head, epoch: 1, branch: 'mainworks/gy-5848-1', owner: 'worker-1', at: now.toISOString(), reason: 'host fault' },
+  } as unknown as Work;
+  const fakeDb = { query: async () => ({ rows: [{ number: 1 }] }) } as any;
+  await runResubmit({
+    db: fakeDb, actor: { id: 'loop', role: 'coordinator' } as any,
+    data: { head, host: 'omarchypc-compute', deferred: ['e2e:slow'] },
+    now, work,
+    observation: { at: now.toISOString(), baseTip: baseSha, changedFiles: ['src/a.ts'], mergeable: true } as any,
+  } as any);
+  assert.equal(work.passedTrialCheck?.head, head, 'resubmit records passedTrialCheck on the resubmitted head');
+  assert.deepEqual(work.passedTrialCheck?.deferred, ['e2e:slow'], 'resubmit preserves deferred cases');
+  const reasons = buildFamily(work, [work], now).map(entry => entry.reason);
+  assert.equal(reasons.some(r => /No passing Builder trial check/.test(r)), false, `build gate has no trial-check refusal: ${JSON.stringify(reasons)}`);
+});

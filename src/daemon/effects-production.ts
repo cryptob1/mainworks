@@ -8,6 +8,9 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { accessSync, constants, existsSync, type Dirent } from 'node:fs';
 import { cpus, homedir, hostname, loadavg } from 'node:os';
 import { workerVerificationPump, moveBranchToHead } from './worker-verification.js';
+import { runBuilderTrial } from '../merge-writer/worker-check.js';
+import { landingBranchFor } from '../model/project-applications.js';
+import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 import { investigatorAskPump } from './investigator-ask.js';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { stripSystemdUnit } from '../model/contained-step.js';
@@ -130,17 +133,30 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     return result;
   };
   const rework: DaemonEffects['rework'] = (work, reason, binding, revertedBy) => asOperatorAgent(`work/${work.id}/rework`, { reason, previousWorkerStopped: true, ...(binding ? { binding } : {}), ...(revertedBy ? { revertedBy } : {}) });
-  // GY-3335, GY-3576: the loop's own resubmission of a finished head. It posts the recorded head
-  // at once, with no host verification run: the merge trial runs the tests and decides.
+  // GY-3335, GY-3576, GY-5786: the loop's own resubmission of a finished head. It runs the Builder
+  // trial check on that same head (unless it already passed) and submits it on a pass.
   const resubmit: DaemonEffects['resubmit'] = async (work, head) => {
     const record = work.finishedBlockerHead;
     const space = record && record.head === head ? work.workspaces.find(entry => entry.epoch === record.epoch) : undefined;
     if (!record || !space) throw new Error(`${work.key} names no finished head ${head.slice(0, 12)} on a registered workspace to resubmit`);
     await moveBranchToHead(root, space.branch, head);
+    let host = work.passedTrialCheck?.head === head ? work.passedTrialCheck.host : undefined;
+    let deferred = work.passedTrialCheck?.head === head ? work.passedTrialCheck.deferred : undefined;
+    if (work.passedTrialCheck?.head !== head) {
+      const baseBranch = landingBranchFor(current().baseBranch ?? 'main', loadProjectDelivery({}, root).integrationBranch);
+      const trial = await runBuilderTrial({
+        root, base: worktreeRoot(root, current()), baseBranch, head, work,
+        trialCap: () => standingLimit(current().run.trialCap, Date.now()) ?? null,
+        budgetMs: current().run.builderCheckBudgetMinutes * 60_000,
+      });
+      if (!trial.passed) throw new Error(`Builder trial check failed on ${head.slice(0, 12)}: ${trial.failures.slice(0, 3).join('; ') || 'failed'}`);
+      host = trial.host;
+      deferred = trial.deferred;
+    }
     // One idempotency key per recorded blocker: a head re-recorded by a later attempt (a rework
     // round that failed its complete on a fault again) is a fresh resubmission, not a replay.
-    await mutate(`work/${work.id}/resubmit`, { head }, `resubmit:${work.id}:${head}:${record.epoch}`);
-    return `${work.key}: the loop submitted the finished head ${head.slice(0, 12)}; its merge trial runs the tests, and no worker session was spent`;
+    await mutate(`work/${work.id}/resubmit`, { head, ...(host ? { host } : {}), ...(deferred?.length ? { deferred } : {}) }, `resubmit:${work.id}:${head}:${record.epoch}`);
+    return `${work.key}: the loop ran the Builder trial check on ${head.slice(0, 12)} and submitted it; no worker session was spent`;
   };
   const askHumanProof: DaemonEffects['askHumanProof'] = (work, proof) => mutate(`work/${work.id}/human-proof-request`, { proof, sha: work.candidate!.sha, baseSha: work.candidate!.baseSha,
     ...(work.preview?.state === 'running' && work.preview.sha === work.candidate!.sha ? { url: `${current().url}${work.preview.path}/` } : {}) }, `human-proof:${work.id}:${proof}:${work.candidate!.sha}:${work.policyRevision}`);
