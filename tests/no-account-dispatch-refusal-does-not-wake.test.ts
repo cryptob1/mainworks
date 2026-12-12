@@ -104,7 +104,7 @@ test('unit:no-account-dispatch-refusal-does-not-wake — a no-eligible-account r
 
   // The item still shows the refusal as its waiting reason in lead status.
   await writeFile(daemonStatePath(config), JSON.stringify(state));
-  const report = await masterStatusReport(root, config, async (path: string) => path === 'work-snapshot' ? { work: [item], now: new Date(now).toISOString() } : ok(path, coordinator),
+  const report = await masterStatusReport(root, config, async (path: string) => path.startsWith('work-snapshot') ? { work: [item], now: new Date(now).toISOString() } : ok(path, coordinator),
     async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [{ name: config.masterAgentName, pane_id: 'master-pane', agent_status: 'working' }] }) : 'Idle.') : `${'b'.repeat(40)}\n`);
   assert.match(String(report.items.find(entry => entry.key === 'GY-9101')!.waiting), /^waits for a worker slot \(/);
 
