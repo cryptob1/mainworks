@@ -15,16 +15,30 @@ async function requestWorkerCheck(context: Pick<CliContext, 'api' | 'repositoryR
  * GY-4908: `mainworks check trial`: the loop runs this exact committed HEAD on a free build machine as its merge trial would,
  * through every failing test and e2e step, and prints each failure; it records no proof, so the merge trial still decides.
  */
-async function requestBuilderTrial(context: Pick<CliContext, 'api' | 'repositoryRoot'>, work: any): Promise<BuilderTrialResult> {
+export async function requestBuilderTrial(
+  context: Pick<CliContext, 'api' | 'repositoryRoot'>,
+  work: any,
+  options: { epoch?: number; head?: string } = {},
+): Promise<BuilderTrialResult> {
   const git = (...args: string[]) => execFileSync('git', args, { cwd: context.repositoryRoot(), encoding: 'utf8' }).trim();
   if (git('status', '--porcelain')) throw new Error('Commit the working tree first: the trial check runs on exact HEAD');
+  const head = git('rev-parse', 'HEAD');
+  if (options.head && head !== options.head)
+    throw new Error(`HEAD is ${head.slice(0, 12)}, not ${options.head.slice(0, 12)}; check out the head you submit and try again`);
   let shown = 0;
   const progress = setInterval(() => void context.api(`work/${work.id}/worker-verification`).then(({ lines }: { lines: string[] }) => {
     for (const line of lines.slice(shown)) console.error(`mainworks: ${line}`);
     shown = Math.max(shown, lines.length);
   }).catch(() => {}), 5_000);
-  try { return await context.api(`work/${work.id}/worker-verification`, { mode: 'trial', head: git('rev-parse', 'HEAD'), epoch: work.lease?.epoch }); }
+  try { return await context.api(`work/${work.id}/worker-verification`, { mode: 'trial', head, epoch: options.epoch ?? work.lease?.epoch }); }
   finally { clearInterval(progress); }
+}
+
+/** Print a trial check's output and every failure, and say whether it passed; GY-5823: complete prints its own the same way. */
+export function printBuilderTrial(result: BuilderTrialResult, write: (line: string) => void = console.log) {
+  if (result.output.trimEnd()) write(result.output.trimEnd());
+  for (const failure of result.failures) write(`\nFAILED ${failure}`);
+  write(`\ntrial check ${result.passed ? 'passed' : `failed: ${result.failures.length} failure(s)`} on ${result.head.slice(0, 12)}${result.host ? ` on ${result.host}` : ''}; no proof recorded, the merge trial still decides`);
 }
 
 /** The item of an assigned `mainworks/<key>-<epoch>` branch, or of one named under the former name before GY-5025's rename, as in-flight items' are. */
@@ -43,9 +57,7 @@ export const checkCommand: CliCommand = {
     const work = await resolveWork(context.api, context.args[0] ?? branchItem(context.repositoryRoot()));
     if (context.id === 'trial') {
       const result = await requestBuilderTrial(context, work);
-      console.log(result.output.trimEnd());
-      for (const failure of result.failures) console.log(`\nFAILED ${failure}`);
-      console.log(`\ntrial check ${result.passed ? 'passed' : `failed: ${result.failures.length} failure(s)`} on ${result.head.slice(0, 12)}${result.host ? ` on ${result.host}` : ''}; no proof recorded, the merge trial still decides`);
+      printBuilderTrial(result);
       if (!result.passed) process.exitCode = 1;
       return;
     }

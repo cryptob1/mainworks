@@ -216,10 +216,14 @@ test('integration:builder-trial-check — with no build machine added, check tri
   assert.equal(heldSlots(slots).length, 0);
 });
 
-test('integration:builder-trial-check — the Builder brief names check trial on the final head in one line as the step before complete', () => {
+test('integration:builder-trial-check — the Builder brief and complete guide name complete as the one final command, which runs the trial check on the final head, with check trial kept for earlier feedback', async () => {
   const brief = workerPrompt({ cliPath: '/bin/mainworks.mjs', kind: 'claude' }, { key: 'GY-4908', title: 'Example', type: 'feature' }, { principal: 'mainworks-worker-1' }, 1);
-  assert.match(brief, /5\. Run node \/bin\/mainworks\.mjs check trial GY-4908 on your final head before complete\. /);
+  assert.match(brief, /5\. Run complete once, after all commits: it runs the trial check on your final head when none passed there and submits only if it passes; node \/bin\/mainworks\.mjs check trial GY-4908 stays available for earlier feedback\. /);
+  assert.doesNotMatch(brief, /check trial GY-4908 on your final head before complete/);
   assert.ok(brief.indexOf('check trial GY-4908') < brief.indexOf('You decide and act on your own; end with complete'));
+  const guide = await defaultChildRun(process.execPath, [cli, 'guide', 'complete'], { cwd: process.cwd() });
+  assert.match(guide, /Make `complete` your one final command after all commits: when no trial check passed on the submitted head, it runs `check trial` on it first/);
+  assert.match(guide, /Run `check trial GY-N` earlier only for feedback/);
 });
 
 // GY-5555: a Builder trial check for a closed item, or under a lease epoch that has ended, never starts
