@@ -17,13 +17,17 @@ const idleMs = 60_000;
  * the not-moving alarm: a read within the tick, or while one is in flight, gets that read, unless this
  * process has committed a write since it was taken, so an item just created is on the next board read.
  */
-const fleets = new WeakMap<object, { at: number; commits: number; work: Promise<Work[]> }>();
-export function tickFleet(store: { fleet(): Promise<Work[]>; commits: number }, now = Date.now()): Promise<Work[]> {
+const fleets = new WeakMap<object, { at: number; commits: number; version: string | null; work: Promise<Work[]> }>();
+/** GY-5821: changes whenever any open work item is added, updated or removed, or a new work item lands from any process. */
+const workVersionSql = "SELECT COALESCE((SELECT max(number)::text FROM work_index), '') || '|' || md5(COALESCE(string_agg(id::text || ':' || xmin::text, ',' ORDER BY number), '')) AS version FROM work_index WHERE stage <> 'done'";
+export async function tickFleet(store: { fleet(): Promise<Work[]>; commits: number; pool?: { query(sql: string): Promise<{ rows: { version?: string }[] }> } }, now = Date.now()): Promise<Work[]> {
   if (statusRefreshOff()) return store.fleet();
+  // GY-5821: a seed or another process writing straight into the database does not advance this process's `commits`.
+  const version = store.pool ? (await store.pool.query(workVersionSql)).rows[0]?.version ?? null : null;
   const held = fleets.get(store);
-  if (held && now - held.at < statusRefreshMs && held.commits === store.commits) return held.work;
+  if (held && now - held.at < statusRefreshMs && held.commits === store.commits && held.version === version) return held.work;
   const work = store.fleet();
-  fleets.set(store, { at: now, commits: store.commits, work });
+  fleets.set(store, { at: now, commits: store.commits, version, work });
   work.catch(() => { if (fleets.get(store)?.work === work) fleets.delete(store); });
   return work;
 }
