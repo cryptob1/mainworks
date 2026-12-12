@@ -181,13 +181,15 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     return missing;
   };
   const shim = async (target: string, verb: string, source?: string, timeoutMs?: number) => {
+    const cleaning = verb.startsWith('clean '), stepSignal = cleaning ? end.signal : sendSignal;
     try {
       return await transport.session(target, async words => {
-        const piped = () => input.run('sh', ['-c', sshPipe(source!, words, verb)], { timeoutMs: remainingMs(input.deadline), signal: end.signal });
-        return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: Math.min(timeoutMs ?? Infinity, remainingMs(input.deadline)), signal: end.signal })
+        const piped = () => input.run('sh', ['-c', sshPipe(source!, words, verb)], { timeoutMs: remainingMs(input.deadline), signal: stepSignal, ...(cleaning ? {} : { group: true }) });
+        return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: Math.min(timeoutMs ?? Infinity, remainingMs(input.deadline)), signal: stepSignal, ...(cleaning ? {} : { group: true }) })
           : source.startsWith('docker save ') ? await sendInTurn(target, () => sendImagePipe(input.run, s => sshPipe(s, words, verb), source, remainingMs(input.deadline), sendSignal), input.onWait, input.hostsFile) : await piped());
       });
     } catch (error) {
+      if (!cleaning && input.signal?.aborted) throw input.signal.reason;
       if ((error as { timedOut?: boolean }).timedOut && verb.startsWith('run-check ')) throw error;
       const detail = errorTail(error, 500), missing = await noteMissingImage(target, detail);
       throw new HostDroppedError(target, missing ? missing.reason : detail);
@@ -233,9 +235,10 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, input.signal, input.hostsFile, input.onLog) : null;
     let end: Omit<RemoteShardEnd, 'records'>;
     try {
-      const opts = watcher ? { timeoutMs: stepTimeoutMs, ...watcher.opts } : { timeoutMs: stepTimeoutMs, ...(timeoutMs !== undefined ? { group: true } : {}), ...(input.signal ? { signal: input.signal } : {}) };
+      const opts = watcher ? { timeoutMs: stepTimeoutMs, ...watcher.opts } : { timeoutMs: stepTimeoutMs, ...(timeoutMs !== undefined || input.signal ? { group: true } : {}), ...(input.signal ? { signal: input.signal } : {}) };
       end = { ok: true, out: String(await transport.session(target, words => input.run('sh', ['-c', sshPipe(`printf '%s' ${shellQuote(request)}`, words, `${verb} ${run} ${id}`, false)], opts))), status: 0 };
     } catch (error) {
+      if (input.signal?.aborted) throw input.signal.reason;
       if (watcher?.reason() != null) throw new HostDroppedError(target, watcher.reason()!);
       const failed = error as { status?: number | null; stdout?: unknown; stderr?: unknown; timedOut?: boolean };
       if (failed.timedOut) throw remoteRunTimeoutError(kind, stepTimeoutMs, failed);
