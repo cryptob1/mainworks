@@ -140,7 +140,9 @@ type Failures = NonNullable<GateRecord['diagnosticFailures']>;
  * commits and the merges between them, read from git, so the loop closes its item before any Builder launch. A filing failing again loses it.
  */
 export async function recordFixedOnMain(ports: Partial<Pick<GatePorts, 'landings'>>, record: GateRecord, previous: Failures, passed: ReadonlySet<string>, at: string, clearFailing = true) {
-  const verified = record.verified!, keyOf = ([check, failure]: [string, Failures[string]]) => failure.filedKey ?? `diagnostic:${check}`;
+  const verified = record.verified;
+  if (!verified) return;
+  const keyOf = ([check, failure]: [string, Failures[string]]) => failure.filedKey ?? `diagnostic:${check}`;
   const failing = clearFailing ? new Set(Object.entries(record.diagnosticFailures ?? {}).map(keyOf)) : new Set<string>();
   for (const key of failing) delete record.fixedOnMain?.[key];
   const byKey = new Map<string, [string, Failures[string]][]>();
@@ -152,4 +154,6 @@ export async function recordFixedOnMain(ports: Partial<Pick<GatePorts, 'landings
     const landings = ports.landings ? await ports.landings(failed, verified).catch(() => []) : [];
     (record.fixedOnMain ??= {})[key] = { failed, passed: verified, merges: landings.map(landing => landing.item ? `${landing.item.key} (${landing.sha.slice(0, 12)})` : landing.sha.slice(0, 12)), at };
   }
+  const fixedEntries = Object.entries(record.fixedOnMain ?? {});
+  if (fixedEntries.length > 200) record.fixedOnMain = Object.fromEntries(fixedEntries.sort((a, b) => a[1].at.localeCompare(b[1].at)).slice(-200));
 }
