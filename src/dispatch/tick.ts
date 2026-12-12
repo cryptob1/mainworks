@@ -345,6 +345,12 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
     // A normal-risk control-plane head merges on its trial (model/gates.ts, GY-1525): its review comes after the merge.
     if (mode === 'code' && reviewedAfterMerge(item)) return wait('review', item, request, postMergeWaitReason);
     if (!session('review', item, request, reviews)) return;
+    // GY-5765: a head that no longer merges onto main goes back to its Builder as a sync, with no reviewer launched.
+    if (mode === 'code' && effects.syncBeforeReview) {
+      const sync = await effects.syncBeforeReview(item, request).catch((error: unknown) => { refuse('review', item, request, error); return false; });
+      if (sync === false) return persist();
+      if (sync) return wait('review', item, request, `returned to its Builder before review: ${sync}`);
+    }
     if (spent('review')) return wait('review', item, request, capacityWait('review'));
     if (product && !effects.launchProductReview) return wait('review', item, request, 'this dispatcher launches no product reviews');
     // A post-merge request the attempt limit stranded is probed again one hour after its last refusal (GY-2075).
