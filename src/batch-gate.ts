@@ -351,7 +351,7 @@ export function mergeFixedOnMain(latest: Pick<GateRecord, 'fixedOnMain' | 'diagn
     if (failedAt && failedAt >= entry.at) continue;
     if (!out[key] || entry.at > out[key]!.at) out[key] = entry;
   }
-  return out;
+  return Object.fromEntries(Object.entries(out).sort((a, b) => a[1].at.localeCompare(b[1].at)).slice(-200));
 }
 
 /** `resumed` (GY-5592): the finished steps of the previous run past the same verified commit that this run read instead of running, named in its outcome. */

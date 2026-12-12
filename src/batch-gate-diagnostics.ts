@@ -147,7 +147,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
     hit => `${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''}${loadLine(hit)}${formatOutput(hit[0]!)}`,
   );
   const passedPreview = previewCases.filter(run => run.verdict === 'passed').map(run => `e2e:${run.case}`);
-  await recordFixedOnMain(ports, record, previous, new Set([...passed, ...gated, ...passedPreview]), at);
+  await recordFixedOnMain(ports, record, previous, new Set([...passed, ...gated, ...passedPreview, ...(onboarding && !slowOnboarding ? [onboardingCheck] : [])]), at);
   if (since) return failed;
   record.catalogMs = checks.length ? Math.max(catalogMs, elapsed) : catalogMs;
   record.diagnosticsAt = at;
