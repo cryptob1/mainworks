@@ -155,9 +155,8 @@ test('unit:tests/builder-check-survives-restart.test.ts — GY-5840: a take that
   assert.deepEqual(await f.ownership(), { memory: [[f.items[0]!.key, null]], records: [[f.items[0]!.key, null, false]] });
   assert.deepEqual((await f.api(`work/${f.items[0]!.key}/worker-verification`, undefined, builders[0]!.token)).waiting, [{ epoch: 1, mode: 'trial', state: 'queued' }]);
   // The next take delivers the same check, and from then on it is owned as any delivered claim is.
-  const [jobs, concurrent] = await Promise.all([take(f), take(f)]);
-  assert.deepEqual(jobs.map((job: any) => job.id), [id]);
-  assert.deepEqual(concurrent, [], 'overlapping takes never deliver the same claim twice');
+  const jobs = (await Promise.all([take(f), take(f)])).flat();
+  assert.deepEqual(jobs.map((job: any) => job.id), [id], 'overlapping takes deliver the claim exactly once');
   assert.deepEqual(await f.ownership(), { memory: [[f.items[0]!.key, 'loop']], records: [[f.items[0]!.key, 'loop', false]] });
   assert.deepEqual(await take(f), []);
   assert.deepEqual(await take(f, peer.token), [], 'a check the loop holds is not handed out twice');
@@ -237,8 +236,9 @@ test('unit:tests/builder-check-survives-restart.test.ts — GY-5840: a loop rest
   const [again] = await take(f);
   assert.equal(again.id, id);
   await f.api('worker-verifications/progress', { id, host: 'build-2' });
-  await f.api('worker-verifications/finish', { id, result: result(heads[0]!, true) });
-  assert.deepEqual(await waiting, result(heads[0]!, true));
+  const verdict = { ...result(heads[0]!, true), host: 'build-2' };
+  await f.api('worker-verifications/finish', { id, result: verdict });
+  assert.deepEqual(await waiting, verdict);
   const [record] = (await f.api(`work/${key}`, undefined, builders[0]!.token)).builderChecks;
-  assert.deepEqual([record.host, record.outcome, record.started !== null, record.ended !== null], ['build-1', 'pass', true, true], 'the record names where the check that passed ran');
+  assert.deepEqual([record.host, record.outcome, record.started !== null, record.ended !== null], ['build-2', 'pass', true, true], 'the record names where the check that passed ran');
 });
