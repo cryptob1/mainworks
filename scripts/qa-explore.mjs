@@ -52,14 +52,14 @@ export async function explorePage(tab, { url, page, address, width, name, defect
   if (!address && await tab.locator('input[type="password"]').count()) addDefect(defects, page, 'auth_splash', `The ${page} page shows the sign-in screen at ${width} px to a signed-in owner`, name);
   const first = await stuckLine(tab);
   if (first) addDefect(defects, page, 'stuck_loading', `The ${page} page still shows "${first}" after loading at ${width} px`, name);
-  const loaded = await errorLine(tab), writes = refused.length;
+  const loaded = await errorLine(tab), writes = refused.length, landed = tab.url();
   const toggles = await tab.locator('details:not([open]) > summary, [aria-expanded="false"], [aria-pressed="false"]').elementHandles();
   for (const toggle of toggles.slice(0, 12)) {
     const label = (await toggle.innerText().catch(() => '')).trim().replace(/\s+/g, ' ').slice(0, 80);
     if (!label || !await toggle.isVisible().catch(() => false)) continue;
     await toggle.click({ timeout: 5_000 }).catch(() => {});
     // A toggle that left the page ends its exploration; the page is opened again for its screenshot.
-    if (address ? tab.url() !== address : !tab.url().endsWith(`#${page}`)) { await tab.goto(address ?? `${url}/#${page}`); await settle(tab, 5_000, 1); break; }
+    if (address ? tab.url() !== landed : !tab.url().endsWith(`#${page}`)) { await tab.goto(address ? landed : `${url}/#${page}`); await settle(tab, 5_000, 1); break; }
     if (defects.some(seen => seen.route === page && seen.symptom === 'stuck_loading')) continue;
     await settle(tab, 4_000, 1);
     const stuck = await stuckLine(tab);

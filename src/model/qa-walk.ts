@@ -36,8 +36,22 @@ export function changedRoutes(files: readonly string[]): string[] {
  */
 export function featurePages(config: { featureMap?: unknown } | null | undefined): string[] {
   const features = Array.isArray(config?.featureMap) ? config.featureMap : [];
-  return [...new Map(features.flatMap((feature: any) => typeof feature?.url === 'string' && feature.url.startsWith('/') && typeof feature.name === 'string'
-    ? [[feature.name.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-+|-+$/g, '') || 'page', feature.url] as const] : [])).entries()].map(([route, path]) => `${route}=${path}`);
+  const usedRoutes = new Set<string>(), usedPaths = new Set<string>(), out: string[] = [];
+  for (const feature of features) {
+    const path = typeof (feature as any)?.url === 'string' ? (feature as any).url.trim() : '';
+    const name = typeof (feature as any)?.name === 'string' ? (feature as any).name : '';
+    if (!path.startsWith('/') || path.startsWith('//') || /[\s,]/.test(path) || !name.trim() || usedPaths.has(path)) continue;
+    const base = (name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'page').slice(0, 60);
+    let route = base, suffix = 2;
+    while (usedRoutes.has(route)) route = `${base}-${suffix++}`;
+    const entry = `${route}=${path}`;
+    if (entry.length > 300) continue;
+    usedRoutes.add(route);
+    usedPaths.add(path);
+    out.push(entry);
+    if (out.length >= 50) break;
+  }
+  return out;
 }
 /** Why lead status says a repository's app is not walked. */
 export const qaPagesMissing = (file: string) => `no featureMap entry in ${file} has a url`;
@@ -91,8 +105,8 @@ export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: str
   };
 }
 /** The note a repeat adds to the open item of its key: the sha, and each page and screenshot that showed it again. */
-export const qaRepeatNote = (defects: readonly QaDefect[], sha: string) =>
-  `The QA walk after the deploy of ${sha} saw this again on ${defects.map(defect => `#${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`).join('; ')}`.slice(0, 1000);
+export const qaRepeatNote = (defects: readonly QaDefect[], sha: string, paths: Record<string, string> = {}) =>
+  `The QA walk after the deploy of ${sha} saw this again on ${defects.map(defect => `${paths[defect.route] ?? `#${defect.route}`}: ${defect.detail} (screenshot ${defect.screenshot})`).join('; ')}`.slice(0, 1000);
 
 /**
  * The walk's defects as it files them: one group per fault key, in first-seen order, each page of that key
@@ -124,7 +138,7 @@ export function parseQaJudgeAnswer(output: string, shots: readonly string[]): Qa
   let parsed: { defects?: unknown };
   try { parsed = from < 0 ? {} : JSON.parse(output.slice(from, to + 1)); } catch { throw new Error('the QA walker answered no {"defects": [...]} JSON object'); }
   if (!Array.isArray(parsed.defects)) throw new Error('the QA walker\'s answer has no defects list');
-  return parsed.defects.flatMap((entry: any) => typeof entry?.route === 'string' && /^[a-z-]+$/.test(entry.route) && qaSymptoms.includes(entry.symptom) && typeof entry.detail === 'string' && entry.detail.trim()
+  return parsed.defects.flatMap((entry: any) => typeof entry?.route === 'string' && /^[a-z0-9-]+$/.test(entry.route) && qaSymptoms.includes(entry.symptom) && typeof entry.detail === 'string' && entry.detail.trim()
     ? [{ route: entry.route, symptom: entry.symptom, detail: entry.detail.trim().slice(0, 600), screenshot: shots.includes(entry.screenshot) ? entry.screenshot : shots[0] ?? '' }] : []);
 }
 

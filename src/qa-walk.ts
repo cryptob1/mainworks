@@ -24,10 +24,10 @@ export async function runQaWalk(input: QaWalkInput, ports: QaWalkPorts) {
   const captured = await ports.capture(input.pages);
   if (!captured.shots.length) throw new Error('no page of the live dashboard was captured');
   const judged = input.items.length ? parseQaJudgeAnswer(await ports.judge(qaJudgePrompt({ url: ports.url, sha: input.sha, items: input.items, shots: captured.shots, defects: captured.defects })), captured.shots.map(shot => shot.name)) : [];
-  const groups = defectGroups([...captured.defects, ...judged]), filed: string[] = [], noted: string[] = [];
+  const groups = defectGroups([...captured.defects, ...judged]), paths = pagePaths(input.pages), filed: string[] = [], noted: string[] = [];
   for (const defects of groups) {
-    const item = qaDefectItem(defects, input.sha, ports.url, pagePaths(input.pages));
-    const result = await fileLoopFault({ work: input.work, now: ports.now(), note: ports.note, createWork: ports.createWork }, item, qaRepeatNote(defects, input.sha), `${item.faultKey}:${input.sha}`, true);
+    const item = qaDefectItem(defects, input.sha, ports.url, paths);
+    const result = await fileLoopFault({ work: input.work, now: ports.now(), note: ports.note, createWork: ports.createWork }, item, qaRepeatNote(defects, input.sha, paths), `${item.faultKey}:${input.sha}`, true);
     if (result.action === 'noted') noted.push(result.item);
     if (result.action === 'filed' && result.item) filed.push(result.item);
   }

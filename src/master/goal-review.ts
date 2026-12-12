@@ -68,7 +68,7 @@ export async function qaWalkOnInstall(root: string, config: MasterConfig, input:
   run: ChildRun; headless?: HeadlessExec; coordinatorRoot?: string; select?: typeof selectAccount;
   createWork: QaWalkPorts['createWork']; note: QaWalkPorts['note'];
 }) {
-  const out = join(root, '.mainworks-goal-review', `qa-${input.sha.slice(0, 12)}-${Date.now()}`), url = input.url?.replace(/\/$/, '') || config.url;
+  const out = join(root, '.mainworks-goal-review', `qa-${input.sha.slice(0, 12)}-${Date.now()}`), url = input.url?.trim().replace(/\/+$/, '') || config.url;
   await mkdir(out, { recursive: true });
   try {
     return await runQaWalk(input, {

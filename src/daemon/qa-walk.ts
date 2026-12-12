@@ -4,7 +4,9 @@
 // GY-5787: any other repository has every deploy walked on its served app, over the featureMap urls its
 // configuration declares at the served commit; one that declares none is not walked, and says why.
 import type { Cycle } from './cycle.js';
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { changedRoutes, featurePages, qaPagesMissing, qaWalkIntervalMs, walkPages } from '../model/qa-walk.js';
+import '../model-boundary/repository-policy.js';
 import { configFile, readConfigWithName } from '../model/repository-policy.js';
 import { mainworksRepository } from '../scenarios.js';
 
@@ -18,15 +20,21 @@ export async function qaWalkStep(cycle: Pick<Cycle, 'config' | 'state' | 'effect
   const cursor = state.qaWalk, before = JSON.stringify(cursor), git = reads.git;
   const record = await reads.serveRecord?.().catch(() => null);
   const served = record?.commit ?? (await Promise.resolve(effects.servingCommit?.()).catch(() => null)) ?? null;
-  const dashboard = config.repository.toLowerCase() === mainworksRepository;
+  const slug = config.repository.toLowerCase();
+  const dashboard = slug === mainworksRepository || slug === `cryptob1/${legacyName}`;
   // A checkout that has not fetched the deploy reads it again next cycle; a commit with no declaration declares no url.
   const fetched = !dashboard && served && served !== cursor.served && await git(['rev-parse', '--verify', '--quiet', `${served}^{commit}`]).then(() => true, () => false);
   if (fetched && served) {
     const declared = await readConfigWithName(file => git(['show', `${served}:${file}`])).catch(() => ({ file: configFile, value: 'null' }));
     let pages: string[] = [];
     try { pages = featurePages(JSON.parse(declared.value)); } catch { /* an unparseable declaration declares no url */ }
-    cursor.missing = pages.length ? null : qaPagesMissing(declared.file);
-    if (pages.length && cursor.served) { cursor.since ??= cursor.served; cursor.pages = pages; cursor.owed = true; }
+    if (pages.length) {
+      cursor.missing = null;
+      if (cursor.served) { cursor.since ??= cursor.served; cursor.pages = pages; cursor.owed = true; }
+    } else {
+      cursor.missing = qaPagesMissing(declared.file);
+      cursor.owed = false; cursor.pages = []; cursor.since = null;
+    }
     cursor.served = served;
   }
   if (dashboard && served && served !== cursor.served) {
