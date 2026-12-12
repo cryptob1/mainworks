@@ -171,7 +171,7 @@ test('e2e:verification-survives-loop-restart — a Builder trial check running w
   const printed: string[] = [];
   t.mock.method(console, 'log', (line: string) => { printed.push(line); });
   const context = await createContext('check', 'trial', [f.work.key], false);
-  const checking = checkCommand.run(context).then(() => null, error => error);
+  const checking = checkCommand.run(context, null).then(() => null, error => error);
   await until(async () => (await f.pending()).length === 1, 'trial check queued', 5_000, 20);
   await loop();
   await until(async () => (await f.pending())[0]?.host === 'build-1', 'build machine started the check', 5_000, 20).catch(async error => { throw new Error(JSON.stringify(await f.pending()), { cause: error }); });

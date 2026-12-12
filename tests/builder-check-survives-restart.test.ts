@@ -8,6 +8,7 @@ import { lifecycle } from './helpers/work-lifecycle.js';
 import { until } from './helpers/until.js';
 import { api as request } from './helpers/api.js';
 import type { Store } from '../src/store.js';
+import type { Work } from '../src/model.js';
 
 // GY-5811: a Builder check is a stored record, so a control-plane restart keeps each queued check in its place
 // and the item's status shows one record per check: when it was requested, started and ended, where it ran and its outcome.
@@ -20,7 +21,7 @@ const heads = ['a'.repeat(40), 'b'.repeat(40)];
 
 async function fixture(t: TestContext) {
   const store = await withDatabase('builder-check-survives-restart'); await store.init(); t.after(() => store.close());
-  const items = [];
+  const items: Work[] = [];
   const first = new Engine(store, 600, 'owner/project'); first.principals = principals;
   for (const [index, builder] of builders.entries())
     items.push(await lifecycle(first, operator, { type: 'chore', title: `Check ${index}`, criteria: [{ id: 'AC-1', text: 'Fixture', proofs: ['integration:fixture', 'e2e:fixture'] }] },
