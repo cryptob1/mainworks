@@ -74,7 +74,7 @@ test('integration:complete-refuses-invalid-case — complete refuses smoke.json 
     }, 'move extra step into smoke.d\n\nAC-1 — met: smoke back to 50 steps');
 
     const ok = stubContext(root, goodHead);
-    await completeCommand.run(ok.context, work as never);
+    await completeCommand.run(ok.context, { ...work, passedTrialCheck: { head: goodHead, host: 'fixture', at: new Date().toISOString() } } as never);
     assert.deepEqual(ok.calls, [{ path: 'work/id-4524/submit', body: { epoch: 1, head: goodHead } }]);
   }
 
@@ -119,7 +119,7 @@ test('integration:complete-refuses-invalid-case — complete refuses smoke.json 
     // Unrelated change passes despite preexisting-broken.json on base.
     const cleanHead = await commitFiles(root, { 'src/ok.ts': 'export const ok = 1;\n' }, 'unrelated change\n\nAC-1 — met: untouched case ignored');
     const ok = stubContext(root, cleanHead);
-    await completeCommand.run(ok.context, work as never);
+    await completeCommand.run(ok.context, { ...work, passedTrialCheck: { head: cleanHead, host: 'fixture', at: new Date().toISOString() } } as never);
     assert.equal(ok.calls.length, 1);
 
     // Added case with mismatched id is refused with the trial's exact message.

@@ -99,7 +99,10 @@ async function stubControlPlane(work: any, root: string) {
     let body = ''; request.on('data', chunk => body += chunk);
     request.on('end', async () => {
       response.setHeader('Content-Type', 'application/json');
-      if (request.method === 'GET' && (request.url === `/api/work/${work.id}` || request.url === `/api/work/${work.key}`)) return response.end(JSON.stringify(work));
+      if (request.method === 'GET' && (request.url === `/api/work/${work.id}` || request.url === `/api/work/${work.key}`)) {
+        const currentHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+        return response.end(JSON.stringify({ ...work, passedTrialCheck: { head: currentHead, host: 'fixture', at: new Date().toISOString() } }));
+      }
       // Stub only the transport here; real container placement is covered separately.
       if (request.method === 'POST' && request.url === `/api/work/${work.id}/worker-verification`) {
         const record = await verifyWorkingTree(work, root);

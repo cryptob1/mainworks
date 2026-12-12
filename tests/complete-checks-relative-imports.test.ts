@@ -7,6 +7,7 @@ import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import type { Principal } from '../src/model.js';
 import type { Store } from '../src/store.js';
 import { useTestStore } from './helpers/test-store.js';
+import { passTrialCheck } from './helpers/builder-check.js';
 import { git } from './helpers/git-repo.js';
 import { commitFiles, preflightRepo, runComplete as runCompleteCli, stubContext, writeFiles } from './helpers/complete-preflight.js';
 import { workFixture } from './helpers/work-fixture.js';
@@ -54,7 +55,7 @@ test('integration:complete-checks-relative-imports — complete refuses a head a
   {
     const { context, calls } = stubContext(root, cleanHead);
     const started = performance.now();
-    await completeCommand.run(context, work as never);
+    await completeCommand.run(context, { ...work, passedTrialCheck: { head: cleanHead, host: 'fixture', at: new Date().toISOString() } } as never);
     const elapsedMs = performance.now() - started;
     assert.ok(elapsedMs < 10_000, `clean relative import run took ${Math.round(elapsedMs)}ms, expected < 10000ms`);
     assert.deepEqual(calls, [{ path: 'work/id-1/submit', body: { epoch: 1, head: cleanHead } }]);
@@ -111,6 +112,7 @@ test('e2e:complete-checks-relative-imports — on a running test install a worke
     // Fix the missing relative import and confirm complete now submits.
     const cleanHead = await commitFiles(root, { 'src/helpers/missing.ts': 'export const helper = 1;\n' }, 'commit missing helper\n\nAC-1 — met: relative import resolves');
 
+    await passTrialCheck(engine, item.id, cleanHead);
     const accepted = await runComplete(cleanHead);
     assert.equal(accepted.ok, true, `complete should accept clean head: ${accepted.ok ? '' : accepted.stderr}`);
     const afterAccept = (await store.workDocument(item.id))!;

@@ -132,7 +132,7 @@ test('e2e:worker-verification-request-reuse — an interrupted verify and its re
   if (verifyError) throw verifyError;
   assert.equal(executions, 1);
   // With the verification recorded, complete submits the head; no gate changed.
-  const completed = completeCommand.run({ ...context, args: ['1', '--head', f.head] }, f.work).then(() => null, error => error);
+  const completed = completeCommand.run({ ...context, args: ['1', '--head', f.head] }, { ...f.work, passedTrialCheck: { head: f.head, host: 'test', at: new Date().toISOString() } }).then(() => null, error => error);
   const completionError = await completed;
   if (completionError) throw completionError;
   const recorded = (await f.store.list()).find(work => work.id === f.work.id)!;
