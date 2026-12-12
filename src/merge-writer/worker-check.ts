@@ -103,9 +103,9 @@ async function explicitCaseTestFile(root: string, commit: string, id: string): P
   let parsed: ReturnType<typeof parseCase>;
   try { parsed = parseCase(file, source); } catch { return null; }
   if (parsed.steps.length !== 1 || parsed.steps[0]!.kind !== 'command') return null;
-  const dropIns = (await git('ls-tree', '--name-only', commit, '--', `e2e/cases/${id}.d/`).catch(() => ''))
-    .split('\n').some(line => line.trim().endsWith('.json'));
-  if (dropIns) return null;
+  let dropInList: string;
+  try { dropInList = await git('ls-tree', '--name-only', commit, '--', `e2e/cases/${id}.d/`); } catch { return null; }
+  if (dropInList.split('\n').some(line => line.trim().endsWith('.json'))) return null;
   const match = singleTestCommand.exec(parsed.steps[0]!.run.trim());
   const testFile = match?.[1] ?? match?.[2] ?? null;
   return testFile && !testFile.includes('..') ? testFile : null;
@@ -207,7 +207,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     ];
     // GY-5799, GY-5839: a check main's latest batch gate already knows red never fails a Builder check; the check names it as already red on main.
     // A missing or unexecuted required check, or a failed build, has no check key, so it always fails even when its name appears known red.
-    const known = await knownRedOnMain(root);
+    const known = failures.some(failure => failure.check) ? await knownRedOnMain(root) : new Set<string>();
     const alreadyRed = failures.filter(failure => known.has(failure.check)), remaining = failures.filter(failure => !known.has(failure.check)).map(failure => failure.text);
     return { head, host, passed: remaining.length === 0, failures: remaining,
       output: alreadyRed.length ? [run.logTail.trimEnd(), ...alreadyRed.map(failure => `already red on main: ${failure.text}`)].filter(Boolean).join('\n') : run.logTail };
