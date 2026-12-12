@@ -118,6 +118,16 @@ export async function reclaimHostLeftovers(
     tallyLeftovers(state, bucket, stopped.length);
     if (stopped.length) await note(cycle, `${prefix}:${state.cycle}`, 'reclaim', null, 'done', `Stopped ${stopped.join(', ')}: ${why}`);
   }
+  // GY-5750: every pass, beside the cycle, the trials folders' checkouts no trial holds go, counted for the day.
+  if (effects.sweepTrialCheckouts) {
+    const cycleNumber = state.cycle;
+    cycle.launcher.submit('leftovers:trial-checkouts', [], async sink => {
+      const swept = await effects.sweepTrialCheckouts!().catch(error => { cycle.log(`[mainworks-master] the trial checkout sweep failed: ${message(error)}`); return null; });
+      if (!swept?.removed.length) return;
+      tallyLeftovers(state, 'reclaimed', swept.removed.length); tallyLeftovers(state, 'trialCheckouts', swept.removed.length); tallyLeftovers(state, 'trialCheckoutBytes', swept.bytes);
+      sink.push(await recordAction(cycle, `trial-checkouts:${cycleNumber}`, 'reclaim', null, 'done', `Removed ${swept.removed.length} trial checkout${swept.removed.length === 1 ? '' : 's'} under the trials folder that no running trial held (${Math.round(swept.bytes / 1e6)} MB): ${swept.removed.join(', ')}`, { cycle: cycleNumber }));
+    });
+  }
   // GY-4128: hourly job-leftovers reclaim and CLI release sweep run beside the cycle, one at a time.
   let reclaimDone: Promise<void> | undefined;
   if (effects.reclaimJobLeftovers) {

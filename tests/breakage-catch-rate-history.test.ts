@@ -62,14 +62,14 @@ test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this rep
     assert.equal(byItem['GY-5608']?.check, 'e2e:pipeline-gate-known-red');
     assert.equal(byItem['GY-5608']?.mergeSha, 'f1e4f08810f4a97ecbe3fb124ddd8c3011b75f29');
     assert.equal(byItem['GY-5608']?.head, 'd097acbadb907c94401b3273f58511b4c1cdd33c');
-    assert.equal(byItem['GY-5025']?.check, 'e2e:create-work-item');
+    assert.equal(byItem['GY-5025']?.check, 'e2e:sre-and-faults');
     assert.deepEqual(byItem['GY-5025']?.tests, ['tests/sre-report-fault.test.ts']);
     assert.equal(byItem['GY-5025']?.mergeSha, 'f4fc852fc7b59ed2fbaf9a652e4df27de63b6fcd');
     const report = breakageReport(record.breakages, Date.parse('2026-12-10T18:00:00Z'))!;
     const verdicts = [...report.caught, ...report.misses];
     for (const key of ['GY-5608', 'GY-5025']) assert.equal(verdicts.filter(line => line.startsWith(`${key} broke `)).length, 1, `the report gives ${key} one verdict`);
     assert.match(verdicts.find(line => line.startsWith('GY-5608'))!, /^GY-5608 broke e2e:pipeline-gate-known-red at step 1: (caught, its test reaches .+|missed, its test reaches no file GY-5608 changed)$/);
-    assert.match(verdicts.find(line => line.startsWith('GY-5025'))!, /^GY-5025 broke e2e:create-work-item at step 61 \(sre-report-fault\): (caught, its test reaches .+|missed, its test reaches no file GY-5025 changed)$/);
+    assert.match(verdicts.find(line => line.startsWith('GY-5025'))!, /^GY-5025 broke e2e:sre-and-faults at step 4 \(sre-report-fault\): (caught, its test reaches .+|missed, its test reaches no file GY-5025 changed)$/);
     // Once judged, the backfill does not run again: a backfilled record later replaced stays replaced.
     record.breakages = [reverted];
     await backfillBreakages(ports, record, tip);

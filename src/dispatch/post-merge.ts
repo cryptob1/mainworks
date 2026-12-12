@@ -1,5 +1,6 @@
 import { type Work } from '../model.js';
 import { type DispatchRequest } from '../model/dispatch.js';
+import { productReviewNeed } from '../model-boundary/dispatch.js';
 import { postMergeFindingsMax, type ReviewRecord } from '../reviewer.js';
 import { parseFinding, postMergeFollowUp, postMergeRequestId, reviewLaunchesOf, wholeFindings } from '../model/post-merge-review.js';
 import { blockingFindings, followUpFindingsOf } from '../review-cap.js';
@@ -14,8 +15,13 @@ export const postMergeWaitReason = 'normal-risk delta in control-plane mode: it 
  * GY-3421: read from that mark, never re-judged here — the loop's own checkout can declare another
  * risk policy than the one the control plane serves, and a sensitive delta it read as normal waited
  * forever for a review nothing launched.
+ * GY-5812: a head whose product review is waiting on code review runs its code review before the
+ * product review (and before merge) instead of deferring it after merge, so it never deadlocks.
  */
-export const reviewedAfterMerge = (work: Work) => work.observation?.source === 'control-plane' && work.postMergeReview === 'owed';
+export const reviewedAfterMerge = (work: Work) =>
+  work.observation?.source === 'control-plane'
+  && work.postMergeReview === 'owed'
+  && !(productReviewNeed(work).state === 'waiting' && !!work.candidate && work.passedTrialCheck?.head === work.candidate.sha);
 /**
  * The dispatch request a post-merge review is launched under: one per delivered merge commit, bound
  * to nothing else. Its base is the merge commit's first parent, the tip the merge writer's ledger

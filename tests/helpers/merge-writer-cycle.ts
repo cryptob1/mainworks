@@ -224,14 +224,14 @@ export async function trialDockerHost(label: string) {
     let said = ''; child.stderr!.on('data', chunk => { said += chunk; }); children.push(child);
     return { child, said: () => said, ended: new Promise<number | null>(resolve => child.once('close', resolve)) };
   };
-  const launch = (mountsOrLoad?: string[] | { cap?: number; order?: number; pollSeconds?: number }, spec?: TrialLoad) => Array.isArray(mountsOrLoad)
+  const launch = (mountsOrLoad?: string[] | { cap?: number; order?: number; pollSeconds?: number; holder?: string; sweep?: boolean }, spec?: TrialLoad) => Array.isArray(mountsOrLoad)
     ? launchWith(mountsOrLoad.map(path => [path, path, false]), spec!)
-    : launchWith([[base, '/scratch', false]], { slots, cap: mountsOrLoad?.cap ?? 2, order: mountsOrLoad?.order ?? trialStartOrder.merge, hotCelsius: 95, floorBytes: 30e9, hwmon, pressureBoundSeconds: 600, pollSeconds: mountsOrLoad?.pollSeconds ?? 0.05 });
+    : launchWith([[base, '/scratch', false]], { slots, cap: mountsOrLoad?.cap ?? 2, order: mountsOrLoad?.order ?? trialStartOrder.merge, ...(mountsOrLoad?.holder ? { holder: mountsOrLoad.holder } : {}), ...(mountsOrLoad?.sweep ? { sweep: true } : {}), hotCelsius: 95, floorBytes: 30e9, hwmon, pressureBoundSeconds: 600, pollSeconds: mountsOrLoad?.pollSeconds ?? 0.05 });
   const docker = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n');
   const started = async () => (await docker()).filter(line => line.includes(' start ')).length;
   const end = async (child: ChildProcess) => { const gone = new Promise(resolve => child.once('close', resolve)); child.kill('SIGTERM'); await gone; };
   const close = async () => { for (const child of children) if (child.exitCode === null && child.signalCode === null) await end(child); };
-  return { base, env, slots, avail, load, volume, sensor, words, launch, docker, started, end, close };
+  return { base, env, slots, hwmon, avail, load, volume, sensor, words, launch, docker, started, end, close };
 }
 
 /** A fixture repository whose test runner reports durations from durations.json (or 1 ms when absent) and sleeps per-file from optional delays.json. */

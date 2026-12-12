@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mainworksRepository } from '../src/scenarios.js';
@@ -150,6 +150,33 @@ test('unit:tests/install-daily-upgrade.test.ts — master status shows the contr
   assert.equal(report.controlPlaneUpdate?.verified, c.slice(0, 12), 'and the latest verified commit it has seen');
   assert.ok(report.controlPlaneUpdate?.checkedAt && report.controlPlaneUpdate.updatedAt, 'with its last check and last update times');
   assert.equal(report.controlPlaneUpdate?.stale.length, 1, 'and the diagnostics line for a commit over a day behind');
+});
+
+test('unit:e2e-install-daily-upgrade-pinned — a preview whose run is still pending does not keep the test file alive after its loop closes', { timeout: 60_000 }, async () => {
+  // GY-5852: install-daily-upgrade's e2e ends while an item preview may still be starting. The
+  // preview's own budget timer then held the file's process open after every test passed, so the
+  // 300 s file bound failed it. The preview's deadline must not keep a process alive by itself.
+  const base = await temporaryDirectory('install-daily-upgrade-preview-hang'), root = await temporaryDirectory('install-daily-upgrade-preview-root');
+  const module = new URL('../src/merge-writer/preview.ts', import.meta.url).href;
+  const script = `const { openPreview } = await import(${JSON.stringify(module)});
+void openPreview({
+  root: ${JSON.stringify(root)}, base: ${JSON.stringify(base)}, mergeSha: '${'a'.repeat(40)}',
+  application: { id: 'app', kind: 'node', directory: '.', build: null, start: 'true' },
+  timeoutMs: 60_000,
+  run: () => new Promise(() => {}),
+  slots: { acquire: async () => () => {} },
+}, { keep: true, cases: [] });
+setTimeout(() => console.log('preview pending'), 250);`;
+  const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+  const exited = await new Promise<boolean>(resolve => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(false); }, 20_000);
+    child.once('exit', () => { clearTimeout(timer); resolve(true); });
+  });
+  assert.match(output, /preview pending/, output);
+  assert.ok(exited, 'the process exits on its own while an item preview is still starting');
 });
 
 test('e2e:install-daily-upgrade — an install for another repository upgrades its control plane on its own to the gate-verified commit Mainworks publishes, never an unverified main tip, keeping its previous version through a failed upgrade and retrying', { timeout: 560_000 }, async () => {

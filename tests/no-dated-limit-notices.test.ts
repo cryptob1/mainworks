@@ -29,3 +29,8 @@ test('unit:no-dated-limit-notices — a provider limit notice in a test names a 
 test('unit:no-dated-limit-notices-pinned — the GitHub rate-limit stand-in computes its reset from the clock', async () => {
   assert.deepEqual(await offenders('github-calls-counted-and-bounded.test.ts'), []);
 });
+
+// GY-5803: the codex usage-limit stand-in named its reset as a dated literal on a line apart from its fixed clock.
+test('unit:no-dated-limit-notices-pinned — the codex usage-limit stand-in computes its reset from its fixed clock', async () => {
+  assert.deepEqual(await offenders('codex-account-check.test.ts'), []);
+});

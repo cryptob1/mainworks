@@ -121,7 +121,7 @@ test(`${proof} — two real factories record themselves on the shared machine li
     const report = await masterStatusReport(
       root,
       master,
-      async path => path === 'work-snapshot' ? { work: [], now: '2026-11-29T11:00:00.000Z' } : {},
+      async path => path.startsWith('work-snapshot') ? { work: [], now: '2026-11-29T11:00:00.000Z' } : {},
       async () => '',
     );
 

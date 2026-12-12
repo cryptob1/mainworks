@@ -22,13 +22,16 @@ const checkHelp = [
   '                                prints its output and exits 1 when it fails. GY-N defaults to',
   '                                the item of the assigned mainworks/<key>-<epoch> branch',
   '  check trial [GY-N]            Run committed HEAD as its merge trial would on a free build',
-  '                                machine and list every failing test and e2e step; no proof',
+  '                                machine and list every failing test and e2e step (optional',
+  '                                earlier feedback; complete runs it on the final head if needed)',
 ];
 
 const completeHelp = [
   '  complete GY-N EPOCH [--head [SHA]]  Submit the commit (the worktree\'s HEAD when no SHA is',
   '                                given) and end the lease; gates decide completion. The shared',
-  '                                object store already holds it, so nothing is pushed. A submission',
+  '                                object store already holds it, so nothing is pushed. When no',
+  '                                trial check passed on the submitted head, complete runs check',
+  '                                trial on it first and submits only if it passes. A submission',
   '                                the control plane does not answer (its 120 s request bound, a',
   '                                dropped connection) is resent under one idempotency key for up',
   '                                to 10 minutes, so a slow plane strands no finished head. Reports',

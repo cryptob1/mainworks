@@ -92,11 +92,11 @@ test('integration:registry-slot-authority-core — core E2E cases pass against t
   engine.gitRunner = null;
   const { url, close } = await listen(server(engine, [{ id: 'test-operator', role: 'admin', sessionKind: 'human', token }]));
   try {
-    const cases = await Promise.all(['create-work-item', 'board', 'work-item-detail'].map(async id => {
+    const cases = await Promise.all(['work-item-intake', 'board', 'work-item-detail'].map(async id => {
       const file = `e2e/cases/${id}.json`;
       return { file, definition: parseCase(file, await readFile(file, 'utf8')) };
     }));
-    // A scratch root, not the checkout: from the checkout create-work-item's command steps re-ran five
+    // A scratch root, not the checkout: from the checkout the core cases' command steps re-ran five
     // checkout-local test files the suite already runs, GY-4003's 11 s wait among them (GY-4251).
     const report = await runCases(cases, { url: url, token,
       environment: 'uat', root, retries: 0, withholdSecrets: true,

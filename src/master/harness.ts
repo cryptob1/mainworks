@@ -45,6 +45,9 @@ function withMasterOwnedRules(plan: HarnessPlan, config: MasterConfig, root: str
   const units = installUnitRules(root, unitDirectory);
   const owned: HarnessRule[] = [
     { rule: 'Read(./.mainworks/master.json)', why: 'Read the master configuration the loop runs from: profiles, agent environments, run settings. It holds paths to credentials, never their values. Changing it goes through master config, which writes only the fields the master owns.' },
+    // GY-5809: files dropped for the master and briefs sent with `mainworks brief` land here, and the
+    // master's message names the path; the install directory where the brief command once wrote is denied.
+    { rule: 'Read(./.mainworks/master-inbox/**)', why: 'Read a brief the owner sent with mainworks brief, and any file dropped on the Master page: the inbox is the repository\'s .mainworks/master-inbox and its message names the file.' },
     ...units.allow,
     // Railway deploys each application from git on its own; Mainworks observes each app's versionUrl.
     { rule: 'Bash(railway status:*)', why: 'Railway deploys from git and Mainworks observes each app\'s versionUrl: read which release a service serves when master status names it lagging or failed.' },
@@ -345,8 +348,8 @@ export function masterHarness(root: string, config: MasterConfig, harness: strin
  */
 /** Submission guidance in every worker request's pre-submit list; merge trials judge trial-only tests. */
 export const submissionPolicyRule = "The full test suite is CI's gate: run the build and npm run test:affected -- BOUND_PROOF_TEST_FILES, not npm test. ";
-/** GY-4908: the one brief line naming the Builder's trial check as the step before complete. */
-export const trialCheckRule = (cliPath: string, key: string) => `5. Run node ${cliPath} check trial ${key} on your final head before complete. `;
+/** GY-4908 / GY-5823: the one brief line naming complete as the final command, which runs the trial check on the final head itself. */
+export const trialCheckRule = (cliPath: string, key: string) => `5. After all commits, complete checks HEAD. Optional: node ${cliPath} check trial ${key}. `;
 export const sandboxFailureRule = "For sandbox-only test failures, including required criteria tests lacking Docker, unnested bubblewrap or a trial-image fixture: record command and environment error in the commit message, submit with complete instead of recording a blocker; the merge trial runs the test and decides. Fix or block assertion failures, build errors and refusals of your own writes. ";
 /** Every character an empty-source refspec's name can start with as typed: a ref name's first character, a quote, or an expansion. */
 export const emptySourceStarts = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', ...'_.-/@\'"$`{~'];

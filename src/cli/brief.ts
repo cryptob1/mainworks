@@ -1,10 +1,11 @@
-// Concern: `mainworks brief FILE [--install NAME]` (GY-4126) — copy a brief into the install's
-// inbox (readable by the Lead and caretaker) and send the Lead one input naming the delivered path.
+// Concern: `mainworks brief FILE [--install NAME]` (GY-4126) — save a brief into the repository's
+// .mainworks/master-inbox (readable by the Lead and caretaker) and send the Lead one input naming the
+// delivered path (GY-5809: never under the install directory, which the Lead's harness denies).
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { defineCommands } from './registry.js';
 
@@ -18,12 +19,13 @@ const insideDirectory = (path: string, parent: string) => {
 
 export async function deliverBrief(file: string, options: { install?: string; cwd?: string } = {}) {
   const [
-    { configHome, installDirectory, installInboxDirectory, readInstallRecord, readToken },
+    { configHome, installDirectory, readInstallRecord, readToken },
     { installIdFor },
     { loadStoredMasterConfig },
     { repositoryFromRemote },
     { readCredentialFile },
     { loadConnection },
+    { saveInboxFile },
     { setting },
   ] = await Promise.all([
     import('../install/secrets.js'),
@@ -32,6 +34,7 @@ export async function deliverBrief(file: string, options: { install?: string; cw
     import('../onboarding.js'),
     import('../private-file.js'),
     import('../repository-setup.js'),
+    import('../master/inbox.js'),
     import('../setting.js'),
   ]);
 
@@ -92,11 +95,17 @@ export async function deliverBrief(file: string, options: { install?: string; cw
   if (!token && masterCredential) token = await readCredentialFile(masterCredential).catch(() => null);
   if (!token) throw new Error(`No operator credential found in ${join(directory, 'tokens')}; set MAINWORKS_TOKEN or run mainworks install`);
 
-  const inbox = installInboxDirectory(directory);
-  await mkdir(inbox, { recursive: true, mode: 0o700 });
-  const safeName = basename(source).replace(/[^\w.-]+/g, '_').replace(/^\.+/, '').slice(0, 80) || 'brief';
-  const deliveredPath = join(inbox, `${Date.now()}-${safeName}`);
-  await writeFile(deliveredPath, data, { mode: 0o600 });
+  // The Lead's harness allows Read of the repository's master inbox and denies the install
+  // directory, so a brief saved beside the install was a file the Lead could never open (GY-5809).
+  // The main checkout's root, not a worktree's: the Lead reads the coordinator checkout it runs in.
+  const configuredRoot = setting('REPOSITORY_ROOT')?.trim();
+  const root = configuredRoot ? resolve(cwd, configuredRoot) : (() => {
+    try {
+      const common = resolve(cwd, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+      return basename(common) === '.git' ? dirname(common) : common;
+    } catch { throw new Error(`Run this from the repository checkout: a brief is saved into the repository's .mainworks/master-inbox`); }
+  })();
+  const deliveredPath = saveInboxFile(root, basename(source), data);
 
   const response = await fetch(`${url.replace(/\/+$/, '')}/api/master/messages`, {
     method: 'POST',
@@ -112,7 +121,7 @@ export async function deliverBrief(file: string, options: { install?: string; cw
 export const briefCommands = defineCommands([
   {
     name: 'brief',
-    help: ['  brief FILE [--install NAME]  Copy a brief (up to 1 MB) into the install inbox and prompt the Lead'],
+    help: ['  brief FILE [--install NAME]  Save a brief (up to 1 MB) to the repository inbox and prompt the Lead'],
     readsConnection: () => false,
     async run({ id, args, print }) {
       const raw = [id, ...args].filter((word): word is string => word !== undefined);
