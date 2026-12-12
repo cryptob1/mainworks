@@ -10,6 +10,7 @@ import { git } from './helpers/git-repo.js';
 import { preflightRepo, runComplete as runCompleteCli, writeFiles } from './helpers/complete-preflight.js';
 import { listen } from './helpers/http-server.js';
 import { useTestStore } from './helpers/test-store.js';
+import { passTrialCheck } from './helpers/builder-check.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 const baseBranch = `${'mainworks-'}main`;
@@ -97,6 +98,7 @@ test('integration:complete-preflight-uses-base-branch — complete runs merge-tr
     const head = commitAs(root, 'Owner (Mainworks)', 'owner@example.com', 'clean worker change\n\nAC-1 — met: added proof without touching existing assertions');
     await engine.execute(worker, 'workspace', item.id, { epoch: item.epoch, host: `test-host-${item.key}`, path: root, branch }, randomUUID());
 
+    await passTrialCheck(engine, item.id, head);
     const result = await runComplete(url, workerToken, root, item.key, item.epoch, head);
     assert.equal(result.ok, true, `complete must accept clean head on ${baseBranch}: ${result.stderr}`);
     const saved = (await store.workDocument(item.id))!;
@@ -192,6 +194,7 @@ test('integration:complete-preflight-uses-base-branch — complete runs merge-tr
       assert.match(`${refused.stdout}\n${refused.stderr}`, /assertion line/, 'refusal reports changed assertion against origin/main');
 
       const ruledHead = commitAs(fallbackRoot, 'Owner (Mainworks)', 'owner@example.com', 'tests/existing.test.ts:2 — kept meaning: intentional test update');
+      item.passedTrialCheck = { head: ruledHead, host: 'fixture', at: new Date().toISOString() };
       const accepted = await runComplete(stub.url, workerToken, fallbackRoot, 'GY-4', 1, ruledHead);
       assert.equal(accepted.ok, true, `complete accepts once ruled against origin/main: ${accepted.stderr}`);
       assert.equal(item.submission?.head, ruledHead);
