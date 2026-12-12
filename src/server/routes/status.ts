@@ -5,7 +5,7 @@ import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
 import { caretakerFaults, caretakerFilings, newestCaretakerReport } from './caretaker.js';
-import { pendingWorkerVerifications } from '../worker-verification-queue.js';
+import { pendingWorkerVerifications, workerCheckRecords } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
 import { z } from 'zod';
 import { demand, type Principal, type Work } from '../../model.js';
@@ -388,7 +388,9 @@ export const statusRoutes = defineRoutes('status', [
       const work = await workDocument(services.engine.store.pool, decodeURIComponent(id));
       demand(work && operatorVisible([work]).length, 'Work item not found', 404);
       // GY-5234: with its goal's seam spec, so `review self` judges the diff by it as the reviewer will.
-      return work!.goal ? withGoalSeams([work!], (await services.engine.store.pool.query(goalSeamsSql)).rows)[0]! : work!;
+      const read = work!.goal ? withGoalSeams([work!], (await services.engine.store.pool.query(goalSeamsSql)).rows)[0]! : work!;
+      // GY-5811: and each check its Builders asked the loop to run.
+      return { ...read, builderChecks: await workerCheckRecords(services, work!.id) };
     },
   },
   {
