@@ -73,6 +73,7 @@ test('e2e:complete-preflight-saves-a-round — complete refuses a head missing i
       'tests/stub.test.ts': `import { test } from 'node:test';\ntest('${proofId} — works', () => {});\n`,
     }, 'add proof id to test title\n\nAC-1 — met: proof id present');
 
+    plane.item.passedTrialCheck = { head: goodHead, host: 'fixture', at: new Date().toISOString() };
     const accepted = await runComplete(plane.url, root, goodHead);
     assert.equal(accepted.ok, true, `complete should accept fixed head: ${accepted.ok ? '' : accepted.stderr}`);
     assert.equal(plane.item.stage, 'review', 'accepted submission moves item to review');
