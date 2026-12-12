@@ -1,7 +1,7 @@
 // One main gate and scheduled diagnostics beside the cycle, using the merge writer's trial runner and git.
 import { schedulesPaused } from '../master/profiles.js';
 import type { Work } from '../model.js';
-import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateOutcomeReason, gateRecordPath, mergeFilings, mergeFlakes, readGateRecord, runDiagnostics, runGate, writeGateRecord, type GateRecord } from '../batch-gate.js';
+import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateOutcomeReason, gateRecordPath, mergeFilings, mergeFixedOnMain, mergeFlakes, readGateRecord, runDiagnostics, runGate, writeGateRecord, type GateRecord } from '../batch-gate.js';
 import { legacyName } from '../../bin/legacy-names.mjs';
 import { mainworksRepository } from '../scenarios.js';
 import { releaseNotesPath, releaseNote, appendReleaseNote } from '../release-notes.js';
@@ -181,7 +181,7 @@ const diagnosticFields = (latest: GateRecord | null, current: GateRecord) => {
   const merged = mergeFilings(latest, current, 'gate'), flakes = mergeFlakes(latest?.flakes, current.flakes);
   const published = current.published ?? (latest?.verified === current.verified ? latest?.published : undefined);
   if (published && published === current.verified) clearGateNote(merged, 'verified-ref');
-  return { releaseTagged: latest?.releaseTagged ?? current.releaseTagged, catalogMs: latest?.catalogMs ?? current.catalogMs, diagnosticsAt: latest?.diagnosticsAt ?? current.diagnosticsAt, swept: latest?.swept ?? current.swept, diagnosticsRun: latest?.diagnosticsRun ?? current.diagnosticsRun, diagnosticsTrials: latest?.diagnosticsTrials, diagnosticFailures: latest?.diagnosticFailures ?? current.diagnosticFailures, journeysRed: latest?.journeysRed ?? current.journeysRed, previewCases: latest?.previewCases ?? current.previewCases, onboarding: latest?.onboarding ?? current.onboarding, deploy: latest?.deploy ?? current.deploy, ...(published !== undefined ? { published } : {}), ...(flakes ? { flakes } : {}), ...merged };
+  return { releaseTagged: latest?.releaseTagged ?? current.releaseTagged, catalogMs: latest?.catalogMs ?? current.catalogMs, diagnosticsAt: latest?.diagnosticsAt ?? current.diagnosticsAt, swept: latest?.swept ?? current.swept, diagnosticsRun: latest?.diagnosticsRun ?? current.diagnosticsRun, diagnosticsTrials: latest?.diagnosticsTrials, diagnosticFailures: latest?.diagnosticFailures ?? current.diagnosticFailures, fixedOnMain: mergeFixedOnMain(latest, current, 'gate'), journeysRed: latest?.journeysRed ?? current.journeysRed, previewCases: latest?.previewCases ?? current.previewCases, onboarding: latest?.onboarding ?? current.onboarding, deploy: latest?.deploy ?? current.deploy, ...(published !== undefined ? { published } : {}), ...(flakes ? { flakes } : {}), ...merged };
 };
 
 /** The commit served at rollout, which becomes the first verified commit: the deploy record's when it names this repository, else main's tip. */
@@ -413,7 +413,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
         // Keep the gate's concurrent changes and merge both writers' filings and flakes (GY-3147, GY-5101).
         await updateRecord(fresh, latest => {
           const flakes = mergeFlakes(latest?.flakes, fresh.flakes);
-          return { catalogMs: fresh.catalogMs, diagnosticsAt: fresh.diagnosticsAt, swept: fresh.swept, diagnosticsRun: fresh.diagnosticsRun, diagnosticsTrials: undefined, diagnosticFailures: fresh.diagnosticFailures, journeysRed: fresh.journeysRed, previewCases: fresh.previewCases, onboarding: fresh.onboarding, ...(flakes ? { flakes } : {}), ...mergeFilings(latest, fresh, 'diagnostics') };
+          return { catalogMs: fresh.catalogMs, diagnosticsAt: fresh.diagnosticsAt, swept: fresh.swept, diagnosticsRun: fresh.diagnosticsRun, diagnosticsTrials: undefined, diagnosticFailures: fresh.diagnosticFailures, fixedOnMain: mergeFixedOnMain(latest, fresh, 'diagnostics'), journeysRed: fresh.journeysRed, previewCases: fresh.previewCases, onboarding: fresh.onboarding, ...(flakes ? { flakes } : {}), ...mergeFilings(latest, fresh, 'diagnostics') };
         });
         note('batch-gate:diagnostics', 'done', `Diagnostics on ${fresh.verified?.slice(0, 12)}: ${failed.length} failure(s) filed`);
       }

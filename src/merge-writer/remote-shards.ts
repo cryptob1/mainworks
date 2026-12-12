@@ -11,7 +11,7 @@ import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2, yieldedShareLine } from '../host-shim.js';
 import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe } from '../hosts.js';
-import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, type HostReading } from '../shard-placement.js';
+import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, underLoadLimit, type HostReading, type PlacedHost } from '../shard-placement.js';
 export * from '../shard-placement.js';
 import { generateTrialVerdictNonce, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
@@ -89,6 +89,19 @@ export async function caseTestsRemoteable(files: readonly string[], read: (file:
 
 export const trialImageHasBrowser = (image: string, run: ChildRun): Promise<boolean> => Promise.resolve().then(() => run('docker', ['image', 'inspect', '--format', '{{range .Config.Env}}{{println .}}{{end}}', image], { timeoutMs: 10_000 }))
   .then(out => /^PLAYWRIGHT_BROWSERS_PATH=\S+/m.test(String(out)) || /^sha256:[0-9a-f]{64}$/.test(String(out).trim()), () => false);
+
+/** GY-5798: the test shards a trial may place on a build machine: one per `breadth` of its free cores (at least one while a core is free), or its own
+ *  heavy-job share when that is more, within `room` (the heavy-jobs directory's count). A machine over its cores takes none, so a shard stays on the Lead
+ *  only when no ready build machine has a core free. `whole`: the trial runs whole there and always places a shard. */
+export const buildMachineShardRoom = (reading: HostReading, breadth: number, room = Infinity, whole = false) => {
+  if (!underLoadLimit(reading)) return 0;
+  const free = realFreeCores(reading), byCores = free >= 1 ? Math.max(1, Math.floor(free / breadth)) : whole ? 1 : 0;
+  return Math.min(Math.max(reading.share?.shards ?? 0, byCores), room);
+};
+
+/** The hosts a trial's test shards are placed on: this machine with `lanes`, then each named build machine (`readings[index + 1]`) with buildMachineShardRoom. */
+export const trialShardHosts = (local: HostReading, hosts: readonly string[], readings: readonly HostReading[], lanes: number, breadth: number, room: (host: string) => number, whole = false): PlacedHost<string>[] =>
+  [{ name: local.name, room: lanes, reading: local }, ...hosts.map((host, index) => ({ name: host, remote: host, reading: readings[index + 1]!, room: buildMachineShardRoom(readings[index + 1]!, breadth, room(host), whole) }))];
 
 export async function splitLocalOnlyTests(files: readonly string[], read: (file: string) => Promise<string>, options: { remoteBrowser?: boolean | (() => Promise<boolean>) } = {}): Promise<{ remoteable: string[]; localOnly: string[]; browserLocalOnly?: boolean }> {
   const remoteable: string[] = [], localOnly: string[] = [];
@@ -169,7 +182,7 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
 
 /** One trial's remote hosts: prepares each host once via `prepare-run`, runs shards/steps/checks, and cleans up on `close`. */
 type HostStep = <T>(host: string, body: () => Promise<T>) => Promise<T>;
-export function remoteShardSession(input: { withHostStep?: HostStep; root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void }) {
+export function remoteShardSession(input: { withHostStep?: HostStep; root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void; /** GY-5833: a Builder session's preparation: a bench a trial shard earned says nothing about whether a session can run there, so it holds the session out of nothing. */ ignoreBench?: boolean }) {
   const withHostStep: HostStep = (host, body) => input.withHostStep ? input.withHostStep(host, body) : body();
   const repo = mirrorName(input.root), local = localRunner(input.run, input.deadline), transport = input.transport ?? shardSshSession(input.run);
   // GY-4839: `end` fires when this run closes, so every remote step still open ends with it and none starts after it.
@@ -192,7 +205,9 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
       if (!cleaning && input.signal?.aborted) throw input.signal.reason;
       if ((error as { timedOut?: boolean }).timedOut && verb.startsWith('run-check ')) throw error;
       const detail = errorTail(error, 500), missing = await noteMissingImage(target, detail);
-      throw new HostDroppedError(target, missing ? missing.reason : detail);
+      // A failed image transfer is a failure of the image this launch needs, even when SSH closed.
+      const transportOnly = !verb.startsWith('receive-image ') && (error as { status?: unknown } | null)?.status === 255;
+      throw new HostDroppedError(target, missing ? missing.reason : detail, transportOnly ? 'transport' : null);
     }
   };
   const sendImage = (target: string, args: string, image: string) => withHostStep(target, () => shim(target, `receive-image ${args}`, `docker save ${image}`));
@@ -204,7 +219,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
   })).get(version)!;
   const prepare = async (target: string) => {
     if (end.signal.aborted) throw new HostDroppedError(target, 'this shard run has ended');
-    const bench = await hostBench(target, input.hostsFile);
+    const bench = input.ignoreBench ? null : await hostBench(target, input.hostsFile);
     if (bench) throw new HostDroppedError(target, bench.reason);
     // GY-4812: a host on another release's helper takes this release's before its first shard, as it takes the image it lacks; one that cannot keeps its shard.
     const installed = hostsByName.get(target)?.shim;

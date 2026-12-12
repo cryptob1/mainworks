@@ -69,7 +69,10 @@ test('e2e:create-work-item-split — the area cases hold every step of the old c
   }
   const newAll = shipped.filter(entry => areas.includes(entry.definition.id)).flatMap(entry => entry.definition.steps);
   const sorted = (list: unknown[], map: (step: unknown) => string) => [...list].map(map).sort();
-  assert.deepEqual(sorted(newAll, step => JSON.stringify(step)), sorted(oldAll, renamed), 'the area cases hold every step of the old case, unchanged but for the new case names, and no other');
+  // Later items add their own step files to the area cases (GY-5798, GY-5833): every original step stays exact and once,
+  // and the only other steps are those new files, so nothing else in the catalog drifts.
+  const added = [...newStepFiles].filter(([path]) => areas.some(area => path.startsWith(`e2e/cases/${area}.d/`)) && !oldStepFiles.includes(path.split('/').at(-1)!)).map(([, text]) => JSON.parse(text));
+  assert.deepEqual(sorted(newAll, step => JSON.stringify(step)), sorted([...oldAll, ...added], renamed), 'the area cases hold every original step unchanged, the step files later items added, and no other');
   // No criteria, gate core list or doc keeps the old case id.
   assert.equal(core.includes('create-work-item'), false, 'gate.core names the new cases, not the old one');
   let stale = '';
