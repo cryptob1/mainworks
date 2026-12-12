@@ -38,7 +38,7 @@ async function releaseCheck(state: Machine[], files = 40) {
   return placement;
 }
 
-test('unit:gate-shards-prefer-idle-build-machine — AC-1: with the Lead over its cores and a ready build machine under its cores, every release-check test shard runs on the build machine; none runs on the Lead', async () => {
+test('unit:tests/gate-shards-prefer-idle-build-machine.test.ts — AC-1: with the Lead over its cores and a ready build machine under its cores, every release-check test shard runs on the build machine; none runs on the Lead', async () => {
   const placement = await releaseCheck(machines());
   assert.equal(placement.ran.length, 40, 'every shard ran');
   assert.deepEqual([...new Set(placement.ran)], [msi], `every shard runs on ${msi}, none on the Lead: ${JSON.stringify(placement.ran)}`);
@@ -46,7 +46,7 @@ test('unit:gate-shards-prefer-idle-build-machine — AC-1: with the Lead over it
   assert.equal(buildMachineShardRoom(reading(machines({ busy: 22.5 })[1]!), 4), 1, 'a core and a half free, short of a lane, still takes one shard while a core is free');
 });
 
-test('unit:gate-shards-prefer-idle-build-machine — AC-2: with every build machine away or over its cores, shards run on the Lead as today and the check still finishes', async () => {
+test('unit:tests/gate-shards-prefer-idle-build-machine.test.ts — AC-2: with every build machine away or over its cores, shards run on the Lead as today and the check still finishes', async () => {
   for (const [label, state] of [['away', machines({ away: true })], ['over its cores', machines({ busy: 30 })]] as const) {
     const placement = await releaseCheck(state);
     assert.equal(placement.ran.length, 40, `every shard ran with the build machine ${label}`);
