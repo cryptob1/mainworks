@@ -3,6 +3,7 @@ import { type Work } from '../model.js';
 import { baseRefreshConflict, pendingBaseRefresh } from '../model/base-refresh.js';
 import { mechanicalFailure, mechanicalProof, mechanicalVerdicts, producerManualFailure, producerManualFailures, unexercisedFindings } from '../model/mechanical-proofs.js';
 import { unactedProducerAttempts } from '../dispatch/attempts.js';
+import { builderCheckRefusal } from '../model/landability.js';
 import { reworkBriefMax } from '../master/rework-brief.js';
 import { failedHumanProof } from '../model/human-proof.js';
 
@@ -45,6 +46,14 @@ export const reworkReasonMax = reworkBriefMax;
  */
 export function neededRework(work: Work, exhausted: readonly ExhaustedProof[] = []): Rework | null {
   if (work.stage === 'done' || work.reworkRequested) return null;
+  // GY-5791: a head whose only build refusal is the missing Builder trial check is the Builder's
+  // own step; the loop returns it just as it returns a conflicting head, with the check to run.
+  const build = work.gates.find(gate => gate.name === 'build' && !gate.passed);
+  const onlyCheck = build?.reasons.length === 1 && !!work.candidate && build.reasons[0] === builderCheckRefusal(work.candidate.sha);
+  if (onlyCheck && work.candidate) return {
+    reason: `${work.key}: ${build!.reasons[0]}. If check trial passes, complete ${work.key} EPOCH --head ${work.candidate.sha}; otherwise fix what it names and complete with the new head.`,
+    binding: `${work.candidate.sha}:builder-check`,
+  };
   const conflict = baseRefreshConflict(work);
   if (conflict) return { reason: `${work.key}: ${conflict}. The base moved: run sync ${work.key}, resolve, then complete ${work.key} EPOCH --head NEWSHA.`, binding: `${work.candidate!.sha}:conflict` };
   const sync = syncConflict(work);
