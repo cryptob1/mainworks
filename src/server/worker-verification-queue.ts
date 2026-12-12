@@ -26,6 +26,8 @@ interface Pending {
   resolve: (result: Result) => void; reject: (error: Error) => void;
   /** GY-5811: how many callers wait on it now; a run that ends with none is kept for the caller's resent request. */
   waiting: number; ended?: boolean; persisting?: boolean;
+  /** GY-5835: why a newer head ended it while its record was still being written. */
+  superseded?: string;
 }
 const adoptions = new WeakMap<Services, Promise<Map<string, Pending>>>();
 const runState = (): Pending['run'] => {
@@ -60,6 +62,8 @@ function queue(services: Services) {
   return adopted;
 }
 const record = (services: Services, sql: string, values: unknown[]) => services.engine.store.pool.query(sql, values);
+const endSuperseded = (services: Services, id: string, error: string) =>
+  record(services, `UPDATE worker_checks SET ended_at = now(), job = jsonb_build_object('input', job->'input'), outcome = 'error', error = $2 WHERE id = $1 AND ended_at IS NULL`, [id, error]);
 const outcomeOf = (result: Result) => ('passed' in result ? result.passed : result.record.ran.length > 0 && result.record.ran.every(run => run.result === 'pass')) ? 'pass' : 'fail';
 /** How long a request waits for its verification once a machine starts it; a field so a test can shorten it. */
 export const verificationQueue = { waitMs: workerVerificationTimeoutMs };
@@ -81,7 +85,7 @@ export async function dispatchWorkerVerification<R extends Result = WorkerVerifi
     const error = `Verification superseded by ${job.input.head}`;
     pending.delete(id);
     older.reject(new Refusal(error, 409));
-    await record(services, `UPDATE worker_checks SET ended_at = now(), job = jsonb_build_object('input', job->'input'), outcome = 'error', error = $2 WHERE id = $1 AND ended_at IS NULL`, [id, error]);
+    if (older.persisting) older.superseded = error; else await endSuperseded(services, id, error);
   }
   const identity = identityOf(job);
   let entry = [...pending.values()].find(candidate => candidate.identity === identity);
@@ -94,6 +98,7 @@ export async function dispatchWorkerVerification<R extends Result = WorkerVerifi
       await record(services, `INSERT INTO worker_checks (id, work_id, job, identity, requested_at, host) VALUES ($1, $2, $3, $4, $5, $6)`,
         [id, job.work.id, JSON.stringify(entry.job), identity, new Date(entry.requestedAt), job.host]);
       entry.persisting = false;
+      if (entry.superseded) await endSuperseded(services, id, entry.superseded);
     } catch (error) {
       pending.delete(id);
       entry.reject(error instanceof Error ? error : new Error(String(error)));
