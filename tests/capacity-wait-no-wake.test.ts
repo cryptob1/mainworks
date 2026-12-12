@@ -165,7 +165,7 @@ test('unit:capacity-wait-no-wake — a dispatch whose usable accounts are all at
   // AC-1: lead status lists the item as waiting for a slot with the earliest expected free slot or reset.
   const status = async () => {
     await writeFile(daemonStatePath(config), JSON.stringify(state));
-    return masterStatusReport(root, config, async (path: string) => path === 'work-snapshot' ? { work: [item], now: new Date(now).toISOString() } : ok(path, coordinator),
+    return masterStatusReport(root, config, async (path: string) => path.startsWith('work-snapshot') ? { work: [item], now: new Date(now).toISOString() } : ok(path, coordinator),
       async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [{ name: config.masterAgentName, pane_id: 'master-pane', agent_status: 'working' }] }) : 'Idle.') : `${'b'.repeat(40)}\n`);
   };
   const report = await status();

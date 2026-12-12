@@ -250,7 +250,7 @@ test('e2e:bench-shown-in-status — seeds eleven results with the last 40% slowe
     isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`;
 
   const report = await masterStatusReport(root, config, async path => {
-    if (path === 'work-snapshot') return snapshot;
+    if (path.startsWith('work-snapshot')) return snapshot;
     throw Object.assign(new Error('absent'), { status: 404 });
   }, run);
 

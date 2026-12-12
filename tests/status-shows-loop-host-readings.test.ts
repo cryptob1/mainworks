@@ -88,7 +88,7 @@ test(`${proof} — lead status reports loop host readings without probing from t
   };
 
   const masterApi = async (path: string): Promise<any> => {
-    if (path === 'work-snapshot') return { work: [], now: nowIso, workerVerifications: [] };
+    if (path.startsWith('work-snapshot')) return { work: [], now: nowIso, workerVerifications: [] };
     if (path === 'flow') return { '6h': {}, '24h': {}, '7d': {}, onboarding: {} };
     if (path === 'not-moving') return { notMoving: [], held: [] };
     if (path.startsWith('agent-registry')) return { accounts: [], roles: [], runtimes: [] };
