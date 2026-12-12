@@ -313,9 +313,13 @@ export const sweepLabel = 'diagnostics sweep';
 /**
  * GY-5795: one build-machine slot for the diagnostics sweep at the lowest priority: it takes a free slot only while no merge trial, deploy or release check
  * queues, within the release check's half of each machine while it runs, and while no waiting Builder check could take that slot. With `extra`, takes a slot
- * only while nothing waits and no release check runs. Null at once when no usable build machine is ready (the sweep then runs here as before), or with `once` when none is free now.
+ * only while nothing waits and no release check runs. With `hosts`, only on one of them. It waits while a build machine is ready (not away, under its heat limit,
+ * its load within its cores), however busy; null at once when none is (the sweep then runs here as before), or with `once` when none is free now.
  */
-export async function takeSweepSlot(directory: string, project?: string, options: { signal?: AbortSignal; pollMs?: number; once?: boolean; extra?: boolean } = {}): Promise<(HeldSlot & { host: string }) | null> {
+export async function takeSweepSlot(directory: string, project?: string, options: { signal?: AbortSignal; pollMs?: number; once?: boolean; extra?: boolean; hosts?: readonly string[] } = {}): Promise<(HeldSlot & { host: string }) | null> {
+  const named = (name: string) => !options.hosts || options.hosts.some(host => machineName(host) === machineName(name));
+  const anyReady = () => readyHosts(scaledMachines(directory) ?? []).some(machine => named(machine.name)
+    && (machine.celsius === null || machine.celsius < (machine.limit ?? trialHotCelsius)) && (machine.busy ?? 0) <= machine.cores);
   mkdirSync(queueDirectory(directory), { recursive: true });
   const room = (entries: readonly HeldEntry[], host: { name: string; slots: number }, taken: 0 | 1) =>
     trialsOnHost(directory, host.name) - taken < (gateClaims(entries) ? gateAllowedNonGateSlots(host.slots) : host.slots);
@@ -324,12 +328,11 @@ export async function takeSweepSlot(directory: string, project?: string, options
     room(entries, host, taken) && buildersOnHost(entries, host.name) < builderAllowedSlots(host.slots);
   for (;;) {
     options.signal?.throwIfAborted();
-    if (!readyTrialHosts(directory).length) return null;
+    if (!anyReady()) return null;
     if (!await sweepQueueYields(directory)) {
       await reclaimIdleHostSlots(directory);
       const live = await reclaimStaleSlots(directory), builders = builderWaiting(directory);
-      const hosts = readyTrialHosts(directory);
-      if (!hosts.length) return null;
+      const hosts = readyTrialHosts(directory).filter(host => named(host.name));
       if (!(options.extra && (builders || gateClaims(live)))) {
         for (const candidate of hosts.filter(host => room(live, host, 0) && !(builders && builderCouldTake(live, host, 0))).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
           const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(sweepLabel, { host: candidate.name, project, step: sweepLabel }), hostTrialSlot,

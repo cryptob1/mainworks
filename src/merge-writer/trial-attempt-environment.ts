@@ -1,5 +1,6 @@
 // Concern: one merge-trial attempt's environment — runTrialAttempt's lifted steps for hosts, checkout, kept base build, image, install, build and services.
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join, matchesGlob, resolve } from 'node:path';
@@ -69,6 +70,15 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
     if (directory === a.place) return clearTrialCheckout(directory);
     try { await removeTree(directory); } finally { await rm(tempOwnerMarker(directory), { force: true }).catch(() => {}); }
   };
+  const sweepLeadSlot = async (directory: string, slots: typeof import('../master/verification-slots.js'), step: string) => {
+    for (let waited = false; ;) {
+      a.signal?.throwIfAborted();
+      const held = await slots.tryTakeHeavySlot(directory, slots.sweepLabel, { project: setting(slots.projectVariable), step });
+      if (held) return held;
+      if (!waited) { waited = true; a.enterStep(slots.waitStep(directory)); }
+      await sleep(slots.envPollMs() ?? 1000, undefined, { signal: a.signal });
+    }
+  };
   // GY-4176: acquire a Lead heavy-job slot only for local-only parts or host-drop fallbacks of a remote trial.
   const withLocalFallbackSlot = async <T>(step: string, part: () => Promise<T>): Promise<T> => {
     if (!a.input.trialHost) return part();
@@ -79,7 +89,9 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
       const directory = a.input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
         a.localFallbackSlot = a.input.keepGoing ? await slots.takeIdleSlot(directory, a.input.localSlot ?? 'builder trial check', setting(slots.projectVariable), a.signal, undefined,
-          { ahead: a.input.ahead, onWait: line => { if (!a.hostYielded && a.input.yieldHost) { a.hostYielded = true; a.input.yieldHost.release(line); } } }) : await slots.acquireVerificationSlot({
+          { ahead: a.input.ahead, onWait: line => { if (!a.hostYielded && a.input.yieldHost) { a.hostYielded = true; a.input.yieldHost.release(line); } } })
+          // GY-5795: the diagnostics sweep's part that only runs here takes a free slot on this machine and never queues, so no waiting job yields to it.
+          : a.input.sweep ? await sweepLeadSlot(directory, slots, step) : await slots.acquireVerificationSlot({
           directory, label: a.input.localSlot ?? slots.testMergeLabel(a.input.key ?? a.input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
           onWait: () => a.enterStep(slots.waitStep(directory)),
           signal: a.signal, drainable: true,

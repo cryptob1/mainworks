@@ -17,12 +17,13 @@ import type { MergeTrialRun, runMergeTrial } from '../src/merge-writer/executor.
 import type { HostReading } from '../src/merge-writer/remote-shards.js';
 import { machineName } from '../src/model/machine-load.js';
 import { shardedCatalog } from '../src/daemon/catalog-shards.js';
+import { HostDroppedError } from '../src/merge-writer/remote-shards.js';
 
 const build = 'gy-compute@build-a', commit = 'b'.repeat(40), since = 'a'.repeat(40);
 const ids = Array.from({ length: 6 }, (_, index) => `case-${index + 1}`);
 
 /** A loop whose slots live in `slots`, a 12-core Lead and a 24-core build machine (4 heavy-job slots), with the catalog `ids`, each case about 3.5 minutes. */
-async function world(label: string, options: { caseCount?: number; remoteHosts?: () => HostReading[]; confinedCases?: readonly string[] } = {}) {
+async function world(label: string, options: { caseCount?: number; remoteHosts?: () => HostReading[]; confinedCases?: readonly string[]; dropHost?: string } = {}) {
   const caseIds = options.caseCount ? Array.from({ length: options.caseCount }, (_, index) => `case-${index + 1}`) : ids;
   const root = await temporaryDirectory(label);
   const slots = await temporaryDirectory('slots', root);
@@ -34,7 +35,7 @@ async function world(label: string, options: { caseCount?: number; remoteHosts?:
   };
   const sweepSlots = () => heldSlots(slots).filter(entry => entry.owner?.label === sweepLabel);
   const suites: { trialHost?: string; files: readonly string[] }[] = [], here: string[] = [], onBuild: { host: string; proofs: string[]; sweepSlots: number }[] = [], parts: { host: string; cases: string[]; sweepSlots: number }[] = [], completed: { host: string; cases: string[] }[] = [];
-  let open = true, running = 0, mostAtOnce = 0, abortedParts = 0;
+  let open = true, running = 0, mostAtOnce = 0, abortedParts = 0, droppedOnce = false;
   const reading: HostReading = { name: build, cores: 24, busy: 0, steal: 0, celsius: null, limit: 90, away: false };
   const reads = mergeWriterReadsFixture({
     git: async args => {
@@ -60,6 +61,7 @@ async function world(label: string, options: { caseCount?: number; remoteHosts?:
       catalogHosts: async () => ({ hosts: options.remoteHosts ? options.remoteHosts() : [reading], close: async () => {},
         run: async (host: string, _index: number, cases: readonly string[], signal?: AbortSignal) => {
           signal?.throwIfAborted();
+          if (host === options.dropHost && !droppedOnce) { droppedOnce = true; throw new HostDroppedError(host, 'connection closed'); }
           parts.push({ host, cases: [...cases], sweepSlots: sweepSlots().length });
           mostAtOnce = Math.max(mostAtOnce, ++running);
           try {
@@ -89,8 +91,10 @@ async function world(label: string, options: { caseCount?: number; remoteHosts?:
     },
   });
   const diagnose = (daily = false) => batchGatePorts({ ...reads, git: reads.git! }, []).diagnose(commit, daily ? undefined : since);
-  return { root, slots, restore, sweepSlots, suites, here, onBuild, parts, completed, diagnose, caseIds, mostAtOnce: () => mostAtOnce, running: () => running, abortedParts: () => abortedParts, hold: () => { open = false; }, open: () => { open = true; } };
+  return { reads, root, slots, restore, sweepSlots, suites, here, onBuild, parts, completed, diagnose, caseIds, mostAtOnce: () => mostAtOnce, running: () => running, abortedParts: () => abortedParts, hold: () => { open = false; }, open: () => { open = true; } };
 }
+
+const batchGatePortsOf = (line: Awaited<ReturnType<typeof world>>) => batchGatePorts({ ...line.reads, git: line.reads.git! }, []);
 
 test('unit:tests/sweep-yields-to-builder-checks.test.ts — with Builder checks and a merge trial queued, the sweep holds at most one build-machine slot and each of them takes a freed slot ahead of it; nothing of the sweep runs on the Lead', { timeout: 90_000 }, async () => {
   const line = await world('sweep-yields');
@@ -349,17 +353,99 @@ test('unit:tests/sweep-yields-to-builder-checks.test.ts — the daily full run s
     assert.deepEqual(hotLine.here.sort(), hotLine.caseIds.map(id => `e2e:${id}`).sort(), 'catalog runs locally when no build host is usable');
   } finally { hotLine.restore(); }
 
-  // 3. Configured build host with no free cores: sweep falls back to the Lead instead of sleeping forever.
-  const saturatedLine = await world('sweep-no-free-cores', { remoteHosts: () => [] });
+  // 3. A ready build machine with no free cores (its load at its cores): the sweep waits for it, never runs here, and runs there once it frees.
+  const saturatedLine = await world('sweep-no-free-cores');
   try {
     writeMachines(saturatedLine.slots, [{ name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 }, { name: build, away: false, cores: 24, busy: 24, celsius: 40 }]);
-    const verdict = await Promise.race([
-      saturatedLine.diagnose(false),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('sweep hung while build host had no free cores')), 3_000)),
-    ]);
+    const run = saturatedLine.diagnose(false);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.deepEqual([saturatedLine.suites, saturatedLine.here], [[], []], 'nothing of the sweep runs on the Lead while the build machine is ready but busy');
+    writeMachines(saturatedLine.slots, [{ name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 }, { name: build, away: false, cores: 24, busy: 0, celsius: 40 }]);
+    const verdict = await run;
     assert.deepEqual(verdict.failed, []);
-    assert.deepEqual(saturatedLine.suites, [{ files: ['src/a.ts'] }], 'falls back to the Lead when the build host has no free cores');
+    assert.deepEqual(saturatedLine.suites, [{ trialHost: build, files: ['src/a.ts'] }], 'it runs on the build machine once a slot frees');
+    assert.deepEqual(saturatedLine.here, []);
   } finally { saturatedLine.restore(); }
+
+  // 4. A build machine over its cores is not ready: the sweep runs here at once, and its catalog asks no build machine for a part.
+  const overLine = await world('sweep-over-cores');
+  try {
+    writeMachines(overLine.slots, [{ name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 }, { name: build, away: false, cores: 24, busy: 30, celsius: 40 }]);
+    const verdict = await Promise.race([overLine.diagnose(false), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('sweep hung while the build machine was over its cores')), 3_000))]);
+    assert.deepEqual(verdict.failed, []);
+    assert.deepEqual(overLine.suites, [{ files: ['src/a.ts'] }]);
+    assert.deepEqual(overLine.parts, [], 'no catalog part goes to a build machine the sweep holds no slot on');
+    assert.deepEqual(overLine.here.sort(), overLine.caseIds.map(id => `e2e:${id}`).sort());
+  } finally { overLine.restore(); }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — a sweep whose build machine drops mid-catalog moves its one slot to the other ready build machine and finishes there, never on the Lead', { timeout: 30_000 }, async () => {
+  const other = 'gy-compute@build-b';
+  const readingOf = (name: string): HostReading => ({ name, cores: 24, busy: 0, steal: 0, celsius: null, limit: 90, away: false });
+  const line = await world('sweep-moves', { remoteHosts: () => [readingOf(build), readingOf(other)], dropHost: build });
+  const holders = new Set<string>(), violations: string[] = [];
+  const sampler = setInterval(() => {
+    const held = line.sweepSlots();
+    for (const entry of held) holders.add(entry.owner!.host!);
+    if (held.some(entry => entry.owner?.host !== build && entry.owner?.host !== other)) violations.push('a sweep slot off the build machines');
+  }, 5);
+  sampler.unref();
+  try {
+    writeMachines(line.slots, [{ name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 }, { name: build, away: false, cores: 24, busy: 0, celsius: 40 }, { name: other, away: false, cores: 16, busy: 0, celsius: 40 }]);
+    const verdict = await line.diagnose();
+    assert.deepEqual(verdict.failed, []);
+    assert.deepEqual(violations, []);
+    assert.deepEqual(line.here, [], 'nothing ran on the Lead while a build machine was ready');
+    assert.ok(holders.has(other), 'the sweep moved its slot to the other build machine');
+    assert.ok(line.onBuild.every(run => run.host === other), 'the dropped part ran whole on the other build machine');
+    assert.ok(line.completed.every(part => part.host === other), 'no part ran on the dropped machine after it dropped');
+    const ran = [...line.completed.flatMap(part => part.cases), ...line.onBuild.flatMap(run => run.proofs)].sort();
+    assert.deepEqual(ran, line.caseIds.map(id => `e2e:${id}`).sort(), 'every case ran once');
+    assert.equal(line.sweepSlots().length, 0);
+  } finally { clearInterval(sampler); line.restore(); }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — a sweep superseded mid-catalog starts no further part and gives its slots back', { timeout: 30_000 }, async () => {
+  const line = await world('sweep-superseded', { caseCount: 12 });
+  const stop = new AbortController();
+  try {
+    line.hold();
+    const run = batchGatePortsOf(line).diagnose(commit, since, stop.signal);
+    await until(() => line.running() > 0, 'the catalog runs');
+    const started = line.parts.length;
+    stop.abort();
+    line.open();
+    await run;
+    assert.equal(line.parts.length, started, 'no part starts after the sweep is superseded');
+    assert.equal(line.running(), 0);
+    assert.equal(line.sweepSlots().length, 0, 'the sweep gives its slots back');
+  } finally { line.restore(); }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — an extra slot that cannot start a part goes back at once, so the sweep finishes', { timeout: 30_000 }, async () => {
+  const root = await temporaryDirectory('sweep-no-part'), caseIds = ['n-1', 'n-2', 'n-3'];
+  let more = 0, released = 0;
+  const reads = mergeWriterReadsFixture({
+    git: async args => {
+      if (args[0] === 'ls-tree') return caseIds.map(id => `e2e/cases/${id}.json`).join('\n');
+      const path = args[1]?.slice(args[1].indexOf(':') + 1) ?? '';
+      if (path === 'tests/helpers/timing-baseline.json') return JSON.stringify({ files: { 'tests/slow.test.ts': 400_000 } });
+      if (path.startsWith('e2e/cases/')) return JSON.stringify({ id: path.slice(10, -5), steps: [{ kind: 'command', name: 'runs', run: 'node tests/slow.test.ts' }] });
+      if (path === 'tests/slow.test.ts') return 'export const ok = true;\n';
+      return '';
+    },
+    gate: {
+      root, repository: 'o/r',
+      catalogHosts: async () => ({ hosts: [{ name: build, cores: 24, busy: 0, steal: 0, celsius: null, limit: 90, away: false }], close: async () => {},
+        run: async (_host: string, _index: number, cases: readonly string[]) => { await new Promise(resolve => setTimeout(resolve, 20)); return cases.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })); } }),
+    },
+  });
+  // Every extra slot the sweep is offered is on a machine the catalog has no reading of, so it can start no part there.
+  const result = await shardedCatalog({ ...reads, git: reads.git! }, commit, caseIds.map(id => `e2e:${id}`), Date.now() + 600_000, async () => ({ failed: [], details: {}, outputs: {} }), () => [],
+    { host: build, more: async () => { more++; return { host: 'gy-compute@unknown', release: () => { released++; } }; } });
+  assert.deepEqual([...result.passed ?? []].sort(), caseIds.map(id => `e2e:${id}`).sort());
+  assert.equal(released, more, 'every extra slot it could not use went back');
+  assert.ok(more <= caseIds.length + 1, `it asked for a slot more a bounded number of times (${more})`);
 });
 
 test('unit:tests/sweep-yields-to-builder-checks.test.ts — builder wait files are scoped by project so one project taking a slot never clears another project\'s waiting check', { timeout: 30_000 }, async () => {
