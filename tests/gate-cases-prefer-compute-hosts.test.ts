@@ -88,6 +88,10 @@ test(`${proof} — sweeps alone on a 24-core Lead hold only the merge trials' ha
     assert.doesNotMatch(checks.map(check => check.said()).join('\n'), /waiting/, 'each of its containers is admitted at once: it waits for no sweep, so its first starts in the loop cycle that launched it');
     assert.equal(await host.started(), cap, 'with the sweeps running, every container slot the release check needs is free for it');
     assert.equal(queued.some(sweep => sweep.said().includes('starting')), false, 'the queued sweeps still wait');
+    // The half is the release check's own: a seventh of its containers waits at it, on no sweep.
+    const seventh = host.launch([host.base], release);
+    await until(() => seventh.said().includes('waiting'), 'a seventh release-check container waits at the gate half', 15_000, 50);
+    assert.equal(seventh.said().trim(), 'mainworks trial container: waiting: the gate half of the 12 trial containers is reached (held by release check aaaaaaaaaaaa; release check aaaaaaaaaaaa; release check aaaaaaaaaaaa; release check aaaaaaaaaaaa, and 2 more)');
   } finally { await host.close(); }
 });
 
