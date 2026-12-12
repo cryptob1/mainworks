@@ -16,10 +16,17 @@ export function productReviewNeed(work: Work): { needed: boolean; reason: string
   if (standing?.review.verdict === 'approved') return standing.carried
     ? { needed: false, state: 'carried', reason: `product review of ${short(standing.review.sha)} carried: only non-UI files changed since` }
     : { needed: false, state: 'approved', reason: `product approved ${short(candidate.sha)}` };
+  if (standing && standing.review.verdict !== 'could-not-run') return { needed: false, state: standing.review.verdict, reason: `product review ${standing.review.verdict === 'changes-requested' ? 'requested changes' : 'rejected'} on ${short(candidate.sha)}; ${standing.review.verdict === 'changes-requested' ? 'the next head is reviewed afresh' : 'the item is owed to the master'}` };
+  // GY-5812: product review is the slow, heavy one, so it starts only once code review approved this
+  // head (with no outstanding change request on it) and the Builder check passed on it — a head that
+  // will still change never holds its slot.
+  if (observation.reviews.some(review => review.sha === candidate.sha && review.state === 'CHANGES_REQUESTED'))
+    return { needed: false, state: 'waiting', reason: `product review of ${short(candidate.sha)} waits: code review requested changes on it` };
+  if (!exactApproval(work) && !carriedApproval(work)) return { needed: false, state: 'waiting', reason: `product review of ${short(candidate.sha)} starts once code review approves it` };
+  if (work.passedTrialCheck?.head !== candidate.sha) return { needed: false, state: 'waiting', reason: `product review of ${short(candidate.sha)} starts once its Builder check passes` };
   // A could-not-run verdict (GY-3331) answered nothing: the request stands and another eligible
   // reviewer is tried, on the same head — never a rework, never a change request.
   if (standing?.review.verdict === 'could-not-run') return { needed: true, state: 'required', reason: `the product review of ${short(candidate.sha)} could not run: ${standing.review.findings.split('\n')[0]!.slice(0, 400)}; another eligible reviewer is tried` };
-  if (standing) return { needed: false, state: standing.review.verdict, reason: `product review ${standing.review.verdict === 'changes-requested' ? 'requested changes' : 'rejected'} on ${short(candidate.sha)}; ${standing.review.verdict === 'changes-requested' ? 'the next head is reviewed afresh' : 'the item is owed to the master'}` };
   return { needed: true, state: 'required', reason: `product review of ${short(candidate.sha)} is required before this user-facing change merges` };
 }
 
@@ -87,9 +94,9 @@ export function reconcileAutoDispatch(work: Work, all: Work[], now: Date): Dispa
     // answered: nothing reviewed it. (A request raised before GY-115 is the only way to hold one.)
     if (state.review && !need.needed) { resolve(state.review, need.state === 'proofs-pending' || need.state === 'proof-failed' ? 'cancelled' : 'satisfied', need.reason); state.review = null; }
     if (!state.review && need.needed) state.review = open({ kind: 'review', provider: 'github', sha: candidate.sha, baseSha: candidate.baseSha, policyRevision: work.policyRevision, pr: candidate.pr, reason: need.reason });
-    // Product review (GY-2989): one live request per head, raised beside the code review's. A
-    // verdict on the head resolves it; a carried approval satisfies it; a change request or a
-    // reject cancels it — no session is asked for a head those verdicts have already answered.
+    // Product review (GY-2989, GY-5812): one live request per head, opened only once code review
+    // approves the head and its Builder check passed. A verdict on the head resolves it; a carried
+    // approval satisfies it; a change request, reject or unmet precondition cancels it.
     if (state.product && !reviewBinds(state.product, work)) { resolve(state.product, 'cancelled', staleReason(state.product)); state.product = null; }
     const productNeed = productReviewNeed(work);
     if (state.product && !productNeed.needed) {
