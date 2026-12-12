@@ -171,7 +171,20 @@ test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the 
   const waitMs = verificationQueue.waitMs;
   verificationQueue.waitMs = 30_000;
   const stopRequests = new AbortController();
-  const hostMutate = (path: string, body?: unknown) => apiOk(url, host.token, path, body === undefined ? {} : { method: 'POST', body });
+  // GY-5845: a trial result for a held head reaches the control plane only when the test delivers it, as a late delivery does.
+  const heldHeads = new Set<string>();
+  const held: { head: string; deliver: () => Promise<{ status: number; body: any }> }[] = [];
+  const hostMutate = async (path: string, body?: unknown) => {
+    const head = (body as { result?: { head?: string } } | undefined)?.result?.head;
+    if (path !== 'worker-verifications/finish' || !head || !heldHeads.has(head)) return apiOk(url, host.token, path, body === undefined ? {} : { method: 'POST', body });
+    const delivered = await new Promise<{ status: number; body: any }>(resolve => held.push({ head, deliver: async () => {
+      const reply = await api(url, host.token, path, { method: 'POST', body });
+      resolve(reply);
+      return reply;
+    } }));
+    if (delivered.status !== 200) throw Object.assign(new Error(JSON.stringify(delivered.body)), { confirmedRefusal: true });
+    return delivered.body;
+  };
   const requestTrial = (work: Pick<Work, 'id'>, head: string, epoch: number) =>
     api(url, worker.token, `work/${work.id}/worker-verification`, { body: { mode: 'trial', head, epoch }, signal: stopRequests.signal });
   const readWork = async (id: string) => (await store.list()).find(item => item.id === id)!;
@@ -491,4 +504,119 @@ test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the 
     print: () => {},
   } as unknown as CliContext, freshWork3);
   assert.equal((await readWork(work3.id)).candidate?.sha, freshB, 'complete submitted replacement head B');
+
+  // --- GY-5845: a trial result delivered late never replaces the authoritative pass of the current Builder. ---
+  const worktreeFor = (work: Work, epoch: number, name: string, message: string) => {
+    const branch = `mainworks/${work.key.toLowerCase()}-${epoch}`, repo = join(root, name);
+    git(coordinator, 'worktree', 'add', '-qb', branch, repo);
+    writeFileSync(join(repo, '.gitignore'), '.mainworks/\n');
+    writeFileSync(join(repo, 'mainworks.json'), mergeGateConfigFixture([{ check: 'trial', command: 'node check.mjs' }]));
+    writeFileSync(join(repo, 'check.mjs'), 'process.exit(0);\n');
+    mkdirSync(join(repo, 'e2e', 'cases'), { recursive: true });
+    writeFileSync(join(repo, 'e2e', 'cases', 'flow.json'), JSON.stringify({
+      id: 'flow', title: 'Flow', tags: ['api'], target: 'any', required: false,
+      steps: [{ kind: 'command', name: 'ok', run: 'node -e "0"', timeoutSeconds: 30 }],
+    }));
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', `${message}\n\nAC-1 — met: ${message}`);
+    return { branch, repo, head: git(repo, 'rev-parse', 'HEAD') };
+  };
+  const trialOf = async (work: Work, head: string, epoch: number) => {
+    const reply = requestTrial(work, head, epoch);
+    await until(async () => (await leadStatus()).workerVerifications.some(entry => entry.head === head), `head ${head.slice(0, 12)} queued`, 5_000, 20);
+    await pump(await snapshotWork());
+    return { reply };
+  };
+  /** Head `head` passes on the build machine while its result is held back from the control plane. */
+  const passDelayed = async (work: Work, head: string, epoch: number) => {
+    heldHeads.add(head);
+    const { reply } = await trialOf(work, head, epoch);
+    await until(async () => held.some(entry => entry.head === head), `head ${head.slice(0, 12)} passed and its result is delayed`, 20_000, 25);
+    return { reply, deliver: () => held.find(entry => entry.head === head)!.deliver() };
+  };
+  const trialGateReasons = (work: Work) => work.gates.find(gate => gate.name === 'build')!.reasons.filter(reason => /trial check/.test(reason));
+
+  // AC-1: head A under epoch 1 is delayed; epoch 2 starts and head B passes and is submitted; then A's success arrives.
+  const work4 = await lifecycle(engine, operator, {
+    type: 'bug', title: 'Late trial result across epochs',
+    criteria: [{ id: 'AC-1', text: 'The current Builder keeps its pass', proofs: ['e2e:flow'] }],
+  }, { claim: worker });
+  const lateA = worktreeFor(work4, 1, 'worktree-4-1', 'epoch 1 head A');
+  await engine.execute(worker, 'workspace', work4.id, { epoch: 1, host: 'test', path: lateA.repo, branch: lateA.branch }, randomUUID());
+  const delayedA = await passDelayed(work4, lateA.head, 1);
+  await engine.execute(worker, 'release', work4.id, { epoch: 1 }, randomUUID());
+  assert.equal((await engine.execute(worker, 'claim', work4.id, {}, randomUUID())).lease?.epoch, 2);
+  const currentB = worktreeFor(work4, 2, 'worktree-4-2', 'epoch 2 head B');
+  await engine.execute(worker, 'workspace', work4.id, { epoch: 2, host: 'test', path: currentB.repo, branch: currentB.branch }, randomUUID());
+  const replyCurrentB = await (await trialOf(work4, currentB.head, 2)).reply;
+  assert.equal(replyCurrentB.status, 200, JSON.stringify(replyCurrentB.body));
+  assert.equal(replyCurrentB.body.passed, true, JSON.stringify(replyCurrentB.body));
+  const passB = (await readWork(work4.id)).passedTrialCheck;
+  assert.equal(passB?.head, currentB.head, 'epoch 2 records B passing trial check');
+  // Valid current-epoch completion: B submits on its own pass.
+  await completeCommand.run({
+    args: ['2', '--head', currentB.head],
+    repositoryRoot: () => currentB.repo,
+    api: (path: string, body?: unknown, key?: string) => apiOk(url, worker.token, path, { body, key }),
+    print: () => {},
+  } as unknown as CliContext, (await readWork(work4.id)));
+  assert.equal((await readWork(work4.id)).candidate?.sha, currentB.head, 'complete submitted B under epoch 2');
+  assert.deepEqual(trialGateReasons(await readWork(work4.id)), [], 'build gate accepts B\'s trial check');
+
+  // A's success arrives: its caller still receives its own result, but B stays the authoritative pass.
+  assert.equal((await delayedA.deliver()).status, 200, 'the control plane accepts the runner\'s late result');
+  const replyLateA = await delayedA.reply;
+  assert.equal(replyLateA.status, 200, JSON.stringify(replyLateA.body));
+  assert.equal(replyLateA.body.passed, true, 'the late caller receives its own historical result');
+  assert.equal(replyLateA.body.head, lateA.head);
+  const afterLateA = await readWork(work4.id);
+  assert.deepEqual(afterLateA.passedTrialCheck, passB, 'B remains the authoritative passedTrialCheck after A\'s late success');
+  assert.equal(afterLateA.candidate?.sha, currentB.head);
+  assert.deepEqual(trialGateReasons(afterLateA), [], 'A\'s late success does not take the build gate away from B');
+  // A cannot enable its own submission under the ended epoch.
+  const completeA = await completeCommand.run({
+    args: ['1', '--head', lateA.head],
+    repositoryRoot: () => lateA.repo,
+    api: (path: string, body?: unknown, key?: string) => apiOk(url, worker.token, path, { body, key }),
+    print: () => {},
+  } as unknown as CliContext, afterLateA).then(() => null, (error: Error) => error);
+  assert.ok(completeA, 'complete on A under ended epoch 1 is refused');
+  assert.equal((await readWork(work4.id)).candidate?.sha, currentB.head, 'B remains the submitted candidate');
+
+  // AC-2: a late success for an item closed while its result was delayed is answered but records no pass.
+  const work5 = await lifecycle(engine, operator, {
+    type: 'bug', title: 'Late trial result after close',
+    criteria: [{ id: 'AC-1', text: 'A closed item records no late pass', proofs: ['e2e:flow'] }],
+  }, { claim: worker });
+  const closedHead = worktreeFor(work5, 1, 'worktree-5', 'closed head');
+  await engine.execute(worker, 'workspace', work5.id, { epoch: 1, host: 'test', path: closedHead.repo, branch: closedHead.branch }, randomUUID());
+  const delayedClosed = await passDelayed(work5, closedHead.head, 1);
+  await hostMutate(`work/${work5.id}/close`, { kind: 'obsolete', reason: 'No longer wanted' });
+  assert.equal((await delayedClosed.deliver()).status, 200);
+  const replyClosed = await delayedClosed.reply;
+  assert.equal(replyClosed.status, 200, JSON.stringify(replyClosed.body));
+  assert.equal(replyClosed.body.passed, true);
+  assert.equal((await store.workItem(work5.id))?.passedTrialCheck ?? null, null, 'a closed item records no late pass');
+
+  // AC-2: a same-epoch head superseded while its success is delayed never replaces the newer head's pass.
+  const work6 = await lifecycle(engine, operator, {
+    type: 'bug', title: 'Late trial result for a superseded head',
+    criteria: [{ id: 'AC-1', text: 'The newer head keeps its pass', proofs: ['e2e:flow'] }],
+  }, { claim: worker });
+  const olderHead = worktreeFor(work6, 1, 'worktree-6', 'older head');
+  await engine.execute(worker, 'workspace', work6.id, { epoch: 1, host: 'test', path: olderHead.repo, branch: olderHead.branch }, randomUUID());
+  const delayedOlder = await passDelayed(work6, olderHead.head, 1);
+  writeFileSync(join(olderHead.repo, 'newer.txt'), 'newer\n');
+  git(olderHead.repo, 'add', 'newer.txt');
+  git(olderHead.repo, 'commit', '-qm', 'newer head\n\nAC-1 — met: newer head');
+  const newerHead = git(olderHead.repo, 'rev-parse', 'HEAD');
+  const replyNewer = await (await trialOf(work6, newerHead, 1)).reply;
+  assert.equal(replyNewer.status, 200, JSON.stringify(replyNewer.body));
+  const replyOlder = await delayedOlder.reply;
+  assert.equal(replyOlder.status, 409, 'the superseded caller is refused');
+  assert.match(String(replyOlder.body?.error ?? ''), new RegExp(`superseded by ${newerHead}`));
+  const passNewer = (await readWork(work6.id)).passedTrialCheck;
+  assert.equal(passNewer?.head, newerHead);
+  assert.equal((await delayedOlder.deliver()).status, 409, 'the superseded head\'s late result is refused');
+  assert.deepEqual((await readWork(work6.id)).passedTrialCheck, passNewer, 'the newer head stays the authoritative pass');
 });
