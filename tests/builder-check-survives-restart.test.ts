@@ -56,11 +56,15 @@ const result = (head: string, passed: boolean) => ({ head, host: 'build-1', pass
 
 test('unit:tests/builder-check-survives-restart.test.ts — a queued check keeps its place across a control-plane restart', async t => {
   const f = await fixture(t);
+  // Empty state: an item with no checks yet reports an empty builderChecks list.
+  assert.deepEqual((await f.api(`work/${f.items[0]!.key}`, undefined, builders[0]!.token)).builderChecks, []);
   const waiting = [f.check(0)];
   await until(async () => (await f.api('status')).workerVerifications.length === 1, 'first check queued', 5_000, 20);
   waiting.push(f.check(1));
   await until(async () => (await f.api('status')).workerVerifications.length === 2, 'second check queued', 5_000, 20);
   await f.restart();
+  // The very first status read after a restart already shows both adopted checks in order.
+  assert.deepEqual((await f.api('status')).workerVerifications.map((entry: any) => entry.key), f.items.map(item => item.key));
   // The loop's restart of its own runs leaves queued checks where they were.
   assert.deepEqual(await f.api('worker-verifications/restart', { host: 'build-host' }), { requeued: 0 });
   const taken = await f.api('worker-verifications/take', { host: 'build-host' });
@@ -71,6 +75,29 @@ test('unit:tests/builder-check-survives-restart.test.ts — a queued check keeps
   await f.api('worker-verifications/finish', { id: taken[0].id, result: result(heads[0]!, true) });
   await f.api('worker-verifications/finish', { id: taken[1].id, result: result(heads[1]!, false) });
   assert.deepEqual(await Promise.all(waiting), [result(heads[0]!, true), result(heads[1]!, false)]);
+});
+
+test('unit:tests/builder-check-survives-restart.test.ts — a running check that fails across a restart before the Builder reconnects still returns its real fail verdict', async t => {
+  const f = await fixture(t);
+  // Start without auto-retry so we control when the Builder reconnects after the restart.
+  const firstRequest = f.api(`work/${f.items[0]!.id}/worker-verification`, { mode: 'trial', head: heads[0], epoch: f.items[0]!.epoch }, builders[0]!.token).catch(() => null);
+  await until(async () => (await f.api('status')).workerVerifications.length === 1, 'check queued', 5_000, 20);
+  const [running] = await f.api('worker-verifications/take', { host: 'build-host' });
+  await f.api('worker-verifications/progress', { id: running.id, host: 'build-1' });
+  await f.restart();
+  await firstRequest;
+  // An unknown id is refused on the new plane; the adopted running check accepts its real fail verdict.
+  await assert.rejects(f.api('worker-verifications/finish', { id: '00000000-0000-4000-8000-000000000000', result: result(heads[0]!, false) }), /409/);
+  await f.api('worker-verifications/finish', { id: running.id, result: result(heads[0]!, false) });
+  // The Builder's resent request arrives after finish and receives the real fail verdict without running again.
+  const verdict = await f.api(`work/${f.items[0]!.id}/worker-verification`, { mode: 'trial', head: heads[0], epoch: f.items[0]!.epoch }, builders[0]!.token);
+  assert.deepEqual(verdict, result(heads[0]!, false));
+  assert.deepEqual(await f.api('worker-verifications/take', { host: 'build-host' }), []);
+  const status = await f.api(`work/${f.items[0]!.key}`, undefined, builders[0]!.token);
+  assert.equal(status.builderChecks.length, 1);
+  assert.equal(status.builderChecks[0].outcome, 'fail');
+  assert.equal(status.builderChecks[0].host, 'build-1');
+  assert.ok(status.builderChecks[0].started && status.builderChecks[0].ended);
 });
 
 test('unit:tests/builder-check-survives-restart.test.ts — a loop restart puts its running check back in its place; each check leaves one record on the item status', async t => {

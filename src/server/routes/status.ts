@@ -152,7 +152,7 @@ async function statusAnswer(services: any, actor: Principal, facts: Awaited<Retu
   // on the read every client polls, so the Needs you page renders that table (GY-102).
   // GY-4345: and each build machine whose helper cannot self-update, with the exact host add command, so the Lead and the page read it here.
   const humanOnly = humanOnlyRows(await humanOnlySubjects(services, visibleWork), loop?.hosts, now);
-  const status = { ...read, workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, delegation: delegationSnapshot(principals.map((p: any) => p.actor), visibleWork, now, limits), repository: repository || null,
+  const status = { ...read, workerVerifications: await pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, delegation: delegationSnapshot(principals.map((p: any) => p.actor), visibleWork, now, limits), repository: repository || null,
     baseBranch: engine.baseBranch,
     // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change, for Home's status line.
     codeSize: codeSizeSummary(gate),
@@ -304,9 +304,9 @@ export const statusRoutes = defineRoutes('status', [
       if (loopInterval !== null) loopWhereRegistry(services.engine).observe(loopWhere(req.headers[loopWhereHeader.toLowerCase()]));
       // GY-5234: each item carries its goal's seam spec, so the builder and reviewer the loop launches quote it.
       const seams = view === 'dashboard' || view === 'closed' ? [] : (await services.engine.store.pool.query(goalSeamsSql)).rows;
-      const scope = <T extends { work: Work[]; jobs: IntegrationJob[] }>(snapshot: T) => {
+      const scope = async <T extends { work: Work[]; jobs: IntegrationJob[] }>(snapshot: T) => {
         const visibleWork = withGoalSeams(operatorVisible(snapshot.work), seams);
-        return { ...snapshot, workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), work: visibleWork, jobs: actor.role === 'operator-agent' ? snapshot.jobs.filter(job => visibleWork.some(work => work.id === job.work_id)) : snapshot.jobs };
+        return { ...snapshot, workerVerifications: await pendingWorkerVerifications(services, actor, visibleWork), work: visibleWork, jobs: actor.role === 'operator-agent' ? snapshot.jobs.filter(job => visibleWork.some(work => work.id === job.work_id)) : snapshot.jobs };
       };
       if (view === 'dashboard' || view === 'closed') {
         const visible = actor.role === 'operator-agent' && !actor.scope?.workItems.includes('*') ? actor.scope?.workItems ?? [] : undefined;
@@ -349,17 +349,17 @@ export const statusRoutes = defineRoutes('status', [
         // A scoped operator agent's page is chosen from its own work, so the cursor and `hasMore`
         // disclose nothing of the items outside its scope.
         const visible = actor.role === 'operator-agent' && !actor.scope?.workItems.includes('*') ? actor.scope?.workItems ?? [] : undefined;
-        const page = scope(await snapshotPage(services.engine.store.pool, view as 'open' | 'bounded' | 'full', { cursor, pageSize, visible }));
+        const page = await scope(await snapshotPage(services.engine.store.pool, view as 'open' | 'bounded' | 'full', { cursor, pageSize, visible }));
         return view === 'full' ? page : { ...page, view };
       }
-      if (view === 'bounded' || view === 'open') return { ...scope(await boundedSnapshot(services.engine.store.pool, url.searchParams.get('since'), view === 'bounded')), view };
+      if (view === 'bounded' || view === 'open') return { ...await scope(await boundedSnapshot(services.engine.store.pool, url.searchParams.get('since'), view === 'bounded')), view };
       // The coordination view is trimmed in the database (GY-185): the histories it bounds never
       // leave it whole, and what the SQL cut is added to what the view says it left out. The live
       // loop's own poll (GY-3341, the read that names its presence) reads it open-only: a cycle
       // holds open items and what they reference, never every settled summary the ledger keeps.
       // GY-5348: an opened item's context (file overlap, proofs) is the open items; the item itself loads from /api/work/:id.
       const { trimmed, ...snapshot } = await services.engine.store.coordinationSnapshot({ openOnly: loopInterval !== null || view === 'details' });
-      const trimmedView = coordinationSnapshot(scope(snapshot));
+      const trimmedView = coordinationSnapshot(await scope(snapshot));
       for (const work of trimmedView.work) {
         const cut = trimmed.get(work.id);
         if (cut) { trimmedView.omitted.evidence += cut.evidence; trimmedView.omitted.dispatchHistory += cut.dispatchHistory; trimmedView.omitted.queueHistory += cut.queueHistory; trimmedView.omitted.actionHistory += cut.actionHistory; trimmedView.omitted.sessions += cut.sessions; }

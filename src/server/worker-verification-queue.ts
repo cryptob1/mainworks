@@ -25,9 +25,8 @@ interface Pending {
   identity: string; result: Promise<Result>;
   resolve: (result: Result) => void; reject: (error: Error) => void;
   /** GY-5811: how many callers wait on it now; a run that ends with none is kept for the caller's resent request. */
-  waiting: number; ended?: boolean;
+  waiting: number; ended?: boolean; persisting?: boolean;
 }
-const queues = new WeakMap<Services, Map<string, Pending>>();
 const adoptions = new WeakMap<Services, Promise<Map<string, Pending>>>();
 const runState = (): Pending['run'] => {
   let start!: () => void, requeue!: () => void;
@@ -53,7 +52,6 @@ function queue(services: Services) {
         if (row.started_at) { entry.runHost = row.host ?? undefined; entry.run.start(); }
         pending.set(row.id, entry);
       }
-      queues.set(services, pending);
       return pending;
     })();
     adoptions.set(services, adopted);
@@ -78,9 +76,17 @@ export async function dispatchWorkerVerification<R extends Result = WorkerVerifi
   if (!entry) {
     const id = randomUUID();
     entry = entryFor({ ...job, id }, identity, Date.now());
+    entry.persisting = true;
     pending.set(id, entry);
-    await record(services, `INSERT INTO worker_checks (id, work_id, job, identity, requested_at, host) VALUES ($1, $2, $3, $4, $5, $6)`,
-      [id, job.work.id, JSON.stringify(entry.job), identity, new Date(entry.requestedAt), job.host]);
+    try {
+      await record(services, `INSERT INTO worker_checks (id, work_id, job, identity, requested_at, host) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [id, job.work.id, JSON.stringify(entry.job), identity, new Date(entry.requestedAt), job.host]);
+      entry.persisting = false;
+    } catch (error) {
+      pending.delete(id);
+      entry.reject(error instanceof Error ? error : new Error(String(error)));
+      throw error;
+    }
   }
   const joined = entry;
   if (joined.ended) pending.delete(joined.job.id); // Its caller came back for the verdict.
@@ -116,15 +122,15 @@ export async function restartWorkerVerifications(services: Services, actor: Prin
 }
 
 /** Explicit diagnostic fields only: never expose the job's work document or credentials. */
-export function pendingWorkerVerifications(services: Services, actor: Principal, visible: { id: string }[], now = Date.now()) {
+export async function pendingWorkerVerifications(services: Services, actor: Principal, visible: { id: string }[], now = Date.now()) {
   if (!['coordinator', 'operator-agent', 'admin'].includes(actor.role)) return [];
-  void queue(services).catch(() => undefined); // The first read after a restart adopts; until then it shows none.
+  const pending = await queue(services);
   const ids = new Set(visible.map(work => work.id));
-  return [...(queues.get(services) ?? new Map<string, Pending>()).values()].filter(pending => !pending.ended && ids.has(pending.job.work.id)).map(pending => ({
-    key: pending.job.work.key, head: pending.job.input.head, epoch: pending.job.input.epoch,
-    host: pending.runHost ?? pending.job.host, executor: pending.executor ?? null,
-    requestedAt: new Date(pending.requestedAt).toISOString(), ageSeconds: Math.max(0, (now - pending.requestedAt) / 1000),
-    state: pending.executor ? 'running' : 'queued', progress: [...pending.lines],
+  return [...pending.values()].filter(entry => !entry.ended && !entry.persisting && ids.has(entry.job.work.id)).map(entry => ({
+    key: entry.job.work.key, head: entry.job.input.head, epoch: entry.job.input.epoch,
+    host: entry.runHost ?? entry.job.host, executor: entry.executor ?? null,
+    requestedAt: new Date(entry.requestedAt).toISOString(), ageSeconds: Math.max(0, (now - entry.requestedAt) / 1000),
+    state: entry.executor ? 'running' : 'queued', progress: [...entry.lines],
   }));
 }
 export async function takeWorkerVerifications(services: Services, actor: Principal, body: unknown) {
@@ -132,7 +138,7 @@ export async function takeWorkerVerifications(services: Services, actor: Princip
   const { host } = z.object({ host: z.string().min(1) }).strict().parse(body);
   const jobs: WorkerVerificationJob[] = [];
   for (const pending of (await queue(services)).values()) {
-    if (pending.ended || pending.job.host !== host || pending.executor) continue;
+    if (pending.ended || pending.persisting || pending.job.host !== host || pending.executor) continue;
     pending.executor = actor.id;
     // GY-5794: a Builder trial check starts when its build machine does (its host report); every other run starts here.
     const starts = pending.job.input.mode !== 'trial';
@@ -178,7 +184,7 @@ export async function progressWorkerVerification(services: Services, actor: Prin
 /** The verifications pending for work item `id`, oldest first: their launcher lines, and (GY-5029) what each session waits on. */
 export async function workerVerificationLines(services: Services, actor: Principal, id: string) {
   demand(actor.role === 'worker', 'Only an implementation worker reads its verification progress', 403);
-  const pending = [...(await queue(services)).values()].filter(entry => !entry.ended && (entry.job.work.id === id || entry.job.work.key === id));
+  const pending = [...(await queue(services)).values()].filter(entry => !entry.ended && !entry.persisting && (entry.job.work.id === id || entry.job.work.key === id));
   return {
     lines: pending.flatMap(entry => entry.lines),
     waiting: pending.map(({ job: { input }, executor }) => ({ epoch: input.epoch, mode: input.mode, ...(input.check ? { check: input.check } : {}), state: executor ? 'running' : 'queued' })),
