@@ -308,9 +308,11 @@ export const sharedBuildStep = (detail: string | null | undefined): string | nul
   /^(the (?:(?:build|install) step .+?|node application's `[^`]+`)) failed(?:\s*\([^)]*\))?:/i.exec(detail?.trim() ?? '')?.[1]?.trim() ?? null;
 export const sharedBuildKey = (step: string) => `diagnostic:build:${createHash('sha256').update(step).digest('hex').slice(0, 12)}`;
 export const sharedAssertionKey = (assertion: string) => `diagnostic:assertion:${createHash('sha256').update(assertion).digest('hex').slice(0, 12)}`;
-/** GY-5594: the test a failing check is a copy of, whatever it reported: `test:tests/X-pinned-pinned.test.ts`, `test:tests/e2e-X-pinned.test.ts`, `test:tests/test-browser-tests-X-spec-ts-pinned.test.ts` and `e2e:X` are all `X`; null for any other check. */
+/** GY-5594: the test a failing check is a copy of, whatever it reported: `test:tests/X-pinned-pinned.test.ts`, `test:tests/e2e-X-pinned.test.ts`, `test:tests/test-browser-tests-X-spec-ts-pinned.test.ts`, `test:browser-tests/X.spec.ts` and `e2e:X` are all `X`; null for any other check. */
 export const checkBase = (check: string): string | null => {
-  const name = check.startsWith('test:tests/') ? check.slice('test:tests/'.length).replace(/\.test\.ts$/, '').replace(/-spec-ts$/, '') : check.startsWith('e2e:') ? check.slice(4) : null;
+  const name = check.startsWith('test:tests/') ? check.slice('test:tests/'.length).replace(/\.test\.ts$/, '').replace(/-spec-ts$/, '')
+    : check.startsWith('test:browser-tests/') ? check.slice('test:browser-tests/'.length).replace(/\.spec\.ts$/, '')
+      : check.startsWith('e2e:') ? check.slice(4) : null;
   return name?.replace(/^(?:e2e-|test-browser-tests-)/, '').replace(/(-pinned)+$/, '') || null;
 };
 export const sharedTestKey = (base: string) => `diagnostic:test:${base}`;
