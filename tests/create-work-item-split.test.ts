@@ -69,7 +69,10 @@ test('e2e:create-work-item-split — the area cases hold every step of the old c
   }
   const newAll = shipped.filter(entry => areas.includes(entry.definition.id)).flatMap(entry => entry.definition.steps);
   const sorted = (list: unknown[], map: (step: unknown) => string) => [...list].map(map).sort();
-  assert.deepEqual(sorted(newAll, step => JSON.stringify(step)), sorted(oldAll, renamed), 'the area cases hold every step of the old case, unchanged but for the new case names, and no other');
+  // GY-5833 adds a proof after the split. Keep every original step exact and once,
+  // and account for this explicit addition without allowing other catalog drift.
+  const added = JSON.parse(readFileSync(join(root, 'e2e/cases/slots-and-hosts.d/GY-5833.json'), 'utf8'));
+  assert.deepEqual(sorted(newAll, step => JSON.stringify(step)), sorted([...oldAll, added], renamed), 'the area cases hold every original step unchanged and the explicit GY-5833 addition, and no other');
   // No criteria, gate core list or doc keeps the old case id.
   assert.equal(core.includes('create-work-item'), false, 'gate.core names the new cases, not the old one');
   let stale = '';
