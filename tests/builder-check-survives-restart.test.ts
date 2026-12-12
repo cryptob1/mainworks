@@ -54,7 +54,7 @@ async function start(store: Store, t: TestContext) {
 
 const result = (head: string, passed: boolean) => ({ head, host: 'build-1', passed, failures: passed ? [] : ['tests/fixture.test.ts'], output: passed ? 'all passed' : 'one failed' });
 
-test('unit:builder-check-survives-restart — a queued check keeps its place across a control-plane restart', async t => {
+test('unit:tests/builder-check-survives-restart.test.ts — a queued check keeps its place across a control-plane restart', async t => {
   const f = await fixture(t);
   const waiting = [f.check(0)];
   await until(async () => (await f.api('status')).workerVerifications.length === 1, 'first check queued', 5_000, 20);
@@ -73,7 +73,7 @@ test('unit:builder-check-survives-restart — a queued check keeps its place acr
   assert.deepEqual(await Promise.all(waiting), [result(heads[0]!, true), result(heads[1]!, false)]);
 });
 
-test('unit:builder-check-survives-restart — a loop restart puts its running check back in its place; each check leaves one record on the item status', async t => {
+test('unit:tests/builder-check-survives-restart.test.ts — a loop restart puts its running check back in its place; each check leaves one record on the item status', async t => {
   const f = await fixture(t);
   const first = f.check(0);
   await until(async () => (await f.api('status')).workerVerifications.length === 1, 'first queued', 5_000, 20);
