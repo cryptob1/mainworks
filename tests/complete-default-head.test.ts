@@ -14,7 +14,7 @@ test('unit:complete-head-no-push — omitted --head submits the worktree HEAD wi
     api: async (path: string, body: unknown) => { if (path !== 'status') calls.push({ path, body }); return {}; },
   } as unknown as CliContext;
   // No remote exists: a push would fail before this submission could succeed.
-  await completeCommand.run(context, { id: 'item', key: 'GY-2999' } as never);
+  await completeCommand.run(context, { id: 'item', key: 'GY-2999', passedTrialCheck: { head } } as never);
   assert.deepEqual(calls, [{ path: 'work/item/submit', body: { epoch: 10, head } }]);
 });
 

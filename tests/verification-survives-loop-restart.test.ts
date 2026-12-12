@@ -138,7 +138,7 @@ test('e2e:verification-survives-loop-restart — optional verify retries its pre
   const completionError = await completed;
   if (completionError) throw completionError;
   assert.equal(executions, 1);
-  await completeCommand.run(context, f.work);
+  await completeCommand.run(context, { ...f.work, passedTrialCheck: { head: f.head, host: 'test', at: new Date().toISOString() } });
   const recorded = (await f.store.list()).find(work => work.id === f.work.id)!;
   assert.equal(recorded.candidate?.sha, f.head); assert.equal(recorded.submission?.epoch, 1);
   assert.equal(recorded.lease, null); assert.equal(recorded.pipeline?.attempts.length, 1);
