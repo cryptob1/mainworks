@@ -75,7 +75,7 @@ test('integration:caretaker-filings — the loop records where each caretaker fa
 });
 
 test('unit:caretaker-filings-list — the Caretaker count always opens the list in two labelled parts: each filed fault with its Mainworks item and no backlog line for a local item, a refused one with its reason and no key, five rows and Show N more; with none filed it says so; before the first status it says the faults were not read yet', () => {
-  const bar = (status: unknown, connected = true, work: unknown[] = []) => renderToStaticMarkup(createElement(MainTopBar, { view: 'work', setView: () => {}, status, selected: null, features: {}, work, observedAt: 0, connected } as unknown as Parameters<typeof MainTopBar>[0]));
+  const bar = (status: unknown, connected = true, work: unknown[] = [], lastUpdated: string | null = '2026-12-08T20:00:00.000Z') => renderToStaticMarkup(createElement(MainTopBar, { view: 'work', setView: () => {}, status, selected: null, features: {}, work, observedAt: 0, connected, lastUpdated } as unknown as Parameters<typeof MainTopBar>[0]));
   const markup = (filings: unknown) => bar({ repository: 'owner/project', caretakerFilings: filings });
   const rows = (html: string) => html.match(/<li(?:\s[^>]*)?>[\s\S]*?<\/li>/g) ?? [];
   /** What the opened list holds, alone. */
