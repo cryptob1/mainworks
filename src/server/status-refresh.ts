@@ -18,10 +18,12 @@ const idleMs = 60_000;
  * process has committed a write since it was taken, so an item just created is on the next board read.
  */
 const fleets = new WeakMap<object, { at: number; commits: number; version: string | null; work: Promise<Work[]> }>();
-export async function tickFleet(store: { fleet(): Promise<Work[]>; commits: number; workVersion?(): Promise<string> }, now = Date.now()): Promise<Work[]> {
+/** GY-5821: changes whenever any open work item is added, updated or removed, or a new work item lands from any process. */
+const workVersionSql = "SELECT COALESCE((SELECT max(number)::text FROM work_index), '') || '|' || md5(COALESCE(string_agg(id::text || ':' || xmin::text, ',' ORDER BY number), '')) AS version FROM work_index WHERE stage <> 'done'";
+export async function tickFleet(store: { fleet(): Promise<Work[]>; commits: number; pool?: { query(sql: string): Promise<{ rows: { version?: string }[] }> } }, now = Date.now()): Promise<Work[]> {
   if (statusRefreshOff()) return store.fleet();
   // GY-5821: a seed or another process writing straight into the database does not advance this process's `commits`.
-  const version = store.workVersion ? await store.workVersion() : null;
+  const version = store.pool ? (await store.pool.query(workVersionSql)).rows[0]?.version ?? null : null;
   const held = fleets.get(store);
   if (held && now - held.at < statusRefreshMs && held.commits === store.commits && held.version === version) return held.work;
   const work = store.fleet();

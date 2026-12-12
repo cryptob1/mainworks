@@ -174,11 +174,18 @@ test('unit:e2e-board-queue-not-blocked-pinned — the board sees direct database
       assert.equal((await board()).groups.backlog.find(entry => entry.key === 'GY-SINGLE'), undefined, 'a direct delete is seen immediately');
 
       // A transient failure reading the work version does not poison the shared fleet read for the next caller.
-      const realVersion = store.workVersion.bind(store);
+      const realQuery = store.pool.query.bind(store.pool);
       let failOnce = true;
-      store.workVersion = (async () => { if (failOnce) { failOnce = false; throw new Error('transient version read error'); } return realVersion(); }) as Store['workVersion'];
-      const failed = await fetch(`${serving.url}/api/board`, { headers });
-      assert.equal(failed.status, 500, 'a failed version check surfaces as an error instead of returning a stale board');
+      (store.pool as any).query = (text: any, ...rest: any[]) => {
+        if (failOnce && typeof text === 'string' && text.includes('work_index')) { failOnce = false; return Promise.reject(new Error('transient version read error')); }
+        return (realQuery as any)(text, ...rest);
+      };
+      try {
+        const failed = await fetch(`${serving.url}/api/board`, { headers });
+        assert.equal(failed.status, 500, 'a failed version check surfaces as an error instead of returning a stale board');
+      } finally {
+        (store.pool as any).query = realQuery;
+      }
       const recovered = await board();
       assert.deepEqual(recovered.groups.moving.find(entry => entry.key === 'GY-QUEUED-1')?.queue, { position: 1, of: 3, ahead: 'GY-QFLIGHT', step: 'tests' });
     } finally {
