@@ -65,24 +65,25 @@ useTestStore('release-follows-the-test-queue', { leaseSeconds: 300, repository, 
 });
 
 
-const runRelease = async (workers: number, state: ReturnType<typeof emptyDaemonState>) => {
+const runRelease = async (workers: number, state: ReturnType<typeof emptyDaemonState>, workerVerifications: ReturnType<typeof check>[] = []) => {
   const config = makeConfig(workers);
-  const released: string[] = [], reasons: string[] = [];
+  const resubmitted: string[] = [], launched: string[] = [], released: string[] = [], reasons: string[] = [];
   const effects = loopEffects({
     credentials: async () => Object.fromEntries(config.workers.map(w => [w.name, { available: true, reason: null }])),
     snapshot: async () => {
       const snapshot = await call(credentials[1].token, 'work-snapshot', undefined, { [coordinationViewHeader]: 'coordination' });
-      return { work: snapshot.work as Work[], now: snapshot.now };
+      return { work: snapshot.work as Work[], now: snapshot.now, workerVerifications };
     },
     release: async (item, reason) => {
       released.push(item.key);
       reasons.push(reason);
       return call(agentToken, `work/${item.id}/ready`, { expectedRevision: item.revision, reason });
     },
-    dispatch: async () => ({ pane: null }),
+    resubmit: async (_item, head) => { resubmitted.push(head); return 'submitted'; },
+    dispatch: async item => { launched.push(item.key); return { pane: null }; },
   });
   await runCycle(config, state, effects);
-  return { released, reasons };
+  return { released, reasons, launched, resubmitted };
 };
 
 test('unit:release-follows-the-test-queue 3 slots and 6 heads queued releases nothing; 5 queued releases one; yard repair releases at 10 queued', async () => {
@@ -188,5 +189,49 @@ test('unit:release-follows-the-test-queue landsAlone waits for empty test/accept
     const run3 = await runRelease(24, state2);
     assert.deepEqual(run3.released, [], 'nothing else is released while landsAlone is in flight');
     assert.ok(behind.key);
+  });
+});
+
+const check = (index: number, state: string) => ({ ...queuedEntry(index), state, host: 'loop-host', epoch: 1 });
+
+test('Builder checks fill the queue before merge, while repair and returned work can launch', async () => {
+  await withSlotsLimit(1, async () => {
+    await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
+    const ready = await file('Already ready', { priority: 0 });
+    const returned = await file('Returned for rework');
+    const backlog = await file('Fresh backlog');
+    const repair = await file('Urgent repair', { priority: 0, yardRepair: true });
+    const recovery = await file('Recover finished work');
+    const head = 'f'.repeat(40);
+    for (const item of [ready, returned, recovery]) await call(agentToken, `work/${item.id}/ready`, { expectedRevision: item.revision, reason: 'ready before saturation' });
+    await store.pool.query(`UPDATE work_items SET document = document || '{"epoch":1,"reworkRequested":true}'::jsonb WHERE id = $1`, [returned.id]);
+
+    const finishedBlockerHead = { head, epoch: 1, branch: 'fix', owner: 'worker-1', at: new Date().toISOString(), reason: 'host recovered' };
+    await store.pool.query(`UPDATE work_items SET document = document || $1::jsonb WHERE id = $2`, [{ epoch: 1, finishedBlockerHead }, recovery.id]);
+    const state = emptyDaemonState(makeConfig(8));
+    const full = await runRelease(8, state, [check(1, 'running'), check(2, 'queued')]);
+    assert.deepEqual(full.released, [repair.key]);
+    assert.deepEqual(full.resubmitted, [head]);
+    assert.deepEqual(full.launched.sort(), [repair.key, returned.key].sort());
+
+    const stale = { ...check(3, 'running'), key: returned.key, epoch: 0 };
+    const next = await runRelease(8, state, [check(1, 'passed'), check(2, 'running'), check(2, 'queued'), stale]);
+    assert.deepEqual(next.launched, [ready.key]);
+    assert.ok(!next.released.includes(backlog.key), 'the ready Builder takes the one opening');
+  });
+});
+
+test('a merge and its Builder check occupy one place, and stale observations take none', async () => {
+  await withSlotsLimit(1, async () => {
+    await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
+    const first = await file('First eligible');
+    await file('Next eligible');
+    const state = emptyDaemonState(makeConfig(8));
+    state.mergeWriter.queue = [queuedEntry(1)];
+    const full = await runRelease(8, state, [check(1, 'running'), check(2, 'queued')]);
+    assert.deepEqual(full.released, []);
+    const open = await runRelease(8, state, [check(1, 'running'), check(2, 'superseded')]);
+    assert.deepEqual(open.released, [first.key]);
+    assert.deepEqual(open.launched, [first.key]);
   });
 });

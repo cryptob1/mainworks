@@ -199,6 +199,11 @@ export const attemptEndCauses = ['quota', 'interrupted'] as const;
 export const quotaExhaustedEnding = 'the worker ran out of quota';
 /** GY-5736: whether an attempt's recorded ending is its provider's usage limit: such an attempt is the account's fault and counts toward no bound of the item. */
 export const quotaEnded = (cause: string | null | undefined) => !!cause?.includes(quotaExhaustedEnding);
+/** GY-5833: the exit `mainworks host session` ends with when no machine has room for the attempt: nothing started. */
+export const noRoomExit = 76;
+/** GY-5833: how that session's last line ends; what precedes it on the line is why the machine it was sent to could not take it. */
+export const noRoomEnding = '. The lead host is full, so this attempt waits for room on a compute host.';
+export const noRoomReason = (line: string): string | null => line.endsWith(noRoomEnding) ? line.slice(0, -noRoomEnding.length) : null;
 export type ExhaustionReport = z.infer<typeof exhaustionReportSchema>;
 export type CapacityAccount = z.infer<typeof capacityAccountSchema>;
 
