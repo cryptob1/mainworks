@@ -166,7 +166,8 @@ export const isRepairItem = (item: Work) => item.priority === 0 || isBaseRepair(
 export const isReactiveItem = (item: Work) => !item.yardRepair && !item.faultKey?.startsWith('host-cause:') && (!!item.faultKey || isRepairItem(item));
 
 function attemptCountOf(item: WorkWithRounds): number {
-  return Math.max(item.epoch ?? 0, item.pipeline?.attempts?.length ?? item.attemptCount ?? 0, item.reworkHistory?.length ?? 0);
+  // GY-5833: an epoch spent on a claim that never started (no machine had room) is no attempt.
+  return Math.max((item.epoch ?? 0) - (item.pipeline?.notStarted ?? 0), item.pipeline?.attempts?.length ?? item.attemptCount ?? 0, item.reworkHistory?.length ?? 0);
 }
 
 /** GY-5504: an attempt that ended on its account (a spent quota or a login it could not use) said nothing about the item's own work. */

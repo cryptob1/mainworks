@@ -30,6 +30,10 @@ import { headlessWorkers, type HeadlessWorkers } from './helpers/headless-worker
 import { loopEffects, loopState } from './helpers/loop-fixture.js';
 import { dispatchWorkItem, dispatchWorkerProfile, setupDispatchMaster } from './helpers/dispatch-fixture.js';
 import { registryFixture } from './helpers/registry-fixture.js';
+import { builderFixture } from './helpers/builder-fixture.js';
+import { workFixture } from './helpers/work-fixture.js';
+import { stallAlarm } from '../src/daemon/stall-alarm.js';
+import { dashboardWork } from '../src/store/dashboard-snapshot.js';
 
 // GY-5833: a build machine's Builder sessions are paused only when a session's own launch on it fails. A test shard
 // that goes silent or whose connection closes says nothing about whether a session can run there. And an attempt that
@@ -386,4 +390,57 @@ test(`${proof} — AC-2: a session that finds no room after its launch outlived 
   const nothing = { failure: null, actions: [], failures: [], cooldowns: [] };
   assert.deepEqual(await judgedLate(item, outcome), nothing, 'read late, the ended session is no lease loss and no launch failure');
   assert.deepEqual(await judgedLate(item, outcome, false), nothing, 'nor with its run log gone, as after a loop restart');
+});
+
+test(`${proof} — AC-2: three attempts that never started for want of room are no attempts to the P0 stall alarm, through the full item and the loop's summary of it`, { timeout: 180_000 }, async () => {
+  const work = await workers.readyItem('GY-45833');
+  await hosts.mode('omarchypc', 'no-slot');
+  await hosts.mode('msi', 'no-slot');
+  for (let n = 0; n < 3; n++) await placed(() => workers.dispatch(work, 30_000, { remoteHost: undefined })).then(() => assert.fail('no Builder may start'), () => {});
+  const item = await workers.stored(work.id);
+  assert.equal(item.epoch, 3, 'three epochs were spent');
+  assert.deepEqual(attemptsOf(item), [], 'none of them counts as an attempt');
+  const readings = (open: Work) => ({ now: Date.now(), open: [open], ready: [open], freeSlots: 0, state: { actions: {}, lock: null } });
+  for (const shape of [item, dashboardWork(item)]) assert.equal(stallAlarm(readings({ ...shape, priority: 0 })), null, 'no P0 loop is reported for attempts that never started');
+  // One attempt that did start after them is the item's first.
+  await hosts.mode('omarchypc', 'ok');
+  await hosts.mode('msi', 'ok');
+  assert.equal((await placed(() => workers.dispatch(work, 30_000, { remoteHost: undefined }))).epoch, 4);
+  assert.equal(stallAlarm(readings({ ...await workers.stored(work.id), priority: 0 })), null);
+});
+
+test(`${proof} — AC-2: a rework's continue launch that finds no room on its build machine is not retried fresh: the claim goes back to the queue as no attempt`, { timeout: 120_000 }, async t => {
+  t.after(() => { clearRuns(); });
+  const yard = await builderFixture('gy-5833-continue');
+  const clusterHome = await temporaryDirectory('cluster'), hostsFile = join(clusterHome, 'hosts.json');
+  await writeFile(hostsFile, JSON.stringify([{ target: 'gy-compute@host-a', sessions: 2, addedAt: '2026-12-01T00:00:00.000Z' }]));
+  const readyProbe = async () => `shim ${hostShimDigest}\nverbs ${hostShimVerbs.join(' ')}\nuser 1001 gy-compute\ncores 8\nload 0\ncpu 100 0 100 800 0 0 0 0 0 0\nruns 0`;
+  const path = join(yard.root, 'worktree');
+  await mkdir(path);
+  // A continued session sent to the build machine finds no free slot while the Lead machine is full: its last line says so and it exits noRoomExit.
+  const resumed: string[][] = [];
+  const headless: HeadlessExec = async (command, args, options) => {
+    if (!args.includes('--resume')) return yard.exec(command, args, options);
+    resumed.push(args);
+    await appendFile(join(options.run, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), stream: 'stderr', text: roomLine })}\n`);
+    throw Object.assign(new Error(`exited with code ${noRoomExit}`), { exitCode: noRoomExit });
+  };
+  let claims = 0;
+  const released: { epoch: number; notStarted?: boolean }[] = [];
+  const item = workFixture({ id: 'work-1', key: 'GY-1', title: 'Widgets', priority: 1, lane: 'low', pipeline: { reworkRounds: 0, attempts: [] },
+    criteria: [{ id: 'AC-1', text: 'Two widgets', proofs: [proof] }], createdAt: '', updatedAt: '', stageEnteredAt: '' } as never) as any;
+  await withEnv({ MAINWORKS_CLUSTER_HOME: clusterHome }, async () => {
+    const dispatch = (work: any) => dispatchWork(yard.root, work, yard.profile, { allWork: [work], prepare: async () => ({ epoch: ++claims, path, base: 'c'.repeat(40) }),
+      release: async (_root, _key, epoch, _profile, _blocker, _run, _cause, notStarted) => { released.push({ epoch, notStarted }); },
+      headless, probe: yard.probe(), startupMs: 2_000, remoteHost: kind => remoteSessionHost(kind, () => [], readyProbe, hostsFile) });
+    await dispatch(item);
+    const runs = yard.runs.length;
+    const sentBack = { ...item, epoch: claims, stage: 'build', reworkRequested: true, submission: { epoch: claims, head: 'a'.repeat(40) }, candidate: { sha: 'a'.repeat(40), branch: 'mainworks/gy-1-1' },
+      pipeline: { reworkRounds: 1, attempts: [], submittedAt: new Date(Date.now() - 60_000).toISOString() }, lastRework: { reason: 'Fix the widgets.', binding: null, at: new Date().toISOString() } };
+    const error = await dispatch(sentBack).then(() => null, (failure: unknown) => failure);
+    assert.equal(resumed.length, 1, 'the continue launch was tried on the build machine');
+    assert.equal(yard.runs.length, runs, 'no fresh launch followed it');
+    assert.match(loadRefusal(error) ?? '', /^gy-compute@host-a has no free session slot$/, String(error));
+    assert.deepEqual(released, [{ epoch: 2, notStarted: true }], 'the claim goes back as no attempt');
+  });
 });

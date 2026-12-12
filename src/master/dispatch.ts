@@ -374,7 +374,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         settle: outcome => settleHeadless(outcome, undefined, host) });
       runtimeStartedAt = new Date().toISOString();
       let started = await start(resume?.session ?? null);
-      if (resume && started.ended && !started.ended.ok && !detectHeadlessExhaustion(started.ended.output, launch.kind!, Date.now(), false) && !detectLoggedOut(started.ended.output) && !(host && classifyRemoteLaunchFault(started.ended.output))) {
+      if (resume && started.ended && !started.ended.ok && !detectHeadlessExhaustion(started.ended.output, launch.kind!, Date.now(), false) && !detectLoggedOut(started.ended.output) && !(host && (classifyRemoteLaunchFault(started.ended.output) || noRoomReason(started.ended.output.trimEnd().split('\n').at(-1) ?? '')))) {
         fresh = `the continue launch failed: ${started.ended.output.trim().slice(-300) || 'no output'}`;
         resume = null;
         started = await start(null);
