@@ -76,7 +76,7 @@ const exec = (command: string, args: string[], options: { cwd: string; env: Reco
 const idle: ChildRun = async (command, args, options) => String(await defaultChildRun(command, args, options)).replace(/^cores \d+$/m, 'cores 8').replace(/^load \S+$/m, 'load 0.00').replace(/^temp.*$/gm, '');
 
 test(`${proof} — a host opened to sessions takes a worker of a runtime its image holds, and only up to its count`, async () => {
-  assert.equal(await remoteSessionHost('codex', () => [], idle, hostsFile), null, 'a host added for shards takes no session');
+  assert.equal(await remoteSessionHost('codex', () => [], idle, hostsFile), target, 'GY-5749: a host with no session count takes sessions as its cores allow');
   await setHostSessions(target, 1, { file: hostsFile });
   assert.equal(await remoteSessionHost('codex', () => [], idle, hostsFile), target);
   assert.equal(await remoteSessionHost('codex', () => [target], idle, hostsFile), null, 'a host with its one session running takes no second');
