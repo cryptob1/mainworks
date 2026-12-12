@@ -231,7 +231,7 @@ export async function trialDockerHost(label: string) {
   const started = async () => (await docker()).filter(line => line.includes(' start ')).length;
   const end = async (child: ChildProcess) => { const gone = new Promise(resolve => child.once('close', resolve)); child.kill('SIGTERM'); await gone; };
   const close = async () => { for (const child of children) if (child.exitCode === null && child.signalCode === null) await end(child); };
-  return { base, env, slots, avail, load, volume, sensor, words, launch, docker, started, end, close };
+  return { base, env, slots, hwmon, avail, load, volume, sensor, words, launch, docker, started, end, close };
 }
 
 /** A fixture repository whose test runner reports durations from durations.json (or 1 ms when absent) and sleeps per-file from optional delays.json. */

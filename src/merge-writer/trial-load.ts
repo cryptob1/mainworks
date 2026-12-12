@@ -82,6 +82,11 @@ export async function trialLoad(root: string, who: keyof typeof trialStartOrder,
   return { slots: trialSlots(), cap: trialContainerCap(cores, usable), order: trialStartOrder[who], cpuShares: who === 'gate' ? gateCpuShares : trialCpuShares, ...(who === 'gate' ? { hotCap: Math.max(1, Math.floor(trialContainerCap(cores, usable) / 2)) } : {}), hotCelsius: trialHotCelsius, floorBytes: diskFloorBytes({ run }), hwmon: '/sys/class/hwmon',
     pressureBoundSeconds: trialPressureBoundSeconds };
 }
+/** GY-5810: the load of one trial's container starts — a merge trial's, a release check's or a post-verify sweep's — over the machine's own cap: every launcher on a host reads one cap, so a sweep's merge half is the half the release check finds free. A trial's share of the cores sizes its lanes and its deadline, never the cap: a release check reading half of a 24-core host saw six slots under sweeps holding six of their twelve. `machine` is this host's reading (all its cores less CPU steal); a test names its own. */
+export async function trialStartLoad(root: string, trial: { key?: string; sweep?: boolean; mergeSha: string }, machine: { usable?: number; cores?: number } = {}): Promise<TrialLoad> {
+  return { ...await trialLoad(root, trialStartWho(trial.key, trial.sweep), machine.usable, machine.cores), owner: trialStartOwner(root, trial.mergeSha),
+    holder: `${trial.key === gateTrialKey ? (trial.sweep ? 'sweep' : 'release check') : 'merge trial'} ${trial.mergeSha.slice(0, 12)}`, ...(trial.sweep ? { sweep: true } : {}) };
+}
 const trialSlots = (home = homedir()) => join(home, '.gy', 'trial-slots');
 
 const launcherLine = 'mainworks trial container: ', waitingLine = `${launcherLine}waiting`, startingLine = `${launcherLine}starting`;

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { hostsFile } from '../src/hosts.js';
-import { trialStartOrder, trialStartWho, gateTrialKey } from '../src/merge-writer/trial-load.js';
+import { gateTrialKey, trialStartLoad, trialStartOrder, trialStartWho } from '../src/merge-writer/trial-load.js';
+import { trialShareAllowance } from '../src/daemon/cycle-merge-writer.js';
 import { takeHostLaneSlot, writeMachines, type HeldSlot, type Machine } from '../src/master/verification-slots.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -29,8 +30,6 @@ before(async () => {
 });
 after(() => { fixture.restore(); restoreHosts(); restoreEnv?.(); });
 
-const where = (ran: Awaited<ReturnType<typeof fixture.trial>>) => Object.fromEntries(['e2e:smoke', 'e2e:alpha', 'e2e:delta'].map(id => [id, ran.where(id.slice(4))]));
-
 const machines: Machine[] = [
   { name: 'lead-box', local: true, away: false, cores: 8, busy: 0, celsius: 50 },
   { name: hostTarget, away: false, cores: 8, busy: 0, celsius: 50 },
@@ -51,8 +50,13 @@ test(`${proof} — a release check puts every hostable case on a ready compute h
   try {
     for (const [lead, busy] of [['at its cores', 8], ['under its cores', 0]] as const) {
       const ran = await fixture.trial([], ['e2e:smoke', 'e2e:alpha', 'e2e:delta'], () => ({}), { key: gateTrialKey, e2eOnly: true, thisMachine: { busy } });
-      assert.deepEqual(where(ran), { 'e2e:smoke': ['a'], 'e2e:alpha': ['a'], 'e2e:delta': [] },
-        `with the Lead ${lead}, every hostable case ran on ${hostTarget} and the secret-declaring case never did\n${JSON.stringify(ran.result.e2e)}\n${ran.result.logTail}`);
+      assert.deepEqual([ran.where('smoke'), ran.where('alpha')], [['a'], ['a']],
+        `with the Lead ${lead}, every hostable case ran on ${hostTarget}\n${JSON.stringify(ran.result.e2e)}\n${ran.result.logTail}`);
+      // The secret-declaring case fails on its withheld secret before its recording step, so it shows in the trial's cases, not in the run log: it ran here, on no compute host.
+      const local = ran.result.e2e?.find(entry => entry.case === 'delta');
+      assert.ok(local, `the local-only case ran: ${JSON.stringify(ran.result.e2e)}`);
+      assert.equal(local.host, undefined, `the local-only case never ran on ${hostTarget}`);
+      assert.match(local.failingStep ?? '', /declared secret FIXTURE_TOKEN is withheld/, 'it ran here, and stopped at its withheld secret');
       const commands = (await fixture.commands(hostTarget)).join('\n');
       assert.match(commands, /run-e2e/, `the hostable cases were sent to ${hostTarget}`);
       assert.doesNotMatch(commands, /delta/, `the local-only case is never sent to ${hostTarget}`);
@@ -60,19 +64,30 @@ test(`${proof} — a release check puts every hostable case on a ready compute h
   } finally { held.release(); }
 });
 
-test(`${proof} — with sweeps trying to take every container slot, they hold none of the release check's half and it starts its first container within one loop cycle`, { timeout: 120_000 }, async () => {
-  const host = await trialDockerHost('gy-5810-sweep-cap');
-  const cap = 4, sweeps = 4, half = 2;
+test(`${proof} — sweeps alone on a 24-core Lead hold only the merge trials' half of the machine's slots, and the release check beside them fills its own half without a wait`, { timeout: 120_000 }, async () => {
+  const host = await trialDockerHost('gy-5810-sweep-cap'), root = await temporaryDirectory('gy-5810-install');
+  // The Lead host of 12-11: 24 cores, none stolen. The batch gate launches a diagnostic sweep alone on it (share 1) and the release check of main's tip beside a running one (share 2: half the cores).
+  const lead = { usable: 24, cores: 24 };
+  const load = async (sweep: boolean, share: number, commit: string) => ({ ...await trialStartLoad(root, { key: gateTrialKey, mergeSha: commit, ...(sweep ? { sweep: true } : {}), ...trialShareAllowance(share, undefined, lead.cores) }, lead),
+    slots: host.slots, hwmon: host.hwmon, hotCelsius: 95, floorBytes: 30e9, pollSeconds: 0.05 });
   try {
-    const launched = Array.from({ length: sweeps }, (_, index) =>
-      host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap, holder: `sweep ${index + 1}`, sweep: true, pollSeconds: 0.05 })));
-    await until(() => launched.filter(sweep => sweep.said().includes('waiting')).length === sweeps - half, 'the sweeps past the merge half wait', 15_000, 50);
-    assert.equal(await host.started(), half, 'the sweeps hold only the merge trials\' half');
-    assert.match(launched.map(sweep => sweep.said()).join('\n'), /waiting: the release check keeps 2 of the 4 trial containers \(held by sweep \d; sweep \d\)/);
-    const at = Date.now(), release = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, false)], { cap, holder: 'release check tip', pollSeconds: 0.05 }));
-    await until(async () => await host.started() === half + 1, 'the release check starts while the sweeps run', 5_000, 50);
-    assert.ok(Date.now() - at < 1_000, `the release check starts within a loop cycle, not after a sweep: ${Date.now() - at} ms`);
-    assert.doesNotMatch(release.said(), /waiting/, 'it never waits on the sweeps');
+    const sweeps = await Promise.all(Array.from({ length: 8 }, (_, index) => load(true, 1, String(index + 1).repeat(40))));
+    const cap = sweeps[0]!.cap, half = Math.max(1, Math.floor(cap / 2));
+    assert.equal(cap, 12, 'the machine-wide cap on the 24-core Lead');
+    const queued = sweeps.map(sweep => host.launch([host.base], sweep));
+    const settled = async () => (await host.started()) === cap - half && queued.filter(sweep => sweep.said().includes('waiting')).length === sweeps.length - (cap - half);
+    await until(settled, 'the sweeps fill the merge trials\' half and the rest wait', 15_000, 50);
+    assert.equal(await host.started(), cap - half, 'the sweeps hold only the merge trials\' half');
+    assert.match(queued.map(sweep => sweep.said()).join('\n'), /waiting: the release check keeps 6 of the 12 trial containers \(held by sweep \d+/);
+
+    const release = await load(false, 2, 'a'.repeat(40));
+    assert.equal(release.cap, cap, 'the release check reads the machine\'s cap, not one shrunk to its half of the cores');
+    const checks = Array.from({ length: half }, () => host.launch([host.base], release));
+    const started = async () => (await host.started()) === cap || checks.some(check => check.said().includes('waiting'));
+    await until(started, 'the release check fills its half, or says what it waits for', 15_000, 50);
+    assert.doesNotMatch(checks.map(check => check.said()).join('\n'), /waiting/, 'each of its containers is admitted at once: it waits for no sweep, so its first starts in the loop cycle that launched it');
+    assert.equal(await host.started(), cap, 'with the sweeps running, every container slot the release check needs is free for it');
+    assert.equal(queued.some(sweep => sweep.said().includes('starting')), false, 'the queued sweeps still wait');
   } finally { await host.close(); }
 });
 
