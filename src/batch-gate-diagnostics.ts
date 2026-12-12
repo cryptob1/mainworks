@@ -78,6 +78,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
     ? [...new Set(hit.map(loadFor))].join('') : '';
   const slowOnboarding = onboarding && onboardingFailure(onboarding), details = slowOnboarding ? { ...found, [onboardingCheck]: slowOnboarding } : found;
   const failed = [...new Set([...checks, ...previewCases.filter(run => run.verdict !== 'passed').map(run => `e2e:${run.case}`), ...(slowOnboarding ? [onboardingCheck] : [])])];
+  const previous = record.diagnosticFailures;
   // A sweep adds its failures to the daily run's; the daily run replaces them all.
   record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: (check === onboardingCheck ? details[check] : failureDetail(check))?.slice(0, trialAssertionBound) ?? null, at }])) };
   // GY-5289: a check this run, or the batch gate that verified this commit, passed on it is no longer failing.
@@ -97,6 +98,21 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   };
   const detailOf = (check: string) => record.diagnosticFailures![check]!.detail;
   const context = since ? `The post-verify sweep of the verified commit ${verified}` : `The scheduled full run against the verified commit ${verified}`;
+  const isOpen = (key: string) => {
+    const item = record.filed?.[key]?.item;
+    return !!item && (!ports.open || ports.open(item));
+  };
+  // Only a member of the previous group can inherit its repair when it reports alone.
+  const ongoingRepair = (check: string) => {
+    const prior = previous?.[check], detail = detailOf(check);
+    if (!prior || !detail) return;
+    const step = sharedBuildStep(detail);
+    const key = step ? sharedBuildKey(step) : sharedAssertionKey(detail);
+    // Older gate records stored build groups only in filed, without a per-check key.
+    const matches = prior.filedKey ? prior.filedKey === key
+      : step && !record.filed?.[`diagnostic:${check}`] && sharedBuildStep(prior.detail) === step;
+    if (matches && isOpen(key)) return key;
+  };
   // GY-5824: a browser spec and its e2e case are one test, so they reuse the diagnostic test key even when only one reports in a sweep;
   // an item the record already holds under either key is reused while it is open.
   const browserBases = new Set(failed.filter(check => check.startsWith('test:browser-tests/')).map(checkBase).filter((base): base is string => !!base));
@@ -108,8 +124,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
     const paired = browser ? e2eBases.has(base) : browserBases.has(base);
     if (!paired && !record.filed?.[shared] && !record.filed?.[sibling]) return null;
     const candidates = browser ? [shared, sibling, `diagnostic:${check}`] : [shared, `diagnostic:${check}`, sibling];
-    const open = candidates.find(key => { const item = record.filed?.[key]?.item; return !!item && (!ports.open || ports.open(item)); });
-    return open ?? shared;
+    return candidates.find(isOpen) ?? shared;
   };
   await fileWithHostCauses(ports, record, () => at, failed, check => [detailOf(check) ?? '', ...(outputs[check] ?? [])].join('\n'), context,
     rest => {
@@ -117,34 +132,38 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
       // GY-5824: a browser spec and its e2e case are one item, even when only one of them reports.
       const { groups: paired, rest: afterPaired } = partitionChecks(individual, check => { const key = pairedKey(check), base = checkBase(check); return key && base ? { key, value: { base, key } } : null; }, 1);
       // GY-5594: a test, its -pinned copies and its e2e case are one item, whatever each of them reported.
-      const { groups: tests, rest: unalike } = partitionChecks(afterPaired, check => { const base = checkBase(check); return base ? { key: base, value: base } : null; }, 2);
+      const { groups: tests, rest: unalike } = partitionChecks(afterPaired, check => { const base = checkBase(check); return base ? { key: base, value: { base, key: sharedTestKey(base) } } : null; }, 2);
       // GY-5101: cases failing on the same assertion share one item.
       const { groups: shared, rest: alone } = partitionChecks(unalike, check => detailOf(check) ? { key: detailOf(check)!, value: detailOf(check)! } : null, 2);
-      return alone.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}${failedAgain(check)}`)).concat(groups.map(({ value: step, checks: hit }) => ({
-          key: sharedBuildKey(step), title: `Diagnostic failure on main: ${step} (${hit.length} cases)`,
-          description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}${failedAgain(hit[0]!)}`,
-        })), paired.map(({ value: { base, key }, checks: hit }) => {
-          for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
-          const label = hit.length === 1 ? 'check' : 'checks';
-          return {
-            key, title: `Diagnostic failure on main: ${base} (${hit.length} ${label})`,
-            description: `${context} failed ${hit.length} ${label} of one test, ${base}: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; one fix at its cause repairs them all.${loadLine(hit)}${formatOutput(hit[0]!)}${failedAgain(hit[0]!)}`,
-          };
-        }), tests.map(({ value: base, checks: hit }) => {
-          const key = sharedTestKey(base);
-          for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
-          return {
-            key, title: `Diagnostic failure on main: ${base} (${hit.length} checks)`,
-            description: `${context} failed ${hit.length} checks of one test, ${base}: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; one fix at its cause repairs them all.${loadLine(hit)}${formatOutput(hit[0]!)}${failedAgain(hit[0]!)}`,
-          };
-        }), shared.map(({ value: assertion, checks: hit }) => {
-          const key = sharedAssertionKey(assertion);
-          for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
-          return {
-            key, title: `Diagnostic failure on main: ${hit.length} cases fail one assertion`,
-            description: `${context} failed ${hit.length} cases on one assertion: ${hit.join(', ')}: ${assertion}. It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}${failedAgain(hit[0]!)}`,
-          };
-        }));
+      const repairs = alone.map(check => {
+        const detail = detailOf(check);
+        const failure = checkFailure('diagnostic', check, `${context} failed ${check}${detail ? `: ${detail}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}${failedAgain(check)}`);
+        const key = ongoingRepair(check);
+        if (key) {
+          record.diagnosticFailures![check].filedKey = key;
+          failure.key = key;
+        }
+        return failure;
+      });
+      const group = (key: string, hit: string[], title: string, description: string) => {
+        for (const check of hit) record.diagnosticFailures![check].filedKey = key;
+        repairs.push({ key, title: `Diagnostic failure on main: ${title}`, description: `${context} ${description}${loadLine(hit)}${formatOutput(hit[0])}${failedAgain(hit[0]!)}` });
+      };
+      for (const { value: step, checks: hit } of groups) {
+        group(sharedBuildKey(step), hit, `${step} (${hit.length} cases)`,
+          `failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}. ${detailOf(hit[0])}. It never blocks a gate or a merge; fix it at its cause.`);
+      }
+      for (const { value: { base, key }, checks: hit } of [...paired, ...tests]) {
+        const count = `${hit.length} ${hit.length === 1 ? 'check' : 'checks'}`;
+        const detail = detailOf(hit[0]);
+        group(key, hit, `${base} (${count})`,
+          `failed ${count} of one test, ${base}: ${hit.join(', ')}.${detail ? ` First failure: ${detail}.` : ''} It never blocks a gate or a merge; one fix at its cause repairs them all.`);
+      }
+      for (const { value: assertion, checks: hit } of shared) {
+        group(sharedAssertionKey(assertion), hit, `${hit.length} cases fail one assertion`,
+          `failed ${hit.length} cases on one assertion: ${hit.join(', ')}: ${assertion}. It never blocks a gate or a merge; fix it at its cause.`);
+      }
+      return repairs;
     },
     hit => `${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''}${loadLine(hit)}${formatOutput(hit[0]!)}`,
   );
