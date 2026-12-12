@@ -46,6 +46,10 @@ function feature(key: string, head = H): Work {
 
 const review = (verdict: ProductReview['verdict'], head = H, findings = 'The wording on the settings screen is not where a user would look.'): ProductReview =>
   ({ sha: head, baseSha: B, verdict, reviewer: 'product-reviewer', findings, screenshots: [`/preview/shots/${verdict}.png`], at });
+const codeApproved = (work: Work): Work => {
+  work.observation!.reviews = [{ id: 1, reviewer: 'code-reviewer', state: 'APPROVED', sha: work.candidate!.sha, submittedAt: at }];
+  return work;
+};
 
 const reviewGate = (work: Work) => evaluate(work, [work], new Date()).gates.find(gate => gate.name === 'review')!;
 
@@ -142,13 +146,13 @@ test('unit:product-review-gates-features — the loop launches the product revie
   // No previewable application, no passed trial: the repository GY-2989's rework named, where the
   // old served-wait deadlocked against the review gate it waits behind. The launch happens all the
   // same — the reviewer walks the served app against the head's diff.
-  const item = feature('GY-20');
+  const item = codeApproved(feature('GY-20'));
   item.preview = null; item.gates = [];
-  // The request is raised beside the code review's the moment the head is eligible.
+  // Once code review approved the head and its Builder check passed (GY-5812), the product request opens.
   reconcileAutoDispatch(item, [item], new Date());
   assert.equal(item.autoDispatch?.product?.state, 'requested', 'a user-facing feature requests its product review');
   assert.equal(productReviewNeed(item).needed, true);
-  assert.ok(item.autoDispatch?.review, 'the code review request stands as it always has; its launch waits for the merge');
+  assert.equal(item.autoDispatch?.review, null, 'code review is already approved before product review starts');
 
   const launches: { work: string; sha: string }[] = [];
   const fleet = registryFixture(config.hostId, ['claude'], ['reviewer']);
@@ -187,14 +191,14 @@ test('unit:product-review-gates-features — the loop launches the product revie
   assert.equal(reviewGate(item).passed, true);
 
   // A change request cancels the request for this head — the next head is requested afresh.
-  const rework = feature('GY-21');
+  const rework = codeApproved(feature('GY-21'));
   reconcileAutoDispatch(rework, [rework], new Date());
   rework.productReview = review('changes-requested');
   reconcileAutoDispatch(rework, [rework], new Date());
   assert.equal(rework.autoDispatch!.product, null);
   assert.equal(rework.autoDispatch!.history.at(-1)?.state, 'cancelled');
   // A reject does the same: no session is asked for a head a reject has answered.
-  const rejected = feature('GY-22');
+  const rejected = codeApproved(feature('GY-22'));
   reconcileAutoDispatch(rejected, [rejected], new Date());
   rejected.productReview = review('rejected');
   reconcileAutoDispatch(rejected, [rejected], new Date());
@@ -237,7 +241,7 @@ test('unit:product-review-gates-features — the loop drives each verdict from a
 
   const held = feature('GY-30');
   assert.equal(reviewGate(held).passed, false, 'before its verdict the head is held');
-  const approvedItem = feature('GY-31');
+  const approvedItem = codeApproved(feature('GY-31'));
   const approved = await drive(approvedItem, 'approved');
   assert.deepEqual(approved.launches, [H], 'the stubbed reviewer is launched once for the head');
   assert.equal(approved.next.launched.length, 0, 'a judged head launches no second reviewer');
@@ -245,14 +249,14 @@ test('unit:product-review-gates-features — the loop drives each verdict from a
   assert.equal(approved.rework, null, 'an approval returns nothing to a worker');
   assert.notEqual(approved.action?.kind, 'request-rework');
 
-  const changes = feature('GY-32');
+  const changes = codeApproved(feature('GY-32'));
   const changed = await drive(changes, 'changes-requested');
   assert.deepEqual(changed.launches, [H]);
   assert.equal(reviewGate(changes).passed, false, 'a change request holds the head');
   assert.equal(changed.action?.kind, 'request-rework', 'the loop returns the head to rework');
   assert.match(changed.rework?.reason ?? '', /product review requested changes on aaaaaaaaaaaa: The wording on the settings screen is not where a user would look/, 'with the findings');
 
-  const rejected = feature('GY-33');
+  const rejected = codeApproved(feature('GY-33'));
   const refused = await drive(rejected, 'rejected');
   assert.deepEqual(refused.launches, [H]);
   assert.equal(reviewGate(rejected).passed, false, 'a rejected head never merges');
@@ -269,7 +273,7 @@ test('unit:product-review-gates-features — the loop drives each verdict from a
 
 test('unit:product-review-gates-features — a failed product reviewer attempt stays pinned in the review ledger while its product request is open, so its retries stay counted', async () => {
   const { releaseClosedRequests } = await import('../src/reviewer.js');
-  const item = feature('GY-40');
+  const item = codeApproved(feature('GY-40'));
   reconcileAutoDispatch(item, [item], new Date());
   const request = item.autoDispatch!.product!;
   const attempt = { id: randomUUID(), key: 'GY-40', pr: 0, sha: H, baseSha: B, policyRevision: 1, profile: 'product-reviewer', agentName: 'product-reviewer', pane: null, sessionDirectory: '/s', requestedAt: at, tokenExpiresAt: at, requestId: request.id, state: 'failed' as const };
