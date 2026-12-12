@@ -41,8 +41,8 @@ test('unit:onboarding-first-merge-pinned — a writable directory under /var/tmp
 });
 
 // GY-5806: the daily run's real Builder runs with no supervisor, so nothing writes its run log. When its
-// provider refused (Z.AI: HTTP 429, code 1302) the cause was on the run's stderr alone, and the
-// real Builder's first merge read "The Builder run failed: no output".
+// provider refused (HTTP 429, code 1302) the cause was on the run's stderr alone, and the real
+// Builder's first merge read "The Builder run failed: no output".
 const commit = 'a'.repeat(40);
 /** The onboarding Builder on one Claude account under `scratch`; `headless` is how its run is launched. */
 const builderOn = (scratch: string, home: string, headless: HeadlessExec) => realBuilder(scratch,
@@ -62,8 +62,7 @@ test('unit:onboarding-first-merge-pinned — a Builder run its provider refuses 
   // The daily record as src/onboarding-time.ts composes it: the stand-in's run, then the real Builder's.
   const store = await withDatabase('onboarding_builder_refused');
   await store.init();
-  let standIn: OnboardingRun, real: OnboardingRun;
-  let started: number;
+  let standIn: OnboardingRun, real: OnboardingRun, started: number;
   try {
     standIn = await measureOnboarding(store, { scratch: join(scratch, 'stand-in'), commit });
     started = Date.now();
@@ -73,7 +72,7 @@ test('unit:onboarding-first-merge-pinned — a Builder run its provider refuses 
   assert.equal(standIn.result, 'passed', 'the scratch install itself connects, starts and merges');
   assert.ok(Date.now() - started > workerStartupMs, 'the Builder\'s run outlived its startup watch, so its end is the one its run settled on');
 
-  // The incident's run: its refusal on stderr, nothing on stdout and no run log.
+  // The incident's shape: its refusal on stderr, nothing on stdout and no run log.
   const [id] = await readdir(workerRunsDirectory(scratch)), directory = join(workerRunsDirectory(scratch), id!);
   assert.equal(await readFile(join(directory, 'stdout.jsonl'), 'utf8'), '', 'the runtime printed nothing on stdout');
   assert.ok(!((await readdir(directory)).includes('log.jsonl')), 'a run without a supervisor writes no run log');
@@ -104,4 +103,6 @@ test('unit:onboarding-first-merge-pinned — a failed Builder run reports the la
   assert.equal(await failedRun(['API Error: 429', 'Rate limit reached for requests'], 'claude exited with code 1'), 'The Builder run failed: Rate limit reached for requests');
   assert.equal(await failedRun([], 'claude ran past its 25-minute bound and was killed'), 'The Builder run failed: claude ran past its 25-minute bound and was killed');
   assert.equal(await failedRun([], ''), 'The Builder run failed: no output');
+  // Its inverse: a run that ended well reports no failure.
+  assert.equal(await builderOn(scratch, home, async () => '{"type":"result","result":"Done"}')(scratch, 'the request'), undefined);
 });
