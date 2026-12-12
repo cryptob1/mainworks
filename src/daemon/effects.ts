@@ -50,7 +50,7 @@ export interface DaemonEffects {
   architecture?: import('./architecture-step.js').ArchitectureEffects;
   inventory?: () => Promise<SessionInventory>;
   /** The coordination read: the work snapshot, one GET. */
-  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; epoch?: number; host: string; state: string }[] }>;
+  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; head?: string; epoch?: number; host: string; state: string }[] }>;
   /** Full session history, read only to recover ownership of leftover panes omitted by coordination. */
   sessionHistory?: (work: Work) => Promise<SessionHandle[]>;
   /** Herdr's agent inventory: an empty list when Herdr cannot be read. */

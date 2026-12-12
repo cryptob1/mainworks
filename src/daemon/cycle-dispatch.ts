@@ -21,7 +21,7 @@ import { backedOffAccounts, canaryOffer, canaryVerdict, profileHealth, recordLau
 import { lastIdleStoppedOwner } from '../model/attempt-bound.js';
 import { pinnedInstall, repinRuntime, type CanaryOffer } from '../model/registry.js';
 import { snapshotLedger } from './cycle-merge-writer.js';
-import { awaitsMerge } from '../model/merge-queue.js';
+import { awaitsMerge, isBaseRepair, isGateRepair, isHotfix } from '../model/merge-queue.js';
 import { heavyJobsDirectory, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
 import { earlyExitKey, launchObservationExit } from './worker-launch-health.js';
 import { hostWaiting, pressureWaiting } from './cpu-pressure.js';
@@ -58,17 +58,27 @@ export const latestLoadWait = (actions: Partial<Record<string, DaemonAction>> | 
 const refusalsLogged = new WeakMap<DaemonState, Set<string>>();
 /** The dispatch step: the install's own scope, then each person's under that person's master state (GY-3037). */
 export async function dispatchStep(cycle: Cycle) {
-  await dispatchScope(cycle);
+  const { snapshot, clock } = cycle;
+  const queue = testQueueStatus(snapshot.work, cycle.state.mergeWriter, cycle.state.hosts, clock, undefined, snapshot.workerVerifications);
+  const occupied = queue.count + queue.builderChecks;
+  // With an empty test queue, already-ready Builders can use the whole session pool.
+  const admission = { limit: queue.limit, occupied, launches: occupied ? queue.limit - occupied : Infinity };
+  await dispatchScope(cycle, admission);
   if (cycle.config.forPerson) return;
   const { config, state, effects } = cycle;
   for (const person of config.people ?? []) {
     const scopedConfig = { ...config, forPerson: person, masterAgentName: sessionName(config.masterAgentName, person) };
     state.personalMasters[person] ??= emptyMasterSession();
     const scopedState = { ...state, get master() { return state.personalMasters[person]; }, set master(value) { state.personalMasters[person] = value; } };
-    await dispatchScope({ ...cycle, config: scopedConfig, state: scopedState, effects: { ...effects, release: undefined, dispatchTick: undefined, masterSession: effects.personalMasterSession?.(scopedConfig), persist: () => effects.persist(state) } });
+    await dispatchScope({ ...cycle, config: scopedConfig, state: scopedState, effects: { ...effects, release: undefined, dispatchTick: undefined, masterSession: effects.personalMasterSession?.(scopedConfig), persist: () => effects.persist(state) } }, admission);
   }
 }
-async function dispatchScope(cycle: Cycle) {
+// Only first starts consume room. Resuming a prior assignment finishes work already in flight.
+const freshBuilder = (item: Work) => item.epoch === 0 && !item.reworkRequested && !item.yardRepair
+  && !(item.priority === 0 && (isBaseRepair(item) || isGateRepair(item) || isHotfix(item)));
+type Admission = { limit: number; occupied: number; launches: number };
+
+async function dispatchScope(cycle: Cycle, admission: Admission) {
   const { config, state, effects, snapshot, clock, herdr, credentials, launcher } = cycle;
   const registry = await readRegistry(cycle);
   const allowed = workersAllowed(config, registry);
@@ -90,7 +100,7 @@ async function dispatchScope(cycle: Cycle) {
   if (!writing.has(scope)) {
     writing.add(scope);
     let timer: NodeJS.Timeout | undefined;
-    const writes = dispatchWrites(cycle, allowed, identity, registry)
+    const writes = dispatchWrites(cycle, allowed, identity, registry, admission)
       .catch(error => cycle.log(`[mainworks-master] cycle ${state.cycle}: the dispatch step's control-plane writes failed and run again next cycle: ${message(error)}`))
       .finally(() => writing.delete(scope));
     try { await Promise.race([writes, new Promise(resolve => { timer = setTimeout(resolve, writeWaitMs); })]); }
@@ -108,6 +118,7 @@ async function dispatchScope(cycle: Cycle) {
     standing.add(line);
   };
   const claimable = dispatchSort(open.filter(item => {
+    if (freshBuilder(item) && admission.launches <= 0) return false;
     try { assertDispatchable(item, snapshot.work, snapshot.now); return true; }
     catch (error) {
       if (message(error).startsWith('Dispatch blocked by exclusive resources')) for (const held of resourceConflicts(item, snapshot.work, clock)) refused(item, held.resource, held.key);
@@ -173,6 +184,7 @@ async function dispatchScope(cycle: Cycle) {
   holdLeadLaunches(hostWaiting(state));
   const cpuWaitingLine = pressureWaiting(state) ?? undefined;
   if (!state.diskHeadroom && !cpuWaitingLine && !refusedRoles.has('worker')) for (const item of claimable) {
+    if (freshBuilder(item) && admission.launches <= 0) continue;
     const holder = launched.find(other => sharedResources(item, other).length);
     if (holder) { refused(item, sharedResources(item, holder)[0]!, holder.key); continue; }
     const incident = state.actions[earlyExitKey(item)], key = dispatchKey(item);
@@ -246,6 +258,7 @@ async function dispatchScope(cycle: Cycle) {
         }
       } finally { settled(); }
     });
+    if (freshBuilder(item)) admission.launches--;
     launched.push(item);
   }
   if (effects.askHumanProof) for (const item of open) for (const proof of dueHumanProofs(item)) {
@@ -327,7 +340,7 @@ async function tendMaster(cycle: Cycle, open: Work[], registry: Parameters<typeo
 const dispatchWriting = new WeakMap<DaemonState['actions'], Set<string>>();
 
 /** The dispatch step's control-plane writes: release cleared holds (GY-4917), fill the pipeline from backlog (GY-2991), apply reworks. */
-async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: string; role: 'operator-agent' } | undefined, registry: Awaited<ReturnType<typeof readRegistry>>) {
+async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: string; role: 'operator-agent' } | undefined, registry: Awaited<ReturnType<typeof readRegistry>>, queue: Admission) {
   const { config, state, effects, snapshot, clock } = cycle;
   // GY-5611: put back each registry stopgap whose item is live, by the hold's own check.
   if (effects.restoreStopgap && !config.forPerson) for (const stopgap of registry?.stopgaps ?? []) {
@@ -353,18 +366,20 @@ async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: str
   }
   if (effects.release) {
     let pipelineRoom = allowed - snapshot.work.filter(item => inPipeline(item, snapshot.work, clock)).length;
-    const queue = testQueueStatus(snapshot.work, state.mergeWriter, state.hosts, clock, undefined, snapshot.workerVerifications);
-    let queued = queue.count, queueRoom = queue.limit - queued;
+    // Reserve room for already-ready first starts. Charge the shared budget only at launch.
+    const ready = snapshot.work.filter(item => freshBuilder(item) && !item.hold && !item.blocker && inPipeline(item, snapshot.work, clock)).length;
+    let queueRoom = queue.limit - queue.occupied - ready;
     let landsAloneInFlight = snapshot.work.some(item => item.landsAlone && inPipeline(item, snapshot.work, clock));
     for (const item of releasableBacklog(snapshot.work, identity)) {
       const ledger = item.landsAlone ? snapshotLedger(snapshot.work) : null;
       const busyInTestOrMerge = !!ledger && (snapshot.work.some(other => other.id !== item.id && other.stage !== 'done'
         && (other.stage === 'test' || other.stage === 'acceptance' || other.stage === 'merge' || awaitsMerge(other, ledger)))
         || activeMergeEntries(snapshot.work, state.mergeWriter, item.id).length > 0);
-      if (!item.yardRepair && (landsAloneInFlight || pipelineRoom <= 0 || queueRoom <= 0 || busyInTestOrMerge)) continue;
+      if (!item.yardRepair && (landsAloneInFlight || pipelineRoom <= 0 || (freshBuilder(item) && queueRoom <= 0) || busyInTestOrMerge)) continue;
       if (resourceConflicts(item, snapshot.work, clock).length || snapshot.work.some(other => other.id !== item.id && other.stage !== 'done' && other.ready && sharedResources(item, other).length)) continue;
       const filled = snapshot.work.filter(entry => inPipeline(entry, snapshot.work, clock)).length;
       await tryNote(cycle, `release:${item.id}:${item.revision}`, 'judgement', item.key, async () => {
+        const queued = queue.limit - queueRoom;
         const overCap = !!item.yardRepair && (pipelineRoom <= 0 || queueRoom <= 0 || landsAloneInFlight);
         const governing = queueRoom <= pipelineRoom ? `test-queue limit (${queued} of ${queue.limit} queued)` : `worker-concurrency limit (${filled} of ${allowed} in flight)`;
         const reason = overCap
@@ -373,7 +388,11 @@ async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: str
         const released = await effects.release!(item, reason) as Work | undefined;
         const index = snapshot.work.findIndex(entry => entry.id === item.id);
         if (index >= 0 && released && typeof released === 'object' && 'ready' in released) snapshot.work[index] = released;
-        if (!item.yardRepair) { pipelineRoom -= 1; queueRoom -= 1; queued += 1; if (item.landsAlone) landsAloneInFlight = true; }
+        if (!item.yardRepair) {
+          pipelineRoom--;
+          if (freshBuilder(item)) queueRoom--;
+          if (item.landsAlone) landsAloneInFlight = true;
+        }
         return overCap
           ? `Released yard repair ${item.key} past the pipeline cap: ${filled}/${allowed} in flight, ${queued}/${queue.limit} test queue, and every dependency is done`
           : `Released ${item.key} to keep the pipeline full under the ${governing}: ${filled}/${allowed} in flight, ${queue.limit - queueRoom}/${queue.limit} test queue, and every dependency is done`;
