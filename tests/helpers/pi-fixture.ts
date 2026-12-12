@@ -12,8 +12,8 @@ import { temporaryDirectory } from './temp-dirs.js';
 
 export type PiAccountSpec = { name: string; home: string | null; key?: { file: string; variable: string }; enabled?: boolean; maxSessions?: number | null };
 export type PiRegistryOptions = {
-  host: string; accounts?: PiAccountSpec[]; model?: { name: string; id: string }; role?: FleetRoleName; roleAccounts?: string[]; concurrency?: number;
-  binDir?: string; pathEnv?: string; reason?: string; extraRuntimes?: string[]; extraModels?: { name: string; id: string }[];
+  host: string; accounts?: PiAccountSpec[]; model?: { name: string; id: string; capability?: { tier: 'frontier' | 'strong' | 'fast' } }; role?: FleetRoleName; roleAccounts?: string[]; concurrency?: number;
+  binDir?: string; pathEnv?: string; reason?: string; extraRuntimes?: string[]; extraModels?: { name: string; id: string; capability?: { tier: 'frontier' | 'strong' | 'fast' } }[];
   extraAccounts?: { name: string; runtime: string; model: string; credential: { host: string; home: string | null } }[];
 };
 export type PiHomeOptions = { dir?: string; label?: string; authKey?: string | null; keyFile?: string | null; silent?: boolean };
