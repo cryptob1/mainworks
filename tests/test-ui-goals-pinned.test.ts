@@ -2,16 +2,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTests } from './helpers/run-tests.js';
 
-// GY-5807: GY-5729 renamed the goal review's refusal to 'the milestone reviewer named no reading of the outcome on the live
-// pages' (the dashboard says Milestone since GY-5356), but e2e:ui-goals GY-5430 still expected 'the goal reviewer …', so the
-// batch gate failed on every run. The spec now expects the reason the review gives; this runs that test through the real route.
-test('unit:test-ui-goals-pinned — a milestone review naming no reading refuses with the reason the review gives', { timeout: 300_000 }, async () => {
+// GY-5807: keep this full delayed-read workload separate from the crowded-goals workload.
+// Together they take 335 s and the trial kills their file at 300 s; each fits independently.
+// GY-5593: the batch gate on 7fb54dc55bc2 failed e2e:ui-goals twice on a loaded host. A test opened a goal and checked its
+// Milestone regions within expect's 5000 ms while the real plane's reads were still on their way: the goal's done items, then
+// its anchor item, whose why is the Target and decides the Outcome check. GY-5430 also reloaded right after its sign-in link,
+// before the link's code was exchanged (the code leaves the address bar at once), so the page reopened on the sign-in form.
+// Every goal the spec opens now goes through openGoal, which waits for both reads to be answered, and GY-5430 waits for the
+// dashboard before it reloads. No assertion or timeout changed. The spec's seam holds each page load, sign-in exchange, goal
+// read and item read 5.5 s (BROWSER_BURST_LATE_LOAD_MS), so every race happens on every run.
+test('unit:test-ui-goals-pinned — an opened goal\'s facts and review, and a reload after a sign-in link, hold when the plane answers after 5 s', { timeout: 600_000 }, async () => {
+  const late = 5500;
   const result = await runTests({
     browser: true,
-    args: ['browser-tests/ui-goals.spec.ts', '--grep', 'GY-5430', '--reporter=line', '--retries=0'],
+    args: ['browser-tests/ui-goals.spec.ts', '--grep', 'AC-1/2/3|GY-5220|GY-5243|GY-5430|GY-5455', '--reporter=line', '--retries=0'],
+    environment: { ...process.env, BROWSER_BURST_LATE_LOAD_MS: String(late) },
     stdio: 'pipe',
   });
   const output = `${result.stdout}\n${result.stderr}`;
+  const held = (kind: string) => output.split(`ui-goals: late ${kind} ${late} ms`).length - 1;
+  assert.ok(held('page load') >= 10, `each test's page loads and reloads are held:\n${output}`);
+  assert.ok(held('sign-in exchange') >= 4, `each test's sign-in link has its exchange held:\n${output}`);
+  assert.ok(held('goal read') >= 12, `the goals each test opens have their reads held:\n${output}`);
+  assert.ok(held('item read') >= 10, `each opened goal's anchor read is held:\n${output}`);
   assert.equal(result.code, 0, output);
-  assert.match(result.stdout, /\b1 passed\b/, output);
+  assert.match(result.stdout, /\b5 passed\b/, output);
 });
