@@ -410,8 +410,11 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     const loginUnavailable = !ok && isLoginUnavailableMessage(output);
     const remoteTarget = early ? early.host : lateHost;
     // GY-5833: the session's last line says no machine had room, so nothing started: no fault of the host, the account or the item.
+    // GY-5833: the session's last line says no machine had room, so nothing started: no fault of the host, the account or the item.
     const room = !ok && remoteTarget ? noRoomReason(output.trimEnd().split('\n').at(-1) ?? '') : null;
-    const hostFault = room ? null : !ok && !signedOut && !loginUnavailable && remoteTarget ? classifyRemoteLaunchFault(output.trim() ? output : (containedStep?.error ?? '')) : null;
+    // A session that outlived its start watch and then found no room was released by its own supervisor as no attempt; nothing else is read from it.
+    if (!early && room) { await settleReservation?.(`the ${launch.kind} launch on ${remoteTarget} found no room, so no session started`); return; }
+    const hostFault = !ok && !signedOut && !loginUnavailable && remoteTarget ? classifyRemoteLaunchFault(output.trim() ? output : (containedStep?.error ?? '')) : null;
     if (!early && hostFault && remoteTarget) {
       await coolSessionHost(remoteTarget, hostFault.cooldownReason, undefined, { durationMs: remoteLaunchCooldownMs, step: hostFault.stepLabel }).catch(() => {});
       await settleReservation?.(`the ${launch.kind} worker launch on ${remoteTarget} failed during ${hostFault.stepLabel}`);
@@ -420,9 +423,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     if (!early && !ok && containedStep && !signedOut && !loginUnavailable) await postContainedStepFailure(config, work, { ...containedStep, step: 'worker', sha: work.candidate?.sha ?? null }).catch(() => {});
     const check = () => (limitCheck ??= loginUnavailable ? Promise.resolve(null) : checkStoppedLimit(output, ok));
     if (!early) {
-      // GY-5833: a session that outlived its start watch and then found no room was released by its own supervisor as no attempt.
       await check().catch(() => null);
-      await settleReservation?.(room ? `the ${launch.kind} launch on ${remoteTarget} found no room, so no session started` : `the ${launch.kind} worker run ended`);
+      await settleReservation?.(`the ${launch.kind} worker run ended`);
       return;
     }
     try {

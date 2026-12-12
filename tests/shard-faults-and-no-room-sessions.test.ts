@@ -286,13 +286,14 @@ before(async () => {
 });
 after(async () => { await workers.stop(); });
 
-/** The loop's judgement of one ended session of `item`, read as late as a busy cycle might: nothing, for a session that never started. */
-async function judgedLate(item: Work, outcome: string) {
+/** The loop's judgement of one ended session of `item`, read as late as a busy cycle might and even without its run log: nothing, for a session that never started. */
+async function judgedLate(item: Work, outcome: string, runLog = true) {
   const config = await loadMasterConfig(workers.root), state = loopState(config);
   const recorded = item.sessions!.find(entry => entry.id.endsWith(`:${item.epoch}`))!;
   assert.ok(recorded, 'the loop holds the launch\'s session');
   const session = { ...recorded, state: 'finished' as const, outcome, startedAt: new Date(Date.now() - 10 * 60_000).toISOString() };
-  const effects = daemonEffects(workers.root, config, { snapshot: async () => ({ work: [item], now: new Date().toISOString() }), mutate: async () => { throw new Error('unexpected mutation'); } });
+  const production = daemonEffects(workers.root, config, { snapshot: async () => ({ work: [item], now: new Date().toISOString() }), mutate: async () => { throw new Error('unexpected mutation'); } });
+  const effects = runLog ? production : { ...production, sessionScreen: async () => null };
   const failure = await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, item, session);
   return { failure, actions: Object.keys(state.actions), failures: Object.keys(state.failureRuns), cooldowns: Object.keys(state.launchCooldowns) };
 }
@@ -365,5 +366,8 @@ test(`${proof} — AC-2: a session that finds no room after its launch outlived 
   assert.deepEqual(attemptsOf(item), [], 'the attempt counts as none');
   assert.equal(await sessionCooldown(hosts.target('msi'), hosts.file), null, 'a full machine is not paused');
   assert.deepEqual(await releases(work.id), [{ not_started: 'true', cause: 'Watch supervisor ended attempt 1: gy-compute@msi has no free session slot. The attempt did not start' }]);
-  assert.deepEqual(await judgedLate(item, 'claude exited with code 76: gy-compute@msi has no free session slot. The lead host is full, so this attempt waits for room on a compute host.'), { failure: null, actions: [], failures: [], cooldowns: [] }, 'read late, the ended session is no lease loss and no launch failure');
+  const outcome = 'claude exited with code 76: gy-compute@msi has no free session slot. The lead host is full, so this attempt waits for room on a compute host.';
+  const nothing = { failure: null, actions: [], failures: [], cooldowns: [] };
+  assert.deepEqual(await judgedLate(item, outcome), nothing, 'read late, the ended session is no lease loss and no launch failure');
+  assert.deepEqual(await judgedLate(item, outcome, false), nothing, 'nor with its run log gone, as after a loop restart');
 });

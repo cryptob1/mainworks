@@ -6,7 +6,7 @@ import { resumeExitWindowMs } from '../master/session-resume.js';
 import { launchStartMs } from '../master/launch.js';
 import type { HeadlessWorkerExit } from '../master/dispatch.js';
 import { redactString } from '../redaction.js';
-import { noRoomEnding } from '../model/capacity.js';
+import { noRoomEnding, noRoomExit } from '../model/capacity.js';
 import { loadWaitPhrase } from '../remote-session.js';
 import type { Cycle } from './cycle.js';
 import { record } from './effects.js';
@@ -51,7 +51,8 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   }
   const screen = await Promise.resolve().then(() => effects.sessionScreen?.(session)).catch(() => null) ?? '';
   // GY-5833: a session that found no machine with room started nothing, and its release counts as no attempt: it is no launch failure of its account and no lease loss.
-  if (screen.includes(noRoomEnding) || !!session.outcome?.includes(loadWaitPhrase)) return null;
+  const outcome = session.outcome ?? '';
+  if (screen.includes(noRoomEnding) || outcome.includes(loadWaitPhrase) || new RegExp(`exited with code ${noRoomExit}\\b`).test(outcome)) return null;
   const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
   // A clean exit is read from its last lines only: a sign-out it printed while working stays in its tail.
   const cleanExit = exit?.[2] === '0';
