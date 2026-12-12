@@ -18,14 +18,14 @@ const idleMs = 60_000;
  * process has committed a write since it was taken, so an item just created is on the next board read.
  */
 const fleets = new WeakMap<object, { at: number; commits: number; version: string | null; work: Promise<Work[]> }>();
-export async function tickFleet(store: { fleet(): Promise<Work[]>; commits: number; workVersion?(): Promise<string> }, now = Date.now(), options: { workVersion?: boolean } = {}): Promise<Work[]> {
+export async function tickFleet(store: { fleet(): Promise<Work[]>; commits: number; workVersion?(): Promise<string> }, now = Date.now()): Promise<Work[]> {
   if (statusRefreshOff()) return store.fleet();
-  // GY-5821: a board read must see a seed written straight into the database, which does not advance this process's `commits`.
-  const version = options.workVersion && store.workVersion ? await store.workVersion() : undefined;
+  // GY-5821: a seed or another process writing straight into the database does not advance this process's `commits`.
+  const version = store.workVersion ? await store.workVersion() : null;
   const held = fleets.get(store);
-  if (held && now - held.at < statusRefreshMs && held.commits === store.commits && (version === undefined || held.version === version)) return held.work;
+  if (held && now - held.at < statusRefreshMs && held.commits === store.commits && held.version === version) return held.work;
   const work = store.fleet();
-  fleets.set(store, { at: now, commits: store.commits, version: version ?? held?.version ?? null, work });
+  fleets.set(store, { at: now, commits: store.commits, version, work });
   work.catch(() => { if (fleets.get(store)?.work === work) fleets.delete(store); });
   return work;
 }

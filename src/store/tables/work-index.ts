@@ -80,9 +80,7 @@ const criteria = `SELECT
 /** The projection itself: one upsert per document, read as `d.document`. */
 // A malformed time reads as none rather than failing the write that carried it. Matched, not
 // caught: an exception handler per value would open a subtransaction for every action row.
-const projection = `-- GY-5821: every work-item write advances this, from any process, so a shared fleet read can notice a seed written straight into the database.
-CREATE SEQUENCE IF NOT EXISTS work_items_change_seq;
-CREATE OR REPLACE FUNCTION mainworks_timestamptz(value text) RETURNS timestamptz LANGUAGE sql STABLE AS $work_index$
+const projection = `CREATE OR REPLACE FUNCTION mainworks_timestamptz(value text) RETURNS timestamptz LANGUAGE sql STABLE AS $work_index$
   SELECT CASE WHEN value ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN value::timestamptz END $work_index$;
 CREATE OR REPLACE FUNCTION mainworks_number(value jsonb) RETURNS numeric LANGUAGE sql IMMUTABLE AS $work_index$
   SELECT CASE WHEN jsonb_typeof(value) = 'number' THEN (value #>> '{}')::numeric END $work_index$;
@@ -118,7 +116,7 @@ ON CONFLICT (id) DO UPDATE SET number = EXCLUDED.number, key = EXCLUDED.key, sta
   attempts = EXCLUDED.attempts, touched_at = EXCLUDED.touched_at, closed = EXCLUDED.closed, sessions = EXCLUDED.sessions, criteria = EXCLUDED.criteria
 $work_index$;
 CREATE OR REPLACE FUNCTION mainworks_work_index_sync() RETURNS trigger LANGUAGE plpgsql AS $work_index$
-BEGIN PERFORM nextval('work_items_change_seq'); PERFORM mainworks_index_work(NEW.id, NEW.number, NEW.document); RETURN NULL; END $work_index$;`;
+BEGIN PERFORM mainworks_index_work(NEW.id, NEW.number, NEW.document); RETURN NULL; END $work_index$;`;
 /** GY-3757: \`status GY-N\` and the item page find the item by display key in one probe. */
 const keyIndex = 'CREATE INDEX IF NOT EXISTS work_index_key ON work_index(key);';
 /** GY-3945: open-work reads (\`observationWork\`, \`/api/human-requests\`) read only non-done items in number order. */

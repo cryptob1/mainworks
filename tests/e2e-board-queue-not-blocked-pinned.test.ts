@@ -109,11 +109,12 @@ test('unit:e2e-board-queue-not-blocked-pinned — seed script populates the merg
 
 // GY-5821: the post-verify sweep failed e2e:board-queue-not-blocked at its board step with the queued heads
 // missing from groups.moving. The case's seed writes the work straight into the serve's database, as every e2e
-// seed does, while /api/board answered the fleet read shared within the 5 s status-refresh tick. A reader that
-// had taken the board just before the seed kept its empty fleet for the rest of the tick, so the seed was
-// invisible. This takes the real entrypoint — the HTTP board route with the refresher on — primes that read,
-// writes through scripts/e2e-seed-merge-queue.mjs, and reads the board again at once.
-test('unit:e2e-board-queue-not-blocked-pinned — the board sees the merge queue a seed writes straight into the database', { timeout: 60_000 }, async () => {
+// seed does, while /api/board answered the fleet read shared within the 5 s status-refresh tick. A reader (or
+// startup's measureFlowAtStart / status refresh) that had taken the fleet just before the seed kept its empty
+// fleet for the rest of the tick, so the seed was invisible. This takes the real entrypoint — the HTTP server
+// with the refresher on — primes that read, tests reuse while unchanged, a single-row direct insert, the real
+// scripts/e2e-seed-merge-queue.mjs seed, an in-place SQL update, a direct delete, and transient version-read failure.
+test('unit:e2e-board-queue-not-blocked-pinned — the board sees direct database writes, updates and deletes at once while reusing unchanged fleet reads', { timeout: 60_000 }, async () => {
   await withEnv({ MAINWORKS_STATUS_REFRESH: undefined }, async () => {
     const url = await databaseUrl('e2e-board-queue-not-blocked-fresh', { migrated: true });
     const dir = await temporaryDirectory('e2e-board-queue-not-blocked-fresh');
@@ -126,16 +127,60 @@ test('unit:e2e-board-queue-not-blocked-pinned — the board sees the merge queue
       await writeFile(join(dir, '.mainworks', 'e2e-serve-4391.json'), JSON.stringify({ databaseUrl: url }));
       const serving = await listen(server(new Engine(store), [{ id: 'operator', role: 'admin', token }]));
       close = serving.close;
-      const board = async () => (await (await fetch(`${serving.url}/api/board`, { headers: { Authorization: `Bearer ${token}` } })).json()) as { groups: { moving: Array<{ key: string; queue?: unknown }> } };
+      const headers = { Authorization: `Bearer ${token}` };
+      type BoardReply = { groups: { moving: Array<{ key: string; title: string; queue?: unknown }>; blocked: Array<{ key: string; title: string }>; backlog: Array<{ key: string; title: string }> } };
+      const board = async () => (await (await fetch(`${serving.url}/api/board`, { headers })).json()) as BoardReply;
 
+      let fleetReads = 0;
+      const realFleet = store.fleet.bind(store);
+      store.fleet = ((...args: Parameters<Store['fleet']>) => { fleetReads++; return realFleet(...args); }) as Store['fleet'];
+
+      // Prime the shared fleet read through /api/status (as startup or another tab does), then confirm /api/board reuses it while nothing changed.
+      const statusResponse = await fetch(`${serving.url}/api/status`, { headers });
+      assert.equal(statusResponse.status, 200);
+      assert.equal(fleetReads, 1, 'priming status takes one fleet read');
       assert.equal((await board()).groups.moving.find(entry => entry.key === 'GY-QUEUED-1'), undefined, 'the board starts with no queued head');
+      assert.equal(fleetReads, 1, 'an unchanged board read within the tick reuses the shared fleet read');
+
+      // A single-row direct insert on an empty database is visible at once.
+      const singleId = '5821a000-0000-4000-8000-000000000001';
+      const filed = '2026-01-01T00:00:00.000Z';
+      const single = {
+        id: singleId, key: 'GY-SINGLE', title: 'Single seeded item', description: 'Direct single-row insert.',
+        type: 'chore', priority: 2, dependencies: [], criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
+        policy: { checks: ['test'], review: true }, policyRevision: 1, revision: 1, stage: 'intake', stageEnteredAt: filed,
+        ready: false, epoch: 0, lease: null, workspaces: [], evidence: [], violations: [], blocker: null, reworkRequested: false,
+        nextAction: null, createdAt: filed, updatedAt: filed, gates: [],
+      };
+      await store.pool.query('INSERT INTO work_items(id, document) VALUES($1, $2)', [singleId, JSON.stringify(single)]);
+      assert.equal((await board()).groups.backlog.find(entry => entry.key === 'GY-SINGLE')?.title, 'Single seeded item', 'a single direct insert is seen immediately');
+
+      // Running the real merge-queue seed script is visible on /api/board immediately.
       execFileSync(process.execPath, ['--import', join(repo, 'node_modules', 'tsx', 'dist', 'loader.mjs'), join(repo, 'scripts', 'e2e-seed-merge-queue.mjs')], {
         cwd: dir,
         env: { ...process.env, TARGET_URL: 'http://127.0.0.1:4391' },
         stdio: 'pipe',
       });
-      const queued = (await board()).groups.moving.find(entry => entry.key === 'GY-QUEUED-1');
-      assert.deepEqual(queued?.queue, { position: 1, of: 3, ahead: 'GY-QFLIGHT', step: 'tests' });
+      const afterSeed = await board();
+      const queued1 = afterSeed.groups.moving.find(entry => entry.key === 'GY-QUEUED-1');
+      assert.deepEqual(queued1?.queue, { position: 1, of: 3, ahead: 'GY-QFLIGHT', step: 'tests' });
+      assert.equal((afterSeed.groups.moving.find(entry => entry.key === 'GY-QUEUED-2')?.queue as { position?: number } | undefined)?.position, 2);
+      assert.ok(afterSeed.groups.blocked.some(entry => entry.key === 'GY-QBLOCKED'));
+
+      // An in-place direct SQL update (same row count) and a direct delete (inverse action) are both seen immediately.
+      await store.pool.query("UPDATE work_items SET document = jsonb_set(document, '{title}', '\"Updated single item\"'::jsonb) WHERE id = $1", [singleId]);
+      assert.equal((await board()).groups.backlog.find(entry => entry.key === 'GY-SINGLE')?.title, 'Updated single item', 'an in-place direct update is seen immediately');
+      await store.pool.query('DELETE FROM work_items WHERE id = $1', [singleId]);
+      assert.equal((await board()).groups.backlog.find(entry => entry.key === 'GY-SINGLE'), undefined, 'a direct delete is seen immediately');
+
+      // A transient failure reading the work version does not poison the shared fleet read for the next caller.
+      const realVersion = store.workVersion.bind(store);
+      let failOnce = true;
+      store.workVersion = (async () => { if (failOnce) { failOnce = false; throw new Error('transient version read error'); } return realVersion(); }) as Store['workVersion'];
+      const failed = await fetch(`${serving.url}/api/board`, { headers });
+      assert.equal(failed.status, 500, 'a failed version check surfaces as an error instead of returning a stale board');
+      const recovered = await board();
+      assert.deepEqual(recovered.groups.moving.find(entry => entry.key === 'GY-QUEUED-1')?.queue, { position: 1, of: 3, ahead: 'GY-QFLIGHT', step: 'tests' });
     } finally {
       await close?.();
       await store.close();
