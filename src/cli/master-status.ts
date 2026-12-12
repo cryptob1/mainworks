@@ -190,7 +190,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   }), () => ({ notMoving: [] as NotMovingItem[], held: [] as HeldItem[] }));
   // GY-5720: the read names the settled-deliveries view in its own path. A caller that forwards no view header (a
   // stand-in answering by path alone) then still receives the closed items lead status counts.
-  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot?view=bounded') as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
+  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot?view=bounded') as Promise<{ work: Work[]; now: string; workerVerifications?: Awaited<ReturnType<typeof pendingWorkerVerifications>> }>).catch(error => {
     if (typeof error?.status === 'number') throw error;
     unreachable = error instanceof Error ? error.message : String(error);
     return { work: [] as Work[], now: new Date().toISOString(), workerVerifications: [] };
@@ -486,8 +486,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       const live = await liveSlots(heavyJobsDirectory());
       return { limit: heavyJobLimit(heavyJobsDirectory()), budget: budgetLine(heavyJobBudget(heavyJobsDirectory()).machines), machines: hostFallbackLines(root, factoriesByMachine), trials: trialPlacementLines(heavyJobsDirectory(), live), holders: slotHolders(heavyJobsDirectory(), live), heatFallbacksLastHour: heatFallbacksInLastHour(readHeatFallbacks(root), now) };
     })(),
-    // GY-3694: heads waiting for or running a merge trial against twice the available trial slots (local heavy-job limit plus ready hosts).
-    testQueue: testQueueStatus(open, state?.mergeWriter, state?.hosts, now),
+    // GY-3694, GY-5836: heads waiting for or running a merge trial, plus pending/running Builder checks, against twice the available trial slots (local heavy-job limit plus ready hosts).
+    testQueue: testQueueStatus(open, state?.mergeWriter, state?.hosts, now, undefined, snapshot.workerVerifications),
     // GY-3446: the temporary limits standing now, each with the time it reverts to the default; null once expired or never set.
     temporaryLimits: { trialCap: standing(master.run.trialCap), launchHotCelsius: standing(master.run.launchHotCelsius), hostHeavyJobs: strictCap ? { value: strictCap.limit, until: strictCap.until, by: strictCap.requestedBy } : null },
     // GY-3348: the host's CPU as the loop last read it — pressure (avg60) and steal percent, the

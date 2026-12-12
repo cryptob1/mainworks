@@ -210,19 +210,41 @@ function deepen(commits: number): void {
   throw new Error(`the shallow checkout cannot be deepened from origin: ${errors.join('; ')}`);
 }
 
-/** The newest 50 first-parent merges of this repository, deepening a shallow checkout until it holds them and their parents. */
-function repositorySample(): string[] {
-  let merges = newestMerges();
-  for (let round = 0; !sampleWhole(merges) && round < 10 && git(['rev-parse', '--is-shallow-repository']) === 'true'; round++) {
-    deepen(100);
-    merges = newestMerges();
+const touchesStoreOrInstall = (merge: string) => mergeFiles(merge).some(file => /^src\/(store|install)\//.test(file.path));
+/**
+ * The newest first-parent merge that touched `src/store/` or `src/install/`, read 50 merges at a time up to 500 back:
+ * the sample's positive example, however long the repository has gone without one (62 merges by 2026-12-12).
+ * Null at a shallow boundary, where a merge's diff is not real yet, or when no merge of that history touches either.
+ */
+function newestStoreOrInstallMerge(): string | null {
+  for (let page = 1; page <= 10; page++) {
+    const merges = git(['log', '--first-parent', '--merges', `-${sampleSize * page}`, '--format=%H']).split('\n').filter(Boolean);
+    for (const merge of merges.slice(sampleSize * (page - 1))) {
+      if (!commitPresent(`${merge}^1`)) return null;
+      if (touchesStoreOrInstall(merge)) return merge;
+    }
+    if (merges.length < sampleSize * page) return null;
   }
-  return merges;
+  return null;
 }
 
-test('unit:risk-class-repository-sample — the newest 50 first-parent merges of this repository: every merge touching src/store/ or src/install/ is sensitive, every docs-only merge is normal, and every sensitive verdict names a file of the merge', () => {
+/**
+ * The newest 50 first-parent merges of this repository, deepening a shallow checkout until it holds them and their parents;
+ * with the newest merge touching `src/store/` or `src/install/` appended when none of the 50 does, so the sample always holds one.
+ */
+function repositorySample(): string[] {
+  let merges = newestMerges(), example = newestStoreOrInstallMerge();
+  for (let round = 0; (!sampleWhole(merges) || !example) && round < 10 && git(['rev-parse', '--is-shallow-repository']) === 'true'; round++) {
+    deepen(100);
+    merges = newestMerges();
+    example = newestStoreOrInstallMerge();
+  }
+  return example && !merges.includes(example) ? [...merges, example] : merges;
+}
+
+test('unit:risk-class-repository-sample — the newest 50 first-parent merges of this repository, and the newest one touching src/store/ or src/install/ when none of them does: every merge touching src/store/ or src/install/ is sensitive, every docs-only merge is normal, and every sensitive verdict names a file of the merge', () => {
   const merges = repositorySample();
-  assert.equal(merges.length, sampleSize, `the sample is exactly the newest ${sampleSize} first-parent merges (${merges.length} found; a shallow checkout is deepened, never sampled short)`);
+  assert.ok(merges.length === sampleSize || merges.length === sampleSize + 1, `the sample is the newest ${sampleSize} first-parent merges, plus the newest one touching src/store/ or src/install/ when none of them does (${merges.length} found; a shallow checkout is deepened, never sampled short)`);
   assert.ok(commitPresent(`${merges[sampleSize - 1]}^1`), `the first parent of the oldest sampled merge ${merges[sampleSize - 1].slice(0, 12)} is present, so its delta is the real one`);
   const sample = merges.map(merge => ({ merge, files: mergeFiles(merge), verdict: classifyRisk(mergeFiles(merge)) }));
   const paths = (entry: typeof sample[number]) => deltaPaths(entry.files);
@@ -238,9 +260,8 @@ test('unit:risk-class-repository-sample — the newest 50 first-parent merges of
     storeOrInstall: sample.filter(entry => paths(entry).some(path => /^src\/(store|install)\//.test(path))).length,
     docsOnly: sample.filter(entry => paths(entry).length > 0 && paths(entry).every(path => path.startsWith('docs/'))).length,
   };
-  // The sensitive implication is exercised by the sample itself, not vacuously: this repository
-  // merges a store or install change every few merges. Docs-only merges are rarer, so their count
-  // is reported rather than required.
-  assert.ok(counts.storeOrInstall >= 1, `the newest ${sampleSize} merges include a merge touching src/store/ or src/install/`);
+  // The sensitive implication is exercised by the sample itself, not vacuously: the sample always
+  // holds a store or install merge. Docs-only merges are rarer, so their count is reported rather than required.
+  assert.ok(counts.storeOrInstall >= 1, `the sample includes a merge touching src/store/ or src/install/`);
   console.log(`unit:risk-class-repository-sample: ${sample.length} merges, ${counts.sensitive} sensitive, ${counts.normal} normal, ${counts.storeOrInstall} touching src/store/ or src/install/, ${counts.docsOnly} docs-only`);
 });

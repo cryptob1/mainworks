@@ -138,6 +138,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:6874dbc2094c0ad5c8f6bf23645acbfcd90233e94682f1cc8ab69ff43407dbfa',
   // GY-5025: the schema history table and its version column take the Mainworks names; an older release reads them through a view.
   'sha256:102573a37186951d7731d0d2d3405ddfd69306bc149c1fdbe2567927a19510b7',
+  // GY-5811: each Builder check is a worker_checks row, adopted when the control plane starts again.
+  'sha256:ed2367ea9dffe819ff8bcf0ba553f80c4f8f2d23ca39970898895b6e60033f96',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

@@ -1,4 +1,5 @@
 // Concern: the master-agent operating guide `mainworks master guide` prints after the role instructions.
+import { outcomeRule } from '../guide/lead.js';
 import { itemLeadRule } from '../review-prompt.js';
 import { currentConfigName } from '../model-boundary/repository-policy.js';
 
@@ -7,7 +8,7 @@ const declarationFile = currentConfigName();
 /** The complete master operating loop; the CLI is its only home (GY-3109 removed the docs pages). */
 export const masterGuide = `# Lead-agent operating mode
 
-${itemLeadRule}Create refuses an item without both (\`why\`, \`simplest\` in the create file); revise them with \`lead requirements\`. Give each item the \`goal\` it serves, in a few words, so Work groups it under that goal. Give a goal's first item a \`seam\`: 5 to 10 lines naming the paths its code goes in, the modules to reuse and what is out of scope; each of the goal's items is built and reviewed against it. Order a plan's stages with \`dependencies\` by key (\`"dependencies": ["GY-12"]\`) in \`lead create\` or \`lead requirements\`.
+${itemLeadRule}Create refuses an item without both (\`why\`, \`simplest\` in the create file); revise them with \`lead requirements\`. ${outcomeRule} Give each item the \`goal\` it serves, in a few words, so Work groups it under that goal. Give a goal's first item a \`seam\`: 5 to 10 lines naming the paths its code goes in, the modules to reuse and what is out of scope; each of the goal's items is built and reviewed against it. Order a plan's stages with \`dependencies\` by key (\`"dependencies": ["GY-12"]\`) in \`lead create\` or \`lead requirements\`.
 
 A newly filed item may have only a title and description. “Waiting on the Lead: writing the criteria” means write validated criteria and proofs with \`lead requirements GY-N FILE REASON\` (including an e2e proof). Requirements leave it unreleased; the loop releases it under normal capacity, priority and dependency rules.
 

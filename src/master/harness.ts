@@ -45,6 +45,9 @@ function withMasterOwnedRules(plan: HarnessPlan, config: MasterConfig, root: str
   const units = installUnitRules(root, unitDirectory);
   const owned: HarnessRule[] = [
     { rule: 'Read(./.mainworks/master.json)', why: 'Read the master configuration the loop runs from: profiles, agent environments, run settings. It holds paths to credentials, never their values. Changing it goes through master config, which writes only the fields the master owns.' },
+    // GY-5809: files dropped for the master and briefs sent with `mainworks brief` land here, and the
+    // master's message names the path; the install directory where the brief command once wrote is denied.
+    { rule: 'Read(./.mainworks/master-inbox/**)', why: 'Read a brief the owner sent with mainworks brief, and any file dropped on the Master page: the inbox is the repository\'s .mainworks/master-inbox and its message names the file.' },
     ...units.allow,
     // Railway deploys each application from git on its own; Mainworks observes each app's versionUrl.
     { rule: 'Bash(railway status:*)', why: 'Railway deploys from git and Mainworks observes each app\'s versionUrl: read which release a service serves when master status names it lagging or failed.' },

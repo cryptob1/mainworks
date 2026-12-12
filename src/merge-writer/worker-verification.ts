@@ -157,7 +157,7 @@ async function verifyOnHost(root: string, work: Work, input: WorkerVerificationI
     if (base.trim()) await defaultChildRun('git', ['update-ref', `refs/remotes/origin/${baseBranch}`, base.trim()], { cwd: tree });
     const env: Record<string, string> = { ...trialEnvironment(), ...trialHomeVariables(home, process.env, true), ...trialTemporaryVariables(temporary), PATH: '/usr/local/bin:/usr/bin:/bin' };
     delete env.NODE_TEST_CONTEXT;
-    const wrapper = trialContainerWords([allocation], trialContainerDependencies(root), undefined, undefined, deadline, await trialLoad(root, 'verification'));
+    const wrapper = trialContainerWords([allocation], trialContainerDependencies(root), undefined, undefined, deadline, { ...await trialLoad(root, 'verification'), holder: `verification ${input.head.slice(0, 12)}` });
     // GY-3207: the candidate's install and checks run under the Node major it declares.
     env.PATH = (await pinnedNodePath(tree, env.PATH, (command, args) => verificationStep(command, args, { cwd: tree, env: npmCiEnvironment(env), wrapper, timeoutMs: remaining() }, progress, work.key, run)))!;
     const lock = (path: string) => readFile(join(path, 'package-lock.json'), 'utf8').catch(() => null);
