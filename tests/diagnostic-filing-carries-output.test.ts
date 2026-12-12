@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bootstrapGate, gateSummary, runDiagnostics, runGate } from '../src/batch-gate.js';
+import { gateCells } from '../src/test-matrix.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import { runTrialE2eGroup } from '../src/merge-writer/e2e-trial.js';
 import { commandApplication } from '../src/merge-writer/serve-head.js';
@@ -157,3 +158,42 @@ test('e2e:diagnostic-filing-carries-output — a separate failing test keeps its
   assert.equal(world.filed.filter(entry => entry.key.startsWith('diagnostic:test:client-beacon')).length, 2, 'a recurrence after the item closed files again');
   assert.notEqual(world.record.filed!['diagnostic:test:client-beacon']!.item, first, 'the recurrence has its own repair');
 });
+
+for (const [cause, detail, changed] of [
+  ['assertion', 'expected 42, received 41', 'expected 42, received 0'],
+  ['build step', 'the build step compile failed: missing module', 'the build step bundle failed: missing module'],
+]) {
+  test(`e2e:diagnostic-filing-carries-output — one remaining check keeps its open ${cause} repair across sweeps (GY-5838)`, async () => {
+    const world = clientFailureWorld(), a = 'e2e:board', b = 'e2e:search', unrelated = 'e2e:settings';
+    const failures = () => gateSummary(world.record)!.diagnosticFailures;
+    const item = (check: string) => failures().find(one => one.check === check)!.item;
+    world.setFailing([a, b], { [a]: detail, [b]: detail });
+    await runDiagnostics(world.cycle(), world.record);
+    const repair = item(a);
+    assert.ok(repair);
+    assert.equal(item(b), repair);
+    world.sweep('b'.repeat(40), 'a'.repeat(40));
+    world.setFailing([a], { [a]: detail });
+    await runDiagnostics(world.cycle(), world.record);
+    assert.equal(world.filed.length, 1);
+    assert.deepEqual(failures().map(f => [f.check, f.commit, f.detail, f.item]).sort(), [
+      [a, 'b'.repeat(40), detail, repair], [b, 'a'.repeat(40), detail, repair],
+    ]);
+    // The current group wins over a stale standalone filing in the Tests page.
+    const filed = { ...world.record.filed, ['diagnostic:' + a]: { item: 'GY-1', at: '2029-01-01T00:00:00Z' } };
+    const items = new Map([[repair, 'current'], ['GY-1', 'stale']]);
+    assert.deepEqual(gateCells({ ...world.record, filed }, 'board', true, items).nightly?.link, { item: 'current', key: repair });
+    world.sweep('c'.repeat(40), 'b'.repeat(40));
+    world.setFailing([a, unrelated], { [a]: changed, [unrelated]: detail });
+    await runDiagnostics(world.cycle(), world.record);
+    assert.ok(item(a) && item(unrelated));
+    assert.equal(new Set([item(a), item(unrelated), repair]).size, 3);
+    assert.equal(item(b), repair);
+    world.items.find(entry => entry.key === repair)!.stage = 'done';
+    world.sweep('d'.repeat(40), 'c'.repeat(40));
+    world.setFailing([b], { [b]: detail });
+    await runDiagnostics(world.cycle(), world.record);
+    assert.ok(item(b) && item(b) !== repair);
+    assert.equal(world.filed.length, 4);
+  });
+}
