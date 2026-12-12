@@ -24,6 +24,8 @@ import { accountHomeEnvironment } from './master/runtimes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
 import { markRemoteTest } from './master/local-jobs.js';
+import { noRoomEnding, noRoomExit } from './model/capacity.js';
+import { HostDroppedError } from './shard-placement.js';
 
 export const remoteRuntimes = remoteRuntimeKinds;
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json', 'models.json'];
@@ -64,8 +66,8 @@ export function borrowedSessionHome(lent: string, borrowed: { files: Record<stri
     env: { ...borrowedEnvironment(env, lent, home), ...(runtime.homeVariable ? { [runtime.homeVariable]: home } : {}), ...accountHomeEnvironment(runtime.kind, home) },
   };
 }
-/** GY-4131: exit code when `noLocal` is set and host preparation failed (distinct from 75 release handover). */
-export const remoteFallbackExit = 76;
+/** GY-4131: exit code when `noLocal` is set and host preparation failed (distinct from 75 release handover); GY-5833: also the exit of a session that found no machine with room. */
+export const remoteFallbackExit = noRoomExit;
 
 function remoteSettingsFiles(argv: readonly string[], worktree: string): string[] {
   const root = resolve(worktree), paths: string[] = [];
@@ -79,7 +81,7 @@ function remoteSettingsFiles(argv: readonly string[], worktree: string): string[
   return [...new Set(paths)];
 }
 
-/** The attempt starts here instead: `host` pauses the host's sessions, `full` and `lead` (a step that ran on this machine) leave it open, `account` keeps only this account off it. */
+/** The attempt starts here instead: `host` pauses the host's sessions, `full` (no room for it on the machine: no free slot, or its preparation did not complete) and `lead` (a step that ran on this machine) leave it open, `account` keeps only this account off it. */
 class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'lead' | 'account' = 'host', readonly lent = false) { super(message); } }
 
 /** Preparation never ends the attempt: the same supervisor starts its local command instead. */
@@ -90,17 +92,18 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (error.scope === 'full' || error.scope === 'lead') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
-    else {
-      // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
-      if (input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
-      if (error.scope === 'account') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
-      else {
-        if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
-        (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
-      }
+    const errors = input.errors ?? process.stderr;
+    // GY-5833: a session pauses its machine's sessions only when its own launch there failed, and a pause that already stands is not written again.
+    const pause = error.scope === 'host' ? paused ?? await coolSessionHost(input.target, error.message, input.hostsFile) : null;
+    // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
+    if (error.scope === 'account' && input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
+    // GY-5833: with no room on the lead host the attempt has not started anywhere. Its last line says why the machine it was sent to could not take it,
+    // and the launch returns the claim to the queue as no attempt.
+    if (!input.noLocal && input.leadRoom?.() === false) {
+      errors.write(`${pause ? `Sessions on ${input.target} are paused until ${pause.until}: ${error.message}` : error.message}${noRoomEnding}\n`);
+      return remoteFallbackExit;
     }
-    if (!input.noLocal && input.leadRoom?.() === false) { (input.errors ?? process.stderr).write('The lead host is full, so this attempt waits for room on a compute host.\n'); return remoteFallbackExit; }
+    errors.write(`${pause ? `Sessions paused on ${input.target}: ${error.message}` : error.message}. Starting this attempt on this machine.\n`);
     input.onLocal?.();
     if (input.noLocal) return remoteFallbackExit;
     const [command, ...args] = input.localArgv ?? [...input.confine ?? [], ...input.argv];
@@ -131,7 +134,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
   // not the newest one for its own head: that one is new to the host and can be removed while it is still being sent.
   const baseTip = await git('rev-parse', '-q', '--verify', 'refs/remotes/origin/main').catch(() => '') || undefined;
   const transport = shardSshSession(run);
-  const shards = remoteShardSession({ root, sha, ...(baseTip ? { baseTip } : {}), image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport });
+  const shards = remoteShardSession({ root, sha, ...(baseTip ? { baseTip } : {}), image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport, hostsFile: input.hostsFile, ignoreBench: true });
   const scratch = await mkdtemp(join(tmpdir(), 'mainworks-session-'));
   let borrowed: Awaited<ReturnType<LoginHomeClient['lend']>> | null = null, borrowedReturned = false;
   // GY-5114: this session holds the refresh lease while it has one and hands each refresh straight back; without one it borrows again for the holder's.
@@ -142,7 +145,14 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     errors.write(`Preparing ${input.target}: sending this commit and any test image it lacks\n`);
     let runName: string;
     try { runName = await shards.ready(input.target); }
-    catch (error) { throw new SessionPreparationError(error instanceof Error ? error.message : String(error)); }
+    // GY-5833: two preparation failures are no fault of the machine's sessions, so they pause nothing: its SSH connection dropped or never opened on
+    // the way there (a trial shard's fault too, which shard placement already handles), and a warm image the Lead could not make. The attempt starts
+    // elsewhere, and the next one may still start here. Any other preparation failure (an old or missing helper, an image transfer it needs) still
+    // pauses the machine's sessions, as a failed `run-session` does. A silent shard's bench holds a session out of nothing (`ignoreBench`).
+    catch (error) {
+      const notHost = error instanceof HostDroppedError ? error.notHost : null;
+      throw new SessionPreparationError(`${input.target} could not be prepared for this session: ${String(error instanceof Error ? error.message : error).replace(/\.+$/, '')}`, notHost ? 'full' : 'host');
+    }
     let login: string[] = [], whole: Record<string, [number, string]> = {}, loginEntries: [string, string][] = [], containerHomes: string[] = [], containerHome = '', sessionEnv = input.env;
     if (input.loginHome) {
       const lh = input.loginHome;

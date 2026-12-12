@@ -4,7 +4,8 @@ export interface HostReading { name: string; cores: number; busy: number; steal:
 export interface PlacedHost<R> { name: string; room: number; reading: HostReading; remote?: R }
 export interface ShardPlacement { ran: string[]; queuedWhileIdle: number; dropped: string[] }
 
-export class HostDroppedError extends Error { constructor(readonly host: string, readonly reason: string) { super(`host ${host} dropped a shard: ${reason}`); this.name = 'HostDroppedError'; } }
+/** `notHost` (GY-5833): `transport`, its SSH connection dropped or never opened on the way there, or `lead`, a step on the Lead machine failed — neither says the host cannot run a Builder session. */
+export class HostDroppedError extends Error { constructor(readonly host: string, readonly reason: string, readonly notHost: 'transport' | 'lead' | null = null) { super(`host ${host} dropped a shard: ${reason}`); this.name = 'HostDroppedError'; } }
 export class HostBusyError extends Error { constructor(readonly host: string) { super(`host ${host} is at its heavy-job share`); this.name = 'HostBusyError'; } }
 
 export const realFreeCores = (reading: HostReading) => Math.max(0, reading.cores - reading.busy - reading.steal * reading.cores);

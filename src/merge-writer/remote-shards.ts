@@ -169,7 +169,7 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
 
 /** One trial's remote hosts: prepares each host once via `prepare-run`, runs shards/steps/checks, and cleans up on `close`. */
 type HostStep = <T>(host: string, body: () => Promise<T>) => Promise<T>;
-export function remoteShardSession(input: { withHostStep?: HostStep; root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void }) {
+export function remoteShardSession(input: { withHostStep?: HostStep; root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void; /** GY-5833: a Builder session's preparation: a bench a trial shard earned says nothing about whether a session can run there, so it holds the session out of nothing. */ ignoreBench?: boolean }) {
   const withHostStep: HostStep = (host, body) => input.withHostStep ? input.withHostStep(host, body) : body();
   const repo = mirrorName(input.root), local = localRunner(input.run, input.deadline), transport = input.transport ?? shardSshSession(input.run);
   // GY-4839: `end` fires when this run closes, so every remote step still open ends with it and none starts after it.
@@ -190,7 +190,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     } catch (error) {
       if ((error as { timedOut?: boolean }).timedOut && verb.startsWith('run-check ')) throw error;
       const detail = errorTail(error, 500), missing = await noteMissingImage(target, detail);
-      throw new HostDroppedError(target, missing ? missing.reason : detail);
+      throw new HostDroppedError(target, missing ? missing.reason : detail, (error as { status?: unknown } | null)?.status === 255 ? 'transport' : null);
     }
   };
   const sendImage = (target: string, args: string, image: string) => withHostStep(target, () => shim(target, `receive-image ${args}`, `docker save ${image}`));
@@ -202,12 +202,12 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
   })).get(version)!;
   const prepare = async (target: string) => {
     if (end.signal.aborted) throw new HostDroppedError(target, 'this shard run has ended');
-    const bench = await hostBench(target, input.hostsFile);
+    const bench = input.ignoreBench ? null : await hostBench(target, input.hostsFile);
     if (bench) throw new HostDroppedError(target, bench.reason);
     // GY-4812: a host on another release's helper takes this release's before its first shard, as it takes the image it lacks; one that cannot keeps its shard.
     const installed = hostsByName.get(target)?.shim;
     if (installed && installed !== hostShimDigest) { const problem = await refreshHostHelper(target, { run: input.run }).catch((error: Error) => error.message); input.onLog?.(`[remote] ${target} ${problem ? `keeps an older helper: ${problem}` : "runs this release's helper before its first shard"}`); }
-    const image = await warmImage(supportsWarmImageV2(verbsOf(target)) ? 'v2' : 'v1').catch(error => { throw new HostDroppedError(target, error instanceof Error ? error.message : String(error)); });
+    const image = await warmImage(supportsWarmImageV2(verbsOf(target)) ? 'v2' : 'v1').catch(error => { throw new HostDroppedError(target, error instanceof Error ? error.message : String(error), 'lead'); });
     return withHostStep(target, async () => {
       for (let step = 0; step < 3; step++) {
         const answer = lastLine(await shim(target, `prepare-run ${repo} ${input.sha} ${image}`));

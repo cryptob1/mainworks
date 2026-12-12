@@ -82,6 +82,11 @@ export function endAttempt(work: Work, epoch: number, end: NonNullable<PipelineA
   attempt.end = end;
   if (cause) attempt.cause = cause;
 }
+/** GY-5833: the open attempt of `epoch` never started, so it leaves the timeline and counts as no attempt; its claim and release stay in the event ledger. */
+export function dropAttempt(work: Work, epoch: number) {
+  const attempts = pipelineTimeline(work).attempts, open = attempts.findIndex(entry => entry.epoch === epoch && entry.endedAt === null);
+  if (open >= 0) attempts.splice(open, 1);
+}
 /**
  * A lapsed lease ends its attempt at the lease's own deadline: the worker was entitled to run
  * until then and no later, whichever command notices the lapse first (reconciliation, a

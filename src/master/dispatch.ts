@@ -29,7 +29,8 @@ import { launcherCoordinatorRoot, preservePartialWork, prepareConfinedGitPaths, 
 import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, reserveLeadSession, remoteLoginFlags, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
-import { leadSessionsOf, loadRefusal, remoteSessionHost, sourceCommit } from '../remote-session.js';
+import { leadRoomWait, leadSessionsOf, loadRefusal, remoteSessionHost, sourceCommit } from '../remote-session.js';
+import { noRoomReason } from '../model/capacity.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { checkLoginHomeRemote, createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
@@ -68,12 +69,13 @@ import { selfCaptureCommand } from '../guide/complete.js';
 export type WorkerCommand = (command: string, args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; stdio?: ('ignore' | 'pipe' | 'inherit')[] }) => string | Buffer | Promise<string | Buffer>;
 export type PreparedWorker = { epoch: number; path: string; base: string; branch?: string; dependencies?: SharedDependencies; reclaimed?: string[]; work?: Work };
 type WorkerPreparer = (root: string, key: string, profileName: string, run?: WorkerCommand, claimBy?: number, onClaimed?: ClaimedHook, cycle?: string) => Promise<PreparedWorker>;
+type WorkerRelease = (root: string, key: string, epoch: number, profileName: string, blocker?: string, run?: WorkerCommand, cause?: string, notStarted?: boolean) => Promise<void>;
 type ClaimedHook = (epoch: number) => (() => Promise<void>) | void;
 
 export interface DispatchOptions {
   probe?: FleetProbe; sandbox?: SandboxExec;
   allWork?: Work[]; observedAt?: string;
-  prepare?: WorkerPreparer; release?: (root: string, key: string, epoch: number, profileName: string, blocker?: string, run?: WorkerCommand, cause?: string) => Promise<void>;
+  prepare?: WorkerPreparer; release?: WorkerRelease;
   headless?: HeadlessExec; startupMs?: HeadlessWorker['startupMs'];
   capacity?: (event: Record<string, unknown>) => Promise<unknown>;
   onRun?: (run: WorkerRun) => Promise<unknown>;
@@ -302,7 +304,7 @@ async function verifyLoginHomeAllowed(
 }
 
 interface WorkerLaunchOptions { mockedHeadless: boolean; probe?: FleetProbe; settleReservation?: (reason: string) => Promise<unknown>; onRun?: DispatchOptions['onRun']; sandboxProbe: SandboxExec | 'host' | null; claimBy?: number; coordinatorRoot?: string; renew: LeaseRenewer | null; renewIntervalMs?: number; verificationMaps: NonNullable<DispatchOptions['verificationMaps']>; rework: AppliedRework | null; cycle?: string; diagnosis: string; maskProbe?: MaskProbe; headless: HeadlessExec; startupMs?: HeadlessWorker['startupMs']; capacity?: DispatchOptions['capacity']; continuing?: Builder | null; remoteHost?: DispatchOptions['remoteHost']; failedHosts?: ReadonlySet<string> }
-async function launchWorker(root: string, config: MasterConfig, work: Work, profile: WorkerProfile, launch: Awaited<ReturnType<typeof workerSessionLaunch>>, prepare: WorkerPreparer, release: (root: string, key: string, epoch: number, profileName: string, blocker?: string, run?: WorkerCommand, cause?: string) => Promise<void>, { mockedHeadless, probe, settleReservation, onRun, sandboxProbe, claimBy, coordinatorRoot, renew, renewIntervalMs, verificationMaps, rework, cycle, diagnosis, maskProbe, headless, startupMs, capacity, continuing, remoteHost, failedHosts }: WorkerLaunchOptions) {
+async function launchWorker(root: string, config: MasterConfig, work: Work, profile: WorkerProfile, launch: Awaited<ReturnType<typeof workerSessionLaunch>>, prepare: WorkerPreparer, release: WorkerRelease, { mockedHeadless, probe, settleReservation, onRun, sandboxProbe, claimBy, coordinatorRoot, renew, renewIntervalMs, verificationMaps, rework, cycle, diagnosis, maskProbe, headless, startupMs, capacity, continuing, remoteHost, failedHosts }: WorkerLaunchOptions) {
   const mergeWriter = 'control-plane' as const;
   let keepAlive = null as ReturnType<typeof launchLeaseKeepAlive> | null;
   const keep = (epoch: number) => { keepAlive ??= launchLeaseKeepAlive(renew ? () => renew(root, work.key, epoch, profile.name) : null, renewIntervalMs); return () => keepAlive!.stop(); };
@@ -379,7 +381,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       return { resumedFrom: resume?.epoch ?? null, fresh, path: prepared.path, harness, dependencies: prepared.dependencies ?? null, sandbox, run: started.id, agentName: sessionAgent, initialHead, runtimeStartedAt, epoch: prepared.epoch, reclaimed: prepared.reclaimed ?? [], mergeWriter, pushCredential: 'none' as const };
     } catch (error) {
       await keepAlive?.stop();
-      await releaseOrWrap(prepared.epoch, error, () => release(root, work.key, prepared.epoch, profile.name, error instanceof CredentialMaskError ? error.message : error instanceof WorkerSandboxError ? environmentBlocker('sandbox write probe', error.runtime, error) : undefined, undefined, `Worker launch failed: ${failureText(error)}`));
+      // GY-5833: a session that found no machine with room releases its claim as no attempt (its supervisor's own release says the same).
+      await releaseOrWrap(prepared.epoch, error, () => release(root, work.key, prepared.epoch, profile.name, error instanceof CredentialMaskError ? error.message : error instanceof WorkerSandboxError ? environmentBlocker('sandbox write probe', error.runtime, error) : undefined, undefined, `Worker launch failed: ${failureText(error)}`, loadRefusal(error) !== null));
       throw error;
     }
   } finally { leadPlace?.(); await keepAlive?.stop(); }
@@ -406,7 +409,9 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     const signedOut = !ok && !!detectLoggedOut(output);
     const loginUnavailable = !ok && isLoginUnavailableMessage(output);
     const remoteTarget = early ? early.host : lateHost;
-    const hostFault = !ok && !signedOut && !loginUnavailable && remoteTarget ? classifyRemoteLaunchFault(output.trim() ? output : (containedStep?.error ?? '')) : null;
+    // GY-5833: the session's last line says no machine had room, so nothing started: no fault of the host, the account or the item.
+    const room = !ok && remoteTarget ? noRoomReason(output.trimEnd().split('\n').at(-1) ?? '') : null;
+    const hostFault = room ? null : !ok && !signedOut && !loginUnavailable && remoteTarget ? classifyRemoteLaunchFault(output.trim() ? output : (containedStep?.error ?? '')) : null;
     if (!early && hostFault && remoteTarget) {
       await coolSessionHost(remoteTarget, hostFault.cooldownReason, undefined, { durationMs: remoteLaunchCooldownMs, step: hostFault.stepLabel }).catch(() => {});
       await settleReservation?.(`the ${launch.kind} worker launch on ${remoteTarget} failed during ${hostFault.stepLabel}`);
@@ -415,11 +420,14 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     if (!early && !ok && containedStep && !signedOut && !loginUnavailable) await postContainedStepFailure(config, work, { ...containedStep, step: 'worker', sha: work.candidate?.sha ?? null }).catch(() => {});
     const check = () => (limitCheck ??= loginUnavailable ? Promise.resolve(null) : checkStoppedLimit(output, ok));
     if (!early) {
+      // GY-5833: a session that outlived its start watch and then found no room was released by its own supervisor as no attempt.
       await check().catch(() => null);
-      await settleReservation?.(`the ${launch.kind} worker run ended`);
+      await settleReservation?.(room ? `the ${launch.kind} launch on ${remoteTarget} found no room, so no session started` : `the ${launch.kind} worker run ended`);
       return;
     }
     try {
+      // GY-5833: the claim goes back as no attempt and the item waits for room, as when the lead host is full before a claim (GY-5749).
+      if (room) throw leadRoomWait(room);
       if (loginUnavailable) {
         // GY-5114: the line that says why names it best, whatever the session printed before.
         const detail = (output.split('\n').findLast(line => isLoginUnavailableMessage(line)) ?? output.trim()).trim().slice(-300) || 'no usable login available';
@@ -630,9 +638,10 @@ export async function renewWorkerLaunch(root: string, key: string, epoch: number
   const { cli } = await loadLaunchProfile(root, profileName, false);
   await cli(run, ['heartbeat', key, String(epoch)]);
 }
-export async function releaseWorkerLaunch(root: string, key: string, epoch: number, profileName: string, blocker?: string, run: WorkerCommand = workerCommand, cause?: string) {
+/** GY-5833: `notStarted` releases an attempt whose session found no machine with room as no attempt. */
+export async function releaseWorkerLaunch(root: string, key: string, epoch: number, profileName: string, blocker?: string, run: WorkerCommand = workerCommand, cause?: string, notStarted = false) {
   const { cli } = await loadLaunchProfile(root, profileName);
-  await cli(run, blocker ? ['blocked', key, String(epoch), blocker] : ['unclaim', key, String(epoch), ...(cause ? [cause.slice(0, 2000)] : [])]);
+  await cli(run, blocker ? ['blocked', key, String(epoch), blocker] : ['unclaim', key, String(epoch), ...(notStarted ? ['--not-started'] : []), ...(cause ? [cause.slice(0, 2000)] : [])]);
 }
 
 export async function prepareWorkerLaunch(root: string, key: string, profileName: string, run: WorkerCommand = workerCommand, claimBy?: number, onClaimed?: ClaimedHook, cycle?: string): Promise<PreparedWorker> {
