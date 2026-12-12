@@ -198,7 +198,7 @@ test('unit:tests/sweep-yields-to-builder-checks.test.ts — with no other heavy 
   } finally { line.restore(); }
 });
 
-test('unit:tests/sweep-yields-to-builder-checks.test.ts — the cases no catalog part may run on a build machine (a Docker test) run as a whole trial on the build machine the sweep holds, on its one slot, never on the Lead', { timeout: 60_000 }, async () => {
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — the cases no catalog part may run on a build machine (a Docker test) run as one whole trial on the build machine the sweep holds, on its one slot, never on the Lead', { timeout: 60_000 }, async () => {
   const docker = ['case-2', 'case-5'];
   for (const daily of [false, true]) {
     const line = await world(`sweep-docker-${daily}`, { dockerCases: docker });
