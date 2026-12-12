@@ -22,7 +22,7 @@ const build = 'gy-compute@build-a', commit = 'b'.repeat(40), since = 'a'.repeat(
 const ids = Array.from({ length: 6 }, (_, index) => `case-${index + 1}`);
 
 /** A loop whose slots live in `slots`, a 12-core Lead and a 24-core build machine (4 heavy-job slots), with the catalog `ids`, each case about 3.5 minutes. */
-async function world(label: string, options: { caseCount?: number; remoteHosts?: () => HostReading[]; dockerCases?: readonly string[] } = {}) {
+async function world(label: string, options: { caseCount?: number; remoteHosts?: () => HostReading[]; confinedCases?: readonly string[] } = {}) {
   const caseIds = options.caseCount ? Array.from({ length: options.caseCount }, (_, index) => `case-${index + 1}`) : ids;
   const root = await temporaryDirectory(label);
   const slots = await temporaryDirectory('slots', root);
@@ -42,10 +42,10 @@ async function world(label: string, options: { caseCount?: number; remoteHosts?:
       if (args[0] === 'ls-tree') return caseIds.map(id => `${args.includes('-r') ? 'e2e/cases/' : ''}${id}.json`).join('\n');
       const path = args[0] === 'show' ? args[1]!.slice(args[1]!.indexOf(':') + 1) : '';
       if (path === 'tests/helpers/timing-baseline.json') return JSON.stringify({ files: { 'tests/slow.test.ts': 200_000 } });
-      if (path.startsWith('e2e/cases/')) return JSON.stringify({ id: path.slice(10, -5), steps: [{ kind: 'command', name: 'runs', run: `node tests/${options.dockerCases?.includes(path.slice(10, -5)) ? 'docker' : 'slow'}.test.ts` }] });
+      if (path.startsWith('e2e/cases/')) return JSON.stringify({ id: path.slice(10, -5), steps: [{ kind: 'command', name: 'runs', run: `node tests/${options.confinedCases?.includes(path.slice(10, -5)) ? 'confined' : 'slow'}.test.ts` }] });
       if (path === 'tests/slow.test.ts') return 'export const ok = true;\n';
-      // A test that starts a Docker container: no catalog part on a build machine may run it.
-      if (path === 'tests/docker.test.ts') return "spawnSync('docker', ['run', 'alpine']);\n";
+      // A test that starts a nested bubblewrap sandbox: no catalog part on a build machine may run it.
+      if (path === 'tests/confined.test.ts') return "spawnSync('bwrap', ['--ro-bind', '/', '/', 'true']);\n";
       return '';
     },
     // The loop's own merge-writer trial, its runMergeTrial substituted: a trial on this machine queues for a heavy-job slot there.
@@ -198,18 +198,18 @@ test('unit:tests/sweep-yields-to-builder-checks.test.ts — with no other heavy 
   } finally { line.restore(); }
 });
 
-test('unit:tests/sweep-yields-to-builder-checks.test.ts — the cases no catalog part may run on a build machine (a Docker test) run as one whole trial on the build machine the sweep holds, on its one slot, never on the Lead', { timeout: 60_000 }, async () => {
-  const docker = ['case-2', 'case-5'];
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — the cases no catalog part may run on a build machine (a nested-sandbox test) run as one whole trial on the build machine the sweep holds, on its one slot, never on the Lead', { timeout: 60_000 }, async () => {
+  const confined = ['case-2', 'case-5'];
   for (const daily of [false, true]) {
-    const line = await world(`sweep-docker-${daily}`, { dockerCases: docker });
+    const line = await world(`sweep-confined-${daily}`, { confinedCases: confined });
     try {
       const result = await line.diagnose(daily);
       assert.deepEqual(result.failed, []);
       assert.deepEqual(line.here, [], 'no catalog case ran on the Lead');
-      assert.deepEqual(line.onBuild.map(run => run.host), [build], 'the Docker cases ran as one trial on the held build machine');
-      assert.deepEqual(line.onBuild.flatMap(run => run.proofs).sort(), docker.map(id => `e2e:${id}`), 'every Docker case ran there');
+      assert.deepEqual(line.onBuild.map(run => run.host), [build], 'the confined cases ran as one trial on the held build machine');
+      assert.deepEqual(line.onBuild.flatMap(run => run.proofs).sort(), confined.map(id => `e2e:${id}`), 'every confined case ran there');
       assert.ok(line.onBuild.every(run => run.sweepSlots === 1), 'on the one slot the sweep holds');
-      assert.deepEqual(line.parts.flatMap(part => part.cases).sort(), ids.filter(id => !docker.includes(id)).map(id => `e2e:${id}`).sort(), 'the rest ran in parts on the build machine');
+      assert.deepEqual(line.parts.flatMap(part => part.cases).sort(), ids.filter(id => !confined.includes(id)).map(id => `e2e:${id}`).sort(), 'the rest ran in parts on the build machine');
       assert.equal(line.sweepSlots().length, 0, 'the sweep gives its slots back');
     } finally { line.restore(); }
   }
