@@ -39,7 +39,7 @@ export function reportedCases(cases: readonly TrialCaseCost[], e2e: readonly Tri
   for (const proof of new Set(proofs)) {
     const recorded = e2e?.find(one => one.proof === proof);
     const ran = !!recorded && recorded.executed > 0;
-    listed.push({ case: proof.startsWith('e2e:') ? proof.slice('e2e:'.length) : proof, reason, ran: ran ? 'run' : 'not run', seconds: ran ? caseSeconds(recorded!.durationMs) : 0 });
+    listed.push({ case: proof.startsWith('e2e:') ? proof.slice('e2e:'.length) : proof, reason, ran: recorded?.reusedFrom ? 'reused' : ran ? 'run' : 'not run', seconds: ran && !recorded?.reusedFrom ? caseSeconds(recorded!.durationMs) : 0 });
   }
   return listed;
 }

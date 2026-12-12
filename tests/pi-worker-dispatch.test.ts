@@ -30,7 +30,7 @@ function fleet(): AgentRegistry {
   return piRegistry({
     host, extraRuntimes: ['claude', 'codex'],
     extraModels: [{ name: 'opus', id: 'claude-opus-5' }, { name: 'gpt', id: 'gpt-5' }],
-    model: { name: 'glm', id: 'zai/glm-5.3' },
+    model: { name: 'glm', id: 'zai/glm-5.3', capability: { tier: 'fast' } },
     extraAccounts: [
       { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host, home: '/homes/claude-b' } },
       { name: 'codex-a', runtime: 'codex', model: 'gpt', credential: { host, home: '/homes/codex-a' } },
@@ -137,7 +137,7 @@ test('unit:pi-launch-failure-falls-back — a Pi run that stops at once on its l
     const at = new Date().toISOString();
     await mkdir(dirname(master.credentialFile), { recursive: true });
     const registry = piMemoryRegistry(hostId, {
-      extraRuntimes: ['claude'], extraModels: [{ name: 'opus', id: 'claude-opus-5' }], model: { name: 'glm', id: 'zai/glm-5.3' },
+      extraRuntimes: ['claude'], extraModels: [{ name: 'opus', id: 'claude-opus-5' }], model: { name: 'glm', id: 'zai/glm-5.3', capability: { tier: 'fast' } },
       extraAccounts: [{ name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: hostId, home: null } }],
       accounts: piAccounts.map(name => ({ name, home: null })), roleAccounts: ['claude-b', ...piAccounts], concurrency: 4, reason: 'fixture',
     });

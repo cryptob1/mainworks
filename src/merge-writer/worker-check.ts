@@ -11,7 +11,7 @@ import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
 import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTrial } from './executor.js';
-import { heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
+import { enqueuePriorityBuilder, heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
 import type { Work } from '../model.js';
 import { readConfig } from '../model/repository-policy.js';
@@ -94,24 +94,29 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   // GY-5591: a priority-0 item's check (the fix for a red main) does not wait for the release check's first claim on trial slots.
   const ahead = work.priority === 0;
   const waited = new Set<string>();
-  const notify = (reason: 'drain' | 'gate' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => {
+  const notify = (reason: 'drain' | 'gate' | 'first' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => {
     if (waited.has(reason)) return;
     waited.add(reason);
     if (reason === 'trialCap' && detail) input.onWait?.(`waiting for a trial slot: trialCap (${detail.cap}) is reached by ${detail.active} running trial${detail.active === 1 ? '' : 's'}`);
     else if (reason === 'gate') input.onWait?.('waiting for the release check: it has first claim on trial slots');
+    else if (reason === 'first') input.onWait?.('waiting for a free build machine: a priority-0 fix goes first');
     else if (reason === 'drain') input.onWait?.('waiting for a free build machine: heavy work is drained');
     else input.onWait?.('waiting for a free build machine: merge trials go first');
   };
-  // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials; GY-5591: a priority-0 item's check yields to everything but the batch gate.
+  // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials; GY-5591: a priority-0 item's check yields to everything but the batch gate; GY-5818: while one waits, every other Builder check yields to it.
   // GY-4969: the check holds its build-machine slot only while it runs there; it says so, and gives the slot up on any wait.
   const take = async (host?: string) => {
     let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
-    while (!taken) {
-      input.signal?.throwIfAborted();
-      if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
-      await sleep(input.pollMs ?? 15_000);
-      taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
-    }
+    // GY-5818: a waiting priority-0 check holds a ticket every other Builder check yields to, so it takes the next freed slot.
+    const ticket = !taken && ahead ? await enqueuePriorityBuilder(directory, setting(projectVariable)) : null;
+    try {
+      while (!taken) {
+        input.signal?.throwIfAborted();
+        if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
+        await sleep(input.pollMs ?? 15_000);
+        taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
+      }
+    } finally { ticket?.leave(); }
     const resumed = host !== undefined || waited.size > 0;
     waited.clear();
     if (resumed) input.onWait?.(`running on ${taken.host}`);
@@ -130,7 +135,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
-      root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
+      root, base: input.base, mergeSha: head, baseTip, changedFiles, caches: 'results', timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
       hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, ahead, yieldHost, attribute: false,
       // GY-5609: beside the item's own cases, the release cases its change reaches.
       proofs, e2eProofs: [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])], checkProofs: checkProofsOf(work), proofFiles: [],

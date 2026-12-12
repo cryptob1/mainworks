@@ -89,7 +89,8 @@ test('e2e:create-work-item-split — a change only the slots-and-hosts step file
   assert.ok(slotTests.size > 0, 'the slots-and-hosts case runs checkout tests');
   const otherTests = new Set(core.filter(id => id !== 'slots-and-hosts').flatMap(id => [...testsOf(byId.get(id)!.definition.steps)]));
   // The repository files those tests import or read, as the change's files.
-  const mentions = (test: string) => new Set([...readFileSync(join(root, test), 'utf8').matchAll(/src\/[\w./-]+\.[cm]?[jt]sx?/g)].map(match => {
+  // GY-5820: a guarded step may name a checkout test that was retired; it reaches no source file, as it runs nothing.
+  const mentions = (test: string) => new Set([...(existsSync(join(root, test)) ? readFileSync(join(root, test), 'utf8') : '').matchAll(/src\/[\w./-]+\.[cm]?[jt]sx?/g)].map(match => {
     const path = match[0];
     if (existsSync(join(root, path))) return path;
     const typed = path.replace(/\.js$/, '.ts');
