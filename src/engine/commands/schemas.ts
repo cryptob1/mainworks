@@ -67,7 +67,8 @@ export const commands = {
   // the profile; its epoch is never reused (GY-3905).
   // `cause` is why the attempt ended, for a release its watch supervisor makes after the session is
   // gone (GY-1008): it is kept on the release event and never stands as a blocker on the item.
-  release: z.object({ epoch, cause: z.string().trim().min(1).max(2000).optional(), failure: z.object({ message: z.string().trim().min(1).max(2000) }).strict().optional() }).strict(),
+  // GY-5833: `notStarted` marks a release of an attempt whose session found no machine with room: it leaves the timeline as no attempt.
+  release: z.object({ epoch, cause: z.string().trim().min(1).max(2000).optional(), failure: z.object({ message: z.string().trim().min(1).max(2000) }).strict().optional(), notStarted: z.literal(true).optional() }).strict(),
   // GY-860: what this allocation released before it could create its worktree — an earlier
   // attempt's worktree that still held the branch, with the refs and uncommitted diff it carried.
   // The record is the item's preserved-attempt history, kept on the ledger.

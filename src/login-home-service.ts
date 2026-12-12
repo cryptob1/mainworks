@@ -54,9 +54,11 @@ function stripRefreshTokens(data: Buffer, fileName: string): Buffer {
     if (!value || typeof value !== 'object') return value;
     const record = value as Record<string, unknown>;
     const hasAccess = ['access', 'accessToken', 'access_token', 'token'].some(key => key in record);
+    // GY-5817: Codex cannot parse its auth.json without tokens.refresh_token, so its copy keeps the field, empty: it parses and can never rotate the real one.
+    const codex = 'id_token' in record && 'access_token' in record;
     return Object.fromEntries(Object.entries(record)
-      .filter(([key, entry]) => !(/^refresh_?token$/i.test(key) || (key === 'refresh' && typeof entry === 'string' && hasAccess)))
-      .map(([key, entry]) => [key, strip(entry)]));
+      .filter(([key, entry]) => (codex && key === 'refresh_token') || !(/^refresh_?token$/i.test(key) || (key === 'refresh' && typeof entry === 'string' && hasAccess)))
+      .map(([key, entry]) => [key, codex && key === 'refresh_token' ? '' : strip(entry)]));
   };
   return Buffer.from(JSON.stringify(strip(parsed)));
 }

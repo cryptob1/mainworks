@@ -90,6 +90,7 @@ test('e2e:confined-session-host-credentials — under real bwrap a worker and a 
     // Its normal flow: own token and login, a commit, the supported sync, the repository's test
     // command, and complete — the real commands, with the control plane's answers stubbed.
     writeFileSync(join(f.worktree, 'flow-driver.mjs'), [
+      'import { execFileSync } from "node:child_process";',
       'import { readFileSync } from "node:fs";',
       `import { syncWork } from ${JSON.stringify(join(checkout, 'src', 'cli', 'workspace.js'))};`,
       `import { completeCommand } from ${JSON.stringify(join(checkout, 'src', 'cli', 'complete.js'))};`,
@@ -100,10 +101,11 @@ test('e2e:confined-session-host-credentials — under real bwrap a worker and a 
       'const printed = [];',
       'await syncWork({ api: async () => ({ baseBranch: "main" }), print: value => printed.push(value) }, work);',
       'console.log(`WORKER-SYNC ${JSON.stringify(printed.at(-1))}`);',
+      'const head = execFileSync("git", ["-C", tree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();',
       'const calls = [];',
       'await completeCommand.run({ args: ["1", "--head"], repositoryRoot: () => tree, print: () => {},',
       '  api: async (path, body) => { if (path !== "status") calls.push(path);',
-      '    return { key: "GY-1", submission: { epoch: 1 } }; } }, work);',
+      '    return { key: "GY-1", submission: { epoch: 1 } }; } }, { ...work, passedTrialCheck: { head } });',
       'console.log(`WORKER-COMPLETE ${token.length} ${calls.join(",")}`);',
     ].join('\n'));
     const flow = [

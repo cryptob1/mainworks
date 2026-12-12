@@ -83,8 +83,8 @@ test('e2e:create-work-item — lead status workerVerifications names the machine
       });
     });
 
-  // 1. Lead above cores (64/24), test machine free (2/32): workerVerifications.host names omarchypc-compute.
-  machines(slots, 64, 2);
+  // 1. Lead well under its cores (4/24), test machine free (2/32): GY-5749 sends it there whatever the lead's load; workerVerifications.host names omarchypc-compute.
+  machines(slots, 4, 2);
   const remoteReq = apiOk(url, 'worker-test-token', `work/${work.id}/worker-verification`, { method: 'POST', body: { mode: 'check', check: 'test', head, epoch: 1 } });
   remoteReq.catch(() => {});
   await until(async () => (await pending()).length === 1, 'remote check queued', 2_000, 10);
@@ -96,8 +96,8 @@ test('e2e:create-work-item — lead status workerVerifications names the machine
   releaseTrial();
   await remoteReq;
 
-  // 2. Lead below cores (4/24): workerVerifications.host names vishrog (this machine).
-  machines(slots, 4, 2);
+  // 2. Test machine with no free cores (32/32): workerVerifications.host names vishrog (this machine).
+  machines(slots, 4, 32);
   const localReq = apiOk(url, 'worker-test-token', `work/${work.id}/worker-verification`, { method: 'POST', body: { mode: 'check', check: 'test', head, epoch: 1 } });
   localReq.catch(() => {});
   await until(async () => (await pending()).length === 1, 'local check queued', 2_000, 10);

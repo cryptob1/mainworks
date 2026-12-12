@@ -68,7 +68,8 @@ export const mergeRecordBodySchema = z.discriminatedUnion('kind', [
         target: z.string().max(2000).optional(), durationMs: z.number().min(0).optional(),
         output: z.array(z.string().max(10_000)).max(100).optional(), failedStep: z.object({ index: z.number().int().min(0), name: z.string().max(500), reason: z.string().max(2500) }).strict().optional(), steps: z.array(runStepEvidenceSchema).max(50).optional(),
         // GY-5681: every failing step of the case's last attempt with the test files it runs (GY-5608), as the trial produced it; a case has at most 50 steps, and a file is named inside a command of at most 1500 characters.
-        failedSteps: z.array(z.object({ index: z.number().int().min(0), name: z.string().max(500), files: z.array(z.string().max(1500)) }).strict()).max(50).optional() }).strict()).max(trialE2eResultLimit).optional(),
+        failedSteps: z.array(z.object({ index: z.number().int().min(0), name: z.string().max(500), files: z.array(z.string().max(1500)) }).strict()).max(50).optional(),
+        reusedFrom: sha.optional() }).strict()).max(trialE2eResultLimit).optional(),
       // GY-3267: each browser case's kept screenshots (after the candidate, before the base tip), base64 PNGs within the trial's capture bound.
       screenshots: z.array(z.object({ case: z.string().min(1).max(200),
         before: z.string().max(Math.ceil(trialScreenshotBytesMax / 3) * 4).optional(), after: z.string().max(Math.ceil(trialScreenshotBytesMax / 3) * 4).optional() }).strict()).max(trialScreenshotCasesMax).optional(),

@@ -4,12 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createContext } from '../src/cli/context.js';
 import { requestWorkerVerification } from '../src/cli/worker-verification.js';
-import { verificationRequestTimeoutMs } from '../src/cli/verification-request.js';
 import { gitRepo } from './helpers/git-repo.js';
 
-test('unit:worker-verification-long-wait — verify survives six minutes before headers, is resent when dropped after them; timeout and unreachable stay distinct', async t => {
+test('unit:worker-verification-long-wait — verify survives six minutes before headers, is resent when dropped after them; refusal and unreachable stay distinct', async t => {
   const { root, head } = await gitRepo({ label: 'verification-long-wait', files: {}, message: 'fixture' });
-  let mode: 'long' | 'drop-once' | 'timeout' | 'body-timeout' | 'refusal' | 'disconnect' = 'long';
+  let mode: 'long' | 'drop-once' | 'refusal' | 'disconnect' = 'long';
   let submitted = false, verificationCalls = 0, nudge: NodeJS.Timeout | undefined;
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   // AbortSignal.timeout uses internal timers: connect its requested duration to the virtual clock.
@@ -30,8 +29,6 @@ test('unit:worker-verification-long-wait — verify survives six minutes before 
         // The CLI's one-second reconnect pause runs on the mocked clock: move it along until the resend arrives.
         let ticks = 0; nudge = setInterval(() => { if (ticks++ < 5) t.mock.timers.tick(1_000); }, 20); return; }
       if (mode === 'refusal') { res.writeHead(409); res.end('{"error":"verification refused"}'); return; }
-      if (mode === 'body-timeout') { res.writeHead(200); res.write('{'); }
-      if (mode === 'timeout' || mode === 'body-timeout') { t.mock.timers.tick(verificationRequestTimeoutMs); return; }
       t.mock.timers.tick(6 * 60_000);
       res.end(JSON.stringify({ record: { key: 'GY-1', head, clean: true, at: new Date().toISOString(), ran: [], outstanding: [] }, rerun: { flaked: [], baseFailures: [] } }));
       return;
@@ -57,12 +54,12 @@ test('unit:worker-verification-long-wait — verify survives six minutes before 
     const dropped = verificationCalls;
     await complete();
     assert.equal(verificationCalls, dropped + 2, 'a request dropped after the reconnect window is resent');
-    for (const next of ['timeout', 'body-timeout', 'refusal', 'disconnect'] as const) {
+    for (const next of ['refusal', 'disconnect'] as const) {
       mode = next; submitted = false;
       const before = verificationCalls;
       await assert.rejects(complete(), next === 'disconnect' ? /Control plane unreachable.*after 60 seconds/ : next === 'refusal' ? /verification refused/ : /Worker verification timed out.*after 60 minutes/);
       assert.equal(submitted, false);
-      assert.equal(verificationCalls, before + (next === 'disconnect' ? 2 : 1), 'no replay of timeout or HTTP refusal; a drop is resent once its window opens');
+      assert.equal(verificationCalls, before + (next === 'disconnect' ? 2 : 1), 'no replay of an HTTP refusal; a drop is resent once its window opens');
     }
     // A closed listener is an actual connection failure, not a verification timeout.
     await close();

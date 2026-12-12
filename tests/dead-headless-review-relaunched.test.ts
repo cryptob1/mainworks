@@ -89,6 +89,7 @@ test(`integration:dead-headless-review-relaunched — a headless reviewer whose 
   };
 
   const work = fx.item(key, fx.head, { type: 'feature' } as Partial<Work>);
+  work.observation!.reviews = [{ id: 1, reviewer: 'code-reviewer', state: 'APPROVED', sha: fx.head, submittedAt: now() }];
   const product = { id: randomUUID(), kind: 'product' as const, provider: 'github' as const, reason: 'product review is required before this user-facing feature merges', pr: 7, sha: fx.head, baseSha: fx.base, policyRevision: 1, state: 'requested' as const, requestedAt: now(), requestedBy: 'mainworks', attempts: 0 };
   work.autoDispatch = { review: null, product, producers: [], history: [] } as Work['autoDispatch'];
   await fx.insert(work);

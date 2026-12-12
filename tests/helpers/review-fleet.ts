@@ -53,7 +53,7 @@ export async function fleet(reviewer: Record<string, unknown>, automatic: string
   const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }));
   // A fresh checkout of the head (the private verification trial) has no .mainworks directory yet.
   await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
-  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory, herdrWorkspace: 'wC', run: { worktreeRoot: await temporaryDirectory('review-checkouts', join(process.cwd(), '.mainworks')) } }, coordinatorStatus as typeof fetch);
+  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory, herdrWorkspace: 'wC', run: { worktreeRoot: await temporaryDirectory('review-checkouts', join(process.cwd(), '.mainworks')), leadSessions: 64 } }, coordinatorStatus as typeof fetch);
   // Fake runtime launches must not load the host's project-level Claude settings.
   await saveReviewerProfile(root, { agentArgs: ['--setting-sources', 'user'], ...reviewer });
   await saveReviewerProfile(root, { name: 'spare-reviewer', agentName: 'review-spare', kind: 'claude' });

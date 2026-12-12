@@ -162,7 +162,7 @@ export function wholeFindings(rest: string, read: readonly string[], cut = 2000)
  * its origin naming the delivered item and its merge commit, reviewed like any item. The delivered
  * item itself is never reopened. It reuses the delivered item's E2E cases beside the finding's unit
  * proof (GY-3037), so other repositories run their own cases; legacy Mainworks items with no E2E
- * proof use create-work-item.
+ * proof use work-item-intake.
  */
 export function postMergeFollowUp(delivered: Pick<Work, 'key' | 'title' | 'policy'> & Partial<Pick<Work, 'criteria'>>, mergeSha: string, finding: PostMergeFinding, index: number) {
   const others = finding.paths.filter(path => path !== finding.path);
@@ -174,7 +174,7 @@ export function postMergeFollowUp(delivered: Pick<Work, 'key' | 'title' | 'polic
     type: 'bug' as const, priority: 1,
     why: `Fixes a defect the post-merge review of ${delivered.key} found in what users now run.`,
     simplest: 'Fix the one finding on its own head; the delivered item is not reopened.',
-    criteria: [{ id: 'AC-1', text: `The finding is fixed: ${finding.text.slice(0, 1500)}`, proofs: [`unit:post-merge-follow-up-${index + 1}`, ...(e2e.length ? [...new Set(e2e)] : ['e2e:create-work-item'])] }],
+    criteria: [{ id: 'AC-1', text: `The finding is fixed: ${finding.text.slice(0, 1500)}`, proofs: [`unit:post-merge-follow-up-${index + 1}`, ...(e2e.length ? [...new Set(e2e)] : ['e2e:work-item-intake'])] }],
     policy: { checks: delivered.policy?.checks ?? ['test', 'typecheck'], review: true },
     origin: { reviewFollowUps: { parent: delivered.key, findings: [{ path: finding.path, text: finding.text.slice(0, 2000), ref: mergeSha }] } },
   };

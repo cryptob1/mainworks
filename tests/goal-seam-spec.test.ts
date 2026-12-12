@@ -157,6 +157,8 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
     const candidate = { sha: head, baseSha: base, pr, branch: `mainworks/${item.key.toLowerCase()}-1`, author: 'mainworks-claude-1' };
     await store.pool.query('UPDATE work_items SET document = document || $2::jsonb WHERE id=$1', [item.id, JSON.stringify({
       stage: 'review', ready: true, epoch: 1, candidate, submission: { epoch: 1, pr }, implementers: ['mainworks-claude-1'],
+      // A submitted head carries the passing Builder trial check that let it reach review (GY-5609).
+      passedTrialCheck: { head, host: 'fixture', at: new Date().toISOString() },
       workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
       observation: observationFixture(candidate, { source: 'control-plane', protected: false, files: ['src/store/pools.ts'], scopeFiles: [{ path: 'src/store/pools.ts', status: 'added', sha: head, additions: 1, deletions: 0, binary: false }] }) })]);
     return itemOf(item);

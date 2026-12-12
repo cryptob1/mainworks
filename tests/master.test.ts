@@ -261,8 +261,13 @@ test('worker preparation claims and creates the assigned worktree from the curre
     if (command === 'git') return args[0] === 'rev-parse' ? `${base}\n` : '';
     return args[1] === 'claim' ? JSON.stringify({ epoch: 4, lease: { owner: 'worker-a' } }) : JSON.stringify({ path: join(root, 'assigned') });
   });
-  assert.equal(prepared.epoch, 4); assert.equal(prepared.path, join(root, 'assigned')); assert.deepEqual(calls[0].args.slice(0, 5), ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']); assert.equal(calls[2].args[1], 'claim'); assert.equal(calls[3].args[1], 'worktree'); assert.equal(calls[3].args[4], base);
-  assert.equal(calls[2].options.env.MAINWORKS_TOKEN, undefined); assert.equal(calls[2].options.env.MAINWORKS_TOKEN_FILE, credential); assert.equal(calls[2].options.env.MAINWORKS_REQUEST_ID, undefined);
+  assert.equal(prepared.epoch, 4); assert.equal(prepared.path, join(root, 'assigned'));
+  const fetchCall = calls.find(call => call.args[0] === 'fetch'); const verifyCall = calls.find(call => call.args[0] === 'rev-parse' && call.args[1] === '--verify'); const claimCall = calls.find(call => call.args[1] === 'claim'); const worktreeCall = calls.find(call => call.args[1] === 'worktree');
+  assert.ok(fetchCall && verifyCall && claimCall && worktreeCall, 'the fetch, the base verify, the claim and the worktree are all run');
+  assert.deepEqual(fetchCall.args.slice(0, 5), ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+  assert.ok(calls.indexOf(fetchCall) < calls.indexOf(verifyCall) && calls.indexOf(verifyCall) < calls.indexOf(claimCall) && calls.indexOf(claimCall) < calls.indexOf(worktreeCall), 'fetch precedes base verify, which precedes claim and worktree');
+  assert.equal(claimCall.args[1], 'claim'); assert.equal(worktreeCall.args[1], 'worktree'); assert.equal(worktreeCall.args[4], base);
+  assert.equal(claimCall.options.env.MAINWORKS_TOKEN, undefined); assert.equal(claimCall.options.env.MAINWORKS_TOKEN_FILE, credential); assert.equal(claimCall.options.env.MAINWORKS_REQUEST_ID, undefined);
   restoreRequestId();
   const failed: string[][] = [];
   await assert.rejects(prepareWorkerLaunch(root, 'GY-42', 'launch', (command, args) => {

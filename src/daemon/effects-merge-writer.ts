@@ -51,7 +51,7 @@ export function mergeWriterPorts(deps: {
         note,
         // GY-4732: record completed batch-gate E2E case runs with step evidence and screenshots.
         recordCaseRun: (id: string, body: unknown, key: string) => mutate(`scenarios/${encodeURIComponent(id)}/runs`, body, key),
-        serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); return record?.commit ? { commit: record.commit, check: record.check ?? null } : null; },
+        serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); if (!record?.commit) return null; const served = { commit: record.commit, check: record.check ?? null, url: record.url ?? null }; return served; },
         ...(createWork ? { createWork,
           attest: (work: Work, proof: string, reason: string, idempotencyKey: string) => asOperatorAgent(`work/${work.id}/evidence`, intentInput('attest', work, { proof, reason }), idempotencyKey) } : {}),
         gate: { root, repository: config.repository, previews: (commit: string) => runServedPreviewCases({ root, commit }), onboarding: (commit: string) => runOnboardingTime({ root, commit, builderRoot: root }), warmImage: (commit: string) => warmCommitOnHosts({ root, commit, run }), deploy: (commit: string) => deployProject(root, installDirectory(installIdFor(config.repository)), commit, (path, body) => mutate(path, body)), deployBranch: (branch: string, commit: string) => deployBranch(root, installDirectory(installIdFor(config.repository)), branch, commit), catalogHosts: (commit: string, deadline: number) => catalogHosts({ root, commit, run, deadline }) },
