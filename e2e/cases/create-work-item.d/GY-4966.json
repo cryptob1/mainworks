@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "the master role runs on agy and fails over on its limit notice (GY-4966), and a Lead launch on the folder-trust prompt that would load .claude/settings.local.json is never trusted, is not relaunched while the file is unchanged, and status names the file once (GY-5246)",
-  "run": "test ! -e tests/master-role-runs-on-agy.test.ts || node --import tsx tests/helpers/run-tests.ts tests/master-role-runs-on-agy.test.ts tests/lead-settings-trust-held.test.ts",
-  "timeoutSeconds": 480
-}

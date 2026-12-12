@@ -128,7 +128,7 @@ test('e2e:host-cause-files-upstream — with an upstream configured, three cases
   assert.equal(filed.item.type, 'chore');
   assert.equal(filed.auth, `Bearer ${'u'.repeat(40)}`, 'the filing carries the upstream credential');
   assert.match(filed.item.description, /^next: operator — Install docker on \S+ on the launch PATH\n\nThe scheduled full run against the verified commit [0-9a-f]{40} hit one host cause \(missing tool docker\) across 3 cases: e2e:invoices, e2e:orders, e2e:smoke\./);
-  assert.deepEqual(filed.item.criteria.flatMap(criterion => criterion.proofs), ['manual:host-cause-resolved', 'manual:batch-gate-repaired', 'e2e:create-work-item'], 'the item binds the proofs Mainworks\'s own install judges');
+  assert.deepEqual(filed.item.criteria.flatMap(criterion => criterion.proofs), ['manual:host-cause-resolved', 'manual:batch-gate-repaired', 'e2e:work-item-intake'], 'the item binds the proofs Mainworks\'s own install judges');
   assert.deepEqual(await install.items(), [], 'nothing is filed into the managed install');
   assert.equal((await install.attention()).filter(line => /missing tool docker/.test(line.text)).length, 0, 'a filed cause raises no line');
 

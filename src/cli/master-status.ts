@@ -2,7 +2,7 @@
 import { outcomeLine } from '../outcome-limits.js';
 import { leadSandboxLine } from '../master/launch.js';
 import type { pendingWorkerVerifications } from '../server/worker-verification-queue.js';
-import { settledDeliveries, type PlaneRead } from '../server/work-view.js';
+import type { PlaneRead } from '../server/work-view.js';
 import { latestReleaseNote, releaseNotesPath } from '../release-notes.js';
 import { type MasterConfig } from '../master/profiles.js';
 import { inspectWorkerCredentials } from '../master/config.js';
@@ -14,7 +14,7 @@ import { type ChildRun, defaultChildRun } from '../child-runner.js';
 import { daemonSummary, pinnedCliLine } from '../daemon/run.js';
 import { cycleFailureIncident } from '../daemon/liveness.js';
 import { diskHeadroomSummary } from '../daemon/disk-headroom.js';
-import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction } from '../daemon/state.js';
+import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction, type DaemonState } from '../daemon/state.js';
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures } from '../daemon/cycle.js';
 import { latestLoadWait, workerGrowthKey } from '../daemon/cycle-dispatch.js';
@@ -28,7 +28,8 @@ import { profileHealth, repeatedLaunchFailures } from '../daemon/sessions.js';
 import { workersAllowed } from '../master/worker-pool.js';
 import { fixedHeavyJobLimit, heavyDrainLine, heavyJobBudget, heavyJobLimit, heavyJobsDirectory, imbalanceLine, liveSlots, readHeavyDrain, readMachines, readStrictCap, shardsOnHost, slotHolders, trialPlacementLines } from '../master/verification-slots.js';
 import { budgetLine, fallbackLine, machineLine, machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
-import { lastHostFallbacks } from '../merge-writer/trial-run.js';
+import { lastHostFallbacks, trialRunsDirectory } from '../merge-writer/trial-run.js';
+import { trialCostSummary } from '../merge-writer/trial-cost.js';
 import { schedulesPaused, standingLimit } from '../master/profiles.js';
 import { attemptBoundSummary } from '../master/attempt-bound.js';
 import { mergeWriterSummary, quietedBaseFailures, trialImageKey, unconfirmedWriteAttention } from '../daemon/cycle-merge-writer.js';
@@ -72,9 +73,9 @@ import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/pro
 import { readConfigWithName } from '../model/repository-policy.js';
 import { currentConfigName } from '../model-boundary/repository-policy.js';
 import { backedOffProfiles, readDispatchCursor } from '../dispatch/cursor.js';
-import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
+import { leadSessionsRunning, remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
 import { configuredHostReadings, readHosts, sessionCooldown } from '../hosts.js';
-import { builderSessionCounts, loadWaitDetailOf, loadWaitPhrase } from '../remote-session.js';
+import { builderSessionCounts, leadSessionsOf, loadWaitDetailOf, loadWaitPhrase } from '../remote-session.js';
 import { readReviewLedger } from '../reviewer.js';
 import { benchResultsPath, benchStatus, readBenchResults } from '../bench.js';
 import { repeatedFailureAttention } from '../model/incidents.js';
@@ -155,6 +156,12 @@ const startingStatus = (controlPlane?: unknown) => ({
   ...(controlPlane ? { controlPlane } : {}),
 });
 
+/** GY-3593: when the caretaker last ran and its result; GY-5750: with the day's trial checkout sweep, when there was one. */
+export function caretakerLine(state: Pick<DaemonState, 'caretaker' | 'leftovers'> | null | undefined, now: number) {
+  const ran = state?.caretaker ? `Last ran ${formatAge(Date.parse(state.caretaker.at), now)} ago: ${state.caretaker.result}` : 'Not run yet';
+  const { trialCheckouts, trialCheckoutBytes } = state?.leftovers.counts ?? { trialCheckouts: 0, trialCheckoutBytes: 0 };
+  return trialCheckouts ? `${ran}. Swept ${trialCheckouts} trial checkout${trialCheckouts === 1 ? '' : 's'} today (${Math.round(trialCheckoutBytes / 1e6)} MB)` : ran;
+}
 /** GY-4001, GY-4065: `master status` — while the control plane restarts or starts up (including when unreachable / health returns nothing), it answers that it is starting with no board or worker counts, never an empty board. */
 export const masterStatus = (root: string, master: MasterConfig, masterApi: (path: string) => Promise<any>, run: ChildRun = defaultChildRun) =>
   masterStatusReport(root, master, masterApi, run).then(report =>
@@ -181,7 +188,9 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     notMoving: Array.isArray(body?.notMoving) ? body.notMoving as NotMovingItem[] : [],
     held: Array.isArray(body?.held) ? body.held as HeldItem[] : [],
   }), () => ({ notMoving: [] as NotMovingItem[], held: [] as HeldItem[] }));
-  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot', undefined, undefined, settledDeliveries) as Promise<{ work: Work[]; now: string; workerVerifications?: ReturnType<typeof pendingWorkerVerifications> }>).catch(error => {
+  // GY-5720: the read names the settled-deliveries view in its own path. A caller that forwards no view header (a
+  // stand-in answering by path alone) then still receives the closed items lead status counts.
+  const [snapshot, runtime, credentials, state] = await Promise.all([(masterApi('work-snapshot?view=bounded') as Promise<{ work: Work[]; now: string; workerVerifications?: Awaited<ReturnType<typeof pendingWorkerVerifications>> }>).catch(error => {
     if (typeof error?.status === 'number') throw error;
     unreachable = error instanceof Error ? error.message : String(error);
     return { work: [] as Work[], now: new Date().toISOString(), workerVerifications: [] };
@@ -381,7 +390,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // GY-5074: one line while a Builder launch waits for a machine under its core count, naming each machine and its load;
   // GY-5434: and each account's refusal the dispatch collected, so the Lead reads the real cause, not the last account tried.
   const loadWait = latestLoadWait(state?.actions);
-  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `No machine has load headroom for a new Builder: ${loadWaitDetailOf(loadWait.detail)}`, next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
+  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `New Builders wait: ${loadWaitDetailOf(loadWait.detail)}`, next: 'Nothing to do: the next Builder starts once a compute host or the lead host has room' }] : [];
   const overloadAttention = overloaded(state?.sessions ?? [], now).map(session => ({ subject: session.name ?? session.unit, text: `Overload: ${overloadAlarm(session, now)}`, next: 'The session is only held to its share, not stopped; see what it runs on the Workers page' }));
   // GY-3757: the slowest database query of the last 10 minutes, by name, when it ran past 3 s.
   // GY-4490: with the server's last reconciliation tick duration, flagged when over 10 s.
@@ -426,7 +435,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     ...(databaseRead?.largestEventKinds ? { largestEventKinds: databaseRead.largestEventKinds } : {}),
     // GY-4080: the last compaction run, with the rows and bytes it removed by kind.
     ...(databaseRead?.compaction ? { compaction: databaseRead.compaction } : {}),
-    caretaker: state?.caretaker ? `Last ran ${formatAge(Date.parse(state.caretaker.at), now)} ago: ${state.caretaker.result}` : 'Not run yet',
+    caretaker: caretakerLine(state, now),
     // GY-4332: when the deploy watch's last pass ran, what it saw, and whether it is stale (>10m).
     deployWatch: deployWatchStatus(controlRecord, now),
     // GY-3890, GY-4396, GY-4585, GY-5043: whether the planner is on (or off with who turned it off), how many open planner drafts await criteria, the waiting drafts+ready buffer count against its minimum, and the loop's planner record (at, filedAt, result, failures, nextAt).
@@ -477,8 +486,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       const live = await liveSlots(heavyJobsDirectory());
       return { limit: heavyJobLimit(heavyJobsDirectory()), budget: budgetLine(heavyJobBudget(heavyJobsDirectory()).machines), machines: hostFallbackLines(root, factoriesByMachine), trials: trialPlacementLines(heavyJobsDirectory(), live), holders: slotHolders(heavyJobsDirectory(), live), heatFallbacksLastHour: heatFallbacksInLastHour(readHeatFallbacks(root), now) };
     })(),
-    // GY-3694: heads waiting for or running a merge trial against twice the available trial slots (local heavy-job limit plus ready hosts).
-    testQueue: testQueueStatus(open, state?.mergeWriter, state?.hosts, now),
+    // GY-3694, GY-5836: heads waiting for or running a merge trial, plus pending/running Builder checks, against twice the available trial slots (local heavy-job limit plus ready hosts).
+    testQueue: testQueueStatus(open, state?.mergeWriter, state?.hosts, now, undefined, snapshot.workerVerifications),
     // GY-3446: the temporary limits standing now, each with the time it reverts to the default; null once expired or never set.
     temporaryLimits: { trialCap: standing(master.run.trialCap), launchHotCelsius: standing(master.run.launchHotCelsius), hostHeavyJobs: strictCap ? { value: strictCap.limit, until: strictCap.until, by: strictCap.requestedBy } : null },
     // GY-3348: the host's CPU as the loop last read it — pressure (avg60) and steal percent, the
@@ -538,6 +547,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       // GY-4779: the last base failure this writer answered itself: the revert it landed and whether its item went back to rework, or why none landed.
       baseRevert: baseRevert?.answered.at(-1) ?? null }))(mergeWriterSummary(state?.mergeWriter, now)),
     trialTests,
+    // GY-5752: the last 24 h of trial compute — core-hours per merged item, cases per trial at the median and p90, and the five costliest cases beside why they were selected.
+    trialCost: trialCostSummary(trialRunsDirectory(root), mergedAt, now),
     // GY-3412: test shards run on other hosts over the last 20 trials — the share run remotely, trial
     // wall time, waits while a host idled, this machine's peak CPU temperature and each host's latest probe (GY-3517).
     remoteShards: remoteShardSummary(remoteRuns, stateHosts.length ? stateHosts : undefined, listedMachines, factoriesByMachine, now),
@@ -566,7 +577,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-3405: the latest sessions that ran on an added host, running or ended: which item, where, and how it stands.
     remoteSessions: remoteWorkerRuns(root).slice(0, 10),
     // GY-4004: builder sessions running on each host open to sessions, of its room, and on this machine; GY-4062: why one opened to sessions takes none, as the loop last read it; GY-4245: drop host add prompts for listed machines.
-    builderSessions: builderSessionCounts(runningWorkerPlaces(root), await Promise.all(listedHosts.map(async host => {
+    // GY-5749: `lead` is the builders and reviews the lead host runs against its cap.
+    builderSessions: builderSessionCounts(runningWorkerPlaces(root), { running: leadSessionsRunning(root), limit: leadSessionsOf(master.run) }, await Promise.all(listedHosts.map(async host => {
       const rawTakesNone = stateHosts.find(reading => machineName(reading.host) === machineName(host.target))?.takesNone;
       const takesNone = rawTakesNone ? stripHostAdd(rawTakesNone) : undefined;
       return { ...host, sessionCooldown: await sessionCooldown(host.target), ...(takesNone ? { takesNone } : {}) };

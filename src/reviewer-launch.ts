@@ -28,7 +28,7 @@ import { projectVariable, slotsDirectoryVariable } from './master/verification-b
 import { setting } from './setting.js';
 import { findingLocation } from './review-cap.js';
 import { postReview, writeReviewBinding } from './review-post.js';
-import { defaultHeadlessExec, liveSessionHosts, startHeadlessSession, type HeadlessExec, type HeadlessSession } from './headless-session.js';
+import { defaultHeadlessExec, liveSessionHosts, reserveLeadSession, startHeadlessSession, type HeadlessExec, type HeadlessSession } from './headless-session.js';
 import { liveRun, whilePreparing } from './runner/registry.js';
 import type { FleetProbe } from './fleet.js';
 import { implementerIdentities, type Work } from './model.js';
@@ -42,7 +42,7 @@ import { serveReviewHead, ServeTurnTakenError } from './review-serve.js';
 import { runEnvironment } from './runner/pi.js';
 import { provisionBrowserTool } from './browser-tool.js';
 import { endRegistrySessionById } from './master/registry-slot.js';
-import { remoteRuntimes, remoteSessionHost } from './remote-session.js';
+import { leadSessionsOf, remoteRuntimes, remoteSessionHost } from './remote-session.js';
 import { freePort } from './serve-app.js';
 import { containedStepOf, type ContainedStepInput } from './model/contained-step.js';
 import { postContainedStepFailure } from './contained-failure-client.js';
@@ -188,7 +188,12 @@ export async function launchReview(root: string, work: Work, profileName: string
       await selected.release?.(refusal);
       keySkips.push({ at: now().toISOString(), role: 'reviewer', profile: profile.name, environment: name, reason: refusal, work: work.key, cause: 'unconfigured' });
       excludeAccounts.push(name);
-      selected = await pickAccount(excludeAccounts);
+      // GY-5784: with no account left, the refusal names each key skip's own reason, not "already failed to start".
+      selected = await pickAccount(excludeAccounts).catch(error => {
+        if (!(error instanceof NoHealthyAccountError)) throw error;
+        const skipped = [...keySkips, ...error.skipped.filter(skip => !keySkips.some(key => key.environment === skip.environment))];
+        throw Object.assign(new NoHealthyAccountError(`No healthy agent account for reviewer profile ${profile.name}: ${skipped.map(skip => skip.reason).join('; ')}`, skipped), 'roleAtCapacity' in error ? { roleAtCapacity: error.roleAtCapacity } : {});
+      });
     }
     if (keySkips.length) {
       selected = { ...selected, skipped: [...keySkips, ...selected.skipped] };
@@ -283,7 +288,8 @@ export async function launchReview(root: string, work: Work, profileName: string
       let remoteServe: { url: string; prefix: string[]; prepareLocal: () => Promise<{ url: string; directory: string; close: () => Promise<void> }> } | null = null;
       // GY-5517: the heavy-job slot the head's serve holds from its start until it stops.
       let serveSlot: HeldSlot | null = null;
-      const abortLaunch = async (reason: string) => { await serving?.close(); serveSlot?.release(); await on.current.release?.(reason); await cleanupSession(); };
+      let leadPlace: ReturnType<typeof reserveLeadSession> | null = null;
+      const abortLaunch = async (reason: string) => { leadPlace?.(); await serving?.close(); serveSlot?.release(); await on.current.release?.(reason); await cleanupSession(); };
       let approvals: ReturnType<typeof accountLaunch>['plan']['approvals'];
       try {
         const prepared = await prepareAccountLaunch(selected.account);
@@ -296,7 +302,9 @@ export async function launchReview(root: string, work: Work, profileName: string
           if (ask?.remote) await checkLoginHomeRemote({ ...loginHome, account: ask.account ?? loginHome.account });
         });
         let host: string | null = null, remoteAllowed = false;
-        if (!realData) {
+        const hostReasons: string[] = [];
+        if (realData) hostReasons.push('pages review runs on lead host');
+        else {
           const loginHome = prepared.loginHome;
           let lendable = true;
           if (loginHome) {
@@ -307,7 +315,8 @@ export async function launchReview(root: string, work: Work, profileName: string
             }
           }
           remoteAllowed = lendable && remoteRuntimes.includes(prepared.kind);
-          if (lendable) host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
+          if (lendable) host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined, reasons: hostReasons })))(prepared.kind).catch(() => null);
+          else hostReasons.push('login not lent to compute hosts');
         }
         if (host) await ensureWorktree();
         if (product) {
@@ -330,6 +339,8 @@ export async function launchReview(root: string, work: Work, profileName: string
                 if (!serveSlot) throw new ServeTurnTakenError('every heavy-job slot is taken; it serves its head when one frees');
                 if (serveSlot.host) { host = serveSlot.host; await ensureWorktree(); }
               }
+              // GY-5749, GY-5836: a review the lead host runs (no compute host took it, or it serves the install's own data) takes a place under its cap first, else waits naming each host's refusal.
+              if (!host) leadPlace = reserveLeadSession(root, leadSessionsOf(config.run), hostReasons);
               const prepareLocalServe = async () => {
                 const { env } = await buildHead();
                 // A snapshot that cannot be taken is the review's environment failing, never the head's: could not run, and another reviewer is tried.
@@ -348,6 +359,7 @@ export async function launchReview(root: string, work: Work, profileName: string
             }
           }
         }
+        if (!host && !leadPlace) leadPlace = reserveLeadSession(root, leadSessionsOf(config.run), hostReasons);
         headlessContext = { id, sha: binding.sha, reviewer: reviewerIdentity, kind: prepared.kind, cliPath: cli,
           GH_CONFIG_DIR: sessionDirectory, MAINWORKS_REVIEW: `${binding.key}@${binding.sha}`, MAINWORKS_URL: config.url,
           ...(serving ? { serve: serving.directory } : {}) };
@@ -404,10 +416,11 @@ export async function launchReview(root: string, work: Work, profileName: string
         const diffAndAnswer = `${await reviewDiff(root, binding.baseSha, binding.sha, dependencies.run)}\n${headlessReviewAnswer(binding.key, product, headlessContext.screenshots)}`;
         const context = headlessContext;
         const startSession = () => startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,
+          ...(leadPlace ? { bindLeadRun: leadPlace.bindRun } : {}),
           ...(prepared.loginHome ? { loginHome: prepared.loginHome } : {}),
           contract: prepared.contract, coordinatorRoot: dependencies.coordinatorRoot, credentialMask: prepared.credentialMask, role: prepared.role, exec: headless, moveAccount,
           ...(dependencies.headlessStartupMs !== undefined ? { startupMs: dependencies.headlessStartupMs } : {}),
-          ...(host ? { remote: { host, cli, ...(remoteServe ? { prefix: remoteServe.prefix, onLocalFallback: async () => {
+          ...(host ? { remote: { host, cli, leadSessions: leadSessionsOf(config.run), ...(remoteServe ? { prefix: remoteServe.prefix, onLocalFallback: async () => {
             serving = await remoteServe!.prepareLocal();
             headlessContext!.serve = serving.directory;
             await patchRecord(record => { record.serve = serving!.directory; }).catch(() => {});
@@ -425,6 +438,7 @@ export async function launchReview(root: string, work: Work, profileName: string
           },
           root, route: 'review', context });
         ({ transcript } = await (dependencies.handoff ? dependencies.handoff(startSession) : startSession()));
+        leadPlace?.();
       } catch (error) {
         finishLedger(false);
         await reportProductFailure(error);

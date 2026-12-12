@@ -12,11 +12,11 @@ import { machineName } from '../model/machine-load.js';
 import { reproductionCommit, type TrialE2eCase } from './e2e-trial.js';
 import type { HostMemoryReading } from '../master/host-memory.js';
 import { containerTrialE2e, trialContainerBoundary, trialImage } from './trial-container.js';
-import { cachedPasses, recordPasses, testResultKeys, testResultKeysFromGit } from './trial-caches.js';
+import { cachedCasePasses, cachedPasses, caseResultKeysFromGit, recordCaseResults, recordPasses, testResultKeys, testResultKeysFromGit } from './trial-caches.js';
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, takeHostLaneSlot, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, busyLeadLaneHosts, type HostReading, type PlacedHost } from './remote-shards.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, computeLaneHosts, type HostReading, type PlacedHost } from './remote-shards.js';
 import { TrialRepositoryImageError } from './repository-trial-image.js';
 import { startCheckServices } from '../compose-preview.js';
 import { gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
@@ -25,6 +25,7 @@ import { setting } from '../setting.js';
 import { cancelledStep } from '../e2e/runner.js';
 import { type TrialPhaseDurations, type TrialNoVerdict, type TrialStepReport, TrialCleanupError, trialNoVerdict, TrialReadOnlyError, TrialHostFaultError, TrialNetworkPoolError, TrialSandboxFaultError, setTrialAttempts, tailLength, type TrialPhase, TrialTimeoutError, repositoryCheckFailure, TrialRunnerError, failureTail, errorMessage, networkPoolFault, checkoutDurations, runnerRecords, failingFilesInLog, slowestFile, runningFiles, durationRecords, refreshDurations, attemptContext, TrialEnvironmentError, type Ended } from './trial-log.js';
 import { type TrialAttempt, trialAttemptLog } from './trial-attempt-log.js';
+import { caseSeconds, type TrialCaseCost } from './trial-cost.js';
 import { trialAttemptEnvironment } from './trial-attempt-environment.js';
 import { trialTemporaryRoots, keptBaseBuild, trialCheckoutRoot, trialCheckoutRoots, lookupPoisoned, type RepositoryTrialCheck, noTestCheckConfigured, checkCommandArgv, type TrialCheckDeclaration, declaredPreMerge, repositoryTrialChecks } from './trial-environment.js';
 import { declareTrialFiles, groupTestFiles, shardTestFiles, trialAffordableFiles, trialShardBreadth } from './trial-shard-planning.js';
@@ -48,6 +49,8 @@ export interface TrialRun {
   e2e?: TrialE2eCase[];
   checks?: Record<string, 'pass' | 'fail'>;
   testCache?: { cached: number; ran: number }; host?: string; cpu?: string[];
+  /** GY-5752: every case this trial selected — each test file and e2e case — whether it ran or was reused, and its seconds. */
+  cases?: TrialCaseCost[];
 }
 const trialRetries = 1;
 export interface TrialGroup { files: string[]; status: number | null; signal: string | null; failed: string[] }
@@ -67,7 +70,8 @@ export interface RunTrialInput {
   changedFiles: readonly string[];
   timeoutMs: number;
   selectorApproved?: boolean;
-  caches?: boolean;
+  /** GY-5753: 'results' reads and records the result caches without keeping this commit's built tree (a Builder check's head is never trialled again). */
+  caches?: boolean | 'results';
   key?: string;
   rerun?: boolean;
   boundOnly?: boolean | 'tests';
@@ -146,6 +150,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const run = input.run ?? defaultChildRun, now = input.now ?? Date.now, startedAt = now(), deadline = startedAt + input.timeoutMs;
   let signal = input.signal, joined: Promise<void> | undefined; const log: string[] = [], e2e: TrialE2eCase[] = []; // GY-4881: the gate's lanes share one signal, and its verdict awaits `joined`, the e2e lane's end
   let e2eDone = false, e2eShare: { cases: number; remote: number } | undefined, testCache = { cached: 0, ran: 0 };
+  // GY-5752: the cases this attempt selected, each with why it was selected (when narrower than the trial's own reason), whether it ran or came from the test-result cache, and how long it took.
+  const selectedCases = new Map<string, { ran: 'run' | 'reused'; durationMs?: number; reason?: string }>();
+  const noteCases = (files: Iterable<string>, ran: 'run' | 'reused', reason?: string) => {
+    for (const file of files) { const known = selectedCases.get(file); if (known?.ran === 'run' && ran === 'reused') continue; selectedCases.set(file, { ran, ...(known?.durationMs !== undefined ? { durationMs: known.durationMs } : {}), ...(reason ?? known?.reason ? { reason: reason ?? known?.reason } : {}) }); }
+  };
   const remaining = () => Math.max(1000, deadline - now()), tail = () => log.join('\n').slice(-tailLength);
   const isTimedOut = (error: unknown) => !!(error as { timedOut?: boolean }).timedOut;
   const phases: TrialPhaseDurations = { install: 0, build: 0, selection: 0, tests: 0 };
@@ -233,7 +242,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const resultKeys = (targetFiles: readonly string[]) =>
     localPrepared ? testResultKeys(worktree, targetFiles, dependencies!) : testResultKeysFromGit(input.root, input.mergeSha, targetFiles, dependencies!);
   // GY-3640: a caching trial runs in its commit's kept built tree (keptBaseBuild), reused by later passes.
-  const keptSha = input.caches ? input.mergeSha.toLowerCase() : null;
+  const keptSha = input.caches === true ? input.mergeSha.toLowerCase() : null;
   const keptEntry = keptSha ? keptBaseBuild(input.base, keptSha) : null;
   let kept: string | null = null, reused = false, releaseKeptLock = async () => {}, releaseKeptUse = async () => {};
   let e2eOverlay: string[] = [], proofOverlay: string[] = [], needsExclusive = false;
@@ -252,6 +261,25 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']), cpuBefore = cpu.sample();
       // GY-5144: reserve shardReportMs on long gate e2e lanes so cases stop and report inside the trial deadline instead of getting killed with no verdict.
       const e2eBudgetMs = () => Math.max(1_000, remaining() - (input.key === gateTrialKey && input.timeoutMs >= 3 * shardReportMs ? shardReportMs : 0));
+      // GY-5753: a case whose reached files, lockfile and runtime are unchanged since a run that passed it is not run again.
+      // The reproduce-on-base probe runs another commit's cases and tests over the base, so it neither reads nor records.
+      const allProofs = input.e2eProofs!, cacheOn = !!input.caches && input.key !== gateTrialKey && !input.e2eFrom && !input.rerun && !!dependencies;
+      let caseKeys = new Map<string, string>();
+      if (cacheOn) try { caseKeys = caseResultKeysFromGit(input.root, input.mergeSha, allProofs.map(proof => proof.slice(4)), dependencies!); } catch { /* an unreadable tree caches nothing */ }
+      const earlier = caseKeys.size ? cachedCasePasses(caches, caseKeys) : new Map<string, string>();
+      const reused: TrialE2eCase[] = [...earlier].map(([id, sha]) => {
+        log.push(`[e2e] reused pass from ${sha.slice(0, 12)}: e2e:${id}`);
+        return { proof: `e2e:${id}`, case: id, executed: 1, failed: 0, durationMs: 0, reusedFrom: sha };
+      });
+      const runProofs = allProofs.filter(proof => !earlier.has(proof.slice(4))), order = new Map(allProofs.map((proof, index) => [proof, index]));
+      const finish = async (executed: TrialE2eCase[]) => {
+        if (caseKeys.size) {
+          const passed = executed.filter(entry => entry.executed > 0 && !entry.failed && !entry.missing && !entry.hostFailure).flatMap(entry => { const key = caseKeys.get(entry.case); return key ? [{ key, sha: input.mergeSha }] : []; });
+          const failed = executed.filter(entry => !entry.hostFailure && (entry.missing || (entry.executed > 0 && entry.failed > 0))).flatMap(entry => caseKeys.get(entry.case) ?? []);
+          await recordCaseResults(caches, passed, failed).catch(error => log.push(`the case-result cache was not written: ${errorMessage(error)}`));
+        }
+        return [...reused, ...executed].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
+      };
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env: casesKeepGoing(input) ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
         networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
@@ -275,22 +303,21 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const named = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
-        // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; at or over it, every case with no local-only reason goes to the ready build machines.
-        // GY-5542: so does smoke, which otherwise runs here over step lanes: the batch gate's run, re-run and base probe never put its browser steps on a Lead at its cores.
-        const busy = !overlay.length && !remoteTrial && (!named.length || input.e2eProofs!.includes(smokeProof)) ? await busyLeadLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
+        // GY-5449, GY-5749: a local lane (no build machine named) sends every case with no local-only reason, smoke and browser cases too, to the ready compute hosts whatever this machine's load; it stays here only when none is ready.
+        const lanes = !overlay.length && !remoteTrial && (!named.length || runProofs.includes(smokeProof)) ? await computeLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
           .catch(error => { log.push(`[remote] e2e cases stay on this machine: ${errorMessage(error)}`); return []; }) : [];
-        // GY-5712: a busy Lead's lane holds one of a build machine's heavy-job slots while its cases run there; a machine with none free (the
+        // GY-5712: a lane sent to compute hosts holds one of a build machine's heavy-job slots while its cases run there; a machine with none free (the
         // catalog's other lanes fill it) is not sent this lane's cases, which stay here.
         const laneSlots = input.slotsDirectory ?? setting(slotsDirectoryVariable), label = input.localSlot ?? testMergeLabel(input.key ?? input.mergeSha.slice(0, 12));
-        const held = named.length || overlay.length || !laneSlots ? [] : await Promise.all(busy.map(async host => ({ host, slot: await takeHostLaneSlot(laneSlots, host, label, setting(projectVariable)).catch(() => null) })));
+        const held = named.length || overlay.length || !laneSlots ? [] : await Promise.all(lanes.map(async host => ({ host, slot: await takeHostLaneSlot(laneSlots, host, label, setting(projectVariable)).catch(() => null) })));
         try {
-          const hosts = named.length || overlay.length ? [...named] : laneSlots ? held.filter(entry => entry.slot).map(entry => entry.host) : [...busy];
+          const hosts = named.length || overlay.length ? [...named] : laneSlots ? held.filter(entry => entry.slot).map(entry => entry.host) : [...lanes];
           if (held.some(entry => !entry.slot)) log.push(`[remote] no free heavy-job slot on ${held.filter(entry => !entry.slot).map(entry => machineName(entry.host)).join(', ')}; its share of the e2e cases stays on this machine`);
           const hostable: string[] = [], stay: string[] = [];
-          for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
-          // A busy Lead's lane sends smoke to a build machine like any other case; elsewhere smoke runs here over its step lanes (GY-4951).
-          const laned = !remoteTrial && !busy.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
-          if (!hostable.length && !laned.length) return await here(input.e2eProofs!);
+          for (const proof of hosts.length ? runProofs : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
+          // A lane sent to compute hosts takes smoke like any other case; with none ready smoke runs here over its step lanes (GY-4951).
+          const laned = !remoteTrial && !lanes.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
+          if (!hostable.length && !laned.length) return await finish(await here(runProofs));
           const [remote, local] = await Promise.all([
             !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
               .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
@@ -298,15 +325,14 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           ]);
           // Local-only cases stay off the lanes; smoke runs after them, so one served head at a time.
           if (laned.length) local.push(...await hereOnLanes(laned, hosts));
-          e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
+          e2eShare = { cases: allProofs.length, remote: remote.cases.length };
           for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
           for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);
           if (signal?.aborted) throw signal.reason; else local.push(...await here(remote.here));
-          const order = new Map(input.e2eProofs!.map((proof, index) => [proof, index]));
-          return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
+          return await finish([...remote.cases, ...local]);
         } finally { for (const entry of held) entry.slot?.release(); }
       });
-      const ran = overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
+      const ran = !runProofs.length ? await finish([]) : overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
       // GY-5300: a case the E2E run's budget cut ran out of the trial's time; no step of it failed.
       if (!signal?.aborted && ran.some(entry => entry.failed && (entry.failingStep?.split('\n')[0] ?? '').endsWith(`: ${cancelledStep}`))) throw timeoutError('tests');
       const failures = ran.filter(entry => entry.failed);
@@ -357,6 +383,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         continue;
       }
       files++;
+      const checkAt = now();
       const useRemoteCheck = !localOnly && !!remoteTrial && !check.services?.length && await remoteTrialReady(check.check);
       enterStep(stepLabelFor(`tests: ${check.check}`, localOnly || !useRemoteCheck));
       const ran = useRemoteCheck
@@ -364,6 +391,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         : (!localOnly && check.services?.length ? await onHost(check) : null) ?? await runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : `local-only check ${check.check}`, () => withServices(check, () => onThisMachine(() => child('tests', check.argv[0]!, check.argv.slice(1)))));
       if ('services' in ran) { failServices(check.check, ran.services); break; }
       if (hostEnded(ran)) throw runnerFailure('tests', ran);
+      selectedCases.set(check.check, { ran: 'run', durationMs: Math.max(0, now() - checkAt), ...(requestedChecks.has(check.check) ? { reason: 'bound check' } : check.paths ? { reason: 'path match' } : {}) });
       if (!ran.ok) {
         checkResults[check.check] = 'fail';
         const parsed = repositoryCheckFailure(ran.out);
@@ -444,9 +472,13 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       input.selections?.set(check.check, chosen);
     }
     const { selected, cached } = chosen;
+    noteCases(cached, 'reused');
     let files = selected;
     try { if (input.selectFiles && !reruns) files = await input.selectFiles(selected, remaining()); }
     catch (error) { if (isTimedOut(error)) throw timeoutError('selection'); throw runnerFailure('selection', endedOf(error, output(error))); }
+    const selectedSet = new Set(selected);
+    noteCases(files.filter(file => selectedSet.has(file)), 'run');
+    noteCases(files.filter(file => !selectedSet.has(file)), 'run', 'bound proof');
     const counted = new Set([...files, ...cached]).size;
     if (dependencies) testCache = { cached: testCache.cached + counted - files.length, ran: testCache.ran + files.length };
     if (!files.length) return result({ passed: counted, failed: [], files: counted });
@@ -573,6 +605,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...droppedHosts] };
       })();
       const fileDurations = settledShards.flatMap(settled => settled ? durationRecords(settled.records) : []);
+      // GY-5752: a file the shards recorded a run for ran; the rest of the selected files never started.
+      for (const { file, durationMs } of fileDurations) { const known = selectedCases.get(file); if (known) selectedCases.set(file, { ...known, durationMs }); }
+      for (const settled of settledShards) if (settled) for (const file of [...settled.passed, ...settled.group.failed]) { const known = selectedCases.get(file); if (known && known.durationMs === undefined) selectedCases.set(file, { ...known, durationMs: 0 }); }
       if (input.onMetrics) {
         const shardsPerHost: Record<string, number> = {};
         for (const host of placement.ran) { const name = host === 'local' ? hostname() : host; shardsPerHost[name] = (shardsPerHost[name] ?? 0) + 1; }
@@ -606,6 +641,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       failingOutput.length && log.join('\n').length > tailLength ? failureTail(failingOutput) : tail()), ...(slowest ? { slowest } : {}) };
   };
   const runBody = async (): Promise<TrialRun> => {
+    selectedCases.clear();
     const early = await scan() ?? await installAndBuild({ remote: remoteTrial !== null });
     if (early) return early;
     let preMerge: TrialCheckDeclaration[] | null = null;
@@ -668,13 +704,17 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const activeCheckout = checkout as Awaited<ReturnType<typeof allocateSessionCheckout>> | null;
   if (activeCheckout) await (input.remove ?? removeSessionCheckout)(input.root, input.base, activeCheckout.directory, input.run).catch(cause => { failures.push({ directory: activeCheckout.directory, cause }); });
   await releaseKeptLock(); await releaseKeptUse();
+  const withCases = (verdict: TrialRun): TrialRun => selectedCases.size
+    ? { ...verdict, cases: [...selectedCases].map(([file, entry]): TrialCaseCost => ({ case: file, ...(entry.reason ? { reason: entry.reason } : {}), ran: entry.ran === 'reused' ? 'reused' : entry.durationMs === undefined ? 'not run' : 'run', seconds: entry.ran === 'run' && entry.durationMs !== undefined ? caseSeconds(entry.durationMs) : 0 })) }
+    : verdict;
   const failure = failures[0];
   if (failure) {
-    const outcome = 'verdict' in settled ? `the trial itself answered build ${settled.verdict.build}, ${settled.verdict.tests.failed.length} failing test file(s)` : `the trial itself failed: ${errorMessage(settled.error)}`;
-    const cleanup = new TrialCleanupError(failure.directory, 'verdict' in settled ? settled.verdict : null, failure.cause, outcome);
+    const verdict = 'verdict' in settled ? withCases(settled.verdict) : null;
+    const outcome = verdict ? `the trial itself answered build ${verdict.build}, ${verdict.tests.failed.length} failing test file(s)` : `the trial itself failed: ${errorMessage((settled as { error: unknown }).error)}`;
+    const cleanup = new TrialCleanupError(failure.directory, verdict, failure.cause, outcome);
     setAttemptContext(cleanup);
     throw cleanup;
   }
   if ('error' in settled) throw settled.error;
-  return settled.verdict;
+  return withCases(settled.verdict);
 }

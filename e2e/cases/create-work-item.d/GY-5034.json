@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "an SRE action is recorded append-only and the owner's off switch refuses it (GY-5034)",
-  "run": "test ! -e tests/sre-action-log.test.ts || node --import tsx tests/helpers/run-tests.ts tests/sre-action-log.test.ts",
-  "timeoutSeconds": 180
-}

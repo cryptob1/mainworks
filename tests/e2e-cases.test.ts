@@ -60,7 +60,7 @@ const refusal = (file: string, value: unknown) => { try { parseCase(file, typeof
 test('unit:e2e-case-format — a case is a JSON file under e2e/cases/ with id, title, tags, target and http and browser steps; a malformed case is refused naming the file and field', async () => {
   const shipped = await loadCases(root);
   const ids = shipped.map(entry => entry.definition.id);
-  for (const id of ['sign-in', 'create-work-item', 'board', 'work-item-detail', 'tests-page']) assert.ok(ids.includes(id), `the repository ships the ${id} case`);
+  for (const id of ['sign-in', 'work-item-intake', 'board', 'work-item-detail', 'tests-page']) assert.ok(ids.includes(id), `the repository ships the ${id} case`);
   assert.ok(shipped.length >= 5);
   assert.ok(shipped.every(entry => entry.file === `e2e/cases/${entry.definition.id}.json`));
   assert.ok(shipped.some(entry => entry.definition.steps.some(step => step.kind === 'browser')) && shipped.some(entry => entry.definition.steps.some(step => step.kind === 'http')), 'the shipped cases drive both the API and the dashboard');
@@ -74,11 +74,11 @@ test('unit:e2e-case-format — a case is a JSON file under e2e/cases/ with id, t
   for (const entry of shipped) if (!entry.definition.tags.includes('dashboard')) assert.ok(!dashboardIds.includes(entry.definition.id), `the untagged ${entry.definition.id} case is not selected`);
   assert.equal(selectCases(shipped, { id: 'board' }).length, 1);
   assert.throws(() => selectCases(shipped, { id: 'missing' }), /No E2E case missing/);
-  // GY-5286: create-work-item's own file holds only its own steps; each item's proof step is its own create-work-item.d/GY-N.json, as the proof guide tells Builders.
-  const ownSteps = parseCase('e2e/cases/create-work-item.json', await readFile(join(root, caseDirectory, 'create-work-item.json'), 'utf8')).steps;
-  assert.deepEqual(ownSteps.filter(step => /GY-\d+/.test(step.name ?? '')), [], 'no item proof step lives in create-work-item.json');
-  assert.ok(ownSteps.filter(step => step.kind === 'http').length === 4 && ownSteps.length === 5, 'the case keeps its four http steps and its seed check');
-  assert.match((await import('../src/guide/proof.js')).default, /e2e\/cases\/create-work-item\.d\/GY-N\.json[^.]*never by editing/);
+  // GY-5754: the one create-work-item case is replaced by area cases; the intake case holds the four http steps and the seed check, and each item's proof step is its own file under its area case's .d/ directory, as the proof guide tells Builders.
+  const ownSteps = parseCase('e2e/cases/work-item-intake.json', await readFile(join(root, caseDirectory, 'work-item-intake.json'), 'utf8')).steps;
+  assert.deepEqual(ownSteps.filter(step => /GY-\d+/.test(step.name ?? '')), [], 'no item proof step lives in the intake case file');
+  assert.ok(ownSteps.filter(step => step.kind === 'http').length === 4 && ownSteps.length === 5, 'the intake case keeps its four http steps and its seed check');
+  assert.match((await import('../src/guide/proof.js')).default, /e2e\/cases\/slots-and-hosts\.d\/GY-N\.json[^.]*never by editing/);
 
   const file = 'e2e/cases/broken.json';
   assert.match(refusal(file, { ...http200('broken'), steps: [{ kind: 'http', method: 'GET', path: '/api/tests' }] })!, /^e2e\/cases\/broken\.json: steps\.0\.status: /);
@@ -162,9 +162,9 @@ test('unit:e2e-runner-results — e2e run runs passing and failing cases against
     { kind: 'http', method: 'GET', path: '/api/tests', status: 200 }] };
   const dir = await repository({ 'wrong-status.json': failing });
   // The shipped API-only cases run for real against this control plane; their browser siblings need a built dashboard.
-  for (const id of ['create-work-item', 'board']) await cp(join(root, caseDirectory, `${id}.json`), join(dir, caseDirectory, `${id}.json`));
+  for (const id of ['work-item-intake', 'board']) await cp(join(root, caseDirectory, `${id}.json`), join(dir, caseDirectory, `${id}.json`));
   const cases = await loadCases(dir);
-  // GY-3692: create-work-item's one command step checks the served head's seed; it runs here too.
+  // GY-3692: the intake case's one command step checks the served head's seed; it runs here too.
   assert.ok(cases.every(entry => entry.definition.steps.every(step => step.kind === 'http' || step.kind === 'command')));
   await syncCases(apiAs(operator), cases);
   const report = join(dir, 'report.json');
@@ -178,7 +178,7 @@ test('unit:e2e-runner-results — e2e run runs passing and failing cases against
   assert.equal(mixed.code, 1, 'the api tag includes the failing case');
   const all = JSON.parse(await readFile(report, 'utf8'));
   const outcome = (id: string) => all.cases.find((entry: any) => entry.id === id);
-  for (const id of ['create-work-item', 'board']) assert.equal(outcome(id).outcome, 'pass', `${id}: ${JSON.stringify(outcome(id).failingStep)}`);
+  for (const id of ['work-item-intake', 'board']) assert.equal(outcome(id).outcome, 'pass', `${id}: ${JSON.stringify(outcome(id).failingStep)}`);
   assert.deepEqual(outcome('wrong-status').failingStep, { index: 1, name: 'expect a missing item', reason: outcome('wrong-status').failingStep.reason });
   assert.match(outcome('wrong-status').failingStep.reason, /expected status 200, got 404/);
   assert.equal(outcome('wrong-status').executed, 2, 'a case stops at its failing step');
@@ -791,12 +791,12 @@ test('integration:e2e-cases — CaseOutcome.durationMs equals the sum of recorde
   assert.equal(retriedRuns.reduce((total, run) => total + run.e2e!.durationMs, 0), retried.durationMs, 'sum of recorded attempt runs equals CaseOutcome.durationMs');
 });
 
-test('unit:e2e-cases-scratch-create-work-item — create-work-item runs in a scratch case-only repository without failing on absent checkout test files', async () => {
+test('unit:e2e-cases-scratch-create-work-item — the slots-and-hosts area case runs in a scratch case-only repository without failing on absent checkout test files', async () => {
   const dir = await repository({});
-  for (const name of ['create-work-item.json', 'create-work-item.d']) await cp(join(root, caseDirectory, name), join(dir, caseDirectory, name), { recursive: true });
+  for (const name of ['slots-and-hosts.json', 'slots-and-hosts.d']) await cp(join(root, caseDirectory, name), join(dir, caseDirectory, name), { recursive: true });
   const cases = await loadCases(dir);
   const step = cases[0].definition.steps.find(s => s.kind === 'command' && s.run.includes('tests/managed-worktree-root.test.ts'));
-  assert.ok(step, 'create-work-item still runs the GY-3773 test in a real checkout');
+  assert.ok(step, 'the slots-and-hosts case still runs the GY-3773 test in a real checkout');
   const report = await runCases(cases, { url, token: tokens.get(operator.id)!, root: dir });
   assert.equal(report.cases[0].outcome, 'pass', JSON.stringify(report.cases[0].failingStep));
 });

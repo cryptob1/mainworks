@@ -88,7 +88,7 @@ test('unit:repair-item-binds-a-producible-proof — a Node project with a failin
     { unitRunner: true, preMergeChecks: ['browser-tests/', 'test'], coreCase: 'create-work-item' },
   );
   assert.deepEqual(item.criteria[0]!.proofs, ['unit:board-queue-pinned']);
-  assert.deepEqual(item.criteria[1]!.proofs, ['manual:batch-gate-repaired', 'e2e:create-work-item']);
+  assert.deepEqual(item.criteria[1]!.proofs, ['manual:batch-gate-repaired', 'e2e:work-item-intake']);
   assert.deepEqual((item as { plannedFiles?: string[] }).plannedFiles, ['tests/board-queue.test.ts']);
   commands.create.parse({ ...item, reason: 'Filed by the batch gate on main' });
 });

@@ -24,7 +24,8 @@ import { snapshotLedger } from './cycle-merge-writer.js';
 import { awaitsMerge } from '../model/merge-queue.js';
 import { heavyJobsDirectory, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
 import { earlyExitKey, launchObservationExit } from './worker-launch-health.js';
-import { cpuWaiting } from './cpu-pressure.js';
+import { hostWaiting, pressureWaiting } from './cpu-pressure.js';
+import { holdLeadLaunches } from '../headless-session.js';
 import { clearedHolds, holdCleared } from './hold-release.js';
 import { plannerStep } from './planner.js';
 import { isReadyOrReleasedUnclaimed, isReleasedInFlight, recordSupplyReading } from './supply-history.js';
@@ -168,7 +169,9 @@ async function dispatchScope(cycle: Cycle) {
       catch (error) { await entry('failed', `Could not resubmit ${item.key}'s finished head ${finished.head.slice(0, 12)}: ${message(error)}; it is retried next cycle`); }
     });
   }
-  const cpuWaitingLine = cpuWaiting(state) ?? undefined;
+  // GY-5749: the lead host's load hold (GY-5698) stops only launches on the lead host; compute hosts take builders and reviews whatever it reads.
+  holdLeadLaunches(hostWaiting(state));
+  const cpuWaitingLine = pressureWaiting(state) ?? undefined;
   if (!state.diskHeadroom && !cpuWaitingLine && !refusedRoles.has('worker')) for (const item of claimable) {
     const holder = launched.find(other => sharedResources(item, other).length);
     if (holder) { refused(item, sharedResources(item, holder)[0]!, holder.key); continue; }
@@ -350,7 +353,7 @@ async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: str
   }
   if (effects.release) {
     let pipelineRoom = allowed - snapshot.work.filter(item => inPipeline(item, snapshot.work, clock)).length;
-    const queue = testQueueStatus(snapshot.work, state.mergeWriter, state.hosts, clock);
+    const queue = testQueueStatus(snapshot.work, state.mergeWriter, state.hosts, clock, undefined, snapshot.workerVerifications);
     let queued = queue.count, queueRoom = queue.limit - queued;
     let landsAloneInFlight = snapshot.work.some(item => item.landsAlone && inPipeline(item, snapshot.work, clock));
     for (const item of releasableBacklog(snapshot.work, identity)) {
