@@ -16,7 +16,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // until the reset its notice names. The live check must borrow the same login handover a Builder
 // launch does; reading an empty default home only produces codex's own '401 Missing bearer'.
 const now = Date.parse('2026-12-10T14:00:00Z');
-const reset = '2026-12-10T16:00:00Z';
+const reset = new Date(now + 2 * 3_600_000).toISOString();
 
 async function codexStub(dir: string) {
   const file = join(dir, 'codex-stub.mjs'), state = join(dir, 'codex-state.json');

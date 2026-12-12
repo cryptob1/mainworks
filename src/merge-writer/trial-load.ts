@@ -62,6 +62,8 @@ export const e2eCpuShares = 640;
 export const gateCpuShares = 4096;
 /** Who starts first once a start can go: the lower number. GY-3444: the batch gate's checks first, so a loaded host never starves the deploy path. */
 export const trialStartOrder = { gate: 0, merge: 1, verification: 2 } as const;
+/** GY-5810: the start class of a gate trial's container: only the release check holds the gate's half of the slots; a post-verify sweep queues with the merge trials. */
+export const trialStartWho = (key: string | undefined, sweep: boolean | undefined): keyof typeof trialStartOrder => key === gateTrialKey && !sweep ? 'gate' : 'merge';
 
 /**
  * GY-3332: how long a start waits on host pressure (heat, the disk floor) before it fails as a trial-host
@@ -71,7 +73,7 @@ export const trialStartOrder = { gate: 0, merge: 1, verification: 2 } as const;
 export const trialPressureBoundSeconds = 10 * 60;
 
 /** What the launcher reads to admit a container. `slots` is per machine, not per install: any install's containers load the same CPUs. */
-export interface TrialLoad { slots: string; cap: number; order: number; /** GY-3444: Docker --cpu-shares, set for the gate alone; GY-4929: also for a trial's e2e containers (e2eTrialLoad here, run-e2e in the host helper). */ cpuShares?: number; /** GY-3444: the gate's cap while the CPU is hot: it starts within it instead of waiting on heat. */ hotCap?: number; /** GY-3474: whose start this is — the install root and commit — written into its wait marker, so the gate counts its own check's wait alone. */ owner?: string; hotCelsius: number; /** GY-4255: explicit per-host heat limit override from the host list; overrides the per-CPU limit. */ hotCelsiusOverride?: number; floorBytes: number; hwmon: string; /** GY-4348: /proc/meminfo path override for tests. */ meminfo?: string; /** GY-4348: /proc/pressure/memory path override for tests. */ memoryPressure?: string; pressureBoundSeconds: number; /** Retry interval in seconds while waiting; defaults to 0.2 (GY-4333: a start waiting on the cap began up to 1 s after a slot freed). */ pollSeconds?: number }
+export interface TrialLoad { slots: string; cap: number; order: number; /** GY-3444: Docker --cpu-shares, set for the gate alone; GY-4929: also for a trial's e2e containers (e2eTrialLoad here, run-e2e in the host helper). */ cpuShares?: number; /** GY-3444: the gate's cap while the CPU is hot: it starts within it instead of waiting on heat. */ hotCap?: number; /** GY-3474: whose start this is — the install root and commit — written into its wait marker, so the gate counts its own check's wait alone. */ owner?: string; /** GY-5810: the name a waiting start shows for this holder (a release check, a sweep, a merge trial): the real holder of the slot it waits for. */ holder?: string; /** GY-5810: a post-verify sweep's start: it never takes the release check's half of the slots, so a release check always finds one free. */ sweep?: boolean; hotCelsius: number; /** GY-4255: explicit per-host heat limit override from the host list; overrides the per-CPU limit. */ hotCelsiusOverride?: number; floorBytes: number; hwmon: string; /** GY-4348: /proc/meminfo path override for tests. */ meminfo?: string; /** GY-4348: /proc/pressure/memory path override for tests. */ memoryPressure?: string; pressureBoundSeconds: number; /** Retry interval in seconds while waiting; defaults to 0.2 (GY-4333: a start waiting on the cap began up to 1 s after a slot freed). */ pollSeconds?: number }
 
 /** The load of one start for `root`'s install; `run.diskFloorGb` is the one setting it reads. */
 const hostCpu = trialCpuMonitor();
@@ -79,6 +81,11 @@ export async function trialLoad(root: string, who: keyof typeof trialStartOrder,
   const run = await readFile(join(stateDirectory(root), 'master.json'), 'utf8').then(text => JSON.parse(text).run ?? {}, () => ({}));
   return { slots: trialSlots(), cap: trialContainerCap(cores, usable), order: trialStartOrder[who], cpuShares: who === 'gate' ? gateCpuShares : trialCpuShares, ...(who === 'gate' ? { hotCap: Math.max(1, Math.floor(trialContainerCap(cores, usable) / 2)) } : {}), hotCelsius: trialHotCelsius, floorBytes: diskFloorBytes({ run }), hwmon: '/sys/class/hwmon',
     pressureBoundSeconds: trialPressureBoundSeconds };
+}
+/** GY-5810: the load of one trial's container starts — a merge trial's, a release check's or a post-verify sweep's — over the machine's own cap: every launcher on a host reads one cap, so a sweep's merge half is the half the release check finds free. A trial's share of the cores sizes its lanes and its deadline, never the cap: a release check reading half of a 24-core host saw six slots under sweeps holding six of their twelve. `machine` is this host's reading (all its cores less CPU steal); a test names its own. */
+export async function trialStartLoad(root: string, trial: { key?: string; sweep?: boolean; mergeSha: string }, machine: { usable?: number; cores?: number } = {}): Promise<TrialLoad> {
+  return { ...await trialLoad(root, trialStartWho(trial.key, trial.sweep), machine.usable, machine.cores), owner: trialStartOwner(root, trial.mergeSha),
+    holder: `${trial.key === gateTrialKey ? (trial.sweep ? 'sweep' : 'release check') : 'merge trial'} ${trial.mergeSha.slice(0, 12)}`, ...(trial.sweep ? { sweep: true } : {}) };
 }
 const trialSlots = (home = homedir()) => join(home, '.gy', 'trial-slots');
 
@@ -143,6 +150,11 @@ def gb(size):
 def cap():
     # GY-3444: a hot CPU never holds the batch gate's start: it starts within half the cap instead.
     return load['hotCap'] if load.get('hotCap') and hottest() else load['cap']
+def slot_parts(name):
+    # GY-5810: a slot holds its start order first, then the holder's name.
+    text = read(os.path.join(load['slots'], name))
+    order, _, holder = text.partition(' ')
+    return order, holder.strip()
 def memory_pressure():
     psi = read(load.get('memoryPressure') or '/proc/pressure/memory')
     match = re.search(r'^some\b[^\n]*\bavg60=([0-9]+(?:\.[0-9]+)?)', psi, re.M)
@@ -182,6 +194,10 @@ def gate_cap(allowed):
     # A cap of 1 leaves the one slot to the gate; any cap >= 2 caps the gate at floor(cap / 2),
     # leaving ceil(cap / 2) >= half for merge trials without raising the total cap.
     return min(allowed, max(1, load['cap'] // 2))
+def held_by(holders):
+    # GY-5810: a wait names the real holders it waits for, never just the cap.
+    names = [holder or 'an unnamed trial' for holder in holders]
+    return ' (held by ' + '; '.join(names[:4]) + (', and ' + str(len(names) - 4) + ' more' if len(names) > 4 else '') + ')' if names else ''
 def take_slot():
     # A lower cap must count containers already holding higher-numbered slots. Serialize
     # counting and claiming, so simultaneous starts cannot both spend the same free capacity.
@@ -193,12 +209,19 @@ def take_slot():
         names.update('slot-' + str(slot) for slot in range(allowed))
         occupied = 0
         gate_occupied = 0
+        holders = []
+        orders = []
+        gate_holders = []
         for name in sorted(names):
             fd = locked(name, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if fd is None:
                 occupied += 1
-                if read(os.path.join(load['slots'], name)) == '0':
+                order, holder = slot_parts(name)
+                holders.append(holder)
+                orders.append(order)
+                if order == '0':
                     gate_occupied += 1
+                    gate_holders.append(holder)
             elif spare is None:
                 spare = fd
             else:
@@ -207,7 +230,8 @@ def take_slot():
         if load['order'] == 0 and gate_occupied >= gate_limit:
             if spare is not None:
                 os.close(spare)
-            return None
+            why = 'the machine-wide cap of ' + str(allowed) + ' trial containers is reached' if gate_limit >= allowed else 'the gate half of the ' + str(allowed) + ' trial containers is reached'
+            return None, why + held_by(gate_holders)
         for earlier in range(load['order']):
             # GY-4166: a waiting gate already at its half-cap cannot claim merge's half,
             # so merge trials start in their reserved half instead of waiting behind it.
@@ -217,16 +241,21 @@ def take_slot():
             if probe is None:
                 if spare is not None:
                     os.close(spare)
-                return None
+                return None, 'an earlier start is waiting'
             os.close(probe)
+        if load.get('sweep') and allowed >= 2 and occupied - gate_occupied >= allowed - gate_limit:
+            # GY-5810: a sweep queues in the merge trials' half: the release check's half stays free for its next start.
+            if spare is not None:
+                os.close(spare)
+            return None, 'the release check keeps ' + str(gate_limit) + ' of the ' + str(allowed) + ' trial containers' + held_by([holder for holder, order in zip(holders, orders) if order != '0'])
         if occupied < allowed and spare is not None:
             os.ftruncate(spare, 0)
             os.lseek(spare, 0, os.SEEK_SET)
-            os.write(spare, str(load['order']).encode())
-            return spare
+            os.write(spare, (str(load['order']) + ' ' + (load.get('holder') or '')).encode())
+            return spare, None
         if spare is not None:
             os.close(spare)
-        return None
+        return None, 'the machine-wide cap of ' + str(allowed) + ' trial containers is reached' + held_by(holders)
     finally:
         os.close(admission)
 
@@ -252,7 +281,7 @@ def admit():
             elif hot_since is not None and (not hot or time.time() - hot_since >= 30):
                 print('${heatLine}' + str(int(time.time() - hot_since)) + 's', file=sys.stderr, flush=True)
                 hot_since = time.time() if hot else None
-            slot = None if why else take_slot()
+            slot, slot_why = (None, None) if why else take_slot()
             if kind == 'floor' and why != said:
                 with open(note, 'w') as file:
                     file.write(why)
@@ -276,7 +305,7 @@ def admit():
                     queued = None
                 bound = load['pressureBoundSeconds']
             else:
-                why = 'the machine-wide cap of ' + str(cap()) + ' trial containers is reached'
+                why = slot_why or 'the machine-wide cap of ' + str(cap()) + ' trial containers is reached'
                 if queued is None:
                     queued = locked('waiting-' + str(load['order']), fcntl.LOCK_SH)
                 # A slot wait is capacity, never a fault: it has no bound, and only pressure that follows it is timed.
@@ -299,6 +328,11 @@ def admit():
 `;
 
 /** The launcher's own lines from `chunks` of its stderr, each passed to `line` as it arrives (GY-3332): what a waiting start shows its caller. */
+/** GY-5810: a container start's wait, naming the holders it waits for, becomes the trial's step; its start puts back the step it waited in. */
+export const containerWaitSteps = (onStep: ((step: string) => void) | undefined, step: () => string) => launcherLines(line => {
+  if (line.startsWith('waiting: ')) onStep?.(`waiting for a trial container: ${line.slice('waiting: '.length)}`);
+  else if (line === 'starting') onStep?.(step());
+});
 export function launcherLines(line: (text: string) => void): (chunk: string) => void {
   let rest = '';
   return chunk => {

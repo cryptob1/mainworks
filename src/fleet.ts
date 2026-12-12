@@ -1,4 +1,4 @@
-import { detectLoggedOut, runtimeResetTime } from './master/runtime-prompt.js';
+import { detectLoggedOut, detectLoginParseError, runtimeResetTime } from './master/runtime-prompt.js';
 import { foldObservations } from './model/registry-sessions.js';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -252,6 +252,9 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
       const command = runtime.launch.login?.replaceAll('{home}', dirname(loginPath));
       parsed.reason = `${account.name} is not logged in: ${loginPath} does not exist${command ? `; log in with: ${command}` : ''}`;
     }
+    // GY-5817: a login the runtime could not parse is reported in the runtime's own words, so the owner is not asked to sign in again.
+    const unparsed = parsed && detectLoginParseError(`${result.error ?? ''}\n${result.output ?? ''}`);
+    if (unparsed) parsed.reason = unparsed;
     // GY-3592: OpenCode answering on another model says the plan's model never ran, not that the plan is spent.
     const unused = !!parsed && planModelUnused(parsed.reason, model);
     // GY-5055: a shell-broken runtime stays so through any failure of its shell check, so the next check still asks for a shell command.
