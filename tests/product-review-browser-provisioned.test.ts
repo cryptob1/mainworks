@@ -68,6 +68,7 @@ after(() => restoreEnv?.());
 
 async function insert(key: string) {
   const work = fx.item(key, fx.commits.head, { postMergeReview: 'owed' });
+  work.observation!.reviews = [{ id: 1, reviewer: 'code-reviewer', state: 'APPROVED', sha: fx.commits.head, submittedAt: now() }];
   // The item has reached product review: the loop's reconcile opens the product request.
   reconcileAutoDispatch(work, [work], new Date());
   assert.equal(work.autoDispatch?.product?.state, 'requested', 'the feature owes a product review');

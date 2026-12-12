@@ -34,7 +34,7 @@ test('unit:complete-explicit-head-no-push — complete GY-N EPOCH --head SHA att
     },
     print: (value: unknown) => printed.push(value), repositoryRoot: () => work,
   } as unknown as CliContext;
-  await completeCommand.run(context, { id: 'id-1', key: 'GY-1' } as never);
+  await completeCommand.run(context, { id: 'id-1', key: 'GY-1', passedTrialCheck: { head } } as never);
   // The submission went out with the named head ...
   assert.deepEqual(calls, [{ path: 'work/id-1/submit', body: { epoch: 1, head } }]);
   assert.equal(printed[0].submission.pr, 7);
@@ -42,7 +42,7 @@ test('unit:complete-explicit-head-no-push — complete GY-N EPOCH --head SHA att
   assert.equal(existsSync(attempts), false, 'complete --head attempted a git push');
   // The bare `--head` form reads the worktree's HEAD and submits it under the same no-push rule.
   calls.length = 0;
-  await completeCommand.run({ ...context, args: ['1', '--head'] } as CliContext, { id: 'id-1', key: 'GY-1' } as never);
+  await completeCommand.run({ ...context, args: ['1', '--head'] } as CliContext, { id: 'id-1', key: 'GY-1', passedTrialCheck: { head } } as never);
   assert.deepEqual(calls, [{ path: 'work/id-1/submit', body: { epoch: 1, head } }]);
   assert.equal(existsSync(attempts), false, 'complete --head attempted a git push');
 });

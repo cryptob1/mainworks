@@ -26,7 +26,7 @@ function item(key: string, type: Work['type'], files: string[], criteria: Work['
     id: randomUUID(), key, title: `Item ${key}`, type, priority: 1, criteria, stage: 'review', revision: 3,
     createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, workspaces: [{ host: 'h', path: `/w/${key}`, branch: candidate.branch, epoch: 1, owner: 'worker-1' }],
     candidate, submission: { epoch: 1, pr: 0 }, gates: [], implementers: ['worker-1'],
-    observation: observationFixture(candidate, { source: 'control-plane', at, protected: false, mergeBase: B, files, scopeFiles: files.map(path => ({ path, status: 'added', sha: 'c'.repeat(40), additions: 1, deletions: 0, binary: false })) }),
+    observation: observationFixture(candidate, { source: 'control-plane', at, protected: false, mergeBase: B, files, reviews: [{ id: 1, reviewer: 'code-reviewer', state: 'APPROVED', sha: H, submittedAt: at }], scopeFiles: files.map(path => ({ path, status: 'added', sha: 'c'.repeat(40), additions: 1, deletions: 0, binary: false })) }),
   });
 }
 
