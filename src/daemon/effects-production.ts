@@ -156,7 +156,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
   // GY-3691: where the working copies live: the attempt worktrees and the managed worktree root.
   const workingCopyRoots = () => [worktreesDirectory(root), worktreeRoot(root, current())];
   const verifyWorkers = workerVerificationPump(root, () => current().hostId, mutate, () => worktreeRoot(root, current()),
-    undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null);
+    undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null, () => current().run.builderCheckBudgetMinutes * 60_000);
   const askInvestigator = investigatorAskPump(root, () => current().hostId, mutate);
   let cursor: DispatchCursor | null = null, ticking: Promise<unknown> | null = null;
   // The Lead's load and cores: worker dispatch gates on it, and the dispatch tick records it each minute for the flow numbers (GY-5574).

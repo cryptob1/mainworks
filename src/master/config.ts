@@ -12,7 +12,7 @@ import { serverOrigin, loadConnection, managedInstructions } from '../repository
 import { launchPlan } from '../harness.js';
 import { type LoopSupervisorHost, type LoopSupervisorInstallation, installLoopSupervisor, loopUnitOf, unsupervisedInstruction, loopSupervisionAttention } from '../install/loop-unit.js';
 import { type FilesystemProbe, worktreeRoot, verifyWorktreeRoot, worktreeRootMinFreeBytes } from '../install/worktree-root.js';
-import { APP_PENDING, type AgentEnvironment, type Supervision, type MasterConfig, MAX_WORKER_PROFILES, masterConfigSchema, type MasterRun, type ProducerProfile, producerProfileSchema, type WorkerProfile, workerProfileSchema, withRoleDefaults, gateSmokeHistory } from './profiles.js';
+import { APP_PENDING, builderCheckBudgetLimitMinutes, defaultBuilderCheckBudgetMinutes, type AgentEnvironment, type Supervision, type MasterConfig, MAX_WORKER_PROFILES, masterConfigSchema, type MasterRun, type ProducerProfile, producerProfileSchema, type WorkerProfile, workerProfileSchema, withRoleDefaults, gateSmokeHistory } from './profiles.js';
 import { withoutMasterInstructions } from './instructions.js';
 import { herdrWorkspaceRefused, liveHerdrWorkspace, scopeHerdr, targetHerdr } from './herdr.js';
 import { agentEnvironmentRoot, agentLaunchPlan, checkAgentEnvironment, discoverAgentEnvironments, type EnvironmentProbe, inspectProfileAccounts, type LaunchRole } from './environments.js';
@@ -313,8 +313,8 @@ export async function saveProducerProfile(root: string, profileInput: unknown, v
  */
 /** GY-5661: the four outcome limits, each a whole number; empty restores its default. */
 const outcomeLimitFields = ['mergeToLiveLimitMinutes', 'redMainLimitMinutes', 'revertsLimitPer1000', 'reactiveLimitPercent'] as const;
-export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'gateSmoke', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules', 'leadSessions', ...outcomeLimitFields] as const;
-const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules', 'leadSessions', ...outcomeLimitFields] as const;
+export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'gateSmoke', 'plannerDraftBuffer', 'builderCheckBudgetMinutes', 'githubCallSharePercent', 'leadSandbox', 'schedules', 'leadSessions', ...outcomeLimitFields] as const;
+const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'plannerDraftBuffer', 'builderCheckBudgetMinutes', 'githubCallSharePercent', 'leadSandbox', 'schedules', 'leadSessions', ...outcomeLimitFields] as const;
 /** GY-3446: the temporary limits, each set with `until=TIME`; `hostHeavyJobs` is the host-wide strict cap every install here shares. */
 const temporaryFields = ['trialCap', 'launchHotCelsius', 'hostHeavyJobs'] as const;
 type TemporaryLimit = { value: number; until: string } | null;
@@ -330,6 +330,8 @@ export interface MasterOwnedSettings {
   planner?: PlannerSetting;
   gateSmoke?: GateSmokeSetting;
   plannerDraftBuffer?: number | null;
+  /** GY-5786: a Builder check's time budget in minutes; null restores the default. */
+  builderCheckBudgetMinutes?: number | null;
   githubCallSharePercent?: number | null;
   leadSandbox?: 'off' | null;
   leadSessions?: number | null;
@@ -374,6 +376,13 @@ export function masterSettingsFromArgs(args: string[], now = Date.now()): Master
     if (field === 'gateSmoke') {
       if (value === 'off' || value === 'on') { settings.gateSmoke = value; continue; }
       throw new Error('gateSmoke takes on or off');
+    }
+    // GY-5786: builderCheckBudgetMinutes=N bounds a Builder's check trial; empty restores the default.
+    if (field === 'builderCheckBudgetMinutes') {
+      if (value === '' || value === 'null') { settings.builderCheckBudgetMinutes = null; continue; }
+      if (!/^[0-9]+$/.test(value) || Number(value) < 1 || Number(value) > builderCheckBudgetLimitMinutes) throw new Error(`builderCheckBudgetMinutes takes a whole number of minutes from 1 to ${builderCheckBudgetLimitMinutes}; empty restores ${defaultBuilderCheckBudgetMinutes}`);
+      settings.builderCheckBudgetMinutes = Number(value);
+      continue;
     }
     if ((temporaryFields as readonly string[]).includes(field)) {
       if (value !== '' && value !== 'null' && !/^[0-9]+$/.test(value)) throw new Error(`${field} takes a whole number`);

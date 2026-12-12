@@ -35,12 +35,14 @@ export async function workerVerification(services: Services, actor: Principal, i
   if (input.mode === 'check') return dispatchWorkerVerification<WorkerCheckResult>(services, job);
   // GY-4908: a Builder's trial check records no proof; the merge trial still decides.
   // GY-5609: a pass is kept for its head: the build gate wants one on the submitted head.
+  // GY-5786: with it stay the cases the check's budget deferred, which the merge trial of that head runs.
   if (input.mode === 'trial') {
     const result = await dispatchWorkerVerification<BuilderTrialResult>(services, job);
     if (result.passed && result.head === input.head) await services.engine.store.transaction(async (db, now) => {
       const current = (await itemDocument(db, work.id))!;
-      current.passedTrialCheck = { head: input.head, host: result.host, at: now.toISOString() };
-      await save(db, current, actor.id, 'work.trial-check-passed', now, { epoch: input.epoch, head: input.head, host: result.host });
+      const deferred = result.deferred?.length ? { deferred: result.deferred } : {};
+      current.passedTrialCheck = { head: input.head, host: result.host, at: now.toISOString(), ...deferred };
+      await save(db, current, actor.id, 'work.trial-check-passed', now, { epoch: input.epoch, head: input.head, host: result.host, ...deferred });
     }, { coordinationLock: false, itemLock: work.id });
     return result;
   }

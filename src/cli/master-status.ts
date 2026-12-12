@@ -534,6 +534,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     cpuPerMergedItem: cpuPerMergedItem(state?.cpuSeconds?.days ?? {}, mergedAt, now),
     // GY-3634: the latest trial benchmark beside the median of the previous ten on the same file list.
     bench: bench ? { latest: bench.latest, median: bench.median, wallChangePercent: bench.wallChangePercent, cpuChangePercent: bench.cpuChangePercent } : null,
+    // GY-5786: how many minutes a Builder's check trial keeps to (`lead config builderCheckBudgetMinutes=N`, 5 by default): the e2e cases it cannot start in that time are deferred to the merge trial.
+    builderCheckBudgetMinutes: master.run.builderCheckBudgetMinutes,
     workerVerifications: snapshot.workerVerifications ?? [],
     items: open.map((item, index) => itemLine(item, now, launched[index], state?.actions[dispatchKey(item)])),
     ...(personalScopes > 0 ? { personalScopes: `${personalScopes} items in personal scopes` } : {}),

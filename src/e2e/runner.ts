@@ -134,11 +134,19 @@ export interface RunOptions {
   /** GY-4951: the lanes command steps run on; one on this machine by default. */
   lanes?: readonly StepLane[];
   signal?: AbortSignal;
+  /**
+   * GY-5786: a Builder's budgeted check. No case starts after this epoch time: the case running finishes, and each case left is
+   * `unrun`, stopped by `budgetSpent`. A case that passes on its retry is flaky even when the target reports no commit, because
+   * the check serves the head it runs itself; a release run keeps requiring the commit, since its target may have changed.
+   */
+  caseDeadline?: number;
   versionPath?: string;
   onProgress?: (line: string) => void;
 }
 
 const cancelledRun = 'cancelled';
+/** GY-5786: what stopped a run whose budget ran out between two cases; no case failed. */
+export const budgetSpent = 'the budget ran out';
 /** A step the run's cancel stopped or kept from starting (GY-5300): in a trial, its budget ran out. */
 export const cancelledStep = 'the run was cancelled';
 const cancellable = (fetcher: typeof fetch, signal: AbortSignal): typeof fetch =>
@@ -429,6 +437,8 @@ export async function runCases(cases: readonly CaseFile[], options: RunOptions):
   for (const entry of cases) {
     const { id, title, required } = entry.definition;
     if (!stoppedBy && signal?.aborted) stoppedBy = cancelledRun;
+    // GY-5786: a budgeted run starts no case once its budget is spent; the case that was running has finished by itself.
+    if (!stoppedBy && options.caseDeadline !== undefined && now() >= options.caseDeadline) stoppedBy = budgetSpent;
     if (stoppedBy) { outcomes.push({ id, title, file: entry.file, outcome: null, verdict: 'unrun', required, stoppedBy, durationMs: 0, attempts: 0, attemptResults: [], executed: 0, failingStep: null }); continue; }
     const started = now(), waits = !pendingCases.includes(id), waitBudgetMs = waits ? waitLeft / Math.max(1, waitingLeft) : 0;
     const attemptResults: AttemptResult[] = [];
@@ -439,7 +449,7 @@ export async function runCases(cases: readonly CaseFile[], options: RunOptions):
       attemptResults.push({ attempt: attemptResults.length + 1, outcome: result.failingStep ? 'fail' : 'pass', durationMs: Math.max(0, now() - began), ...result });
     } while (attemptResults.at(-1)!.outcome === 'fail' && attemptResults.length <= retries && !signal?.aborted);
     const last = attemptResults.at(-1)!;
-    const verdict: CaseVerdict = last.outcome === 'fail' || (attemptResults.length > 1 && !sha) ? 'failed' : attemptResults.length > 1 ? 'flaky' : 'passed';
+    const verdict: CaseVerdict = last.outcome === 'fail' || (attemptResults.length > 1 && !sha && options.caseDeadline === undefined) ? 'failed' : attemptResults.length > 1 ? 'flaky' : 'passed';
     const pending = required && pendingCases.includes(id) && (verdict === 'failed' || verdict === 'flaky');
     const durationMs = attemptResults.reduce((total, attempt) => total + attempt.durationMs, 0);
     outcomes.push({ id, title, file: entry.file, outcome: last.outcome, verdict, required, durationMs, attempts: attemptResults.length, attemptResults,

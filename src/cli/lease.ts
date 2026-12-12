@@ -23,7 +23,10 @@ const checkHelp = [
   '                                the item of the assigned mainworks/<key>-<epoch> branch',
   '  check trial [GY-N]            Run committed HEAD as its merge trial would on a free build',
   '                                machine and list every failing test and e2e step (optional',
-  '                                earlier feedback; complete runs it on the final head if needed)',
+  '                                earlier feedback; complete runs it on the final head if needed).',
+  '                                E2E cases it cannot start within its time budget are listed as',
+  '                                deferred to the merge trial, which runs them; a case that fails',
+  '                                then passes on retry is listed as flaky',
 ];
 
 const completeHelp = [
