@@ -1,6 +1,7 @@
 // Concern: GY-3835, GY-3865, GY-4292, GY-4314, GY-4591, GY-4636, GY-5043 — launch one headless planner session to draft up to three
 // unreleased items (why + simplest) when waiting drafts plus ready items fall below plannerDraftBuffer with free builder slots (or the
 // empty-board alarm holds 30m) and no draft was filed within the active cooldown (30m when freeSlots > 0, ready + releasable < plannerDraftBuffer and draftsAwaiting < maxPlannerDrafts, 2h otherwise).
+import { outcomeRule } from '../guide/lead.js';
 import { schedulesPaused } from '../master/profiles.js';
 import type { GateRecord } from '../batch-gate.js';
 import type { Cycle } from './cycle.js';
@@ -151,7 +152,8 @@ export function plannerPrompt(context: PlannerPromptContext): string {
   const top5 = <T>(entries: readonly T[] | undefined, line: (entry: T) => string) => (entries ?? []).slice(0, 5).map((entry, i) => `${i + 1}. ${line(entry)}`);
   return [
     'You are a headless planner session. Ready work is low or empty while builder slots are free.',
-    `Draft at most ${limit} small, high-leverage work items from the product brief's current bets and open questions, growing source files, latest daily-diagnostics failures, 6-hour and 24-hour flow numbers and rework causes for the Lead to sharpen and release.`,
+    `Draft at most ${limit} high-leverage work items from the product brief's current bets and open questions, growing source files, latest daily-diagnostics failures, 6-hour and 24-hour flow numbers and rework causes for the Lead to sharpen and release.`,
+    outcomeRule,
     'Draft at most one test-speed or flake item per pass (a flake fix injects the late condition through a test seam, never loads the host or lengthens a timeout); tie every other draft to a current bet, an open question or a growing source file by naming that bet, question or file in its "why", never in its title.',
     `Respond with ONLY a JSON array of 0 to ${limit} objects. When there is no buildable work to propose, answer [] (an empty array) instead of a placeholder draft. Each object must have:`,
     '- "title": short imperative title that describes only the change (max 200 chars), with no "(Bet N)" or similar tag',
