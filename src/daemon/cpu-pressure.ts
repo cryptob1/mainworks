@@ -41,6 +41,8 @@ const hotLimit = (state: Pick<DaemonState, 'cpuPressure'>) => state.cpuPressure?
 export const swapWindowMs = 5 * 60_000;
 /** GY-5698: the 5-minute load average a clean launch is under, as a multiple of the host's cores. */
 export const loadHoldFactor = 2;
+/** GY-5797: growing swap holds new sessions only while MemAvailable is under this percent of MemTotal. */
+export const swapLowMemoryPercent = 10;
 
 /** GY-5698: the second field of /proc/loadavg — the k2 5-minute average — or null when it cannot be read. */
 export function load5(text: string): number | null {
@@ -54,11 +56,19 @@ export function swapUsedKb(text: string): number | null {
   return Number.isFinite(total) && Number.isFinite(free) ? Math.max(0, total - free) : null;
 }
 
+/** GY-5797: whether MemAvailable is under 10% of MemTotal in /proc/meminfo; false when either is missing or MemTotal is zero. */
+export function memoryLow(text: string): boolean {
+  const total = Number(/^MemTotal:\s+(\d+)\s+kB/m.exec(text)?.[1]), available = Number(/^MemAvailable:\s+(\d+)\s+kB/m.exec(text)?.[1]);
+  return Number.isFinite(total) && total > 0 && Number.isFinite(available) && available * 100 < total * swapLowMemoryPercent;
+}
+
 const loadFigure = (load: number) => String(Math.round(load * 10) / 10);
 /**
  * GY-5698: the host condition that holds every new session, beside PSI pressure — a 5-minute load
  * average above twice the host's cores, or swap in use higher than the earliest reading in the last
- * five minutes — or null when neither stands.
+ * five minutes while MemAvailable is under 10% of MemTotal (GY-5797: Linux swaps idle pages all the
+ * time; cpuPressureStep records swapUsedKb only while memoryLow holds, while swapSamples keeps the
+ * five-minute baseline) — or null when neither stands.
  */
 export function hostWaiting(state: Pick<DaemonState, 'cpuPressure'>): string | null {
   const cpu = state.cpuPressure;
@@ -158,13 +168,15 @@ export async function cpuPressureStep(cycle: { config?: { run: Pick<MasterRun, '
   const stat = avg60 !== null && reading?.stat ? cpuStatTotals(reading.stat) : null, hot = standingLimit(cycle.config?.run.launchHotCelsius, at);
   // GY-5698: the host's 5-minute load and swap in use, kept with the swap readings of the last five
   // minutes so a growth inside that window holds new sessions until it leaves it.
+  // GY-5797: swapSamples always keeps the 5-minute swap baseline; swapUsedKb is set only while
+  // MemAvailable is under 10% of MemTotal so hostWaiting holds on growing swap only under low memory.
   const load = reading?.loadavg ? load5(reading.loadavg) : null, cores = load === null ? null : reading?.cores ?? availableParallelism();
   const swap = reading?.meminfo ? swapUsedKb(reading.meminfo) : null;
   const swapSamples = swap === null ? [] : [...(previous?.swapSamples ?? []).filter(([when]) => at - when < swapWindowMs && when <= at), [at, swap] as [number, number]];
   tallyCpuSeconds((state.cpuSeconds ??= { days: {} }).days, previous?.stat ?? null, stat, now());
   state.cpuPressure = avg60 === null && celsius === null && load === null && swap === null ? null
     : { at: new Date(at).toISOString(), avg60, steal: stealPercent(previous?.stat ?? null, stat), stat, celsius, samples, testBudget: sessionTestBudget(), trialCap: previous?.trialCap ?? null,
-      load, cores, swapUsedKb: swap, swapSamples,
+      load, cores, swapUsedKb: swap !== null && reading?.meminfo && memoryLow(reading.meminfo) ? swap : null, swapSamples,
       ...(hot === undefined ? {} : { hotCelsius: hot }) };
   const waiting = cpuWaiting(state);
   if (waiting?.split(':')[0] !== was?.split(':')[0]) {

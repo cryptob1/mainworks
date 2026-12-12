@@ -117,7 +117,7 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
   const cycle = async () => { await runCycle(config, state, effects, () => now); now += 5 * minute; };
   const status = async () => {
     await writeFile(daemonStatePath(config), JSON.stringify(state));
-    return masterStatusReport(root, config, async (path: string) => path === 'work-snapshot' ? { work: [item], now: new Date(now).toISOString() } : ok(path, coordinator),
+    return masterStatusReport(root, config, async (path: string) => path.startsWith('work-snapshot') ? { work: [item], now: new Date(now).toISOString() } : ok(path, coordinator),
       async (command, args) => {
         if (!isHerdrCommand(command)) return `${'b'.repeat(40)}\n`;
         const [, verb] = herdrSubcommand(args);
