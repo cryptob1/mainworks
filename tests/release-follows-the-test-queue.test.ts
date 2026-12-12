@@ -142,7 +142,7 @@ test('unit:release-follows-the-test-queue 3 slots and 6 heads queued releases no
       if (path.startsWith('work-snapshot')) return call(credentials[1].token, path);
       throw Object.assign(new Error('absent'), { status: 404 });
     }, async () => { throw new Error('no git'); });
-    assert.deepEqual((status as any).testQueue, { count: 5, limit: 6, slots: 3 }, 'master status reports test-queue count, limit and slots');
+    assert.deepEqual((status as any).testQueue, { count: 5, builderChecks: 0, limit: 6, slots: 3 }, 'master status reports test-queue count, builderChecks, limit and slots');
 
     // 5) When worker concurrency is tighter than the test queue (2 in flight of 3 workers vs 0 of 6 queued), the release reason names worker-concurrency limit.
     const stateWorkerCap = emptyDaemonState(makeConfig(3));
