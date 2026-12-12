@@ -37,7 +37,7 @@ export type DiagnosePort = (commit: string, since?: string, stop?: AbortSignal) 
  * GY-5448: aborting `superseded` (a newer commit verified) stops a sweep, never the daily run: what it already found is filed,
  * and `swept` stays put so the next sweep covers its change.
  */
-export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run' | 'machines' | 'seen' | 'fetch'>> & { diagnose: DiagnosePort }, record: GateRecord, paused = false, superseded?: AbortSignal): Promise<string[] | null> {
+export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run' | 'machines' | 'seen' | 'fetch' | 'landings'>> & { diagnose: DiagnosePort }, record: GateRecord, paused = false, superseded?: AbortSignal): Promise<string[] | null> {
   const verified = record.verified;
   if (!verified) return null;
   // GY-5165: paused schedules hold the daily full run; a verified commit's sweep still runs.
@@ -78,7 +78,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
     ? [...new Set(hit.map(loadFor))].join('') : '';
   const slowOnboarding = onboarding && onboardingFailure(onboarding), details = slowOnboarding ? { ...found, [onboardingCheck]: slowOnboarding } : found;
   const failed = [...new Set([...checks, ...previewCases.filter(run => run.verdict !== 'passed').map(run => `e2e:${run.case}`), ...(slowOnboarding ? [onboardingCheck] : [])])];
-  const previous = record.diagnosticFailures;
+  const previous = record.diagnosticFailures ?? {};
   // A sweep adds its failures to the daily run's; the daily run replaces them all.
   record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: (check === onboardingCheck ? details[check] : failureDetail(check))?.slice(0, trialAssertionBound) ?? null, at }])) };
   // GY-5289: a check this run, or the batch gate that verified this commit, passed on it is no longer failing.
@@ -167,6 +167,8 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
     },
     hit => `${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''}${loadLine(hit)}${formatOutput(hit[0]!)}`,
   );
+  const passedPreview = previewCases.filter(run => run.verdict === 'passed').map(run => `e2e:${run.case}`);
+  await recordFixedOnMain(ports, record, previous, new Set([...passed, ...gated, ...passedPreview, ...(onboarding && !slowOnboarding ? [onboardingCheck] : [])]), at);
   if (since) return failed;
   record.catalogMs = checks.length ? Math.max(catalogMs, elapsed) : catalogMs;
   record.diagnosticsAt = at;
@@ -176,4 +178,28 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   if (previewCases.length) record.previewCases = Object.fromEntries(previewCases.map(run => [run.case, run]));
   if (onboarding) record.onboarding = onboarding;
   return failed;
+}
+
+type Failures = NonNullable<GateRecord['diagnosticFailures']>;
+/**
+ * GY-5764: a filing whose failing checks all passed on the verified commit is fixed on main: it records the failing and passing
+ * commits and the merges between them, read from git, so the loop closes its item before any Builder launch. A filing failing again loses it.
+ */
+export async function recordFixedOnMain(ports: Partial<Pick<GatePorts, 'landings'>>, record: GateRecord, previous: Failures, passed: ReadonlySet<string>, at: string, clearFailing = true) {
+  const verified = record.verified;
+  if (!verified) return;
+  const keyOf = ([check, failure]: [string, Failures[string]]) => failure.filedKey ?? `diagnostic:${check}`;
+  const failing = clearFailing ? new Set(Object.entries(record.diagnosticFailures ?? {}).map(keyOf)) : new Set<string>();
+  for (const key of failing) delete record.fixedOnMain?.[key];
+  const byKey = new Map<string, [string, Failures[string]][]>();
+  for (const entry of Object.entries(previous)) byKey.set(keyOf(entry), [...byKey.get(keyOf(entry)) ?? [], entry]);
+  for (const [key, entries] of byKey) {
+    if (failing.has(key) || !entries.every(([check, failure]) => passed.has(check) && failure.commit !== verified)) continue;
+    const failed = entries.reduce((earliest, [, failure]) => failure.at < earliest.at ? failure : earliest, entries[0]![1]).commit;
+    if (record.fixedOnMain?.[key]?.passed === verified && record.fixedOnMain[key]!.failed === failed) continue;
+    const landings = ports.landings ? await ports.landings(failed, verified).catch(() => []) : [];
+    (record.fixedOnMain ??= {})[key] = { failed, passed: verified, merges: landings.map(landing => landing.item ? `${landing.item.key} (${landing.sha.slice(0, 12)})` : landing.sha.slice(0, 12)), at };
+  }
+  const fixedEntries = Object.entries(record.fixedOnMain ?? {});
+  if (fixedEntries.length > 200) record.fixedOnMain = Object.fromEntries(fixedEntries.sort((a, b) => a[1].at.localeCompare(b[1].at)).slice(-200));
 }
