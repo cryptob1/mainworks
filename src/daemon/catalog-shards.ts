@@ -77,8 +77,8 @@ const joinDetails = (ran: readonly CatalogRun[]) => ran.reduce<Record<string, st
   for (const [check, detail] of Object.entries(shard.details)) all[check] = all[check] ? `${all[check]}; ${detail}` : detail;
   return all;
 }, {});
-/** GY-5795: the build-machine slot the diagnostics sweep holds, and one more free slot when nothing waits for it (`more`). */
-export interface SweepSlots { host: string; more(): Promise<{ host: string; release(): void } | null> }
+/** GY-5795: the build-machine slot the diagnostics sweep holds, one more free slot when nothing waits for it (`more`), and whether a slot it grew onto must go back now (`yielding`). */
+export interface SweepSlots { host: string; more(): Promise<{ host: string; release(): void } | null>; yielding?(): Promise<boolean> }
 /** GY-5795: the length of one part of the sweep's catalog, by the cases' timing weights. */
 const sweepPartMs = 5 * 60_000;
 
@@ -149,8 +149,8 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     const dropped = new Set<string>(), started = reads.now();
     const shard = (host: string, group: readonly string[], run: CatalogRun) => ({ host, cases: group.length, ms: reads.now() - started, ...run });
     const failure = (detail: string): CatalogRun => ({ failed: ['e2e-catalog'], details: { 'e2e-catalog': detail }, outputs: {} });
-    const remoteRun = async (host: HostReading, index: number, group: readonly string[]) => {
-      const results = await remote!.run(host.name, index, group), failing = results.filter(caseFailed);
+    const remoteRun = async (host: HostReading, index: number, group: readonly string[], signal?: AbortSignal) => {
+      const results = await remote!.run(host.name, index, group, signal), failing = results.filter(caseFailed);
       const current = machines();
       const loads = Object.fromEntries(failing.map(entry => [entry.proof, hostLoadFor(entry.host ?? host.name, current, { cores: host.cores, load: host.busy })]));
       return shard(host.name, group, { failed: failing.map(entry => entry.proof), passed: results.filter(entry => !caseFailed(entry)).map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing), loads });
@@ -162,28 +162,44 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       const weight = (group: readonly string[]) => group.reduce((sum, proof) => sum + weighs[proof]!, 0);
       const parts = [...dealCases(roaming, Math.ceil(weight(roaming) / sweepPartMs), weighs), ...sandboxLanes.length ? dealCases(sandboxed, Math.ceil(weight(sandboxed) / sweepPartMs), weighs) : []]
         .filter(group => group.length), ran: Awaited<ReturnType<typeof remoteRun>>[] = [], left: string[] = [], running: Promise<void>[] = [];
-      let index = 0, extras = 0;
-      const work = async (slot: { host: string; release?(): void }, held: boolean) => {
+      let index = 0, extras = 0, watching: ReturnType<typeof setInterval> | null = null;
+      // GY-5795: a slot the sweep grew onto goes back the moment a Builder check waits or the release check runs: its part stops and its cases wait for a held slot.
+      const yielding = new Set<AbortController>();
+      const watchYields = () => {
+        if (watching || !extras) return;
+        watching = setInterval(() => { void sweep.yielding?.().then(yieldNow => { if (yieldNow) for (const controller of yielding) controller.abort(); }).catch(() => undefined); }, 1000);
+        watching.unref?.();
+      };
+      const stopWatching = () => { if (watching) clearInterval(watching); watching = null; };
+      const work = async (slot: { host: string; release?(): void }, held: boolean, controller?: AbortController) => {
+        const signal = controller?.signal;
         try {
           for (;;) {
             const host = ready.find(entry => machineName(entry.name) === machineName(slot.host)), at = host && !dropped.has(host.name) && reads.now() < deadline ? parts.findIndex(group => host.sandbox || !group.some(proof => sandboxed.includes(proof))) : -1;
-            if (at < 0) return;
+            if (at < 0 || signal?.aborted) return;
             const [group] = parts.splice(at, 1);
             await grow();
-            try { ran.push(await remoteRun(host!, ++index, group!)); }
+            try { ran.push(await remoteRun(host!, ++index, group!, signal)); }
             catch (error) {
+              // A part this slot yielded is no failure: its cases go back for a slot the sweep may hold.
+              if (signal?.aborted) { parts.unshift(group!); return; }
               if (!(error instanceof HostDroppedError)) ran.push(shard(host!.name, group!, failure(`part ${index} on ${host!.name}: ${message(error)}`)));
               else { dropped.add(host!.name); left.push(...group!); }
             }
             if (!held) return;
           }
-        } finally { if (!held) { slot.release?.(); extras--; } }
+        } finally {
+          if (controller) yielding.delete(controller);
+          if (!held) { slot.release?.(); extras--; if (!extras) stopWatching(); }
+        }
       };
       const grow = async () => {
         while (parts.length > extras) {
           const extra = await sweep.more().catch(() => null);
           if (!extra) return;
-          extras++; running.push(work(extra, false).then(grow));
+          const controller = new AbortController();
+          yielding.add(controller); extras++; watchYields();
+          running.push(work(extra, false, controller).then(grow));
         }
       };
       running.push(work(sweep, true));

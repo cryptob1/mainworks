@@ -304,11 +304,10 @@ const builderWaiting = (directory: string) => {
 };
 const sweepQueueYields = async (directory: string) =>
   !!readHeavyDrain(directory) || (await liveWaiters(directory, false)).some(waiter => waiter.name.startsWith('0-') || waiter.name.includes('-host'));
-/** GY-5795: whether an extra sweep slot must yield now: heavy work is drained, a deploy/release check/merge trial queues, the release check is running, or a Builder check waits. */
+/** GY-5795: whether an extra sweep slot must yield now: heavy work is drained, a deploy/release check/merge trial queues, the release check runs, or a Builder check waits. Read-only, as it is asked every second while the sweep holds more than one slot. */
 export async function sweepExtraShouldYield(directory: string): Promise<boolean> {
   if (await sweepQueueYields(directory)) return true;
-  if (builderWaiting(directory)) return true;
-  return gateClaims(heldSlots(directory)) && gateClaims(await reclaimStaleSlots(directory));
+  return builderWaiting(directory) || gateClaims(heldSlots(directory));
 }
 /** GY-5795: the diagnostics sweep's label on the slots it holds. */
 export const sweepLabel = 'diagnostics sweep';

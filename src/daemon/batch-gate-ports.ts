@@ -24,7 +24,7 @@ import type { Cycle } from './cycle.js';
 import { holdingMergePushes } from './gate-revert-hold.js';
 import { message, type DaemonState } from './state.js';
 import { setting } from '../setting.js';
-import { projectVariable, slotsDirectoryVariable, takeSweepSlot } from '../master/verification-slots.js';
+import { projectVariable, slotsDirectoryVariable, sweepExtraShouldYield, takeSweepSlot } from '../master/verification-slots.js';
 
 /** Run checks under the gate deadline, retaining failing case details and output (GY-3142, GY-3265). */
 async function trialFailures(reads: MergeWriterReads, commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, trusted: () => string | null = () => null, skipFaults = false, signal?: AbortSignal, onStep?: (step: string) => void, localOnly = false, rerun = false, machines?: () => readonly FlakeBurstMachine[], reason = rerun ? 'diagnostics rerun' : 'batch gate check', trialHost?: string): Promise<{ failed: string[]; passed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; step: Record<string, NonNullable<CheckFailure['step']>>; assertions: Record<string, string>; flaked: string[]; loads: Record<string, HostLoad>; steps: Record<string, NonNullable<CheckFailure['steps']>> }> {
@@ -378,7 +378,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
         // GY-3874: the whole catalog, sharded across the ready test machines and this one, within the 45-minute limit.
         const { failed, passed = [], details, outputs, loads, shards } = cases.length ? await shardedCatalog(reads, commit, cases, started + gateLimitMs,
           group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, stop, undefined, true, false, machines, 'catalog sweep')), machines,
-          sweep && slots ? { host: sweep.host, more: () => takeSweepSlot(slots, setting(projectVariable), { once: true }) } : undefined) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
+          sweep && slots ? { host: sweep.host, more: () => takeSweepSlot(slots, setting(projectVariable), { once: true, extra: true }), yielding: () => sweepExtraShouldYield(slots) } : undefined) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
         const previews = reads.gate?.previews;
         const previewCases = since || !servedPreviewCases.some(id => held.includes(id)) ? []
           : previews ? await previews(commit) : notCovered(commit, new Date(reads.now()).toISOString(), 'this loop runs no served preview cases');
