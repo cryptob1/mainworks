@@ -256,7 +256,8 @@ export async function openPreview(input: PreviewInput, options: PreviewOptions &
       const passed = result.passed && !!ran && ran.cases.length === selected.length && !blocking.length;
       return passed ? verdict('pass', result.detail, cases) : verdict('fail', result.detail, cases, blocking.length ? blocking : ['e2e']);
     };
-    const expired = new Promise<'expired'>(accept => { timer = setTimeout(() => accept('expired'), input.timeoutMs); });
+    // GY-5852: a preview's own deadline never keeps a process alive; a loop still running fires it as before.
+    const expired = new Promise<'expired'>(accept => { timer = setTimeout(() => accept('expired'), input.timeoutMs); timer.unref?.(); });
     const stopped = new Promise<'stopped'>(accept => signal.addEventListener('abort', () => accept('stopped'), { once: true }));
     running = preview();
     const first = await Promise.race([running, expired, stopped]);
