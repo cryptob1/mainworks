@@ -171,12 +171,13 @@ test(`${proof} — the loop closes a diagnostic item whose failing case passed o
 test(`${proof} — a release check verifying a commit closes a previously failing case before any sweep, respects live leases, and retries after a transient close failure`, { timeout: 120_000 }, async () => {
   const failing = git(checkout, 'rev-parse', 'HEAD');
   const record: GateRecord = bootstrapGate(repository, failing);
-  const nightly: DiagnosePort = async () => ({ failed: ['e2e:gate-healed', 'e2e:leased-case'], passed: [], catalogMs: 1 });
-  assert.deepEqual(await runDiagnostics(diagnosticsPorts(nightly), record), ['e2e:gate-healed', 'e2e:leased-case']);
+  const nightly: DiagnosePort = async () => ({ failed: ['e2e:gate-healed', 'e2e:leased-case', 'e2e:also-healed'], passed: [], catalogMs: 1 });
+  assert.deepEqual(await runDiagnostics(diagnosticsPorts(nightly), record), ['e2e:gate-healed', 'e2e:leased-case', 'e2e:also-healed']);
   const filed = await snapshotWork();
   const healed = filed.find(item => item.faultKey === 'diagnostic:e2e:gate-healed' && item.stage !== 'done')!;
   const leased = filed.find(item => item.faultKey === 'diagnostic:e2e:leased-case' && item.stage !== 'done')!;
-  for (const item of [healed, leased]) await call(token(operator.id), 'POST', `work/${item.id}/ready`, {});
+  const alsoHealed = filed.find(item => item.faultKey === 'diagnostic:e2e:also-healed' && item.stage !== 'done')!;
+  for (const item of [healed, leased, alsoHealed]) await call(token(operator.id), 'POST', `work/${item.id}/ready`, {});
   // Claim the second item so it holds a live lease when main heals it.
   await call(token(worker.id), 'POST', `work/${leased.id}/claim`, {});
 
@@ -190,7 +191,7 @@ test(`${proof} — a release check verifying a commit closes a previously failin
   const outcome = await runGate({
     now: () => Date.now(), fetch: async () => verified,
     landings: async (from, to) => serveLandings(await serveRangeCommits(runner, from, to), await snapshotWork()),
-    files: async () => ['gate-fix.txt'], catalog: async () => ['gate-healed', 'leased-case'], core: async () => ['gate-healed', 'leased-case'],
+    files: async () => ['gate-fix.txt'], catalog: async () => ['gate-healed', 'leased-case', 'also-healed'], core: async () => ['gate-healed', 'leased-case', 'also-healed'],
     run: async () => [], revert: async () => { throw new Error('unexpected revert'); }, file: async () => ({ item: null }),
   }, record);
   assert.equal(outcome.outcome, 'verified');
@@ -216,6 +217,7 @@ test(`${proof} — a release check verifying a commit closes a previously failin
   assert.equal((await reload(healed.id)).stage, 'ready');
   assert.equal(closes.at(-1)?.status, 503);
   assert.ok(!launched.includes(healed.key), 'a failed close must not launch a Builder on the known fix');
+  assert.ok(!launched.includes(alsoHealed.key), 'a failed first close must hold the second known fix too');
   assert.equal(state.actions[`fixed-on-main-close:${healed.id}:${verified}`]?.state, 'failed');
 
   // On the next cycle with the checkout back, the unleased item closes and the leased item is untouched.
@@ -228,6 +230,8 @@ test(`${proof} — a release check verifying a commit closes a previously failin
   assert.match(closedHealed.closure!.reason, new RegExp(`${failing}\\.\\.${verified}`), 'the complete merge range is named when its list exceeds the close limit');
   assert.match(closedHealed.closure!.reason, new RegExp(`${gateFix.key} \\(${verified.slice(0, 12)}\\)`));
   assert.ok(!launched.includes(healed.key));
+  assert.ok(isClosed(await reload(alsoHealed.id)));
+  assert.ok(!launched.includes(alsoHealed.key));
   const stillLeased = await reload(leased.id);
   assert.equal(stillLeased.closure ?? null, null, 'a leased diagnostic item is not closed under its Builder');
   assert.ok(!closes.some(entry => entry.path === `work/${leased.id}/close`));
@@ -278,25 +282,35 @@ test(`${proof} — daily onboarding failures close only after a healthy run on n
 test(`${proof} — gate writes retain only the newest 200 fixes across successive verified commits`, { timeout: 120_000 }, async () => {
   const cases = Array.from({ length: 201 }, (_, i) => `retention-${i}`);
   const yard = await gateWorld('diagnostic-fixed-retention', { change: async () => {},
-    files: { ...Object.fromEntries(cases.map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id })])), 'mainworks.json': JSON.stringify({ gate: { core: cases.slice(0, 200) } }) } });
+    files: { ...Object.fromEntries(cases.slice(0, 200).map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id })])), 'mainworks.json': JSON.stringify({ gate: { core: cases.slice(0, 200) } }) } });
   const record = yard.bootstrap();
   await runDiagnostics({ now: yard.now, file: async () => ({ item: null }),
     diagnose: async () => ({ failed: cases.map(id => `e2e:${id}`), catalogMs: 1 }) }, record);
   await writeGateRecord(yard.file, record);
-  const reads = yard.reads({ drain: () => true, trial: async (_commit, _files, item) => ({ ...passingTrial,
-    e2e: item.criteria.flatMap(c => c.proofs).filter(p => p.startsWith('e2e:')).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) }) });
+  let drain = true, firstTip: string | undefined, releaseDiagnostics!: () => void;
+  const diagnosticsWait = new Promise<void>(resolve => { releaseDiagnostics = resolve; });
+  const reads = yard.reads({ drain: () => drain ? { reason: 'hold diagnostics until the concurrency check', requestedBy: 'test', at: new Date(yard.now()).toISOString() } : null, trial: async (commit, _files, item) => {
+    if (commit === firstTip) await diagnosticsWait;
+    return { ...passingTrial, e2e: item.criteria.flatMap(c => c.proofs).filter(p => p.startsWith('e2e:')).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) };
+  } });
   const cycle = yard.cycle(reads);
   const step = async () => { const flights = await batchGateStep(cycle); await flights?.gate; await flights?.diagnostics; };
   yard.advance(1000);
   await yard.commit('fix.txt', 'first fixes', 'Fix first 200 cases');
   await step();
   assert.equal(Object.keys(yard.record().fixedOnMain ?? {}).length, 200);
-  yard.advance(1000);
+  firstTip = yard.record().verified!;
+  yard.advance(24 * 60 * 60_000); drain = false;
+  await yard.commit(`e2e/cases/${cases[200]}.json`, JSON.stringify({ id: cases[200] }), 'Add final case');
   await yard.commit('mainworks.json', JSON.stringify({ gate: { core: cases } }), 'Fix final case');
-  await step();
+  const concurrent = await batchGateStep(cycle);
+  try { await concurrent?.gate; } finally { releaseDiagnostics(); }
   const fixed = yard.record().fixedOnMain!;
   assert.ok(fixed[`diagnostic:e2e:${cases[200]}`], 'the newest fix survives persistence');
   assert.equal(Object.keys(fixed).length, 200, 'the on-disk merge must not resurrect evicted fixes');
+  await concurrent?.diagnostics;
+  assert.equal(Object.keys(yard.record().fixedOnMain!).length, 200, 'the older diagnostics writer must also cap its union with the newer gate');
+  assert.ok(yard.record().fixedOnMain![`diagnostic:e2e:${cases[200]}`], 'the newer gate pass survives the older diagnostics write');
   await step();
   assert.equal(Object.keys(yard.record().fixedOnMain!).length, 200, 'subsequent writes stay bounded');
 });
