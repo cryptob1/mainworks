@@ -91,7 +91,7 @@ test('integration:verification-reuse-and-keep — verify then complete on the sa
   await verify(head);
   assert.equal(executions, 2);
   const args = ['1', '--head', head];
-  await completeCommand.run({ ...context, args } as CliContext, f.work);
+  await completeCommand.run({ ...context, args } as CliContext, { ...f.work, passedTrialCheck: { head, host: 'test', at: new Date().toISOString() } });
   assert.equal(executions, 2, 'complete runs no proof files for a passed head');
   const recorded = (await f.store.list()).find(work => work.id === f.work.id)!;
   assert.equal(recorded.candidate?.sha, head); assert.equal(recorded.submission?.epoch, 1);

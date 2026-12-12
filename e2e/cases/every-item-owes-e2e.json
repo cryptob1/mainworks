@@ -268,7 +268,7 @@
             "id": "AC-1",
             "text": "The target accepts an item whose criterion names an e2e case",
             "proofs": [
-              "e2e:create-work-item"
+              "e2e:work-item-intake"
             ]
           }
         ],

@@ -1,6 +1,5 @@
 import { restartWorkerVerifications, takeWorkerVerifications, finishWorkerVerification, progressWorkerVerification, workerVerificationLines } from '../worker-verification-queue.js';
 import { workerVerification } from '../worker-verification.js';
-import { workerVerificationTimeoutMs } from '../../merge-writer/worker-verification.js';
 import { once } from '../../store/mutations.js';
 import { demand, type Principal } from '../../model.js';
 import { whyAndSimplestRefusal } from '../../model-boundary/work.js';
@@ -80,9 +79,9 @@ export const workRoutes = defineRoutes('work', [
     method: 'POST', path: /^\/api\/work\/([^/]+)\/worker-verification$/,
     async handle(context, [id]) {
       const input = await parseJson(context);
-      // Upload/header limits stay unchanged. Only this reply waits for the host's
-      // trial; leave a minute beyond its deadline to send the result or refusal.
-      context.res.setTimeout(workerVerificationTimeoutMs + 60_000);
+      // Upload/header limits stay unchanged. Only this reply waits for the host's trial, queued for
+      // as long as no machine is free (GY-5794); the run's own limit counts from its start.
+      context.res.setTimeout(0);
       return workerVerification(context.services, context.actor, decodeURIComponent(id), input);
     },
   },

@@ -39,7 +39,7 @@ test('integration:not-moving-quiet-while-drained', async t => {
   requestHeavyDrain(slots, 'Lead quiet window', 'lead');
   await runCycle(config, state, effects, () => clock);
   assert.deepEqual(wakes, [], 'paused checks and builder launches send no alarm past the delay');
-  const report = await masterStatusReport(root, config, async path => path === 'work-snapshot' ? { work, now: new Date(clock).toISOString() } : path === 'not-moving' ? deriveNotMoving(work, clock) : path.startsWith('agent-registry') ? { runtimes: [], accounts: [], roles: [{ role: 'worker', accounts: [], concurrency: cap }] } : { messages: [] }, async command => isHerdrCommand(command) ? JSON.stringify({ agents: [] }) : `${'c'.repeat(40)}\n`);
+  const report = await masterStatusReport(root, config, async path => path.startsWith('work-snapshot') ? { work, now: new Date(clock).toISOString() } : path === 'not-moving' ? deriveNotMoving(work, clock) : path.startsWith('agent-registry') ? { runtimes: [], accounts: [], roles: [{ role: 'worker', accounts: [], concurrency: cap }] } : { messages: [] }, async command => isHerdrCommand(command) ? JSON.stringify({ agents: [] }) : `${'c'.repeat(40)}\n`);
   assert.equal((report as any).heavyDrain.reason, 'Lead quiet window');
   assert.equal((report as any).workers, '0/0');
   resumeHeavyDrain(slots);

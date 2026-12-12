@@ -231,11 +231,11 @@ test('unit:trial-skips-unbound-preview-cases — the trial leaves out, naming th
   const groups: { target: unknown; proofs: readonly string[] }[] = [], log: string[] = [];
   const leftOut = ['e2e:preview-isolation-cleanup', 'e2e:previews-for-declared-apps'];
   const cases = await runTrialE2eCases({
-    worktree, mergeSha: 'a'.repeat(40), proofs: [...leftOut, 'e2e:preview-serves-change', 'e2e:fixture-compose-app', 'e2e:create-work-item'], env: {}, scratch: worktree, budgetMs: 1_000,
+    worktree, mergeSha: 'a'.repeat(40), proofs: [...leftOut, 'e2e:preview-serves-change', 'e2e:fixture-compose-app', 'e2e:work-item-intake'], env: {}, scratch: worktree, budgetMs: 1_000,
     holds: async path => existsSync(join(worktree, path)), log: line => log.push(line),
     runGroup: async (target, proofs) => { groups.push({ target, proofs }); return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })); },
   });
-  assert.deepEqual(cases.map(entry => entry.proof).sort(), ['e2e:create-work-item', 'e2e:fixture-compose-app', 'e2e:preview-serves-change'], 'no left-out case is reported, so none fails');
-  assert.deepEqual(groups.map(group => group.proofs), [['e2e:preview-serves-change', 'e2e:create-work-item'], ['e2e:fixture-compose-app']]);
+  assert.deepEqual(cases.map(entry => entry.proof).sort(), ['e2e:fixture-compose-app', 'e2e:preview-serves-change', 'e2e:work-item-intake'], 'no left-out case is reported, so none fails');
+  assert.deepEqual(groups.map(group => group.proofs), [['e2e:preview-serves-change', 'e2e:work-item-intake'], ['e2e:fixture-compose-app']]);
   for (const proof of leftOut) assert.ok(log.some(line => line.startsWith(`left out ${proof}:`)), `${proof} is named as left out`);
 });

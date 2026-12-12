@@ -133,7 +133,9 @@ export async function gateSmokeSettingScenario(seam: ScenarioSeam = {}) {
     const unset = await gated('A clean change under the unset setting', 'unset.txt');
     assert.equal(unset.record.lastOutcome!.reason, null);
     assert.ok(unset.line.endsWith(`: Batch gate on ${unset.tip.slice(0, 12)}: verified`), `the outcome line of a batch that ran smoke says nothing about skipping: ${unset.line}`);
-    assert.equal(casesOf(unset.record)[smoke], 'fail', 'the gate judged smoke');
+    // GY-5600: a failing case records its failing step and output rather than a bare 'fail'.
+    const judged = casesOf(unset.record)[smoke];
+    assert.equal(typeof judged === 'object' ? judged.step?.name : judged, 'smoke-health', 'the gate judged smoke at its failing step');
     assert.ok(gateTrials(trials, unset.mark, unset.tip).some(run => run.proofs.includes(smokeProof)), 'the gate asked for smoke on the batch');
     assert.ok(gateTrials(trials, unset.mark, world.base).some(run => run.proofs.includes(smokeProof)), 'and on the verified commit');
     assert.equal(filed(`known-red:${smokeProof}`).length, 1, 'the step is filed once');

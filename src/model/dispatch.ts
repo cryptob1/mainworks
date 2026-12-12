@@ -97,7 +97,7 @@ export function reviewNeed(work: Work, all: Work[] = [work], now: Date): { neede
  * head the control plane observed itself launches one — the session judges the preview and the
  * served app, not a pull request.
  */
-export type ProductReviewState = 'required' | 'not-required' | 'approved' | 'carried' | 'changes-requested' | 'rejected';
+export type ProductReviewState = 'required' | 'not-required' | 'waiting' | 'approved' | 'carried' | 'changes-requested' | 'rejected';
 
 /**
  * The handle ids the sessions this item is currently asking for may record for themselves.

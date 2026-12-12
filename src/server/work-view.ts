@@ -49,7 +49,8 @@ export const coordinationRecordLimit = 3, coordinationSessionLimit = 5;
 export const coordinationViewHeader = 'X-Mainworks-View';
 /**
  * A control-plane read by path, as the master's `masterApi` takes one (credential, timeout, then headers) and a test's
- * stand-in answers by the path alone: a reader of settled deliveries names `bounded` in that header (GY-5616).
+ * stand-in answers by the path alone: a reader of settled deliveries names `bounded` in that header (GY-5616), except
+ * master status, which names it in its path (`work-snapshot?view=bounded`, GY-5720), so its stand-in answers every view of the snapshot.
  */
 export type PlaneRead = (path: string, ...options: any[]) => Promise<any>;
 /** The read of every delivery's summary (GY-422): the snapshot with no view asked for holds the open items only. */

@@ -60,7 +60,7 @@ useTestStore('headless-reviewers', { credentials: [{ ...coordinator, token: coor
   ({ store, url } = ctx); ctx.engine.gitRunner = null;
   const repo = await repoReady;
   scratch = repo.scratchDir; root = repo.rootDir; bin = repo.binDir; base = repo.baseSha; head = repo.headSha;
-  await setupMaster(root, { url, token: coordinatorToken, cliPath: launcher, credentialDirectory: repo.credentialDirectory, herdrWorkspace: 'w', run: { worktreeRoot: repo.worktreeRoot } });
+  await setupMaster(root, { url, token: coordinatorToken, cliPath: launcher, credentialDirectory: repo.credentialDirectory, herdrWorkspace: 'w', run: { worktreeRoot: repo.worktreeRoot, leadSessions: 64 } });
   registry = new AgentRegistry(store);
   await saveReviewerProfile(root, { name: 'reviewer', agentName: reviewer, kind: 'claude', agentArgs: [] });
   masterConfig = await loadMasterConfig(root);

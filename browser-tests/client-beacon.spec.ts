@@ -37,7 +37,8 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     });
     const { code } = await json('sign-in-links', { method: 'POST' }) as { code: string };
     await page.goto('/#sign-in=' + code + '&tests');
-    await expect(page.getByRole('heading', { name: 'Tests', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    // The Tests tab sits under Delivery's one heading (GY-4953): its own named region says the page is open.
+    await expect(page.getByRole('region', { name: 'Tests', exact: true })).toBeVisible({ timeout: 15_000 });
     const pill = page.locator('header.main-top-bar .caretaker-pill');
     await expect(pill).toHaveAttribute('data-caretaker-faults', '0');
 

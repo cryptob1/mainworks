@@ -201,7 +201,7 @@ export interface GatePorts {
   item?(key: string): Work | undefined;
   catalog(commit: string): Promise<string[]>;
   core(commit: string): Promise<string[]>;
-  run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void, rerun?: boolean): Promise<string[]>;
+  run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void, rerun?: boolean, reason?: string): Promise<string[]>;
   waiting?(): boolean;
   without?(commit: string, reverted: readonly ServeLanding[]): Promise<string | null>;
   /** `alreadyRevertedAt` (GY-5046): main's tip already reverts this landing; the gate records it and verifies that tip. */
@@ -308,9 +308,11 @@ export const sharedBuildStep = (detail: string | null | undefined): string | nul
   /^(the (?:(?:build|install) step .+?|node application's `[^`]+`)) failed(?:\s*\([^)]*\))?:/i.exec(detail?.trim() ?? '')?.[1]?.trim() ?? null;
 export const sharedBuildKey = (step: string) => `diagnostic:build:${createHash('sha256').update(step).digest('hex').slice(0, 12)}`;
 export const sharedAssertionKey = (assertion: string) => `diagnostic:assertion:${createHash('sha256').update(assertion).digest('hex').slice(0, 12)}`;
-/** GY-5594: the test a failing check is a copy of, whatever it reported: `test:tests/X-pinned-pinned.test.ts`, `test:tests/e2e-X-pinned.test.ts`, `test:tests/test-browser-tests-X-spec-ts-pinned.test.ts` and `e2e:X` are all `X`; null for any other check. */
+/** GY-5594: the test a failing check is a copy of, whatever it reported: `test:tests/X-pinned-pinned.test.ts`, `test:tests/e2e-X-pinned.test.ts`, `test:tests/test-browser-tests-X-spec-ts-pinned.test.ts`, `test:browser-tests/X.spec.ts` and `e2e:X` are all `X`; null for any other check. */
 export const checkBase = (check: string): string | null => {
-  const name = check.startsWith('test:tests/') ? check.slice('test:tests/'.length).replace(/\.test\.ts$/, '').replace(/-spec-ts$/, '') : check.startsWith('e2e:') ? check.slice(4) : null;
+  const name = check.startsWith('test:tests/') ? check.slice('test:tests/'.length).replace(/\.test\.ts$/, '').replace(/-spec-ts$/, '')
+    : check.startsWith('test:browser-tests/') ? check.slice('test:browser-tests/'.length).replace(/\.spec\.ts$/, '')
+      : check.startsWith('e2e:') ? check.slice(4) : null;
   return name?.replace(/^(?:e2e-|test-browser-tests-)/, '').replace(/(-pinned)+$/, '') || null;
 };
 export const sharedTestKey = (base: string) => `diagnostic:test:${base}`;
@@ -488,8 +490,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       if (now - saved >= 30_000) { saved = now; void ports.checkpoint?.(); }
     };
     const stop = new AbortController();
+    const reason = batchRun ? 'batch gate check' : commit === tip ? 'batch gate rerun' : commit === verified ? 'verified probe' : 'bisect';
     try {
-      const failed = await Promise.race([ports.run(commit, runChecks, files, left, stop.signal, onStep), new Promise<string[]>((resolve, reject) => { timer = setInterval(() => {
+      const failed = await Promise.race([ports.run(commit, runChecks, files, left, stop.signal, onStep, undefined, reason), new Promise<string[]>((resolve, reject) => { timer = setInterval(() => {
         tick();
         if (ports.now() > deadline()) { reject(new GateTimeout()); stop.abort(new GateTimeout()); }
         else if (probe && !reachedRunner && setupMs > trialFileTimeoutMs) { resolve([...runChecks]); stop.abort(new Error(`the verified-commit probe setup ran past the ${minutes(trialFileTimeoutMs)}-minute per-step timeout`)); }

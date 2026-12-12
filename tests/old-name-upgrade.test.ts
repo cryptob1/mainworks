@@ -21,6 +21,7 @@ import { migrateOldNames } from '../src/install/old-name-migration.js';
 import { chooseInstallLayout } from '../src/install/layout.js';
 import { legacyName, legacyPrefix } from '../bin/legacy-names.mjs';
 import { api, apiOk } from './helpers/api.js';
+import { passTrialCheck } from './helpers/builder-check.js';
 import { cliCheckout } from './helpers/cli-checkout.js';
 import { until } from './helpers/until.js';
 import { freePort } from './helpers/http-server.js';
@@ -136,7 +137,9 @@ test('unit:old-name-install-migrates — a pinned install upgrades its recorded 
   await mkdir(join(workspace, 'e2e/cases'), { recursive: true });
   await writeFile(join(workspace, 'e2e/cases/migrated-install.json'), JSON.stringify({ id: 'migrated-install', title: 'Upgraded install', target: 'any', steps: [{ kind: 'command', name: 'version exists', run: 'test -s version.txt' }] }));
   git(workspace, 'add', '.'); git(workspace, 'commit', '-qm', 'work after upgrading\n\nAC-1 — met: version.txt is committed and the e2e case checks it exists.');
-  await cli(workerToken, workspace, 'complete', created.key, String(claimed.epoch), '--head', git(workspace, 'rev-parse', 'HEAD'));
+  const head = git(workspace, 'rev-parse', 'HEAD');
+  await passTrialCheck(engine, created.id, head);
+  await cli(workerToken, workspace, 'complete', created.key, String(claimed.epoch), '--head', head);
   const policy = repositoryPolicy();
   setRepositoryPolicy({ ...policy, e2e: { ...policy.e2e, pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   try {
