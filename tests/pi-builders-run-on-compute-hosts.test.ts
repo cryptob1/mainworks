@@ -32,12 +32,11 @@ async function computeHost() {
 }
 
 for (const kind of ['pi', 'agy']) {
-  test(`${proof} — a ${kind} Builder goes to the ready compute host while the Lead is over its cores`, async () => {
+  test(`${proof} — a ${kind} Builder goes to the ready compute host whatever the lead host's load`, async () => {
     const file = await computeHost(), considered: string[] = [];
     const run: ChildRun = async command => { assert.equal(command, 'ssh'); return probe; };
-    assert.equal(await remoteSessionHost(kind, () => [], run, file, { leadSaturated: true, considered, readinessTtlMs: 0 }), target, considered.join('; '));
+    assert.equal(await remoteSessionHost(kind, () => [], run, file, { considered, readinessTtlMs: 0 }), target, considered.join('; '));
     assert.ok(!considered.some(line => line.includes('Lead only')), considered.join('; '));
-    assert.equal(await remoteSessionHost(kind, () => [], run, file, { leadSaturated: false, readinessTtlMs: 0 }), null, 'with Lead headroom it stays on the Lead');
   });
 }
 

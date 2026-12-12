@@ -75,7 +75,7 @@ child.on('close', async code => {
   process.exit(code ?? 1);
 });
 `);
-  await setupMaster(root, { url, token: token(coordinator), cliPath: watchShim, credentialDirectory: credentials, run: { worktreeRoot } });
+  await setupMaster(root, { url, token: token(coordinator), cliPath: watchShim, credentialDirectory: credentials, run: { worktreeRoot, leadSessions: 64 } });
   hostId = (await loadMasterConfig(root)).hostId;
   const credentialFile = join(credentials, 'worker-a.token');
   await writeFile(credentialFile, token(worker), { mode: 0o600 });

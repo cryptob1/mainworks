@@ -50,7 +50,7 @@ test('unit:tests/trial-container-orphan-stop.test.ts — a trial container stops
   const deadline = Date.now() + 90_000;
   const { child, calls } = await launched(base, deadline);
   const create = (await calls()).find(line => line.includes(' create '))!;
-  const bounded = / --entrypoint \/usr\/bin\/env mainworks-trial:local \/usr\/bin\/timeout --kill-after=10 (\d+) sleep 600$/.exec(create);
+  const bounded = / --entrypoint \/usr\/bin\/env mainworks-trial:local (?:nice -n 10 ionice -c 3 )?\/usr\/bin\/timeout --kill-after=10 (\d+) sleep 600$/.exec(create);
   assert.ok(bounded, `the container's command is bounded by the trial deadline: ${create}`);
   assert.ok(Number(bounded[1]) >= 85 && Number(bounded[1]) <= 90, 'the bound is the time left to the deadline');
   // Aborting the trial (its runner signals the launcher) leaves no container running.

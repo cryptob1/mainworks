@@ -4,8 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Engine } from '../src/engine.js';
 import type { Store } from '../src/store.js';
 import type { server } from '../src/server.js';
-import { workerVerificationTimeoutMs } from '../src/merge-writer/worker-verification.js';
-import { verificationRequest, verificationRequestTimeoutMs } from '../src/cli/verification-request.js';
+import { verificationRequest } from '../src/cli/verification-request.js';
 import { useTestStore } from './helpers/test-store.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { apiOk } from './helpers/api.js';
@@ -35,10 +34,8 @@ test('unit:server-keeps-long-verification-open — a simulated verification past
   });
   const api = (path: string, body: unknown, token = host.token) => apiOk(url, token, path, { method: 'POST', body });
   const head = 'a'.repeat(40);
-  // The waiting client is the one `complete` really sends: node:http behind verificationRequest,
-  // whose single wait (60 min) has no 300 s undici header deadline and covers the server hold
-  // (workerVerificationTimeoutMs + 60 s), which covers the host trial deadline in turn.
-  assert.ok(verificationRequestTimeoutMs > workerVerificationTimeoutMs + 60_000);
+  // The waiting client is the one `complete` really sends: node:http behind verificationRequest, with no
+  // 300 s undici header deadline; GY-5794: neither it nor the server's socket bounds the wait, the run's own limit does.
   const pending = verificationRequest(`${url}/api/work/${work.id}/worker-verification`, { method: 'POST', headers: {
     Authorization: `Bearer ${worker.token}`, 'Content-Type': 'application/json',
   }, body: JSON.stringify({ head, epoch: 1, mode: 'verify' }) })
@@ -59,7 +56,7 @@ test('unit:server-keeps-long-verification-open — a simulated verification past
   const reply = await pending;
   assert.equal(reply.error, null);
   assert.deepEqual(reply.value, result);
-  assert.deepEqual(timeouts, [workerVerificationTimeoutMs + 60_000]);
+  assert.deepEqual(timeouts, [0], 'this reply waits as long as its verification queues');
   assert.equal(http.timeout, 300, 'other routes retain the ordinary socket timeout');
   assert.equal(http.requestTimeout, 300_000, 'request uploads retain their limit');
   assert.equal(http.headersTimeout, 60_000, 'headers retain their limit');

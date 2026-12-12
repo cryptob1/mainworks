@@ -112,6 +112,8 @@ test('integration:smoke-steps-from-directory — existing smoke.json steps keep 
     for (const step of entry.definition.steps) {
       if (step.kind !== 'command') continue;
       for (const [, file] of step.run.matchAll(/(?:^|\s)(tests\/\S+\.test\.ts)(?=\s|$)/g)) {
+        // GY-5820: a step may guard a checkout test such as a retired one with `test ! -e FILE ||`; only an unguarded absent file is refused.
+        if (step.run.includes(`test ! -e ${file}`)) continue;
         assert.ok(existsSync(join(process.cwd(), file!)), `${entry.definition.id}: command test file does not exist: ${file}`);
       }
       assert.doesNotMatch(step.run, /--file-timeout(?:=|\s+)2500\b/, 'the 2.5 s trial-file target is measured by trial records, never a smoke deadline (GY-4508)');

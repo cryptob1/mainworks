@@ -64,7 +64,7 @@ after(async () => { await close?.(); });
 async function leadStatus(now: Date) {
   return masterStatusReport(checkout, config, async path => {
     const body = await apiOk(url, token(coordinator.id), path);
-    return path === 'work-snapshot' ? { ...body, now: now.toISOString() } : body;
+    return path.startsWith('work-snapshot') ? { ...body, now: now.toISOString() } : body;
   }, async () => { throw new Error('no git in the fixture'); });
 }
 

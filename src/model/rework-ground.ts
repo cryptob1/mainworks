@@ -21,7 +21,7 @@ export function trialFailedGround(work: Pick<Work, 'candidate' | 'mergeLedger'>)
 }
 
 /** The station that refused an attempt, as the rework brief ledger names it (GY-3636). */
-export type ReworkStation = 'review' | 'product review' | 'merge trial' | 'acceptance' | 'base moved';
+export type ReworkStation = 'review' | 'product review' | 'merge trial' | 'acceptance' | 'base moved' | 'builder check';
 export const attemptSummaryMax = 200;
 const reworkCapLimit = 3;
 
@@ -38,6 +38,8 @@ export function isBaseMovedRework(entry: Pick<ReworkHistoryEntry, 'binding' | 'r
 export function reworkStation(entry: Pick<ReworkHistoryEntry, 'binding' | 'reason'>): ReworkStation {
   if (isBaseMovedRework(entry)) return 'base moved';
   const binding = entry.binding ?? '';
+  // GY-5791: the control plane returned the head for its missing Builder trial check, not a reviewer.
+  if (binding.endsWith(':builder-check') || /No passing Builder trial check/i.test(entry.reason)) return 'builder check';
   if (binding.includes(':product-verdict:') || /product review requested changes/i.test(entry.reason)) return 'product review';
   if (binding.includes(':verdict:') || /requested changes on /i.test(entry.reason)) return 'review';
   if (binding.includes(`:${mergeWriterTrialGround}`) || /merge writer's trial|trial failed/i.test(entry.reason)) return 'merge trial';

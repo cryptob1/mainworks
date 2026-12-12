@@ -21,10 +21,9 @@ import type { Engine } from '../src/engine.js';
 import type { Work } from '../src/model.js';
 
 // GY-5147: Builders' worker verifications (`mainworks check test`, the affected pre-merge tests) ran on
-// the Lead machine at load 64-68 on 24 cores while the test machines idled. While this machine's
-// one-minute load is at or over its cores, the verification takes a ready, cool test machine's free
-// trial slot and runs whole there, as a merge trial placed on one does; below its cores, or when no
-// test machine has a free core, it runs here as before.
+// the Lead machine at load 64-68 on 24 cores while the test machines idled. GY-5749: whatever this machine's
+// load, the verification takes a ready, cool test machine's free trial slot and runs whole there, as a merge
+// trial placed on one does; when no test machine has a free core, it runs here as before.
 
 const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const worker = { id: 'worker', role: 'worker' as const }, operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const };
@@ -43,7 +42,7 @@ const machines = (slots: string, busy: number, hostBusy: number | null) => write
   { name: build, away: hostBusy === null, ...(hostBusy === null ? { reason: 'ssh: connect to host host-a port 22: Connection refused' } : {}), cores: 16, busy: hostBusy, celsius: 40 },
 ]);
 
-test('e2e:verification-uses-remote-hosts — a worker verification takes a ready test machine\'s free trial slot only while this machine is above its cores, runs there under that slot, gives it back however it ends, and answers as before', async t => {
+test('e2e:verification-uses-remote-hosts — a worker verification takes a ready test machine\'s free trial slot whatever the load here, runs there under that slot, gives it back however it ends, and answers as before', async t => {
   const { root } = await gitRepo({ label: 'verification-machine-decision', files: { 'a.ts': 'export const a = 1;\n' } });
   git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   const head = git(root, 'rev-parse', 'HEAD'), slots = join(root, 'heavy-jobs');
@@ -74,12 +73,12 @@ test('e2e:verification-uses-remote-hosts — a worker verification takes a ready
   assert.deepEqual(remote.result, { check: 'test', head, passed: true, output: `ran on ${build}` }, 'its result is answered as before');
   assert.deepEqual(remote.after, [], 'the slot is given back when it ends');
 
-  // Below its cores (load 4 on 24): here, as before, taking no slot.
+  // GY-5749: below its cores (load 4 on 24) the verification still runs on the free test machine.
   machines(slots, 4, 1);
   const cool = await verification();
-  assert.equal(cool.seen.trialHost, undefined, 'below its cores, the verification runs here');
-  assert.deepEqual(cool.seen.holders, [], 'taking no test machine slot');
-  assert.deepEqual(cool.result, { check: 'test', head, passed: true, output: 'ran on this machine' });
+  assert.equal(cool.seen.trialHost, build, 'below its cores, the verification still runs on the ready test machine');
+  assert.deepEqual(cool.result, { check: 'test', head, passed: true, output: `ran on ${build}` });
+  assert.deepEqual(cool.after, [], 'the slot is given back when it ends');
 
   // Above its cores with no free core on the test machine (load 16 on 16), or with it away: here too.
   machines(slots, 64, 16);
@@ -105,7 +104,7 @@ test('e2e:verification-uses-remote-hosts — a worker verification takes a ready
   assert.deepEqual(dropped.after, [], 'and its slot is freed too');
 });
 
-test('e2e:verification-uses-remote-hosts — through the host loop a worker\'s check runs its affected tests on the ready test machine while this machine is above its cores, and here below its cores or with no free test machine', { timeout: 600_000 }, async t => {
+test('e2e:verification-uses-remote-hosts — through the host loop a worker\'s check runs its affected tests on the ready test machine whatever the load here, and here with no free test machine', { timeout: 600_000 }, async t => {
   const warmTag = warmImageTag(imageDigest, warmLockHash(lockText), '0'.repeat(40));
   const images = { [image]: imageDigest, [warmTag]: `sha256:${'6147'.repeat(16)}` };
   const hosts = await shardHosts('verification-machine', ['host-a'], images);
@@ -191,12 +190,10 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
   assert.deepEqual([remote.record?.run, remote.record?.remote, remote.record?.lead], [label, plain.length, undefined], 'its result is recorded as before: the run and its remote shards');
   assert.deepEqual(heldSlots(slots), [], 'every slot is given back when it ends');
 
-  // Below its cores (load 4 on 24): here, as before.
+  // GY-5749: below its cores (load 4 on 24) the affected tests still run on the free test machine.
   const cool = await verification(4, 1);
   assert.match(cool.out, new RegExp(`check test passed on ${head.slice(0, 12)}`), cool.out);
-  assert.deepEqual(cool.ran.map(line => line.file).sort(), [...files].sort(), cool.out);
-  assert.deepEqual([...new Set(cool.ran.map(line => line.where))], ['here'], `below its cores every test runs here: ${JSON.stringify(cool.ran)}\n${cool.out}`);
-  assert.ok(cool.ran.every(line => !line.holders.some(holder => holder.endsWith(`@${build}`))), 'and no test machine slot is taken');
+  assert.deepEqual(cool.ran.filter(line => plain.includes(line.file)).map(line => line.where), plain.map(() => 'host-a'), `below its cores the affected tests still run on the test machine: ${JSON.stringify(cool.ran)}\n${cool.out}`);
 
   // Above its cores with no free core on the test machine (load 16 on 16): here too.
   const full = await verification(64, 16);

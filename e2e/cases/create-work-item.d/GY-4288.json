@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "planner prompt drafts a mix from bets, open questions, source growth and diagnostics (GY-4288)",
-  "run": "test ! -e tests/planner-drafts-a-mix.test.ts || node --import tsx --test tests/planner-drafts-a-mix.test.ts",
-  "timeoutSeconds": 60
-}

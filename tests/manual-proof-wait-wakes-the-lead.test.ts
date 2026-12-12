@@ -192,7 +192,7 @@ test('unit:manual-proof-wait-wakes-the-lead — master status lists sign-off wai
   const report = await masterStatusReport(
     root,
     config,
-    async path => path === 'work-snapshot' ? { work: [blockedOther, signoffItem()], now: nowIso } : {},
+    async path => path.startsWith('work-snapshot') ? { work: [blockedOther, signoffItem()], now: nowIso } : {},
     async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${base}\n`,
   );
   assert.ok(report.attention.length >= 2);

@@ -5,11 +5,16 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
-import { TrialHeatError } from '../src/merge-writer/trial-load.js';
+import { containerWaitSteps, TrialHeatError, trialStartOrder, trialStartWho, gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { serializeTrialError } from '../src/merge-writer/trial-run.js';
+import { trialAttemptLog, type TrialAttempt } from '../src/merge-writer/trial-attempt-log.js';
+import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { containerTrialE2e } from '../src/merge-writer/trial-container.js';
 import { acquireVerificationSlot, projectVariable } from '../src/master/verification-slots.js';
 import { gateWorld, passingTrial } from './helpers/gate-world.js';
+import { gitRepo } from './helpers/git-repo.js';
 import { hwmonFixture } from './helpers/heat-hold.js';
+import { trialDockerHost } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 import { patchEnv } from './helpers/env.js';
@@ -125,6 +130,77 @@ test('e2e:batch-gate-slot-priority — with every heavy-job slot held by merge t
     assert.equal(afterPass.lastOutcome?.outcome, 'verified');
     assert.equal(afterPass.inFlight, null);
   }
+});
+
+test('e2e:batch-gate-slot-priority — a release check queued behind a running diagnostic sweep takes the next freed container slot ahead of the queued sweep, and the batch gate\'s status line names the real holder it waits for', { timeout: 120_000 }, async t => {
+  const host = await trialDockerHost('gate-slot-priority-sweeps');
+  const sweepLoad = (holder: string) => host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap: 1, holder, sweep: true, pollSeconds: 0.05 });
+  const steps: string[] = [];
+  let stopRelease = () => {};
+  // The release check's run: its step goes through the trial runner's own child (trialAttemptLog), wrapped by the container launcher with the release check's load.
+  const yard = await gateWorld('gate-slot-priority-sweeps', { start, slots: { t, limit: 2 }, change: async land => { await land.commit('src-a.ts', 'export const a = 1;\n', 'change 1a'); } });
+  patchEnv({ [projectVariable]: repository }, t);
+  const reads = yard.reads({
+    cores: 4, parallel: 2,
+    merge: async head => ({ mergeSha: sha(`merge:${head}`), files: ['src-a.ts'] }),
+    trial: async () => { throw new Error('every gate check runs detached'); },
+    ensureTrialImage: async () => {},
+    launchTrialRun: request => ({ directory: join(yard.base, 'runs', 'release'), mergeSha: request.mergeSha, detach: () => {}, cancel: () => {}, trial: async (onStep: (step: string) => void) => {
+      const stop = new AbortController(); stopRelease = () => stop.abort(new Error('test done'));
+      const attempt = { input: { onStep: (line: string) => { steps.push(line); onStep(line); } }, run: defaultChildRun, cpu: { sample: () => null, finish: () => {} }, signal: stop.signal,
+        worktree: host.base, env: host.env, remaining: () => 60_000, now: Date.now, deadline: Date.now() + 60_000, isTimedOut: () => false, stepLabel: 'tests', log: [] as string[],
+        wrapper: host.words([host.base], host.load(trialStartOrder[trialStartWho(request.key, request.sweep)], { cap: 1, holder: `release check ${request.mergeSha.slice(0, 12)}`, pollSeconds: 0.05 })) };
+      await trialAttemptLog(attempt as unknown as TrialAttempt).child('tests', 'true', []).catch(() => undefined);
+      return passing;
+    } }),
+    adoptTrialRun: async () => null,
+  });
+  try {
+    // The sweeps are the batch gate's post-verify diagnostics: their launchers queue as merge trials, never in the release check's half.
+    const sweep = host.launch([host.base], sweepLoad('sweep of an earlier commit'));
+    await until(async () => await host.started() === 1, 'the sweep holds the one container slot', 15_000, 50);
+    const flight = (await batchGateStep(yard.cycle(reads)))!.gate!;
+    await until(() => (yard.record().inFlight?.progress ?? '').includes('(held by sweep of an earlier commit)'), 'the batch gate\'s status line names the sweep it waits for', 15_000, 50);
+    assert.match(yard.record().inFlight!.progress!, /^waiting for a trial container: the machine-wide cap of 1 trial containers is reached \(held by sweep of an earlier commit\)$/);
+    const queued = host.launch([host.base], sweepLoad('sweep queued after the release check'));
+    await until(() => queued.said().includes('waiting'), 'the next sweep queues behind the release check', 15_000, 50);
+    await host.end(sweep.child);
+    await until(async () => await host.started() === 2, 'the freed slot is taken', 15_000, 50);
+    await until(() => steps.at(-1) === 'tests', 'the release check started and its status line is back on its step', 15_000, 50);
+    await sleep(300);
+    assert.equal(queued.said().includes('starting'), false, 'the queued sweep starts only after the release check');
+    stopRelease();
+    await flight;
+    assert.equal(yard.record().verified, yard.tip, 'the release check verified main');
+  } finally { stopRelease(); await host.close(); }
+});
+
+test('unit:batch-gate-slot-priority — each e2e group\'s container wait reaches the trial\'s step on its own: an earlier group\'s last unterminated launcher line never swallows the next group\'s wait', { timeout: 60_000 }, async () => {
+  const scratch = await temporaryDirectory('gy-5810-group-waits');
+  const { root, head } = await gitRepo({ root: join(scratch, 'repo'), files: { 'package.json': JSON.stringify({ name: 'fixture' }), ...Object.fromEntries(['alpha', 'beta'].map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, title: id, target: 'any', steps: [] })])) } });
+  // Two groups, each its own child under its provisioned environment. The first ends on an unterminated launcher line, as a killed runner can; the second's container waits on the cap, then starts.
+  const verdict = (id: string) => `process.stdout.write('\\n' + 'mainworks-verdict:' + nonce.trim() + ' ' + JSON.stringify([{ proof: 'e2e:${id}', case: '${id}', executed: 1, failed: 0 }]) + '\\n');`;
+  const child = (body: string) => `
+    let nonce = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', chunk => { nonce += chunk; });
+    process.stdin.on('end', () => { ${body} });
+  `;
+  const scripts = [
+    child(`process.stderr.write('mainworks trial container: starti'); ${verdict('alpha')}`),
+    child(`process.stderr.write('mainworks trial container: waiting: the machine-wide cap of 6 trial containers is reached (held by sweep 7)\\n');
+      setTimeout(() => { process.stderr.write('mainworks trial container: starting\\n'); ${verdict('beta')} }, 50);`),
+  ];
+  let group = 0;
+  const run: ChildRun = (command, args, options) => args.at(-1)?.endsWith('run.mjs')
+    ? defaultChildRun(process.execPath, ['-e', scripts[group++]!], { ...options, wrapper: undefined })
+    : defaultChildRun(command, args, { ...options, wrapper: undefined });
+  const steps: string[] = [];
+  const cases = await containerTrialE2e({ worktree: root, mergeSha: head, proofs: ['e2e:alpha', 'e2e:beta'], origins: { alpha: 'http://127.0.0.1:1', beta: 'http://127.0.0.1:2' },
+    env: { PATH: process.env.PATH! }, scratch, budgetMs: 20_000, wrapper: [], networkWrapper: () => [], run, log: () => {},
+    containerWait: () => containerWaitSteps(step => steps.push(step), () => 'tests: e2e') });
+  assert.deepEqual(cases.map(entry => [entry.case, entry.failed]), [['alpha', 0], ['beta', 0]], 'both groups ran their case');
+  assert.deepEqual(steps, ['waiting for a trial container: the machine-wide cap of 6 trial containers is reached (held by sweep 7)', 'tests: e2e'], 'the second group\'s wait is the step, naming its holder, and its start puts the step back');
 });
 
 test('unit:trial-heat-error-serialization — TrialHeatError carries its failed files through serializeTrialError', () => {

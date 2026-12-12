@@ -38,9 +38,11 @@ export async function workerVerification(services: Services, actor: Principal, i
   if (input.mode === 'trial') {
     const result = await dispatchWorkerVerification<BuilderTrialResult>(services, job);
     if (result.passed && result.head === input.head) await services.engine.store.transaction(async (db, now) => {
-      const current = (await itemDocument(db, work.id))!;
-      current.passedTrialCheck = { head: input.head, host: result.host, at: now.toISOString() };
-      await save(db, current, actor.id, 'work.trial-check-passed', now, { epoch: input.epoch, head: input.head, host: result.host });
+      const current = await itemDocument(db, work.id);
+      // GY-5845: a result that outlived its lease epoch or item answers its caller and keeps its worker_checks row, but never replaces the current Builder's pass.
+      if (trialCheckStop(work.key, current, input.epoch)) return;
+      current!.passedTrialCheck = { head: input.head, host: result.host, at: now.toISOString() };
+      await save(db, current!, actor.id, 'work.trial-check-passed', now, { epoch: input.epoch, head: input.head, host: result.host });
     }, { coordinationLock: false, itemLock: work.id });
     return result;
   }

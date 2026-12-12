@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "a CLI launched mid-deploy waits for the matching release (GY-4003)",
-  "run": "test ! -e tests/launch-waits-for-handover.test.ts || node --import tsx --test tests/launch-waits-for-handover.test.ts",
-  "timeoutSeconds": 300
-}

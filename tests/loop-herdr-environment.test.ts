@@ -129,7 +129,7 @@ exit 3
   });
 
   const apiStub = async (path: string): Promise<any> => {
-    if (path === 'work-snapshot') return { work: [], now: new Date().toISOString(), workerVerifications: [] };
+    if (path.startsWith('work-snapshot')) return { work: [], now: new Date().toISOString(), workerVerifications: [] };
     if (path === 'flow') return { '6h': {}, '24h': {}, '7d': {}, onboarding: {} };
     if (path === 'not-moving') return { notMoving: [], held: [] };
     if (path.startsWith('agent-registry')) return { runtimes: [], accounts: [], roles: [] };

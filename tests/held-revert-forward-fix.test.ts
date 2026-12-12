@@ -141,7 +141,7 @@ test(`${proof} — the hotfix is a priority-0 bug titled 'Hotfix: main fails CHE
   assert.deepEqual([hotfix.title, hotfix.type, hotfix.priority, hotfix.faultKey], ['Hotfix: main fails e2e:smoke since GY-2', 'bug', 0, 'held-revert:GY-2:e2e:smoke']);
   assert.deepEqual(hotfix.criteria, [
     { id: 'AC-1', text: 'The fault is fixed at its cause, not skipped or weakened; a new test pins it and fails without the fix', proofs: ['unit:e2e-smoke-pinned'] },
-    { id: 'AC-2', text: 'The batch gate passes e2e:smoke on main again and creating a work item still works', proofs: ['manual:batch-gate-repaired', 'e2e:create-work-item'] },
+    { id: 'AC-2', text: 'The batch gate passes e2e:smoke on main again and creating a work item still works', proofs: ['manual:batch-gate-repaired', 'e2e:work-item-intake'] },
   ], 'the fix binds the pinning proof a gate filing names from its check, and the gate passing that check on main is the loop\'s own attestation');
   assert.deepEqual([isHotfix(hotfix), isGateRepair(hotfix), waitsForGreenMain(hotfix)], [true, true, false], 'it lands while main is red, ahead of ordinary work');
   assert.equal(whyAndSimplestRefusal(hotfix), null);
@@ -174,7 +174,7 @@ test(`e2e:held-revert-files-forward-fix — a culprit's revert that does not app
   ].join('\n\n'), "the description names the tip, the check and its failing step, the culprit's merge and the conflicting paths, then what failed and what to do");
   assert.deepEqual(hotfix.criteria, [
     { id: 'AC-1', text: 'The fault is fixed at its cause, not skipped or weakened; a new test pins it and fails without the fix', proofs: ['unit:e2e-page-pinned'] },
-    { id: 'AC-2', text: `The batch gate passes ${page} on main again and creating a work item still works`, proofs: ['manual:batch-gate-repaired', 'e2e:create-work-item'] },
+    { id: 'AC-2', text: `The batch gate passes ${page} on main again and creating a work item still works`, proofs: ['manual:batch-gate-repaired', 'e2e:work-item-intake'] },
   ], 'its criteria require the check to pass on main');
   commands.create.parse({ ...hotfix, reason: 'Filed by the batch gate on main' });
   // The hold names the filed key, wherever the hold is read.
