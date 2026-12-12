@@ -27,32 +27,27 @@ export async function moveBranchToHead(root: string, branch: string, head: strin
  */
 const keepVerificationSlot = (inFlight: ReadonlyMap<string, number>, work: readonly Pick<Work, 'key' | 'lease'>[], children: ReadonlyMap<string, number> = runningVerificationChildren) =>
   (key: string) => (children.get(key) ?? 0) > 0 || (inFlight.get(key) ?? 0) > 0 && work.some(item => item.key === key && item.lease);
-
-const waitAllOrAbort = (promises: readonly Promise<void>[], signal: AbortSignal) => new Promise<void>(resolve => {
-  if (!promises.length || signal.aborted) { resolve(); return; }
-  const onAbort = () => resolve();
-  signal.addEventListener('abort', onAbort, { once: true });
-  void Promise.all(promises).finally(() => { signal.removeEventListener('abort', onAbort); resolve(); });
-});
+/** GY-5811: how often, and how many times, a run's verdict is resent while the control plane restarts: ten minutes in all. */
+const finishRetryMs = 5_000, finishTries = 120;
 
 /** Poll alongside the host loop; trials never hold up supervision or renewal. */
 export function workerVerificationPump(root: string, host: () => string,
   mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial, trialCap?: () => number | null) {
   let started: Promise<unknown> | undefined;
+  // GY-5835: takes run one at a time, so a job is always registered after every job requested before it.
   let taking: Promise<unknown> = Promise.resolve();
   let latestWork: readonly Pick<Work, 'key' | 'lease' | 'stage' | 'closure'>[] | undefined;
   const inFlight = new Map<string, number>();
-  // GY-5555: each running trial check, stopped on the first cycle that shows its item closed or its lease ended;
-  // GY-5835: each running check/trial is also stopped when a newer head arrives for the same item and lease epoch.
-  const trials = new Map<AbortController, { id: string; key: string; epoch: number; head: string; mode: WorkerVerificationJob['input']['mode']; superseded: boolean; done: Promise<void> }>();
+  // GY-5555: each running trial check, stopped on the first cycle that shows its item closed or its lease ended.
+  // GY-5835: each running check or trial also stops when a newer head is taken for the same item and lease epoch.
+  const running = new Map<AbortController, { key: string; epoch: number; head: string; mode: WorkerVerificationJob['input']['mode']; done: Promise<void> }>();
   const stopOf = (work: readonly Pick<Work, 'key' | 'lease' | 'stage' | 'closure'>[], key: string, epoch: number) =>
     trialCheckStop(key, work.find(item => item.key === key), epoch);
   return async (work?: readonly Pick<Work, 'key' | 'lease' | 'stage' | 'closure'>[]) => {
     if (work) {
       latestWork = work;
-      for (const [controller, { key, epoch, mode }] of trials) {
-        if (mode !== 'trial') continue;
-        const stopped = stopOf(work, key, epoch);
+      for (const [controller, { key, epoch, mode }] of running) {
+        const stopped = mode === 'trial' && stopOf(work, key, epoch);
         if (stopped) controller.abort(new Error(stopped));
       }
       // A slot whose request settled, was abandoned or lost its lease is freed within this cycle.
@@ -69,22 +64,18 @@ export function workerVerificationPump(root: string, host: () => string,
       if (readHeavyDrain(heavyJobsDirectory())) return;
       const jobs: WorkerVerificationJob[] = await mutate('worker-verifications/take', { host: host() });
       for (const job of jobs) {
-        // GY-5835: stop any older-head check/trial still running for this item and lease epoch before starting the newer head.
-        const superseded: Promise<void>[] = [];
-        for (const [controller, running] of trials) {
-          if (running.key === job.work.key && running.epoch === job.input.epoch
-            && (running.head !== job.input.head || (job.input.mode === 'trial' && running.mode === 'trial' && running.id !== job.id))) {
-            running.superseded = true;
-            controller.abort(new Error(`Verification superseded by ${job.input.head}`));
-            superseded.push(running.done);
-          }
+        // The control plane already refused the older head's callers; stop its run and let it free its slot first.
+        const older: Promise<void>[] = [];
+        for (const [controller, other] of running) {
+          if (other.key !== job.work.key || other.epoch !== job.input.epoch || other.head === job.input.head) continue;
+          controller.abort(new Error(`Verification superseded by ${job.input.head}`));
+          older.push(other.done);
         }
         inFlight.set(job.work.key, (inFlight.get(job.work.key) ?? 0) + 1);
         const controller = new AbortController();
-        let finishDone!: () => void;
-        const done = new Promise<void>(resolve => { finishDone = resolve; });
-        const state = { id: job.id, key: job.work.key, epoch: job.input.epoch, head: job.input.head, mode: job.input.mode, superseded: false, done };
-        if (job.input.mode === 'trial' || job.input.mode === 'check') trials.set(controller, state);
+        let finished!: () => void;
+        const done = new Promise<void>(resolve => { finished = resolve; });
+        if (job.input.mode !== 'verify') running.set(controller, { key: job.work.key, epoch: job.input.epoch, head: job.input.head, mode: job.input.mode, done });
         void (async () => {
           let reply;
           try {
@@ -92,10 +83,9 @@ export function workerVerificationPump(root: string, host: () => string,
               const stopped = latestWork ? stopOf(latestWork, job.work.key, job.input.epoch) : null;
               if (stopped) throw new Error(stopped);
             }
-            if (superseded.length) await waitAllOrAbort(superseded, controller.signal);
+            await Promise.all(older);
             controller.signal.throwIfAborted();
             await moveBranchToHead(root, job.branch, job.input.head);
-            controller.signal.throwIfAborted();
             const progress = (line: string) => { void mutate('worker-verifications/progress', { id: job.id, line }).catch(() => {}); };
             const onHost = (runHost?: string) => { void mutate('worker-verifications/progress', { id: job.id, host: runHost ? machineName(runHost) : host() }).catch(() => {}); };
             const baseBranch = landingBranchFor(job.baseBranch, loadProjectDelivery({}, root).integrationBranch);
@@ -106,8 +96,16 @@ export function workerVerificationPump(root: string, host: () => string,
                 : await verify(root, job.work, job.input, baseBranch, undefined, progress, { onHost });
             reply = { id: job.id, result };
           } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }
-          finally { trials.delete(controller); finishDone(); }
-          if (!state.superseded) await mutate('worker-verifications/finish', reply);
+          finally { running.delete(controller); finished(); }
+          // A superseded run's request has already ended on the control plane: nothing to deliver.
+          if (controller.signal.aborted && /^Verification superseded by /.test(reply.error ?? '')) return;
+          // GY-5811: a control plane restarting adopts this run; its verdict is delivered once it answers again.
+          for (let tries = 1; ; tries++) {
+            try { await mutate('worker-verifications/finish', reply); break; } catch (error) {
+              if ((error as { confirmedRefusal?: boolean }).confirmedRefusal || tries >= finishTries) throw error;
+              await new Promise(resolve => setTimeout(resolve, finishRetryMs));
+            }
+          }
         })().catch(error => console.error('Worker verification delivery failed:', error)).finally(() => {
           const left = inFlight.get(job.work.key)! - 1;
           if (left) inFlight.set(job.work.key, left); else inFlight.delete(job.work.key);

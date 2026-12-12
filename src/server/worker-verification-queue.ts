@@ -1,5 +1,6 @@
-// Request/reply transport to the equipped host loop. Restarting the HTTP server
-// drops its outstanding requests; workers retry, never reuse an unrecorded result.
+// Request/reply transport to the equipped host loop. GY-5811: each request is a worker_checks row, so a
+// control-plane restart adopts the queued and running ones and a loop restart queues its running ones again,
+// in their place; the waiting worker's resent request joins its check and receives its real verdict.
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { demand, type Principal, type Work } from '../model.js';
@@ -12,22 +13,54 @@ import type { BuilderTrialResult, WorkerCheckResult } from '../merge-writer/work
 export interface WorkerVerificationJob {
   id: string; host: string; branch: string; work: Work; input: WorkerVerificationInput; baseBranch: string;
 }
+type Result = WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult;
 interface Pending {
   job: WorkerVerificationJob; executor?: string; runHost?: string; requestedAt: number;
-  /** GY-5794: settles when a machine starts the run; the time limit counts from then, never from the queue. */
-  started: Promise<void>; start: () => void;
+  /** GY-5794: settles when a machine starts the run; the time limit counts from then, never from the queue.
+   * GY-5811: `requeued` settles when a loop restart queues the run again, so the limit counts from its next start. */
+  run: { started: Promise<void>; start: () => void; requeued: Promise<void>; requeue: () => void };
   /** The host's launcher lines so far (GY-3332): what the waiting worker's `verify` prints. */
   lines: string[];
   /** GY-3525: what every caller asking for this same verification awaits. */
-  identity: string; result: Promise<WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult>;
-  resolve: (result: WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult) => void; reject: (error: Error) => void;
+  identity: string; result: Promise<Result>;
+  resolve: (result: Result) => void; reject: (error: Error) => void;
+  /** GY-5811: how many callers wait on it now; a run that ends with none is kept for the caller's resent request. */
+  waiting: number; ended?: boolean; persisting?: boolean;
 }
-const queues = new WeakMap<Services, Map<string, Pending>>();
+const adoptions = new WeakMap<Services, Promise<Map<string, Pending>>>();
+const runState = (): Pending['run'] => {
+  let start!: () => void, requeue!: () => void;
+  const started = new Promise<void>(yes => { start = yes; }), requeued = new Promise<void>(yes => { requeue = yes; });
+  return { started, start, requeued, requeue };
+};
+function entryFor(job: WorkerVerificationJob, identity: string, requestedAt: number): Pending {
+  let resolve!: Pending['resolve'], reject!: Pending['reject'];
+  const result = new Promise<Result>((yes, no) => { resolve = yes; reject = no; });
+  result.catch(() => undefined); // Every caller may have given up before it settles.
+  return { job, requestedAt, lines: [], identity, result, resolve, reject, run: runState(), waiting: 0 };
+}
+/** The pending checks, oldest first; on this server's first use, the open checks of the plane before it (GY-5811). */
 function queue(services: Services) {
-  let pending = queues.get(services);
-  if (!pending) { pending = new Map(); queues.set(services, pending); }
-  return pending;
+  let adopted = adoptions.get(services);
+  if (!adopted) {
+    adopted = (async () => {
+      const { rows } = await services.engine.store.pool.query(`SELECT id, job, identity, executor, requested_at, started_at, host FROM worker_checks WHERE ended_at IS NULL ORDER BY requested_at, id`);
+      const pending = new Map<string, Pending>();
+      for (const row of rows) {
+        const entry = entryFor(row.job, row.identity, Date.parse(row.requested_at));
+        if (row.executor) entry.executor = row.executor;
+        if (row.started_at) { entry.runHost = row.host ?? undefined; entry.run.start(); }
+        pending.set(row.id, entry);
+      }
+      return pending;
+    })();
+    adoptions.set(services, adopted);
+    adopted.catch(() => adoptions.delete(services));
+  }
+  return adopted;
 }
+const record = (services: Services, sql: string, values: unknown[]) => services.engine.store.pool.query(sql, values);
+const outcomeOf = (result: Result) => ('passed' in result ? result.passed : result.record.ran.length > 0 && result.record.ran.every(run => run.result === 'pass')) ? 'pass' : 'fail';
 /** How long a request waits for its verification once a machine starts it; a field so a test can shorten it. */
 export const verificationQueue = { waitMs: workerVerificationTimeoutMs };
 /** GY-3525: a repeated request for the same work, lease epoch, head and inputs joins the pending one; changed inputs run their own.
@@ -36,100 +69,144 @@ const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value as object).sort().map(key => [key, canonical((value as Record<string, unknown>)[key])])) : value;
 const identityOf = (job: Omit<WorkerVerificationJob, 'id'>) => JSON.stringify(canonical(
   [job.work.id, job.work.criteria, job.host, job.branch, job.baseBranch, { ...job.input, preserves: job.input.preserves?.length ? job.input.preserves : undefined }]));
-export async function dispatchWorkerVerification<Result extends WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult = WorkerVerificationResult>(services: Services, job: Omit<WorkerVerificationJob, 'id'>): Promise<Result> {
-  const pending = queue(services);
-  // GY-5835: a request for a newer head under the same item and lease epoch supersedes any older head still queued or running.
-  for (const [id, candidate] of pending) {
-    if (candidate.job.work.id === job.work.id && candidate.job.input.epoch === job.input.epoch && candidate.job.input.head !== job.input.head) {
-      pending.delete(id);
-      candidate.reject(new Refusal(`Verification superseded by ${job.input.head}`, 409));
-    }
+export async function dispatchWorkerVerification<R extends Result = WorkerVerificationResult>(services: Services, job: Omit<WorkerVerificationJob, 'id'>): Promise<R> {
+  const pending = await queue(services);
+  // GY-5835: a head already superseded under this lease epoch never comes back to stop the newer one.
+  const { rows: [stale] } = await services.engine.store.pool.query(`SELECT error FROM worker_checks WHERE work_id = $1 AND job->'input'->>'head' = $2
+    AND (job->'input'->>'epoch')::int = $3 AND error LIKE 'Verification superseded by %' LIMIT 1`, [job.work.id, job.input.head, job.input.epoch]);
+  if (stale) throw new Refusal(stale.error, 409);
+  // GY-5835: a newer head under the same item and lease epoch ends any older head still queued or running; the loop stops a running one on its next take.
+  for (const [id, older] of pending) {
+    if (older.ended || older.job.work.id !== job.work.id || older.job.input.epoch !== job.input.epoch || older.job.input.head === job.input.head) continue;
+    const error = `Verification superseded by ${job.input.head}`;
+    pending.delete(id);
+    older.reject(new Refusal(error, 409));
+    await record(services, `UPDATE worker_checks SET ended_at = now(), job = jsonb_build_object('input', job->'input'), outcome = 'error', error = $2 WHERE id = $1 AND ended_at IS NULL`, [id, error]);
   }
   const identity = identityOf(job);
   let entry = [...pending.values()].find(candidate => candidate.identity === identity);
   if (!entry) {
     const id = randomUUID();
-    let resolve!: Pending['resolve'], reject!: Pending['reject'], start!: () => void;
-    const started = new Promise<void>(yes => { start = yes; });
-    const result = new Promise<WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult>((yes, no) => { resolve = yes; reject = no; });
-    result.catch(() => undefined); // Every caller may have given up before it settles.
-    entry = { job: { ...job, id }, requestedAt: Date.now(), lines: [], identity, result, resolve, reject, started, start };
+    entry = entryFor({ ...job, id }, identity, Date.now());
+    entry.persisting = true;
     pending.set(id, entry);
+    try {
+      await record(services, `INSERT INTO worker_checks (id, work_id, job, identity, requested_at, host) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [id, job.work.id, JSON.stringify(entry.job), identity, new Date(entry.requestedAt), job.host]);
+      entry.persisting = false;
+    } catch (error) {
+      pending.delete(id);
+      entry.reject(error instanceof Error ? error : new Error(String(error)));
+      throw error;
+    }
   }
   const joined = entry;
-  let timer: NodeJS.Timeout | undefined, done = false;
-  const timeout = new Promise<never>((_, reject) => void joined.started.then(() => {
-    if (!done) timer = setTimeout(() => reject(new Refusal('Host worker verification timed out', 504)), verificationQueue.waitMs);
-  }));
-  try { return await Promise.race([joined.result, timeout]) as Result; } finally { done = true; clearTimeout(timer!); }
+  if (joined.ended) pending.delete(joined.job.id); // Its caller came back for the verdict.
+  joined.waiting++;
+  try {
+    for (;;) {
+      const { started, requeued } = joined.run;
+      const first = await Promise.race([joined.result, started.then(() => 'started' as const), requeued.then(() => 'requeued' as const)]);
+      if (first === 'requeued') continue;
+      if (first !== 'started') return first as R;
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise<'timeout'>(yes => { timer = setTimeout(() => yes('timeout'), verificationQueue.waitMs).unref(); });
+      const next = await Promise.race([joined.result, limit, requeued.then(() => 'requeued' as const)]).finally(() => clearTimeout(timer));
+      if (next === 'timeout') throw new Refusal('Host worker verification timed out', 504);
+      if (next !== 'requeued') return next as R;
+    }
+  } finally { joined.waiting--; }
 }
-/** A new loop rejects only its predecessor's assigned requests; queued work stays queued. */
-export function restartWorkerVerifications(services: Services, actor: Principal, body: unknown) {
+/** A new loop queues its predecessor's assigned requests again, in their place; queued work stays queued (GY-5811). */
+export async function restartWorkerVerifications(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator restarts worker verification', 403);
   const { host } = z.object({ host: z.string().min(1) }).strict().parse(body);
-  let interrupted = 0;
-  for (const [id, pending] of queue(services)) {
-    if (pending.job.host !== host || pending.executor !== actor.id) continue;
-    queue(services).delete(id);
-    pending.reject(new Refusal(`Verification interrupted by coordinator restart; retry verify for ${pending.job.work.key} with the same head ${pending.job.input.head} and lease epoch ${pending.job.input.epoch}`, 409));
-    interrupted++;
+  let requeued = 0;
+  for (const [id, pending] of await queue(services)) {
+    if (pending.ended || pending.job.host !== host || pending.executor !== actor.id) continue;
+    const { requeue } = pending.run;
+    Object.assign(pending, { executor: undefined, runHost: undefined, lines: [], run: runState() });
+    requeue();
+    await record(services, `UPDATE worker_checks SET executor = NULL, started_at = NULL, host = $2 WHERE id = $1`, [id, pending.job.host]);
+    requeued++;
   }
-  return { interrupted };
+  return { requeued };
 }
 
 /** Explicit diagnostic fields only: never expose the job's work document or credentials. */
-export function pendingWorkerVerifications(services: Services, actor: Principal, visible: { id: string }[], now = Date.now()) {
+export async function pendingWorkerVerifications(services: Services, actor: Principal, visible: { id: string }[], now = Date.now()) {
   if (!['coordinator', 'operator-agent', 'admin'].includes(actor.role)) return [];
+  const pending = await queue(services);
   const ids = new Set(visible.map(work => work.id));
-  return [...queue(services).values()].filter(pending => ids.has(pending.job.work.id)).map(pending => ({
-    key: pending.job.work.key, head: pending.job.input.head, epoch: pending.job.input.epoch,
-    host: pending.runHost ?? pending.job.host, executor: pending.executor ?? null,
-    requestedAt: new Date(pending.requestedAt).toISOString(), ageSeconds: Math.max(0, (now - pending.requestedAt) / 1000),
-    state: pending.executor ? 'running' : 'queued', progress: [...pending.lines],
+  return [...pending.values()].filter(entry => !entry.ended && !entry.persisting && ids.has(entry.job.work.id)).map(entry => ({
+    key: entry.job.work.key, head: entry.job.input.head, epoch: entry.job.input.epoch,
+    host: entry.runHost ?? entry.job.host, executor: entry.executor ?? null,
+    requestedAt: new Date(entry.requestedAt).toISOString(), ageSeconds: Math.max(0, (now - entry.requestedAt) / 1000),
+    state: entry.executor ? 'running' : 'queued', progress: [...entry.lines],
   }));
 }
-export function takeWorkerVerifications(services: Services, actor: Principal, body: unknown) {
+export async function takeWorkerVerifications(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator runs worker verification', 403);
   const { host } = z.object({ host: z.string().min(1) }).strict().parse(body);
   const jobs: WorkerVerificationJob[] = [];
-  for (const pending of queue(services).values()) {
-    if (pending.job.host !== host || pending.executor) continue;
+  for (const pending of (await queue(services)).values()) {
+    if (pending.ended || pending.persisting || pending.job.host !== host || pending.executor) continue;
     pending.executor = actor.id;
     // GY-5794: a Builder trial check starts when its build machine does (its host report); every other run starts here.
-    if (pending.job.input.mode !== 'trial') pending.start();
+    const starts = pending.job.input.mode !== 'trial';
+    if (starts) pending.run.start();
+    await record(services, `UPDATE worker_checks SET executor = $2, started_at = CASE WHEN $3 THEN now() END WHERE id = $1`, [pending.job.id, actor.id, starts]);
     jobs.push(pending.job);
   }
   return jobs;
 }
-export function finishWorkerVerification(services: Services, actor: Principal, body: unknown) {
+/** A verdict kept for a caller whose request was cut by a restart, until it comes back for it. */
+const keptMs = 10 * 60_000;
+export async function finishWorkerVerification(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator returns worker verification', 403);
-  const input = z.object({ id: z.string().uuid(), result: z.custom<WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult>().optional(), error: z.string().optional() }).strict().parse(body);
-  const pending = queue(services).get(input.id);
-  demand(pending && pending.executor === actor.id, 'No verification assigned to this coordinator', 409);
+  const input = z.object({ id: z.string().uuid(), result: z.custom<Result>().optional(), error: z.string().optional() }).strict().parse(body);
+  const queued = await queue(services), pending = queued.get(input.id);
+  demand(pending && !pending.ended && pending.executor === actor.id, 'No verification assigned to this coordinator', 409);
   demand(!!input.result !== !!input.error, 'Return a result or a runner error', 400);
-  queue(services).delete(input.id);
+  // An ended check keeps only what its record shows, not the work document it ran against.
+  await record(services, `UPDATE worker_checks SET ended_at = now(), job = jsonb_build_object('input', job->'input'), outcome = $2, error = $3, host = COALESCE($4, host) WHERE id = $1`,
+    [input.id, input.error ? 'error' : outcomeOf(input.result!), input.error?.slice(0, 2000) ?? null, (input.result as BuilderTrialResult | undefined)?.host || null]);
+  pending!.ended = true;
+  if (pending!.waiting) queued.delete(input.id);
+  else setTimeout(() => { if (queued.get(input.id) === pending) queued.delete(input.id); }, keptMs).unref();
   // The runner's own words (a refusal, a failing rerun) reach the worker, never a bare 500.
   if (input.error) pending!.reject(new Refusal(input.error, 422));
   else pending!.resolve(input.result!);
   return { accepted: true };
 }
 /** GY-3332 / GY-5187: one launcher line or execution host update from the coordinator running a verification. */
-export function progressWorkerVerification(services: Services, actor: Principal, body: unknown) {
+export async function progressWorkerVerification(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator reports worker verification', 403);
   const input = z.object({ id: z.string().uuid(), line: z.string().max(2000).optional(), host: z.string().min(1).max(200).optional() }).strict()
     .refine(value => value.line !== undefined || value.host !== undefined, 'Report a progress line or host').parse(body);
-  const pending = queue(services).get(input.id);
-  demand(pending && pending.executor === actor.id, 'No verification assigned to this coordinator', 409);
+  const pending = (await queue(services)).get(input.id);
+  demand(pending && !pending.ended && pending.executor === actor.id, 'No verification assigned to this coordinator', 409);
   if (input.line !== undefined && pending!.lines.length < 100) pending!.lines.push(input.line);
-  if (input.host !== undefined) { pending!.runHost = input.host; pending!.start(); }
+  if (input.host !== undefined) {
+    pending!.runHost = input.host; pending!.run.start();
+    await record(services, `UPDATE worker_checks SET host = $2, started_at = COALESCE(started_at, now()) WHERE id = $1`, [input.id, input.host]);
+  }
   return { accepted: true };
 }
 /** The verifications pending for work item `id`, oldest first: their launcher lines, and (GY-5029) what each session waits on. */
-export function workerVerificationLines(services: Services, actor: Principal, id: string) {
+export async function workerVerificationLines(services: Services, actor: Principal, id: string) {
   demand(actor.role === 'worker', 'Only an implementation worker reads its verification progress', 403);
-  const pending = [...queue(services).values()].filter(entry => entry.job.work.id === id || entry.job.work.key === id);
+  const pending = [...(await queue(services)).values()].filter(entry => !entry.ended && !entry.persisting && (entry.job.work.id === id || entry.job.work.key === id));
   return {
     lines: pending.flatMap(entry => entry.lines),
     waiting: pending.map(({ job: { input }, executor }) => ({ epoch: input.epoch, mode: input.mode, ...(input.check ? { check: input.check } : {}), state: executor ? 'running' : 'queued' })),
   };
+}
+/** GY-5811: each check the item's Builders asked for, oldest first: when it was requested, started and ended, where it ran and how it ended. */
+export async function workerCheckRecords(services: Services, workId: string) {
+  const { rows } = await services.engine.store.pool.query(`SELECT job->'input'->>'mode' AS mode, job->'input'->>'check' AS check, job->'input'->>'head' AS head,
+    requested_at, started_at, host, ended_at, outcome, error FROM worker_checks WHERE work_id = $1 ORDER BY requested_at, id`, [workId]);
+  return rows.map(row => ({ mode: row.mode, ...(row.check ? { check: row.check } : {}), head: row.head,
+    requested: row.requested_at.toISOString(), started: row.started_at?.toISOString() ?? null, host: row.host ?? null,
+    ended: row.ended_at?.toISOString() ?? null, outcome: row.outcome ?? (row.started_at ? 'running' : 'queued'), ...(row.error ? { error: row.error } : {}) }));
 }

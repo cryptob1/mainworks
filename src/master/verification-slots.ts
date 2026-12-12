@@ -260,6 +260,41 @@ export const isGateSlot = (entry: HeldEntry) => entry.slot === gateSlot || entry
 export const isBuilderTrialSlot = (entry: HeldEntry) => entry.owner?.step === 'builder trial check' || !!entry.owner?.label.startsWith('builder trial check ');
 const isMergeTrialSlot = (entry: HeldEntry) => !isGateSlot(entry) && (entry.owner?.step === 'merge trial' || !!entry.owner?.label.startsWith('test merge '));
 export const isTrialSlot = (entry: HeldEntry) => (entry.slot < gateSlot || (entry.slot >= hostTrialSlot && entry.slot < hostSlot)) && (isMergeTrialSlot(entry) || isBuilderTrialSlot(entry));
+const isReleaseCheckSlot = (entry: HeldEntry) =>
+  entry.owner?.step === 'batch gate'
+  || entry.owner?.label === 'test merge batch-gate'
+  || (entry.slot === gateSlot && !!entry.owner && !entry.owner.step?.startsWith('deploy') && !entry.owner.label.startsWith('deploy '));
+const isBuilderCheckSlot = (entry: HeldEntry) =>
+  !isReleaseCheckSlot(entry) && (isBuilderTrialSlot(entry) || entry.owner?.step === 'worker verification' || !!entry.owner?.label?.startsWith('worker verification '));
+
+/** GY-5836: trials holding slots on `host` (`null` for the lead host), split into Builder checks, merge trials and the release check. */
+export function hostTrialCounts(directory: string, host: string | null, entries = heldSlots(directory)): { builderChecks: number; mergeTrials: number; releaseCheck: number; total: number } {
+  const target = host ? machineName(host) : null;
+  const builder = new Set<string>(), merge = new Set<string>(), release = new Set<string>();
+  for (const entry of entries) {
+    const onThis = target === null
+      ? entry.slot < declarationSlot && !entry.owner?.host
+      : entry.slot >= hostTrialSlot && entry.slot < hostSlot && !!entry.owner?.host && machineName(entry.owner.host) === target;
+    if (!onThis) continue;
+    const key = entry.owner?.label ?? `slot-${entry.slot}`;
+    if (isReleaseCheckSlot(entry)) release.add(key);
+    else if (isBuilderCheckSlot(entry)) builder.add(key);
+    else if (isMergeTrialSlot(entry)) merge.add(key);
+  }
+  return { builderChecks: builder.size, mergeTrials: merge.size, releaseCheck: release.size, total: builder.size + merge.size + release.size };
+}
+
+/** GY-5836: trials in use on `host` (`null` for the lead host) as one compact phrase. */
+export function hostTrialsText(directory: string, host: string | null, entries = heldSlots(directory)): string {
+  const { builderChecks, mergeTrials, releaseCheck, total } = hostTrialCounts(directory, host, entries);
+  if (!total) return '0 trials';
+  const parts = [
+    ...(builderChecks ? [`${builderChecks} Builder check${builderChecks === 1 ? '' : 's'}`] : []),
+    ...(mergeTrials ? [`${mergeTrials} merge trial${mergeTrials === 1 ? '' : 's'}`] : []),
+    ...(releaseCheck ? [releaseCheck === 1 ? 'release check' : `${releaseCheck} release checks`] : []),
+  ];
+  return `${total} trial${total === 1 ? '' : 's'} (${parts.join(', ')})`;
+}
 
 /** GY-4952: active merge trials and builder trial checks holding slots (deduplicated by label so a local fallback of a remote trial counts once). */
 export function activeTrialCount(directory: string, project?: string, entries = heldSlots(directory)): number {

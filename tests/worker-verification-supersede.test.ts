@@ -23,8 +23,7 @@ import { runMergeTrial, type MergeTrialInput } from '../src/merge-writer/executo
 import { trialContainerLaunch, trialHarness } from '../src/merge-writer/trial-container.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { heldSlots, writeMachines } from '../src/master/verification-slots.js';
-import { dispatchWorkerVerification, finishWorkerVerification, pendingWorkerVerifications, restartWorkerVerifications, takeWorkerVerifications, verificationQueue } from '../src/server/worker-verification-queue.js';
-import type { Services } from '../src/server/routes.js';
+import { verificationQueue } from '../src/server/worker-verification-queue.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { completeCommand } from '../src/cli/complete.js';
 import type { CliContext } from '../src/cli/context.js';
@@ -137,7 +136,7 @@ async function liveContainers(stateDir: string): Promise<{ name: string; pid: nu
 const dockerLog = (stateDir: string) =>
   existsSync(join(stateDir, 'docker.log')) ? readFileSync(join(stateDir, 'docker.log'), 'utf8').split('\n').filter(Boolean) : [];
 
-test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the older head trial, frees its container and slot, lets B pass and complete succeed, while same-head repeats join and an old epoch never stops a new epoch', { timeout: 240_000 }, async (t: TestContext) => {
+test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the older head trial, frees its container and slot, lets B pass and complete succeed, while same-head repeats join, an old epoch never stops a new epoch, and a stale selected head never runs after its replacement', { timeout: 240_000 }, async (t: TestContext) => {
   const root = await temporaryDirectory('verification-supersede', process.cwd());
   const slots = await temporaryDirectory('slots', root);
   const trialsBase = await temporaryDirectory('trials', root);
@@ -210,6 +209,8 @@ test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the 
     });
   };
 
+  // AC-3 holds every build machine slot shut (trialCap 0) so requests are selected by the loop and wait, as on a busy install.
+  let trialCap: number | null = null;
   const pump = workerVerificationPump(
     coordinator,
     () => 'test',
@@ -217,7 +218,7 @@ test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the 
     () => trialsBase,
     undefined,
     undefined,
-    request => runBuilderTrial({ ...request, slots, pollMs: 20, trial: onBuildMachine }),
+    request => runBuilderTrial({ ...request, slots, pollMs: 20, trial: onBuildMachine, trialCap: () => trialCap }),
   );
   t.after(async () => {
     stopRequests.abort();
@@ -407,114 +408,77 @@ test('e2e:worker-verification-request-reuse — GY-5835: a newer head stops the 
   assert.equal(replyC.body.head, headC);
   assert.deepEqual((await leadStatus()).workerVerifications, []);
   await until(async () => (await liveContainers(dockerState)).length === 0 && heldSlots(slots).length === 0, 'epoch 2 cleans up container and slot', 5_000, 20);
-});
 
-test('integration:worker-verification-supersede — queue drops pending and running requests for same item+epoch+different head, rejects all joined callers, and never touches another epoch or item', async t => {
-  const services = {} as Services;
-  const hostActor = { id: 'host', role: 'coordinator' as const };
-  t.after(() => {
-    for (const entry of takeWorkerVerifications(services, hostActor, { host: 'test' })) {
-      finishWorkerVerification(services, hostActor, { id: entry.id, error: 'cleanup' });
-    }
-    restartWorkerVerifications(services, hostActor, { host: 'test' });
-  });
-  const workA = { id: 'work-1', key: 'GY-101', criteria: [{ id: 'AC-1', text: 'Works', proofs: [] }] } as unknown as Work;
-  const workB = { id: 'work-2', key: 'GY-102', criteria: [{ id: 'AC-1', text: 'Other', proofs: [] }] } as unknown as Work;
-  const head1 = '1'.repeat(40), head2 = '2'.repeat(40), head3 = '3'.repeat(40);
-  const job = (work: Work, head: string, epoch: number) => ({
-    host: 'test', branch: `mainworks/${work.key.toLowerCase()}-${epoch}`, work, baseBranch: 'main',
-    input: { mode: 'trial' as const, head, epoch },
-  });
-  const pass = (head: string) => ({ head, host: buildHost, passed: true, failures: [], output: 'ok' });
+  // --- AC-3: A is requested first and selected by the loop, but waits for a build machine; B is requested under the same
+  // lease epoch and starts first; then a slot frees and A would be eligible. A never runs and never stops B. ---
+  const work3 = await lifecycle(engine, operator, {
+    type: 'bug',
+    title: 'Stale queued head never runs after its replacement',
+    criteria: [{ id: 'AC-1', text: 'Replacement head passes check trial', proofs: ['e2e:flow'] }],
+  }, { claim: worker });
+  const branch3 = `mainworks/${work3.key.toLowerCase()}-1`;
+  const repo3 = join(root, 'worktree-3');
+  git(coordinator, 'worktree', 'add', '-qb', branch3, repo3);
+  writeFileSync(join(repo3, '.gitignore'), '.mainworks/\n');
+  writeFileSync(join(repo3, 'mainworks.json'), mergeGateConfigFixture([{ check: 'trial', command: 'node check.mjs' }]));
+  mkdirSync(join(repo3, 'e2e', 'cases'), { recursive: true });
+  writeFileSync(join(repo3, 'e2e', 'cases', 'flow.json'), JSON.stringify({
+    id: 'flow', title: 'Flow', tags: ['api'], target: 'any', required: false,
+    steps: [{ kind: 'command', name: 'ok', run: 'node -e "0"', timeoutSeconds: 30 }],
+  }));
+  const staleStarted = join(gates, 'stale.started');
+  writeFileSync(join(repo3, 'check.mjs'), gatedCheckScript(staleStarted));
+  git(repo3, 'add', '-A');
+  git(repo3, 'commit', '-qm', 'stale head A\n\nAC-1 — met: head A');
+  const staleA = git(repo3, 'rev-parse', 'HEAD');
+  await engine.execute(worker, 'workspace', work3.id, { epoch: 1, host: 'test', path: repo3, branch: branch3 }, randomUUID());
 
-  // 1. Queued supersede: head1 (with two joined callers) dropped before take when head2 arrives.
-  const queued1 = dispatchWorkerVerification(services, job(workA, head1, 1)).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
-  const queued1Repeat = dispatchWorkerVerification(services, job(workA, head1, 1)).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
-  const queuedOtherItem = dispatchWorkerVerification(services, job(workB, head1, 1)).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
-  assert.equal(pendingWorkerVerifications(services, hostActor, [workA, workB]).length, 2);
+  trialCap = 0;
+  const reqStaleA = requestTrial(work3, staleA, 1);
+  await until(async () => (await leadStatus()).workerVerifications.length === 1, 'stale head A queued', 5_000, 20);
+  await pump(await snapshotWork());
+  await until(async () => (await leadStatus()).workerVerifications.some(entry => entry.head === staleA && entry.state === 'running'
+    && entry.progress.some(line => /waiting for a trial slot/.test(line))), 'the loop selected head A and it waits for a build machine', 5_000, 20);
 
-  const queued2 = dispatchWorkerVerification(services, job(workA, head2, 1)).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
-  const [r1, r1Repeat] = await Promise.race([
-    Promise.all([queued1, queued1Repeat]),
-    delay(2_000).then(() => { throw new Error('timed out waiting for superseded queued callers to reject'); }),
-  ]);
-  assert.equal(r1.ok, false);
-  assert.equal(r1Repeat.ok, false);
-  assert.match(String(r1.e), new RegExp(`superseded by ${head2}`));
-  assert.match(String(r1Repeat.e), new RegExp(`superseded by ${head2}`));
+  const freshStarted = join(gates, 'fresh.started'), freshRelease = join(gates, 'fresh.release');
+  writeFileSync(join(repo3, 'check.mjs'), gatedCheckScript(freshStarted, freshRelease));
+  git(repo3, 'add', 'check.mjs');
+  git(repo3, 'commit', '-qm', 'replacement head B\n\nAC-1 — met: head B passes');
+  const freshB = git(repo3, 'rev-parse', 'HEAD');
+  const reqFreshB = requestTrial(work3, freshB, 1);
+  const replyStaleA = await Promise.race([reqStaleA, delay(5_000).then(() => { throw new Error('timed out waiting for stale head A caller to be refused'); })]);
+  assert.equal(replyStaleA.status, 409, JSON.stringify(replyStaleA.body));
+  assert.match(String(replyStaleA.body?.error ?? ''), new RegExp(`superseded by ${freshB}`), 'the stale caller is refused naming B');
 
-  // Only head2 for workA and head1 for workB are taken (head1 for workA is gone).
-  const taken = takeWorkerVerifications(services, hostActor, { host: 'test' });
-  assert.deepEqual(taken.map(entry => [entry.work.key, entry.input.head]), [['GY-102', head1], ['GY-101', head2]]);
+  // One loop cycle takes B and stops the selected A; then the slot frees and B starts first.
+  await pump(await snapshotWork());
+  trialCap = null;
+  await until(async () => existsSync(freshStarted) && (await liveContainers(dockerState)).length === 1, 'replacement head B starts first', 20_000, 25);
+  const containerFresh = (await liveContainers(dockerState))[0]!.name;
+  // A now becomes eligible: further loop cycles and a resent A request must neither run A nor stop B.
+  const resentA = await requestTrial(work3, staleA, 1);
+  assert.equal(resentA.status, 409, JSON.stringify(resentA.body));
+  assert.match(String(resentA.body?.error ?? ''), new RegExp(`superseded by ${freshB}`), 'a resent stale request is refused naming B');
+  for (let cycle = 0; cycle < 3; cycle++) { await pump(await snapshotWork()); await delay(100); }
+  assert.equal(existsSync(staleStarted), false, 'stale head A never started its check');
+  assert.equal(placed.filter(entry => entry.head === staleA).length, 0, 'stale head A never reached a build machine');
+  assert.deepEqual((await liveContainers(dockerState)).map(entry => entry.name), [containerFresh], 'only B\'s trial container is on the host');
+  assert.deepEqual((await leadStatus()).workerVerifications.map(({ key, head, epoch, state }) => ({ key, head, epoch, state })),
+    [{ key: work3.key, head: freshB, epoch: 1, state: 'running' }], 'only B remains in lead status workerVerifications');
 
-  // 2. Direct epoch isolation: even if an old-epoch (epoch 1) request enters dispatchWorkerVerification
-  // while a new-epoch (epoch 2) request is running, epoch 2 is NOT stopped.
-  const epoch2Req = dispatchWorkerVerification(services, job(workA, head3, 2)).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
-  const [epoch2Job] = takeWorkerVerifications(services, hostActor, { host: 'test' });
-  assert.equal(epoch2Job!.input.epoch, 2);
-  assert.equal(epoch2Job!.input.head, head3);
-
-  // Now an old-epoch (epoch 1) request for head3 arrives: it supersedes workA epoch 1 (head2), NEVER epoch 2 (head3) or workB!
-  const epoch1New = dispatchWorkerVerification(services, job(workA, head3, 1)).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
-  const r2 = await queued2;
-  assert.equal(r2.ok, false);
-  assert.match(String(r2.e), new RegExp(`superseded by ${head3}`));
-  // Finishing the superseded epoch-1 head2 job is refused with 409.
-  assert.throws(() => finishWorkerVerification(services, hostActor, { id: taken[1]!.id, result: pass(head2) }), /No verification assigned/);
-
-  // Epoch 2 and workB are still active and settle cleanly.
-  const [epoch1NewJob] = takeWorkerVerifications(services, hostActor, { host: 'test' });
-  assert.equal(epoch1NewJob!.input.epoch, 1);
-  finishWorkerVerification(services, hostActor, { id: epoch2Job!.id, result: pass(head3) });
-  finishWorkerVerification(services, hostActor, { id: taken[0]!.id, result: pass(head1) });
-  finishWorkerVerification(services, hostActor, { id: epoch1NewJob!.id, result: pass(head3) });
-  assert.deepEqual(await epoch2Req, { ok: true, v: pass(head3) });
-  assert.deepEqual(await queuedOtherItem, { ok: true, v: pass(head1) });
-  assert.deepEqual(await epoch1New, { ok: true, v: pass(head3) });
-  assert.deepEqual(pendingWorkerVerifications(services, hostActor, [workA, workB]), []);
-
-  // 3. A failed take poll does not wedge the next cycle, and superseding while waiting for a slot aborts promptly.
-  let failOnce = true;
-  const takenHeads: string[] = [];
-  const root = await temporaryDirectory('pump-recovery', process.cwd());
-  const { git: gitIn } = await gitRepo({ root, files: { 'a.txt': '1\n' } });
-  const bHead1 = gitIn('rev-parse', 'HEAD');
-  const pumpWork = { id: 'work-3', key: 'GY-103', criteria: [] } as unknown as Work;
-  let abortedFirst = false;
-  const pump = workerVerificationPump(
-    root,
-    () => 'test',
-    async (path, body) => {
-      if (path === 'worker-verifications/restart') return { interrupted: 0 };
-      if (path === 'worker-verifications/take') {
-        if (failOnce) { failOnce = false; throw new Error('transient control-plane error'); }
-        return takeWorkerVerifications(services, hostActor, body);
-      }
-      if (path === 'worker-verifications/finish') return finishWorkerVerification(services, hostActor, body);
-      return { accepted: true };
-    },
-    () => root,
-    undefined,
-    undefined,
-    async request => {
-      takenHeads.push(request.head);
-      if (request.head === bHead1) {
-        await new Promise<void>((_, reject) => request.signal?.addEventListener('abort', () => { abortedFirst = true; reject(request.signal!.reason); }, { once: true }));
-      }
-      return pass(request.head);
-    },
-  );
-  const req1 = dispatchWorkerVerification(services, { host: 'test', branch: 'main', work: pumpWork, baseBranch: 'main', input: { mode: 'trial', head: bHead1, epoch: 1 } }).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
-  await assert.rejects(pump(), /transient control-plane error/);
-  await pump();
-  await until(() => takenHeads.includes(bHead1), 'second cycle takes after first cycle failed', 2_000, 10);
-  writeFileSync(join(root, 'a.txt'), '2\n'); gitIn('commit', '-qam', 'second');
-  const bHead2 = gitIn('rev-parse', 'HEAD');
-  const req2 = dispatchWorkerVerification(services, { host: 'test', branch: 'main', work: pumpWork, baseBranch: 'main', input: { mode: 'trial', head: bHead2, epoch: 1 } }).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
-  const res1 = await req1;
-  assert.equal(res1.ok, false);
-  assert.match(String(res1.e), new RegExp(`superseded by ${bHead2}`));
-  await pump();
-  assert.deepEqual(await req2, { ok: true, v: pass(bHead2) });
-  assert.equal(abortedFirst, true, 'the running trial was aborted before the newer head ran');
+  writeFileSync(freshRelease, 'go');
+  const replyFreshB = await reqFreshB;
+  assert.equal(replyFreshB.status, 200, JSON.stringify(replyFreshB.body));
+  assert.equal(replyFreshB.body.passed, true, JSON.stringify(replyFreshB.body));
+  assert.equal(replyFreshB.body.head, freshB);
+  await until(async () => (await liveContainers(dockerState)).length === 0 && heldSlots(slots).length === 0, 'B cleans up container and slot', 5_000, 20);
+  const freshWork3 = await readWork(work3.id);
+  assert.equal(freshWork3.passedTrialCheck?.head, freshB);
+  await completeCommand.run({
+    args: ['1', '--head', freshB],
+    repositoryRoot: () => repo3,
+    api: (path: string, body?: unknown, key?: string) => apiOk(url, worker.token, path, { body, key }),
+    print: () => {},
+  } as unknown as CliContext, freshWork3);
+  assert.equal((await readWork(work3.id)).candidate?.sha, freshB, 'complete submitted replacement head B');
 });
