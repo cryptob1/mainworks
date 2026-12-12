@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { defineCommands } from './registry.js';
 
@@ -88,7 +88,9 @@ export const hostCommands = defineCommands([{
         if (!record || !existsSync(record)) return;
         const session = JSON.parse(readFileSync(record, 'utf8'));
         delete session.host;
-        writeFileSync(record, JSON.stringify(session), { mode: 0o600 });
+        const pending = `${record}.${process.pid}.tmp`;
+        writeFileSync(pending, JSON.stringify(session), { mode: 0o600 });
+        renameSync(pending, record);
       };
       const leadRoom = leadSessions !== undefined && record
         ? () => {

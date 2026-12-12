@@ -263,7 +263,7 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
   const started = new Promise<void>(resolve => { ready = resolve; });
   settled = (async () => {
     let refused = '', runs = 0, forceLocal = false, fellBackToLocal = false, containedStep: ContainedStepInput | null = null;
-    let fallbackLeadRelease: (() => void) | null = null;
+    let fallbackLeadClaim: { release: () => void; bindRun: (runDir: string) => void } | null = null;
     const withContained = (error: Error) => containedStep ? attachContainedStep(error, containedStep) : error;
     const noteUsage = () => {
       const printed = readText(runFiles(runDirectory).stdout);
@@ -294,6 +294,10 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
         if (active) active.agent = launch.kind;
         await input.onRun?.({ id, kind: launch.kind, ...(refused ? { reason: refused } : {}) });
         persist(host);
+        if (!host && fallbackLeadClaim) {
+          rmSync(runFiles(runDirectory).exit, { force: true });
+          fallbackLeadClaim.bindRun(runDirectory);
+        }
         let output: string | null = null, startup: NodeJS.Timeout | undefined, startupActive = true;
         try {
           const running = input.exec(argv[0]!, argv.slice(1), { cwd: input.directory, env, timeoutMs: headlessReviewRunMs, signal: controller.signal, run: runDirectory, detached: detached.signal, ...(delivery.stdin !== undefined ? { stdin: delivery.stdin } : {}), transcript });
@@ -312,10 +316,9 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
               const claim = tryClaimLeadSession(stateDirectory(input.root), input.remote.leadSessions, {
                 hold: leadHold,
                 hostReasons: [`${machineName(host)}: preparation failed, sessions ${liveSessionHosts(input.root).filter(target => target === host).length}, ${hostTrialsText(heavyJobsDirectory(), host)}`],
-                run: runDirectory,
               });
               if (!claim.ok) throw leadRoomWait(claim.refusal);
-              fallbackLeadRelease = claim.release;
+              fallbackLeadClaim = claim;
             }
             forceLocal = true;
             attempt--;
@@ -342,7 +345,7 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
           if (controller.signal.aborted || attempt >= headlessAttempts) throw withContained(new Error(`no answer accepted after ${attempt} run${attempt === 1 ? '' : 's'}: ${refused}`));
         }
       }
-    } finally { fallbackLeadRelease?.(); }
+    } finally { fallbackLeadClaim?.release(); }
   })().finally(ready);
   void settled.catch(() => {})
     .then(() => input.settle?.(settled))
