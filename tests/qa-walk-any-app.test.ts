@@ -16,7 +16,7 @@ import { defaultChildRun } from '../src/child-runner.js';
 import type { HeadlessExec } from '../src/headless-session.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { DaemonEffects } from '../src/daemon/effects.js';
-import { daemonStatePath } from '../src/daemon/state.js';
+import { daemonStatePath, daemonStateSchema, pruneDaemonState } from '../src/daemon/state.js';
 import { qaWalkStep } from '../src/daemon/qa-walk.js';
 import type { selectAccount } from '../src/master/environments.js';
 import { qaWalkOnInstall } from '../src/master/goal-review.js';
@@ -108,12 +108,13 @@ async function world(repository: string, files: Record<string, string>, initialA
         if (launch === 'record') return { defects: [], filed: [], noted: [], refused: [] };
         const result = await qaWalkOnInstall(root, config, input, { run: defaultChildRun, headless, select, createWork, note }); results.push(result); return result;
       },
-      mergeWriter: mergeWriterReadsFixture({ serveRecord: async () => ({ commit: served, check: null, url: appUrl }), git: async args => git(root, ...args) }),
+      mergeWriter: mergeWriterReadsFixture({ serveRecord: async () => { const record = { commit: served, check: null, url: appUrl }; return record; }, git: async args => git(root, ...args) }),
     } as Partial<DaemonEffects>);
     return Promise.all(await qaWalkStep({ config, state, effects, snapshot, clock: Date.parse(snapshot.now) + skew, log: (line: string) => lines.push(line) } as unknown as Cycle));
   };
   const commit = async (file: string, text: string, message: string) => { await mkdir(join(root, file, '..'), { recursive: true }); await writeFile(join(root, file), text); git(root, 'add', '.'); git(root, 'commit', '-q', '-m', message); return git(root, 'rev-parse', 'HEAD'); };
   const status = async () => {
+    daemonStateSchema.parse(state);
     await writeFile(daemonStatePath(config), JSON.stringify(state));
     return masterStatusReport(root, config, (path: string, _credential?: string, _timeout?: number, headers: Record<string, string> = {}) => apiOk(url, tokenOf(coordinator), path, { headers }), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
   };
@@ -204,6 +205,7 @@ test('e2e:qa-walk-any-app — a repository declaring no featureMap url is not wa
   await w.cycle(await w.commit('src/a.ts', '2\n', 'GY-3: export'), 'record');
   await w.cycle(await w.commit('web/pages/home.tsx', 'export default 1;\n', 'GY-4: a page'), 'record');
   assert.equal(w.walks.length, 0, 'no walk when no featureMap url is declared');
+  pruneDaemonState(w.state);
   assert.match((await w.status()).qa, /not walked: no featureMap entry in mainworks\.json has a url/);
 
   // Inverse path 1: declaring featureMap urls on a later deploy clears the missing reason and walks the app.

@@ -4,40 +4,49 @@
 // GY-5787: any other repository has every deploy walked on its served app, over the featureMap urls its
 // configuration declares at the served commit; one that declares none is not walked, and says why.
 import type { Cycle } from './cycle.js';
+import { storeAction } from './state.js';
 import { legacyName } from '../../bin/legacy-names.mjs';
-import { changedRoutes, featurePages, qaPagesMissing, qaWalkIntervalMs, walkPages } from '../model/qa-walk.js';
+import { changedRoutes, featurePages, qaPagesMissing, qaWalkIntervalMs, qaWalkMissingKey, walkPages } from '../model/qa-walk.js';
 import '../model-boundary/repository-policy.js';
 import { configFile, readConfigWithName } from '../model/repository-policy.js';
 import { mainworksRepository } from '../scenarios.js';
 
 let running = false;
 
+async function readFeaturePages(git: NonNullable<NonNullable<Cycle['effects']['mergeWriter']>['git']>, sha: string) {
+  const declared = await readConfigWithName(file => git(['show', `${sha}:${file}`])).catch(() => ({ file: configFile, value: 'null' }));
+  let pages: string[] = [];
+  try { pages = featurePages(JSON.parse(declared.value)); } catch { /* an unparseable declaration declares no url */ }
+  return { file: declared.file, pages };
+}
+
 /** Launches the QA walk this cycle owes, beside the cycle; answers the launched run. */
 export async function qaWalkStep(cycle: Pick<Cycle, 'config' | 'state' | 'effects' | 'snapshot' | 'clock' | 'log'>): Promise<Promise<unknown>[]> {
   const { config, state, effects, snapshot, clock, log } = cycle;
   const reads = effects.mergeWriter, launch = effects.qaWalk;
   if (config.forPerson || !launch || !reads?.git) return [];
-  const cursor = state.qaWalk, before = JSON.stringify(cursor), git = reads.git;
-  const record = await reads.serveRecord?.().catch(() => null);
+  const cursor = state.qaWalk, before = JSON.stringify([cursor, state.actions[qaWalkMissingKey] ?? null]), git = reads.git;
+  const record = await reads.serveRecord?.().catch(() => null) as { commit: string; url?: string | null } | null | undefined;
   const served = record?.commit ?? (await Promise.resolve(effects.servingCommit?.()).catch(() => null)) ?? null;
   const slug = config.repository.toLowerCase();
   const dashboard = slug === mainworksRepository || slug === `cryptob1/${legacyName}`;
   // A checkout that has not fetched the deploy reads it again next cycle; a commit with no declaration declares no url.
   const fetched = !dashboard && served && served !== cursor.served && await git(['rev-parse', '--verify', '--quiet', `${served}^{commit}`]).then(() => true, () => false);
+  let currentPages: string[] | null = null;
   if (fetched && served) {
-    const declared = await readConfigWithName(file => git(['show', `${served}:${file}`])).catch(() => ({ file: configFile, value: 'null' }));
-    let pages: string[] = [];
-    try { pages = featurePages(JSON.parse(declared.value)); } catch { /* an unparseable declaration declares no url */ }
+    const { file, pages } = await readFeaturePages(git, served);
+    currentPages = pages;
     if (pages.length) {
-      cursor.missing = null;
-      if (cursor.served) { cursor.since ??= cursor.served; cursor.pages = pages; cursor.owed = true; }
+      delete state.actions[qaWalkMissingKey];
+      if (cursor.served) { cursor.since ??= cursor.served; cursor.pages = []; cursor.owed = true; }
     } else {
-      cursor.missing = qaPagesMissing(declared.file);
+      storeAction(state, qaWalkMissingKey, { kind: 'attention', work: null, principal: null, state: 'waiting', detail: qaPagesMissing(file), attempts: 1, epoch: null, cycle: state.cycle, at: new Date(clock).toISOString() });
       cursor.owed = false; cursor.pages = []; cursor.since = null;
     }
     cursor.served = served;
   }
   if (dashboard && served && served !== cursor.served) {
+    delete state.actions[qaWalkMissingKey];
     // The first served commit the loop reads is where it starts; a checkout that has not fetched a deploy reads it again next cycle.
     const changed = cursor.served ? await git(['diff', '--name-only', `${cursor.served}..${served}`, '--', 'web/']).catch(() => null) : '';
     if (changed !== null) {
@@ -46,10 +55,12 @@ export async function qaWalkStep(cycle: Pick<Cycle, 'config' | 'state' | 'effect
       cursor.served = served;
     }
   }
-  if (JSON.stringify(cursor) !== before) await effects.persist(state);
+  if (JSON.stringify([cursor, state.actions[qaWalkMissingKey] ?? null]) !== before) await effects.persist(state);
   if (!cursor.owed || running || (cursor.lastAt && clock - Date.parse(cursor.lastAt) < qaWalkIntervalMs) || !cursor.served) return [];
   if (!dashboard && !record?.url) return [];
-  const sha = cursor.served, pages = dashboard ? walkPages(cursor.pages, cursor.walks) : cursor.pages;
+  const sha = cursor.served;
+  const pages = dashboard ? walkPages(cursor.pages, cursor.walks) : (currentPages ?? (await readFeaturePages(git, sha)).pages);
+  if (!dashboard && !pages.length) return [];
   const deployed = new Set((await reads.git(['rev-list', `${cursor.since}..${sha}`]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean));
   const items = snapshot.work.filter(item => item.delivery?.mergeSha && deployed.has(item.delivery.mergeSha));
   Object.assign(cursor, { owed: false, pages: [], since: null, lastAt: new Date(clock).toISOString(), walks: cursor.walks + 1 });

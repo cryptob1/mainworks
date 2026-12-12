@@ -55,6 +55,8 @@ export function featurePages(config: { featureMap?: unknown } | null | undefined
 }
 /** Why lead status says a repository's app is not walked. */
 export const qaPagesMissing = (file: string) => `no featureMap entry in ${file} has a url`;
+/** GY-5787: the daemon action key recording why a repository's app is not walked, read by lead status. */
+export const qaWalkMissingKey = 'qa-walk:missing-urls';
 /** `route` → path of the `route=path` pages a walk opens on a project's app. */
 export const pagePaths = (pages: readonly string[]) => Object.fromEntries(pages.flatMap(page => page.includes('=') ? [page.split(/=(.*)/s).slice(0, 2)] : []));
 /** The changed routes plus the next two rotating pages not among them. */
