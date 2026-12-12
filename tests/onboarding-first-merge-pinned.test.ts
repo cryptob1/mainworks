@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { join } from 'node:path';
 import test from 'node:test';
 import { bootstrapGate, runDiagnostics } from '../src/batch-gate.js';
-import { spawnHeadless, workerRunsDirectory, type HeadlessExec } from '../src/headless-session.js';
+import { spawnHeadless, workerRunsDirectory, workerStartupMs, type HeadlessExec } from '../src/headless-session.js';
 import type { MasterConfig } from '../src/master/profiles.js';
 import { realBuilder } from '../src/onboarding-builder.js';
 import { measureOnboarding } from '../src/onboarding-scratch.js';
@@ -53,7 +53,8 @@ test('unit:onboarding-first-merge-pinned — a Builder run its provider refuses 
   const scratch = await temporaryDirectory('onboarding-builder-refused'), bin = join(scratch, 'bin'), home = join(scratch, 'builder-home');
   await mkdir(bin); await mkdir(home);
   const refusal = 'Error: 429: {"code":"1302","message":"Rate limit reached for requests"}';
-  await writeFile(join(bin, 'claude'), `#!/bin/sh\necho '${refusal}' >&2\necho 'for request with api_key=fixture-key-0123456789abcdef' >&2\nexit 1\n`, { mode: 0o755 });
+  // The incident's run: it starts, outlives the launch's startup watch, and exits on its provider's refusal alone.
+  await writeFile(join(bin, 'claude'), `#!/bin/sh\nsleep ${workerStartupMs / 1000 + 1}\necho '${refusal}' >&2\necho 'for request with api_key=fixture-key-0123456789abcdef' >&2\nexit 1\n`, { mode: 0o755 });
   // The stand-in is the only claude on the run's PATH, so no real runtime is ever run.
   patchEnv({ PATH: `${bin}:/usr/bin:/bin` }, t);
   const builder = builderOn(scratch, home, spawnHeadless);
@@ -62,12 +63,15 @@ test('unit:onboarding-first-merge-pinned — a Builder run its provider refuses 
   const store = await withDatabase('onboarding_builder_refused');
   await store.init();
   let standIn: OnboardingRun, real: OnboardingRun;
+  let started: number;
   try {
     standIn = await measureOnboarding(store, { scratch: join(scratch, 'stand-in'), commit });
+    started = Date.now();
     real = await measureOnboarding(store, { scratch: join(scratch, 'real'), commit, builder });
   } finally { await store.close(); }
   const run: OnboardingRun = { ...standIn, realBuilder: real };
   assert.equal(standIn.result, 'passed', 'the scratch install itself connects, starts and merges');
+  assert.ok(Date.now() - started > workerStartupMs, 'the Builder\'s run outlived its startup watch, so its end is the one its run settled on');
 
   // The incident's run: its refusal on stderr, nothing on stdout and no run log.
   const [id] = await readdir(workerRunsDirectory(scratch)), directory = join(workerRunsDirectory(scratch), id!);
@@ -75,9 +79,8 @@ test('unit:onboarding-first-merge-pinned — a Builder run its provider refuses 
   assert.ok(!((await readdir(directory)).includes('log.jsonl')), 'a run without a supervisor writes no run log');
   assert.match(await readFile(join(directory, 'stderr.log'), 'utf8'), /Rate limit reached for requests/, 'the refusal is on the run\'s stderr');
 
-  const [fix] = real.handFixes;
-  assert.match(fix ?? '', /^the Builder submits: The Builder run failed: claude exited with code 1: .*Rate limit reached for requests/, 'the failed step names what the provider said');
-  assert.doesNotMatch(fix ?? '', /no output|fixture-key/, 'the refusal is reported, with its credential masked');
+  // The failure its exit recorded, masked as a run log masks it.
+  assert.equal(real.handFixes[0], `the Builder submits: The Builder run failed: claude exited with code 1: ${refusal} for request with api_key=[redacted]`);
 
   // A provider refusal is still a failed real first merge, filed on its cause.
   assert.equal(real.result, 'failed');
@@ -93,7 +96,7 @@ test('unit:onboarding-first-merge-pinned — a Builder run its provider refuses 
 test('unit:onboarding-first-merge-pinned — a failed Builder run reports the last line of a run log it wrote, and "no output" only when it said nothing', async () => {
   const scratch = await temporaryDirectory('onboarding-builder-said'), home = join(scratch, 'builder-home');
   await mkdir(home);
-  /** One failed run whose run log holds `lines` and whose exit recorded `failure`. */
+  /** One failed run, ending within its startup watch, whose run log holds `lines` and whose exit recorded `failure`. */
   const failedRun = async (lines: string[], failure: string) => builderOn(scratch, home, async (_command, _args, options) => {
     for (const text of lines) appendFileSync(options.env.MAINWORKS_RUN_LOG!, `${JSON.stringify({ at: new Date().toISOString(), stream: 'stderr', text })}\n`);
     throw new Error(failure);
