@@ -246,9 +246,17 @@ const loginUnavailablePattern = /login home unreachable|login home token file .*
 /** Whether TEXT says a session could not borrow a usable login from the login home (GY-5056); kept here so the watch supervisor reads it without loading the login home. */
 export const isLoginUnavailableMessage = (text: string): boolean => loginUnavailablePattern.test(text);
 const loggedOutMessage = /login expired|failed to authenticate|oauth (?:session|token) (?:has )?expired|authentication required|not logged in|not authenticated|please run .{0,20}login|(codex|agent|auth|muse) login|missing \w+ credentials|no api key found|\bauth\.json\b.{0,60}\b(?:does not exist|not found|is missing)\b|\b(?:no such file or directory|does not exist|not found)\b.{0,80}\bauth\.json\b/i;
+// GY-5817: a runtime that cannot parse its login file (Codex: `failed to deserialize CLI auth`, `missing field \`refresh_token\``)
+// may then say "Not logged in", though the login is valid; the parse error is the cause, never a sign-out.
+const loginParseError = /\bfailed to (?:deserialize|parse)\b.{0,40}\bauth\b|\binvalid credential JSON\b|\bmissing field `\w+`|\binvalid ID token format\b/i;
+/** The line of TEXT where a runtime says it could not parse its login file, or null. */
+export function detectLoginParseError(text: string): string | null {
+  const line = text.split('\n').map(line => line.trim()).find(line => loginParseError.test(line));
+  return line ? line.slice(0, 300) : null;
+}
 /** The line of a failed run's output that says its account is not logged in, or null. Only short output is read: a login refusal is the whole of what the agent printed, never a line inside its work. */
 export function detectLoggedOut(output: string): string | null {
-  if (output.length > 4000) return null;
+  if (output.length > 4000 || detectLoginParseError(output)) return null;
   const line = output.split('\n').map(text => text.trim()).find(text => loggedOutMessage.test(text));
   return line ? line.slice(0, 300) : null;
 }
@@ -290,6 +298,7 @@ export const runtimeResetTime = (text: string, runtime: string, now: number) => 
 /** A pane's current login refusal, without its scrollback or terminal colour codes. */
 export function detectPaneLoggedOut(output: string): ExhaustionSignal | null {
   const tail = output.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').filter(line => line.trim()).slice(-12);
+  if (detectLoginParseError(tail.join('\n'))) return null;
   const line = tail.map(line => line.trim().replace(/^[●✻❯>!⚠⎿■×✗\s]+/u, '').replace(/^error:\s*/i, '')).find(line =>
     /^(?:login expired|failed to authenticate|oauth (?:session|token) (?:has )?expired|not logged in|not authenticated|authentication required|invalid api key|please run .{0,20}login|no api key found|missing \w+ credentials)\b/i.test(line));
   const reason = line && detectLoggedOut(line);
