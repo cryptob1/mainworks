@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -100,4 +101,41 @@ test('unit:tests/publish-tag.test.ts — status shows npm latest beside the cont
   assert.equal(report.serving.commit, null, 'Mainworks release is not the managed project release');
   assert.equal(await npmPublishedVersion(async () => { throw new Error('E404'); }), 'not published');
   assert.equal(await npmPublishedVersion(async () => { throw new Error('offline'); }), 'unavailable');
+});
+
+const formerRepository = `cryptob1/${legacyName}`;
+
+test('unit:tests/publish-tag.test.ts — a renamed self-install retries only healthy verified deployments until the tag sticks', async () => {
+  const attempts: string[] = [];
+  let available = false;
+  const f = await gateFixture(formerRepository, async tip => {
+    attempts.push(tip);
+    if (!available) throw new Error('remote unavailable');
+    return 'v1';
+  });
+  await f.gate();
+  const tip = await f.merge(); await f.gate();
+  const tagged = () => readGateRecord(gateRecordPath(f.coordinator))!.releaseTagged;
+  for (const extra of [{ tip: 'a'.repeat(40) }, { failed: tip }, { restore: tip },
+    { repository: `fork/${legacyName}` }, { repository: formerRepository + '-copy' }]) {
+    await f.deploy(tip, extra); await f.gate();
+    assert.deepEqual(attempts, []);
+  }
+  await f.deploy(tip); await f.gate();
+  assert.ok(attempts.length > 0);
+  assert.ok(!tagged());
+  available = true;
+  attempts.length = 0;
+  await f.deploy(tip, { repository: mainworksRepository.toUpperCase() }); await f.gate();
+  f.restart(); await f.gate();
+  assert.deepEqual(attempts, [tip]);
+  assert.equal(tagged(), tip);
+});
+
+test('unit:tests/publish-tag.test.ts — a fork cannot publish even with an original self-deploy record', async () => {
+  const f = await gateFixture(`fork/${legacyName}`);
+  await f.gate();
+  const tip = await f.merge(); await f.gate();
+  await f.deploy(tip, { repository: formerRepository }); await f.gate();
+  assert.equal(f.calls.filter(call => call.args.includes('push')).length, 0);
 });
