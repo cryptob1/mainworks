@@ -6,7 +6,7 @@
   "target": "any",
   "required": false,
   "steps": [
-    { "kind": "command", "name": "repeated and interrupted verify requests share one host verification", "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=e2e:worker-verification-request-reuse tests/worker-verification-request-reuse.test.ts", "timeoutSeconds": 300 },
-    { "kind": "command", "name": "a newer head stops the older head trial and frees its container and slot while same-head repeats join and old epochs never stop a new epoch", "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=e2e:worker-verification-request-reuse tests/worker-verification-supersede.test.ts", "timeoutSeconds": 300 }
+    { "kind": "command", "name": "a newer head stops the older head trial and frees its container and slot while same-head repeats join and old epochs never stop a new epoch", "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=e2e:worker-verification-request-reuse tests/worker-verification-supersede.test.ts", "timeoutSeconds": 300 },
+    { "kind": "command", "name": "repeated and interrupted verify requests share one host verification", "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=e2e:worker-verification-request-reuse tests/worker-verification-request-reuse.test.ts", "timeoutSeconds": 300 }
   ]
 }

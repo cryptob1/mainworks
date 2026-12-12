@@ -472,4 +472,49 @@ test('integration:worker-verification-supersede — queue drops pending and runn
   assert.deepEqual(await queuedOtherItem, { ok: true, v: pass(head1) });
   assert.deepEqual(await epoch1New, { ok: true, v: pass(head3) });
   assert.deepEqual(pendingWorkerVerifications(services, hostActor, [workA, workB]), []);
+
+  // 3. A failed take poll does not wedge the next cycle, and superseding while waiting for a slot aborts promptly.
+  let failOnce = true;
+  const takenHeads: string[] = [];
+  const root = await temporaryDirectory('pump-recovery', process.cwd());
+  const { git: gitIn } = await gitRepo({ root, files: { 'a.txt': '1\n' } });
+  const bHead1 = gitIn('rev-parse', 'HEAD');
+  const pumpWork = { id: 'work-3', key: 'GY-103', criteria: [] } as unknown as Work;
+  let abortedFirst = false;
+  const pump = workerVerificationPump(
+    root,
+    () => 'test',
+    async (path, body) => {
+      if (path === 'worker-verifications/restart') return { interrupted: 0 };
+      if (path === 'worker-verifications/take') {
+        if (failOnce) { failOnce = false; throw new Error('transient control-plane error'); }
+        return takeWorkerVerifications(services, hostActor, body);
+      }
+      if (path === 'worker-verifications/finish') return finishWorkerVerification(services, hostActor, body);
+      return { accepted: true };
+    },
+    () => root,
+    undefined,
+    undefined,
+    async request => {
+      takenHeads.push(request.head);
+      if (request.head === bHead1) {
+        await new Promise<void>((_, reject) => request.signal?.addEventListener('abort', () => { abortedFirst = true; reject(request.signal!.reason); }, { once: true }));
+      }
+      return pass(request.head);
+    },
+  );
+  const req1 = dispatchWorkerVerification(services, { host: 'test', branch: 'main', work: pumpWork, baseBranch: 'main', input: { mode: 'trial', head: bHead1, epoch: 1 } }).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
+  await assert.rejects(pump(), /transient control-plane error/);
+  await pump();
+  await until(() => takenHeads.includes(bHead1), 'second cycle takes after first cycle failed', 2_000, 10);
+  writeFileSync(join(root, 'a.txt'), '2\n'); gitIn('commit', '-qam', 'second');
+  const bHead2 = gitIn('rev-parse', 'HEAD');
+  const req2 = dispatchWorkerVerification(services, { host: 'test', branch: 'main', work: pumpWork, baseBranch: 'main', input: { mode: 'trial', head: bHead2, epoch: 1 } }).then(v => ({ ok: true as const, v }), e => ({ ok: false as const, e }));
+  const res1 = await req1;
+  assert.equal(res1.ok, false);
+  assert.match(String(res1.e), new RegExp(`superseded by ${bHead2}`));
+  await pump();
+  assert.deepEqual(await req2, { ok: true, v: pass(bHead2) });
+  assert.equal(abortedFirst, true, 'the running trial was aborted before the newer head ran');
 });
