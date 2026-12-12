@@ -111,11 +111,14 @@ const lastLine = (text: string) => text.trimEnd().split('\n').at(-1) ?? '';
 
 /** One Builder session sent to the machine; `room` is whether the Lead machine has room for it. */
 async function sessionTest() {
-  const root = await temporaryDirectory('gy-5833-sessions');
+  // The SSH stand-in must be executable even when the sandbox mounts /tmp noexec.
+  const scratch = join(process.cwd(), '.mainworks');
+  await mkdir(scratch, { recursive: true });
+  const root = await temporaryDirectory('gy-5833-sessions', scratch);
   const hosts = await machines(root, join(root, 'bin'), ['omarchypc']);
   const target = hosts.target('omarchypc'), file = hosts.file;
   const { root: repo, head } = await gitRepo({ root: join(root, 'repo'), files: { 'README.md': '# repo\n' } });
-  const attempt = (room: boolean) => withEnv({ PATH: `${hosts.bin}:${process.env.PATH}` }, async () => {
+  const attempt = (room: boolean) => withEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_CLUSTER_HOME: root }, async () => {
     const out = sink(), localRan = join(root, 'local-ran');
     await rm(localRan, { force: true });
     const code = await runRemoteSession({ target, hostsFile: file, worktree: repo, cli: join(root, 'cli.mjs'), image, env: {}, leadRoom: () => room,
