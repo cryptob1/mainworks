@@ -84,17 +84,40 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   const formatOutput = (check: string) => outputs[check]?.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${outputs[check]!.join('\n').slice(-12_000)}\n\`\`\`` : '';
   const detailOf = (check: string) => record.diagnosticFailures![check]!.detail;
   const context = since ? `The post-verify sweep of the verified commit ${verified}` : `The scheduled full run against the verified commit ${verified}`;
+  // GY-5824: a browser spec and its e2e case are one test, so they reuse the diagnostic test key even when only one reports in a sweep;
+  // an item the record already holds under either key is reused while it is open.
+  const browserBases = new Set(failed.filter(check => check.startsWith('test:browser-tests/')).map(checkBase).filter((base): base is string => !!base));
+  const e2eBases = new Set(failed.filter(check => check.startsWith('e2e:')).map(checkBase).filter((base): base is string => !!base));
+  const pairedKey = (check: string): string | null => {
+    const base = checkBase(check), browser = check.startsWith('test:browser-tests/'), e2e = check.startsWith('e2e:');
+    if (!base || (!browser && !e2e)) return null;
+    const shared = sharedTestKey(base), sibling = browser ? `diagnostic:e2e:${base}` : `diagnostic:test:browser-tests/${base}.spec.ts`;
+    const paired = browser ? e2eBases.has(base) : browserBases.has(base);
+    if (!paired && !record.filed?.[shared] && !record.filed?.[sibling]) return null;
+    const candidates = browser ? [shared, sibling, `diagnostic:${check}`] : [shared, `diagnostic:${check}`, sibling];
+    const open = candidates.find(key => { const item = record.filed?.[key]?.item; return !!item && (!ports.open || ports.open(item)); });
+    return open ?? shared;
+  };
   await fileWithHostCauses(ports, record, () => at, failed, check => [detailOf(check) ?? '', ...(outputs[check] ?? [])].join('\n'), context,
     rest => {
       const { groups, rest: individual } = partitionChecks(rest, check => { const step = sharedBuildStep(detailOf(check)); return step ? { key: step, value: step } : null; }, 2);
+      // GY-5824: a browser spec and its e2e case are one item, even when only one of them reports.
+      const { groups: paired, rest: afterPaired } = partitionChecks(individual, check => { const key = pairedKey(check), base = checkBase(check); return key && base ? { key, value: { base, key } } : null; }, 1);
       // GY-5594: a test, its -pinned copies and its e2e case are one item, whatever each of them reported.
-      const { groups: tests, rest: unalike } = partitionChecks(individual, check => { const base = checkBase(check); return base ? { key: base, value: base } : null; }, 2);
+      const { groups: tests, rest: unalike } = partitionChecks(afterPaired, check => { const base = checkBase(check); return base ? { key: base, value: base } : null; }, 2);
       // GY-5101: cases failing on the same assertion share one item.
       const { groups: shared, rest: alone } = partitionChecks(unalike, check => detailOf(check) ? { key: detailOf(check)!, value: detailOf(check)! } : null, 2);
       return alone.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}`)).concat(groups.map(({ value: step, checks: hit }) => ({
           key: sharedBuildKey(step), title: `Diagnostic failure on main: ${step} (${hit.length} cases)`,
           description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
-        })), tests.map(({ value: base, checks: hit }) => {
+        })), paired.map(({ value: { base, key }, checks: hit }) => {
+          for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
+          const label = hit.length === 1 ? 'check' : 'checks';
+          return {
+            key, title: `Diagnostic failure on main: ${base} (${hit.length} ${label})`,
+            description: `${context} failed ${hit.length} ${label} of one test, ${base}: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; one fix at its cause repairs them all.${loadLine(hit)}${formatOutput(hit[0]!)}`,
+          };
+        }), tests.map(({ value: base, checks: hit }) => {
           const key = sharedTestKey(base);
           for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
           return {
