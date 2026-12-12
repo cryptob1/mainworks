@@ -35,7 +35,7 @@ export interface DispatchEffects {
   reconcileProducers: (work: Work[], agents: RuntimeSession[] | null) => Promise<{ producers: ProducerRecord[] }>;
   launchReview: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
   /**
-   * GY-5765: a dry-run merge of the requested head onto main's tip before its code reviewer launches. A head
+   * GY-5765: a dry-run merge of the requested head onto main's tip before its reviewer launches. A head
    * that conflicts goes back to its Builder as a sync naming the conflicting paths; the reason is returned and
    * no reviewer launches. Null when the head merges cleanly or the check could not run (the merge writer still checks).
    */

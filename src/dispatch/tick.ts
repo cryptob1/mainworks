@@ -346,7 +346,8 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
     if (mode === 'code' && reviewedAfterMerge(item)) return wait('review', item, request, postMergeWaitReason);
     if (!session('review', item, request, reviews)) return;
     // GY-5765: a head that no longer merges onto main goes back to its Builder as a sync, with no reviewer launched.
-    if (mode === 'code' && effects.syncBeforeReview) {
+    // A product review runs the same check: code review may have approved a head that main has since moved under.
+    if (mode !== 'post-merge' && effects.syncBeforeReview) {
       const sync = await effects.syncBeforeReview(item, request).catch((error: unknown) => { refuse('review', item, request, error); return false; });
       if (sync === false) return persist();
       if (sync) return wait('review', item, request, `returned to its Builder before review: ${sync}`);

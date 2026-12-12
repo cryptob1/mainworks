@@ -17,10 +17,10 @@ import type { Engine } from '../src/engine.js';
 import type { Store } from '../src/store.js';
 import type { Principal, Work } from '../src/model.js';
 
-// GY-5765: before a code reviewer launches, the loop dry-run merges the submitted head onto main's
-// tip. A head that conflicts goes back to its Builder as a sync naming the conflicting paths, with
-// no reviewer launched, and the flow counts it under 'base moved', not as a review refusal. A head
-// that merges cleanly launches its reviewer as before.
+// GY-5765: before a code or product reviewer launches, the loop dry-run merges the submitted head
+// onto main's tip. A head that conflicts goes back to its Builder as a sync naming the conflicting
+// paths, with no reviewer launched, and the flow counts it under 'base moved', not as a review
+// refusal. A head that merges cleanly launches its reviewer as before.
 
 const repository = 'owner/project';
 const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
@@ -34,7 +34,7 @@ useTestStore('conflicting-head-syncs-before-review', { repository, credentials: 
 
 const stored = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id=$1', [id])).rows[0].document as Work;
 
-test('e2e:conflicting-head-syncs-before-review — a head conflicting with main goes back as a sync naming its paths, counted as base moved; a clean head launches its reviewer', async () => {
+test('e2e:conflicting-head-syncs-before-review — a head conflicting with main goes back as a sync naming its paths before code or product review, counted as base moved; a clean head launches its reviewer', async () => {
   // A real repository: main moves after both heads are cut; one head edits the same line main did.
   const { root, git } = await gitRepo({ label: 'conflicting-head-root', files: { 'src/worker-check.ts': 'export const check = 1;\n', 'README.md': 'readme\n' } });
   const commit = (message: string) => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
@@ -59,27 +59,34 @@ test('e2e:conflicting-head-syncs-before-review — a head conflicting with main 
   await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(join(root, '.mainworks/master.json'), JSON.stringify(config), { mode: 0o600 });
 
-  // Two submitted items whose code review is requested. Their last observation still names the base they were cut
-  // from, which both merge onto cleanly (GY-5799's shape): only main's current tip, fetched at dispatch, shows the conflict.
-  const item = async (key: string, head: string) => {
+  // Submitted items whose code or product review is requested. Their last observation still names the base they
+  // were cut from, which both merge onto cleanly (GY-5799's shape): only main's current tip, fetched at dispatch,
+  // shows the conflict. The product request is on the same conflicting head, which code review already approved.
+  const item = async (key: string, head: string, kind: 'review' | 'product' = 'review') => {
     const candidate = { sha: head, baseSha: base, pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-claude-1' };
     const at = new Date().toISOString();
+    const request = { id: randomUUID(), kind, provider: 'github', sha: head, baseSha: base, policyRevision: 1, pr: 7, state: 'requested', requestedAt: at,
+      reason: kind === 'product' ? 'product review is required before this user-facing change merges' : 'the head needs a review' };
     const work = workFixture({ id: randomUUID(), key, stage: 'review', epoch: 1, candidate, submission: { epoch: 1, pr: 7 }, implementers: ['mainworks-claude-1'],
       workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
       observation: { source: 'control-plane', at, candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, files: [], baseTip: base, baseTipContained: true } as never,
-      autoDispatch: { review: { id: randomUUID(), kind: 'review', provider: 'github', sha: head, baseSha: base, policyRevision: 1, pr: 7, state: 'requested', requestedAt: at, reason: 'the head needs a review' }, producers: [], history: [] } as never });
+      autoDispatch: kind === 'product'
+        ? { review: null, product: request, producers: [], history: [] } as never
+        : { review: request, producers: [], history: [] } as never });
     await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
     return work;
   };
   const conflictingItem = await item('GY-9701', conflicting), cleanItem = await item('GY-9702', clean);
+  const conflictingProductItem = await item('GY-9703', conflicting, 'product');
 
   // The loop's real dispatch tick and effects, over the real repository and control plane; only the reviewer runtime is a stub.
   const launched: string[] = [];
   const mutate = async (path: string, body: unknown) => { const [, id, command] = path.split('/'); return engine.execute(coordinator, command as never, decodeURIComponent(id!), body, randomUUID()); };
-  const production = dispatchEffects(root, () => config, { snapshot: async () => ({ work: [await stored(conflictingItem.id), await stored(cleanItem.id)], now: new Date().toISOString() }), mutate });
+  const production = dispatchEffects(root, () => config, { snapshot: async () => ({ work: [await stored(conflictingItem.id), await stored(cleanItem.id), await stored(conflictingProductItem.id)], now: new Date().toISOString() }), mutate });
   const tick = await runDispatchTick(config, emptyDispatchCursor(config), { ...production, ...dispatchEffectsFixture({
     snapshot: production.snapshot, inventory: undefined, credentials: async () => ({}), recordSession: async () => ({}),
-    launchReview: async work => { launched.push(work.key); return { pane: 'wA:p1' }; } }) });
+    launchReview: async work => { launched.push(work.key); return { pane: 'wA:p1' }; },
+    launchProductReview: async work => { launched.push(`product:${work.key}`); return { pane: 'wA:p2' }; } }) });
 
   // AC-1: the conflicting head returns to its Builder as a sync naming the conflicting path; no reviewer launches on it.
   assert.ok(!launched.includes('GY-9701'), 'no reviewer is launched on the conflicting head');
@@ -94,8 +101,18 @@ test('e2e:conflicting-head-syncs-before-review — a head conflicting with main 
   assert.deepEqual(launched, ['GY-9702'], `the clean head launched its reviewer; the tick ${JSON.stringify([tick.waiting, tick.refused])}`);
   assert.equal((await stored(cleanItem.id)).reworkRequested, false);
 
-  // AC-2: lead status flow rework counts the return under 'base moved', not as a review refusal.
+  // AC-1: a product review runs the same dry-run before its reviewer launches, even though code review approved
+  // the head; a head main has since moved under goes back as a sync and no product reviewer launches on it.
+  assert.ok(!launched.includes('product:GY-9703'), 'no product reviewer is launched on the conflicting head');
+  const returnedProduct = await stored(conflictingProductItem.id);
+  assert.equal(returnedProduct.reworkRequested, true, `the conflicting product head goes back to a worker; the tick ${JSON.stringify([tick.waiting, tick.refused])}`);
+  assert.match(returnedProduct.lastRework!.reason, /conflicts with main tip [0-9a-f]{12} in src\/worker-check\.ts\. The base moved: run sync GY-9703/);
+  assert.equal(returnedProduct.lastRework!.binding, `${conflicting}:sync:${mainTip}`);
+  assert.ok(tick.waiting.some(entry => entry.work === 'GY-9703' && /returned to its Builder before review/.test(entry.reason)));
+  assert.ok(!tick.refused.some(entry => entry.work === 'GY-9703'), 'the product sync is not a launch refusal');
+
+  // AC-2: lead status flow rework counts each return under 'base moved', not as a review refusal.
   const flow = (await measuredFlow(url, tokens.coordinator))['6h'];
-  assert.equal(flow.rework['base moved'], 1, JSON.stringify(flow.rework));
+  assert.equal(flow.rework['base moved'], 2, JSON.stringify(flow.rework));
   assert.equal(flow.rework.review, 0, JSON.stringify(flow.rework));
 });
