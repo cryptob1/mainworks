@@ -28,22 +28,36 @@ export async function moveBranchToHead(root: string, branch: string, head: strin
 const keepVerificationSlot = (inFlight: ReadonlyMap<string, number>, work: readonly Pick<Work, 'key' | 'lease'>[], children: ReadonlyMap<string, number> = runningVerificationChildren) =>
   (key: string) => (children.get(key) ?? 0) > 0 || (inFlight.get(key) ?? 0) > 0 && work.some(item => item.key === key && item.lease);
 
+const waitAllOrAbort = (promises: readonly Promise<void>[], signal: AbortSignal) => new Promise<void>(resolve => {
+  if (!promises.length || signal.aborted) { resolve(); return; }
+  const onAbort = () => resolve();
+  signal.addEventListener('abort', onAbort, { once: true });
+  void Promise.all(promises).finally(() => { signal.removeEventListener('abort', onAbort); resolve(); });
+});
+
 /** Poll alongside the host loop; trials never hold up supervision or renewal. */
 export function workerVerificationPump(root: string, host: () => string,
   mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial, trialCap?: () => number | null) {
   let started: Promise<unknown> | undefined;
+  let taking: Promise<unknown> = Promise.resolve();
+  let latestWork: readonly Pick<Work, 'key' | 'lease' | 'stage' | 'closure'>[] | undefined;
   const inFlight = new Map<string, number>();
-  // GY-5555: each running trial check, stopped on the first cycle that shows its item closed or its lease ended.
-  const trials = new Map<AbortController, { key: string; epoch: number }>();
+  // GY-5555: each running trial check, stopped on the first cycle that shows its item closed or its lease ended;
+  // GY-5835: each running check/trial is also stopped when a newer head arrives for the same item and lease epoch.
+  const trials = new Map<AbortController, { id: string; key: string; epoch: number; head: string; mode: WorkerVerificationJob['input']['mode']; superseded: boolean; done: Promise<void> }>();
   const stopOf = (work: readonly Pick<Work, 'key' | 'lease' | 'stage' | 'closure'>[], key: string, epoch: number) =>
     trialCheckStop(key, work.find(item => item.key === key), epoch);
   return async (work?: readonly Pick<Work, 'key' | 'lease' | 'stage' | 'closure'>[]) => {
-    if (work) for (const [controller, { key, epoch }] of trials) {
-      const stopped = stopOf(work, key, epoch);
-      if (stopped) controller.abort(new Error(stopped));
+    if (work) {
+      latestWork = work;
+      for (const [controller, { key, epoch, mode }] of trials) {
+        if (mode !== 'trial') continue;
+        const stopped = stopOf(work, key, epoch);
+        if (stopped) controller.abort(new Error(stopped));
+      }
+      // A slot whose request settled, was abandoned or lost its lease is freed within this cycle.
+      releaseSettledVerificationSlots(heavyJobsDirectory(), keepVerificationSlot(inFlight, work));
     }
-    // A slot whose request settled, was abandoned or lost its lease is freed within this cycle.
-    if (work) releaseSettledVerificationSlots(heavyJobsDirectory(), keepVerificationSlot(inFlight, work));
     // Once per loop lifetime, even while drained. Share initialization across overlapping polls.
     await (started ??= mutate('worker-verifications/restart', { host: host() }).catch(error => {
       started = undefined;
@@ -51,35 +65,56 @@ export function workerVerificationPump(root: string, host: () => string,
     }));
     // GY-3304: while the host's heavy work is drained, requests stay queued on the control plane until resume.
     if (readHeavyDrain(heavyJobsDirectory())) return;
-    const jobs: WorkerVerificationJob[] = await mutate('worker-verifications/take', { host: host() });
-    for (const job of jobs) {
-      inFlight.set(job.work.key, (inFlight.get(job.work.key) ?? 0) + 1);
-      void (async () => {
-        let reply;
-        const controller = new AbortController();
-        try {
-          if (job.input.mode === 'trial') {
-            const stopped = work ? stopOf(work, job.work.key, job.input.epoch) : null;
-            if (stopped) throw new Error(stopped);
-            trials.set(controller, { key: job.work.key, epoch: job.input.epoch });
+    const take = taking.catch(() => {}).then(async () => {
+      if (readHeavyDrain(heavyJobsDirectory())) return;
+      const jobs: WorkerVerificationJob[] = await mutate('worker-verifications/take', { host: host() });
+      for (const job of jobs) {
+        // GY-5835: stop any older-head check/trial still running for this item and lease epoch before starting the newer head.
+        const superseded: Promise<void>[] = [];
+        for (const [controller, running] of trials) {
+          if (running.key === job.work.key && running.epoch === job.input.epoch
+            && (running.head !== job.input.head || (job.input.mode === 'trial' && running.mode === 'trial' && running.id !== job.id))) {
+            running.superseded = true;
+            controller.abort(new Error(`Verification superseded by ${job.input.head}`));
+            superseded.push(running.done);
           }
-          await moveBranchToHead(root, job.branch, job.input.head);
-          const progress = (line: string) => { void mutate('worker-verifications/progress', { id: job.id, line }).catch(() => {}); };
-          const onHost = (runHost?: string) => { void mutate('worker-verifications/progress', { id: job.id, host: runHost ? machineName(runHost) : host() }).catch(() => {}); };
-          const baseBranch = landingBranchFor(job.baseBranch, loadProjectDelivery({}, root).integrationBranch);
-          const result = job.input.mode === 'check'
-            ? await check({ root, base: base(), baseBranch, key: job.work.key, head: job.input.head, check: job.input.check!, onHost })
-            : job.input.mode === 'trial'
-              ? await trial({ root, base: base(), baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap, signal: controller.signal })
-              : await verify(root, job.work, job.input, baseBranch, undefined, progress, { onHost });
-          reply = { id: job.id, result };
-        } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }
-        finally { trials.delete(controller); }
-        await mutate('worker-verifications/finish', reply);
-      })().catch(error => console.error('Worker verification delivery failed:', error)).finally(() => {
-        const left = inFlight.get(job.work.key)! - 1;
-        if (left) inFlight.set(job.work.key, left); else inFlight.delete(job.work.key);
-      });
-    }
+        }
+        inFlight.set(job.work.key, (inFlight.get(job.work.key) ?? 0) + 1);
+        const controller = new AbortController();
+        let finishDone!: () => void;
+        const done = new Promise<void>(resolve => { finishDone = resolve; });
+        const state = { id: job.id, key: job.work.key, epoch: job.input.epoch, head: job.input.head, mode: job.input.mode, superseded: false, done };
+        if (job.input.mode === 'trial' || job.input.mode === 'check') trials.set(controller, state);
+        void (async () => {
+          let reply;
+          try {
+            if (job.input.mode === 'trial') {
+              const stopped = latestWork ? stopOf(latestWork, job.work.key, job.input.epoch) : null;
+              if (stopped) throw new Error(stopped);
+            }
+            if (superseded.length) await waitAllOrAbort(superseded, controller.signal);
+            controller.signal.throwIfAborted();
+            await moveBranchToHead(root, job.branch, job.input.head);
+            controller.signal.throwIfAborted();
+            const progress = (line: string) => { void mutate('worker-verifications/progress', { id: job.id, line }).catch(() => {}); };
+            const onHost = (runHost?: string) => { void mutate('worker-verifications/progress', { id: job.id, host: runHost ? machineName(runHost) : host() }).catch(() => {}); };
+            const baseBranch = landingBranchFor(job.baseBranch, loadProjectDelivery({}, root).integrationBranch);
+            const result = job.input.mode === 'check'
+              ? await check({ root, base: base(), baseBranch, key: job.work.key, head: job.input.head, check: job.input.check!, onHost, signal: controller.signal })
+              : job.input.mode === 'trial'
+                ? await trial({ root, base: base(), baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap, signal: controller.signal })
+                : await verify(root, job.work, job.input, baseBranch, undefined, progress, { onHost });
+            reply = { id: job.id, result };
+          } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }
+          finally { trials.delete(controller); finishDone(); }
+          if (!state.superseded) await mutate('worker-verifications/finish', reply);
+        })().catch(error => console.error('Worker verification delivery failed:', error)).finally(() => {
+          const left = inFlight.get(job.work.key)! - 1;
+          if (left) inFlight.set(job.work.key, left); else inFlight.delete(job.work.key);
+        });
+      }
+    });
+    taking = take;
+    await take;
   };
 }

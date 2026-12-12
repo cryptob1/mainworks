@@ -26,7 +26,7 @@ async function headChanges(root: string, baseBranch: string, head: string) {
   return { baseTip, changedFiles: (await git('diff', '--name-only', '--no-renames', baseTip, head)).split('\n').filter(Boolean) };
 }
 
-export async function runWorkerCheck(input: { root: string; base: string; baseBranch: string; key: string; head: string; check: string; trial?: typeof runTrial; onHost?: (host?: string) => void }): Promise<WorkerCheckResult> {
+export async function runWorkerCheck(input: { root: string; base: string; baseBranch: string; key: string; head: string; check: string; trial?: typeof runTrial; onHost?: (host?: string) => void; signal?: AbortSignal }): Promise<WorkerCheckResult> {
   const { baseTip, changedFiles } = await headChanges(input.root, input.baseBranch, input.head);
   const label = `worker verification ${input.key}: check ${input.check}`, directory = heavyJobsDirectory();
   // GY-5147: while this machine's one-minute load is at or over its cores, the check takes a ready, cool test machine's free trial slot, as a merge trial does, and runs whole there; without one it runs here.
@@ -38,6 +38,7 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
     const verdict = await (input.trial ?? runTrial)({
       root: input.root, base: input.base, mergeSha: input.head, baseTip, changedFiles, timeoutMs: workerVerificationTimeoutMs,
       key: input.key, retries: 0, secretScan: false, only: input.check, hidden: trialHiddenPaths(undefined), localSlot: label,
+      ...(input.signal ? { signal: input.signal } : {}),
       ...(machine ? { trialHost: machine.host, slotsDirectory: directory } : {}),
     });
     const passed = verdict.build === 'pass' && verdict.tests.failed.length === 0;
@@ -45,7 +46,12 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
   } finally { machine?.release(); }
 }
 
-const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>(done => {
+  if (signal?.aborted) { done(); return; }
+  const onAbort = () => { clearTimeout(timer); done(); };
+  const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); done(); }, ms);
+  signal?.addEventListener('abort', onAbort, { once: true });
+});
 
 /** How a file names `file`: its path, and for code its path up to the extension, as an import does. */
 const namings = (file: string) => [file, ...(/\.[cm]?[jt]sx?$/.test(file) ? [`${file.replace(/\.[cm]?[jt]sx?$/, '')}.`] : [])];
@@ -113,7 +119,8 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
       while (!taken) {
         input.signal?.throwIfAborted();
         if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
-        await sleep(input.pollMs ?? 15_000);
+        await sleep(input.pollMs ?? 15_000, input.signal);
+        input.signal?.throwIfAborted();
         taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
       }
     } finally { ticket?.leave(); }

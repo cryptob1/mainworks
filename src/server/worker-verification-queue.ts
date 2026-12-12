@@ -38,6 +38,13 @@ const identityOf = (job: Omit<WorkerVerificationJob, 'id'>) => JSON.stringify(ca
   [job.work.id, job.work.criteria, job.host, job.branch, job.baseBranch, { ...job.input, preserves: job.input.preserves?.length ? job.input.preserves : undefined }]));
 export async function dispatchWorkerVerification<Result extends WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult = WorkerVerificationResult>(services: Services, job: Omit<WorkerVerificationJob, 'id'>): Promise<Result> {
   const pending = queue(services);
+  // GY-5835: a request for a newer head under the same item and lease epoch supersedes any older head still queued or running.
+  for (const [id, candidate] of pending) {
+    if (candidate.job.work.id === job.work.id && candidate.job.input.epoch === job.input.epoch && candidate.job.input.head !== job.input.head) {
+      pending.delete(id);
+      candidate.reject(new Refusal(`Verification superseded by ${job.input.head}`, 409));
+    }
+  }
   const identity = identityOf(job);
   let entry = [...pending.values()].find(candidate => candidate.identity === identity);
   if (!entry) {
@@ -50,11 +57,11 @@ export async function dispatchWorkerVerification<Result extends WorkerVerificati
     pending.set(id, entry);
   }
   const joined = entry;
-  let timer: NodeJS.Timeout | undefined;
+  let timer: NodeJS.Timeout | undefined, done = false;
   const timeout = new Promise<never>((_, reject) => void joined.started.then(() => {
-    timer = setTimeout(() => reject(new Refusal('Host worker verification timed out', 504)), verificationQueue.waitMs);
+    if (!done) timer = setTimeout(() => reject(new Refusal('Host worker verification timed out', 504)), verificationQueue.waitMs);
   }));
-  try { return await Promise.race([joined.result, timeout]) as Result; } finally { clearTimeout(timer!); }
+  try { return await Promise.race([joined.result, timeout]) as Result; } finally { done = true; clearTimeout(timer!); }
 }
 /** A new loop rejects only its predecessor's assigned requests; queued work stays queued. */
 export function restartWorkerVerifications(services: Services, actor: Principal, body: unknown) {

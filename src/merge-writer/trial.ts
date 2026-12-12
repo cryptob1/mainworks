@@ -675,7 +675,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         if (prepared) {
           try { return await runBody(); }
           catch (error) {
-            if (!(error instanceof HostDroppedError)) throw error;
+            if (signal?.aborted || !(error instanceof HostDroppedError)) throw error;
             log.push(`[remote] trial host ${remoteTrial!.host} dropped (${error.reason}); falling back to this machine`);
             await closeRemoteTrial(); trialRunHost = machineName(hostname());
           }
