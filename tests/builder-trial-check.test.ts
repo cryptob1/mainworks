@@ -218,7 +218,7 @@ test('integration:builder-trial-check — with no build machine added, check tri
 
 test('integration:builder-trial-check — the Builder brief and complete guide name complete as the one final command, which runs the trial check on the final head, with check trial kept for earlier feedback', async () => {
   const brief = workerPrompt({ cliPath: '/bin/mainworks.mjs', kind: 'claude' }, { key: 'GY-4908', title: 'Example', type: 'feature' }, { principal: 'mainworks-worker-1' }, 1);
-  assert.match(brief, /5\. Run complete once, after all commits: it runs the trial check on your final head when none passed there and submits only if it passes; node \/bin\/mainworks\.mjs check trial GY-4908 stays available for earlier feedback\. /);
+  assert.ok(brief.includes('5. After all commits, complete checks HEAD. Optional: node /bin/mainworks.mjs check trial GY-4908. '));
   assert.doesNotMatch(brief, /check trial GY-4908 on your final head before complete/);
   assert.ok(brief.indexOf('check trial GY-4908') < brief.indexOf('You decide and act on your own; end with complete'));
   const guide = await defaultChildRun(process.execPath, [cli, 'guide', 'complete'], { cwd: process.cwd() });

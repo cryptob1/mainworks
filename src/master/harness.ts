@@ -346,7 +346,7 @@ export function masterHarness(root: string, config: MasterConfig, harness: strin
 /** Submission guidance in every worker request's pre-submit list; merge trials judge trial-only tests. */
 export const submissionPolicyRule = "The full test suite is CI's gate: run the build and npm run test:affected -- BOUND_PROOF_TEST_FILES, not npm test. ";
 /** GY-4908 / GY-5823: the one brief line naming complete as the final command, which runs the trial check on the final head itself. */
-export const trialCheckRule = (cliPath: string, key: string) => `5. Run complete once, after all commits: it runs the trial check on your final head when none passed there and submits only if it passes; node ${cliPath} check trial ${key} stays available for earlier feedback. `;
+export const trialCheckRule = (cliPath: string, key: string) => `5. After all commits, complete checks HEAD. Optional: node ${cliPath} check trial ${key}. `;
 export const sandboxFailureRule = "For sandbox-only test failures, including required criteria tests lacking Docker, unnested bubblewrap or a trial-image fixture: record command and environment error in the commit message, submit with complete instead of recording a blocker; the merge trial runs the test and decides. Fix or block assertion failures, build errors and refusals of your own writes. ";
 /** Every character an empty-source refspec's name can start with as typed: a ref name's first character, a quote, or an expansion. */
 export const emptySourceStarts = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', ...'_.-/@\'"$`{~'];
