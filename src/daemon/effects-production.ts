@@ -220,6 +220,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       };
     },
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
+    // GY-5764: closes a diagnostic item whose failing case passed on a newer verified main commit, once per passing commit.
+    close: (work, input, idempotencyKey) => asOperatorAgent(`work/${work.id}/close`, input, idempotencyKey),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
     // GY-5021: the coordinator checkout, then the deploy's build clone, which holds the commit it serves.
