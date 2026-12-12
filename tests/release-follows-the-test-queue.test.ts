@@ -139,7 +139,7 @@ test('unit:release-follows-the-test-queue 3 slots and 6 heads queued releases no
     const config = { ...makeConfig(24), credentialFile: join(credDir, 'coordinator.token') };
     await writeDaemonState(config, state5);
     const status = await masterStatusReport(root, config, async path => {
-      if (path === 'work-snapshot') return call(credentials[1].token, 'work-snapshot');
+      if (path.startsWith('work-snapshot')) return call(credentials[1].token, path);
       throw Object.assign(new Error('absent'), { status: 404 });
     }, async () => { throw new Error('no git'); });
     assert.deepEqual((status as any).testQueue, { count: 5, limit: 6, slots: 3 }, 'master status reports test-queue count, limit and slots');

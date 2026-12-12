@@ -48,7 +48,7 @@ async function status(config: MasterConfig, state: DaemonState, work: Work[]) {
   await writeFile(daemonStatePath(config), JSON.stringify(state));
   const { root } = await gitRepo({ label: 'parked-human-not-dispatch-status' });
   const run = async (command: string, args: string[]) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'c'.repeat(40)}\n`;
-  return masterStatusReport(root, config, (async (path: string) => path === 'work-snapshot' ? { work, now: at(now) } : { messages: [] }) as any, run);
+  return masterStatusReport(root, config, (async (path: string) => path.startsWith('work-snapshot') ? { work, now: at(now) } : { messages: [] }) as any, run);
 }
 
 for (const proof of ['integration:parked-human-not-dispatch', 'e2e:parked-human-not-dispatch'])

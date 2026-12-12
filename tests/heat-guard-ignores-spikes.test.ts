@@ -42,7 +42,7 @@ test('e2e:heat-guard-ignores-spikes — with a fixture hwmon whose core spikes b
   await writeFile(daemonStatePath(config), JSON.stringify(state));
   const { root } = await gitRepo({ label: 'heat-guard-spikes-root' });
   const run = async (command: string, args: string[]) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`;
-  const report = await masterStatusReport(root, config, async path => { if (path === 'work-snapshot') return snapshot; throw Object.assign(new Error('absent'), { status: 404 }); }, run);
+  const report = await masterStatusReport(root, config, async path => { if (path.startsWith('work-snapshot')) return snapshot; throw Object.assign(new Error('absent'), { status: 404 }); }, run);
   assert.equal(report.cpuPressure?.celsius, 61, 'master status shows the package sensor averaged over 60 s, not the core\'s 99C spike');
   assert.equal(report.cpuPressure?.waiting, null, 'no launches wait');
 });

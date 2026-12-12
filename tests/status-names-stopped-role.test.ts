@@ -45,7 +45,7 @@ function registry(refusedFor: { master: number; reviewer: number }): AgentRegist
 /** master status over a control plane answering the work snapshot and the registry as this host sees it. */
 async function report(master: MasterConfig, document: AgentRegistry, work: Work[] = []) {
   const api = async (path: string) => {
-    if (path === 'work-snapshot') return { work, now: iso(clock) };
+    if (path.startsWith('work-snapshot')) return { work, now: iso(clock) };
     if (path === `agent-registry?host=${HOST}`) return fleetView(document, clock, HOST);
     throw new Error(`unexpected read ${path}`);
   };
