@@ -35,15 +35,19 @@ test('e2e:map-view-stays-put — the Map stays from above while its 3D code fail
 
     // Every 50 ms the page notes the view drawn, where the map's top edge is and whether the 3D switch is pressed, when any changes.
     await context.addInitScript(() => {
-      const w = window as unknown as { mapSeen: Seen[] };
+      const w = window as unknown as { mapSeen: Seen[]; mapSample?: () => number };
       w.mapSeen = [];
-      setInterval(() => {
+      const sample = () => {
+        const at = Date.now();
         const stage = document.querySelector('[data-map-stage]'), canvas = document.querySelector('[data-map-canvas]');
-        if (!stage || !canvas) return;
-        const now = { at: Date.now(), view: canvas.getAttribute('data-view'), top: Math.round(stage.getBoundingClientRect().top + scrollY), pressed: document.querySelector('[data-map-view="3d"]')?.getAttribute('aria-pressed') ?? null };
+        if (!stage || !canvas) return at;
+        const now = { at, view: canvas.getAttribute('data-view'), top: Math.round(stage.getBoundingClientRect().top + scrollY), pressed: document.querySelector('[data-map-view="3d"]')?.getAttribute('aria-pressed') ?? null };
         const last = w.mapSeen.at(-1);
         if (!last || last.view !== now.view || last.top !== now.top || last.pressed !== now.pressed) w.mapSeen.push(now);
-      }, 50);
+        return at;
+      };
+      w.mapSample = sample;
+      setInterval(sample, 50);
     });
 
     // The 3D code fails for its first 70 seconds, answered 404 and dropped by turns; every ask is timed.
@@ -74,7 +78,8 @@ test('e2e:map-view-stays-put — the Map stays from above while its 3D code fail
     // GY-5746: on a loaded host the browser grants WebGL only some seconds after the Map opens (GY-5293: the Map asks each second meanwhile); the code is asked for once it has, and this case starts there. The rest needs its 122 s of asks after that, inside the test's 330 s.
     await expect.poll(() => asked.length, { message: 'the browser granted WebGL and the Map asked for its 3D code', timeout: 60_000 }).toBeGreaterThan(0);
     await expect(page.locator('[data-map-fallback]')).toHaveText('The 3D view could not load yet, so the map is shown from above.');
-    const watched = Date.now();
+    // Sample once after [data-map-who] has left so the watch window opens on the settled stage position instead of a stale 50 ms tick.
+    const watched = await page.evaluate(() => (window as unknown as { mapSample: () => number }).mapSample() + 1);
 
     // It loads at the ask after 70 seconds: the Map switches to 3D then.
     await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible({ timeout: 150_000 });
