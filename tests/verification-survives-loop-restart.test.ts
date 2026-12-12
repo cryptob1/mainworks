@@ -12,6 +12,11 @@ import { runWorkerVerification } from '../src/merge-writer/worker-verification.j
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { completeCommand } from '../src/cli/complete.js';
 import { requestWorkerVerification } from '../src/cli/worker-verification.js';
+import { createContext } from '../src/cli/context.js';
+import { checkCommand } from '../src/cli/check.js';
+import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
+import { spawnSync } from 'node:child_process';
+import { patchEnv } from './helpers/env.js';
 import type { CliContext } from '../src/cli/context.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { listen } from './helpers/http-server.js';
@@ -45,9 +50,16 @@ test('integration:restart-required', () => assert.equal(answer, 42));
   const master = { id: 'master', role: 'operator-agent' as const, token: 'master-test-token', scope: { workItems: ['*'], repositories: ['owner/project'] } };
   engine.principals = [operator, worker, host, peer, master];
   let work = await lifecycle(engine, operator, { type: 'chore', title: 'Survives loop restart', criteria: [{ id: 'AC-1', text: 'Required validation', proofs: ['integration:restart-required', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: root, branch: 'mainworks/restart' } });
-  const { url: serverUrl, close } = await listen(server(engine, [worker, host, peer, master]));
-  t.after(close);
-  const url = serverUrl;
+  // GY-5811: one control-plane process; `restart` stops it and starts a new one, with its own engine, on the same port.
+  const credentials = [worker, host, peer, master];
+  let plane = await listen(server(engine, credentials));
+  const url = plane.url, port = plane.port;
+  t.after(() => plane.close());
+  const restart = async () => {
+    await plane.close();
+    const next = new Engine(store, 600, 'owner/project'); next.gitRunner = gitRunnerFor(root); next.principals = engine.principals;
+    plane = await listen(server(next, credentials), port);
+  };
   const api = async (path: string, body?: unknown, token = host.token) => {
     const result = await request(url, token, path, { body });
     if (result.status >= 300) throw new Error(`${result.status}: ${JSON.stringify(result.body)}`);
@@ -56,36 +68,32 @@ test('integration:restart-required', () => assert.equal(answer, 42));
   const start = () => api(`work/${work.id}/worker-verification`, { head, epoch: 1, mode: 'verify' }, worker.token).then(value => ({ value, error: null }), error => ({ value: null, error }));
   const pending = async (token = host.token) => (await api('work-snapshot', undefined, token)).workerVerifications;
   const result = { record: { key: work.key, head, clean: true, at: new Date().toISOString(), ran: [], outstanding: [] }, rerun: { flaked: [], baseFailures: [] } };
-  return { root, git, head, work, store, api, start, pending, result, worker, host, peer, master };
+  return { root, git, head, work, store, api, start, pending, result, worker, host, peer, master, url, restart };
 }
 
-test('integration:verification-survives-loop-restart — a restarted pump rejects abandoned work and stale replies cannot settle its retry', async t => {
+test('integration:verification-survives-loop-restart — a restarted loop runs the verification its predecessor held again in its place and returns its real verdict', async t => {
   const f = await fixture(t);
   const old = workerVerificationPump(f.root, () => 'test', f.api, () => f.root);
   await old(); // Initialize the old loop before a request is assigned.
-  const abandoned = f.start();
+  const waiting = f.start();
   await until(async () => (await f.pending()).length === 1, 'request queued', 2_000, 10);
   const [job] = await f.api('worker-verifications/take', { host: 'test' });
   assert.deepEqual(await f.api('worker-verifications/take', { host: 'test' }), [], 'active work is never taken twice');
-  assert.deepEqual(await f.api('worker-verifications/restart', { host: 'test' }, f.peer.token), { interrupted: 0 });
-  assert.deepEqual(await f.api('worker-verifications/restart', { host: 'other' }), { interrupted: 0 });
+  assert.deepEqual(await f.api('worker-verifications/restart', { host: 'test' }, f.peer.token), { requeued: 0 });
+  assert.deepEqual(await f.api('worker-verifications/restart', { host: 'other' }), { requeued: 0 });
   await assert.rejects(f.api('worker-verifications/restart', { host: 'test' }, f.worker.token), /403/);
-  const restarted = workerVerificationPump(f.root, () => 'test', f.api, () => f.root);
-  await restarted();
-  const interrupted = await abandoned;
-  assert.match(String(interrupted.error), /409.*restart.*retry verify/);
-  assert.match(String(interrupted.error), new RegExp(f.head));
-  assert.equal((await f.store.events(f.work.id)).filter(event => event.kind === 'work.self-verified').length, 0);
-  const retry = f.start();
-  await until(async () => (await f.pending()).length === 1, 'same worker retries', 2_000, 10);
-  const [next] = await f.api('worker-verifications/take', { host: 'test' });
-  assert.notEqual(next.id, job.id);
-  await assert.rejects(f.api('worker-verifications/finish', { id: job.id, result: f.result }), /409/);
+  let runs = 0;
+  const restarted = workerVerificationPump(f.root, () => 'test', f.api, () => f.root, undefined, async (...args) => { runs++; return runWorkerVerification(...args); });
+  await restarted(); // Restarts, then takes the same request again.
+  const { value, error } = await waiting;
+  assert.equal(error, null, String(error));
+  assert.equal(runs, 1);
+  assert.equal(value.record.head, f.head);
+  assert.ok(value.record.ran.some((run: any) => run.proof === 'integration:restart-required' && run.result === 'pass'), JSON.stringify(value.record.ran));
+  await assert.rejects(f.api('worker-verifications/finish', { id: job.id, result: f.result }), /409/, 'a settled run takes no second verdict');
   await assert.rejects(f.api('worker-verifications/progress', { id: job.id, line: 'old reply' }), /409/);
   await restarted(); // Ordinary polling must not repeat restart cleanup.
-  assert.equal((await f.pending()).length, 1);
-  await f.api('worker-verifications/finish', { id: next.id, result: f.result });
-  assert.deepEqual((await retry).value, f.result);
+  assert.equal((await f.pending()).length, 0);
   assert.equal((await f.store.events(f.work.id)).filter(event => event.kind === 'work.self-verified').length, 1);
 });
 
@@ -98,7 +106,7 @@ test('integration:verification-coordinator-status — master and coordinator see
   assert.equal(queued.state, 'queued'); assert.equal(queued.executor, null);
   assert.ok(queued.ageSeconds >= 0); assert.ok(Number.isFinite(Date.parse(queued.requestedAt)));
   // Starting a loop preserves work that has never been assigned.
-  assert.deepEqual(await f.api('worker-verifications/restart', { host: 'test' }), { interrupted: 0 });
+  assert.deepEqual(await f.api('worker-verifications/restart', { host: 'test' }), { requeued: 0 });
   const [job] = await f.api('worker-verifications/take', { host: 'test' });
   await f.api('worker-verifications/progress', { id: job.id, line: 'waiting for a trial slot' });
   for (const token of [f.host.token, f.master.token]) {
@@ -114,13 +122,12 @@ test('integration:verification-coordinator-status — master and coordinator see
   assert.deepEqual(await f.pending(), []);
 });
 
-test('e2e:verification-survives-loop-restart — optional verify retries its preserved head through real validation, then complete submits and leaves independent gates intact', { timeout: 180_000 }, async t => {
+test('e2e:verification-survives-loop-restart — optional verify running when the loop restarts runs again, returns its real verdict, then complete submits and leaves independent gates intact', { timeout: 180_000 }, async t => {
   const f = await fixture(t);
   const printed: any[] = [];
   const context = { args: ['1', '--head', f.head], repositoryRoot: () => f.root,
     api: (path: string, body?: unknown) => f.api(path, body, f.worker.token), print: (value: any) => printed.push(value) } as unknown as CliContext;
-  const startComplete = () => requestWorkerVerification(context, f.work, { mode: 'verify', head: f.head, epoch: 1 }).then(() => null, error => error);
-  const abandoned = startComplete();
+  const completed = requestWorkerVerification(context, f.work, { mode: 'verify', head: f.head, epoch: 1 }).then(() => null, error => error);
   await until(async () => (await f.pending()).length === 1, 'verify queued', 2_000, 10);
   const [old] = await f.api('worker-verifications/take', { host: 'test' });
   let executions = 0;
@@ -129,15 +136,11 @@ test('e2e:verification-survives-loop-restart — optional verify retries its pre
     return runWorkerVerification(...args);
   });
   await restarted();
-  assert.match(String(await abandoned), /restart.*retry verify/);
-  assert.equal(f.git('rev-parse', 'HEAD'), f.head);
-  const completed = startComplete();
-  await until(async () => (await f.pending()).length === 1, 'retry queued', 2_000, 10);
-  await restarted();
-  await assert.rejects(f.api('worker-verifications/finish', { id: old.id, result: f.result }), /409/);
   const completionError = await completed;
   if (completionError) throw completionError;
+  assert.equal(f.git('rev-parse', 'HEAD'), f.head);
   assert.equal(executions, 1);
+  await assert.rejects(f.api('worker-verifications/finish', { id: old.id, result: f.result }), /409/);
   await completeCommand.run(context, f.work);
   const recorded = (await f.store.list()).find(work => work.id === f.work.id)!;
   assert.equal(recorded.candidate?.sha, f.head); assert.equal(recorded.submission?.epoch, 1);
@@ -149,4 +152,41 @@ test('e2e:verification-survives-loop-restart — optional verify retries its pre
   const ran = records[0]!.payload.details.record.ran;
   assert.ok(ran.some((run: any) => run.proof === 'integration:restart-required' && run.result === 'pass' && run.executed > 0), JSON.stringify(ran));
   assert.equal(printed.length, 1);
+});
+
+test('e2e:verification-survives-loop-restart — a Builder trial check running when the control plane restarts is adopted, and the waiting check trial receives its real verdict', { timeout: 180_000 }, async t => {
+  const f = await fixture(t);
+  patchEnv({ MAINWORKS_URL: f.url, MAINWORKS_TOKEN: f.worker.token, MAINWORKS_TOKEN_FILE: undefined, MAINWORKS_REPOSITORY_ROOT: f.root }, t);
+  // The build machine runs the head's real tests; it finishes only once the control plane has restarted under it.
+  let finish!: () => void;
+  const restarted = new Promise<void>(resolve => { finish = resolve; });
+  const trial = async ({ root, head, onHost }: Parameters<typeof runBuilderTrial>[0]) => {
+    onHost?.('ci@build-1');
+    await restarted;
+    const run = spawnSync(process.execPath, ['--test', 'tests/required.test.ts'], { cwd: root, encoding: 'utf8' });
+    return { head, host: 'build-1', passed: run.status === 0, failures: run.status === 0 ? [] : ['tests/required.test.ts'], output: run.stdout };
+  };
+  const loop = workerVerificationPump(f.root, () => 'test', f.api, () => f.root, undefined, undefined, trial);
+  await loop();
+  const printed: string[] = [];
+  t.mock.method(console, 'log', (line: string) => { printed.push(line); });
+  const context = await createContext('check', 'trial', [f.work.key], false);
+  const checking = checkCommand.run(context).then(() => null, error => error);
+  await until(async () => (await f.pending()).length === 1, 'trial check queued', 5_000, 20);
+  await loop();
+  await until(async () => (await f.pending())[0]?.host === 'build-1', 'build machine started the check', 5_000, 20).catch(async error => { throw new Error(JSON.stringify(await f.pending()), { cause: error }); });
+  await f.restart();
+  await until(async () => (await f.pending().catch(() => []))[0]?.state === 'running', 'the new control plane adopted the running check', 5_000, 20);
+  finish();
+  const error = await checking;
+  if (error) throw error;
+  t.mock.restoreAll();
+  const output = printed.join('\n');
+  assert.match(output, /trial check passed on [0-9a-f]{12} on build-1/);
+  assert.doesNotMatch(output, /interrupted/);
+  assert.equal(process.exitCode ?? 0, 0);
+  const status = await f.api(`work/${f.work.key}`, undefined, f.worker.token);
+  assert.equal(status.passedTrialCheck?.head, f.head);
+  assert.equal(status.builderChecks.length, 1);
+  assert.equal(status.builderChecks[0].outcome, 'pass'); assert.equal(status.builderChecks[0].host, 'build-1');
 });

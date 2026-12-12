@@ -92,7 +92,7 @@ export async function dispatchWorkerVerification<R extends Result = WorkerVerifi
       if (first === 'requeued') continue;
       if (first !== 'started') return first as R;
       let timer: NodeJS.Timeout | undefined;
-      const limit = new Promise<'timeout'>(yes => { timer = setTimeout(() => yes('timeout'), verificationQueue.waitMs); });
+      const limit = new Promise<'timeout'>(yes => { timer = setTimeout(() => yes('timeout'), verificationQueue.waitMs).unref(); });
       const next = await Promise.race([joined.result, limit, requeued.then(() => 'requeued' as const)]).finally(() => clearTimeout(timer));
       if (next === 'timeout') throw new Refusal('Host worker verification timed out', 504);
       if (next !== 'requeued') return next as R;
