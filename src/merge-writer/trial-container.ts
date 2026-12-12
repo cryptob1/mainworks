@@ -263,6 +263,8 @@ export async function containerTrialE2e(input: {
   signal?: AbortSignal;
   /** GY-4951: ready build machines whose lanes take the cases' independent command steps: the runner relays each step here, and `step` runs it there. */
   stepHosts?: readonly { name: string; slots: number; step: (command: string, timeoutMs: number) => Promise<LaneAnswer> }[];
+  /** GY-5810: the launcher's stderr, so a container start's wait reaches the trial's step. */
+  onStderr?: (chunk: string) => void;
 }): Promise<TrialE2eCase[]> {
   const holds = async (path: string) => {
     try { execFileSync('git', ['-C', input.worktree, 'cat-file', '-e', input.mergeSha + ':' + path], { stdio: 'ignore' }); return true; }
@@ -355,7 +357,7 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
       try {
         output = String(await input.run('node', ['--import', `${trialHarness}/node_modules/tsx/dist/loader.mjs`, script], {
           cwd: input.worktree, env: input.env, timeoutMs: left(), heldMs: () => heldMs + (heldSince === null ? 0 : Date.now() - heldSince), wrapper, input: `${nonce}\n`,
-          signal: silenceAbort.signal, group: true, onStdout: noteStream(), onStderr: noteStream(),
+          signal: silenceAbort.signal, group: true, onStdout: noteStream(), onStderr: (notes => (chunk: string) => { notes(chunk); input.onStderr?.(chunk); })(noteStream()),
         }));
       } catch (error) {
         if (silentCause) return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: silentCause! }));

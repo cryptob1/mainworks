@@ -150,7 +150,7 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
     const keptOverlays: [string, string][] = a.kept ? [[await mkdtemp(join(a.checkout!.directory, 'state-')), join(a.kept, '.mainworks')]] : [];
     if (a.kept) await mkdir(join(a.kept, '.mainworks'), { recursive: true });
     a.boundary = trialContainerBoundary([a.checkout!.directory, a.place, a.kept, a.temporary, a.home], [...trialContainerDependencies(a.input.root), ...(a.warm ? [a.warm] : [])], Date.now() + a.remaining(), { ...await trialLoad(a.input.root, trialStartWho(a.input.key, a.input.sweep), a.cpu.cores(), a.input.cores ?? availableParallelism()),
-      owner: trialStartOwner(a.input.root, a.input.mergeSha), holder: `${a.input.key === gateTrialKey ? (a.input.sweep ? 'sweep' : 'release check') : 'merge trial'} ${a.input.mergeSha.slice(0, 12)}` }, chosen ?? undefined, keptOverlays);
+      owner: trialStartOwner(a.input.root, a.input.mergeSha), holder: `${a.input.key === gateTrialKey ? (a.input.sweep ? 'sweep' : 'release check') : 'merge trial'} ${a.input.mergeSha.slice(0, 12)}`, ...(a.input.sweep ? { sweep: true } : {}) }, chosen ?? undefined, keptOverlays);
     a.wrapper = a.boundary(); a.unqueued = a.boundary(undefined, false); a.runImage = chosen ?? undefined;
   };
   const prepareRemote = async (): Promise<TrialRun | boolean> => {

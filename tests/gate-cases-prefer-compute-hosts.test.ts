@@ -50,7 +50,7 @@ test(`${proof} — a release check puts every hostable case on a ready compute h
   const { held } = await slotsWithSweepLane('gy-5810-lane-slots');
   try {
     for (const [lead, busy] of [['at its cores', 8], ['under its cores', 0]] as const) {
-      const ran = await fixture.trial(undefined, ['e2e:smoke', 'e2e:alpha', 'e2e:delta'], () => ({}), { key: gateTrialKey, e2eOnly: true, thisMachine: { busy } });
+      const ran = await fixture.trial([], ['e2e:smoke', 'e2e:alpha', 'e2e:delta'], () => ({}), { key: gateTrialKey, e2eOnly: true, thisMachine: { busy } });
       assert.deepEqual(where(ran), { 'e2e:smoke': ['a'], 'e2e:alpha': ['a'], 'e2e:delta': [] },
         `with the Lead ${lead}, every hostable case ran on ${hostTarget} and the secret-declaring case never did\n${JSON.stringify(ran.result.e2e)}\n${ran.result.logTail}`);
       const commands = (await fixture.commands(hostTarget)).join('\n');
@@ -60,16 +60,17 @@ test(`${proof} — a release check puts every hostable case on a ready compute h
   } finally { held.release(); }
 });
 
-test(`${proof} — with sweeps occupying the gate's half of the container slots, the release check starts its first container within one loop cycle`, { timeout: 120_000 }, async () => {
+test(`${proof} — with sweeps trying to take every container slot, they hold none of the release check's half and it starts its first container within one loop cycle`, { timeout: 120_000 }, async () => {
   const host = await trialDockerHost('gy-5810-sweep-cap');
-  const cap = 4, sweeps = 2;
+  const cap = 4, sweeps = 4, half = 2;
   try {
-    for (let index = 0; index < sweeps; index++) {
-      host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap, holder: `sweep ${index + 1}`, pollSeconds: 0.05 }));
-    }
-    await until(async () => await host.started() === sweeps, 'both sweeps hold their slots', 15_000, 50);
+    const launched = Array.from({ length: sweeps }, (_, index) =>
+      host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap, holder: `sweep ${index + 1}`, sweep: true, pollSeconds: 0.05 })));
+    await until(() => launched.filter(sweep => sweep.said().includes('waiting')).length === sweeps - half, 'the sweeps past the merge half wait', 15_000, 50);
+    assert.equal(await host.started(), half, 'the sweeps hold only the merge trials\' half');
+    assert.match(launched.map(sweep => sweep.said()).join('\n'), /waiting: the release check keeps 2 of the 4 trial containers \(held by sweep \d; sweep \d\)/);
     const at = Date.now(), release = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, false)], { cap, holder: 'release check tip', pollSeconds: 0.05 }));
-    await until(async () => await host.started() === sweeps + 1, 'the release check starts in the free half while the sweeps run', 5_000, 50);
+    await until(async () => await host.started() === half + 1, 'the release check starts while the sweeps run', 5_000, 50);
     assert.ok(Date.now() - at < 1_000, `the release check starts within a loop cycle, not after a sweep: ${Date.now() - at} ms`);
     assert.doesNotMatch(release.said(), /waiting/, 'it never waits on the sweeps');
   } finally { await host.close(); }
@@ -78,11 +79,11 @@ test(`${proof} — with sweeps occupying the gate's half of the container slots,
 test(`${proof} — a release check queued behind a running sweep starts ahead of the queued sweep and its wait names the real holder`, { timeout: 120_000 }, async () => {
   const host = await trialDockerHost('gy-5810-sweep-priority');
   try {
-    const running = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap: 1, holder: 'sweep 7', pollSeconds: 0.05 }));
+    const running = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap: 1, holder: 'sweep 7', sweep: true, pollSeconds: 0.05 }));
     await until(async () => await host.started() === 1, 'the sweep holds the only slot', 15_000, 50);
     const release = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, false)], { cap: 1, holder: 'release check 42', pollSeconds: 0.05 }));
     await until(() => release.said().includes('waiting: the machine-wide cap of 1 trial containers is reached (held by sweep 7)'), 'the release check names the sweep it waits for', 15_000, 50);
-    const queued = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap: 1, holder: 'sweep 8', pollSeconds: 0.05 }));
+    const queued = host.launch(host.load(trialStartOrder[trialStartWho(gateTrialKey, true)], { cap: 1, holder: 'sweep 8', sweep: true, pollSeconds: 0.05 }));
     await until(() => queued.said().includes('waiting'), 'the second sweep queues behind', 15_000, 50);
     await host.end(running.child);
     await until(() => release.said().includes('starting'), 'the freed slot goes to the release check', 15_000, 50);

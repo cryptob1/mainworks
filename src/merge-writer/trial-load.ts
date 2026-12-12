@@ -73,7 +73,7 @@ export const trialStartWho = (key: string | undefined, sweep: boolean | undefine
 export const trialPressureBoundSeconds = 10 * 60;
 
 /** What the launcher reads to admit a container. `slots` is per machine, not per install: any install's containers load the same CPUs. */
-export interface TrialLoad { slots: string; cap: number; order: number; /** GY-3444: Docker --cpu-shares, set for the gate alone; GY-4929: also for a trial's e2e containers (e2eTrialLoad here, run-e2e in the host helper). */ cpuShares?: number; /** GY-3444: the gate's cap while the CPU is hot: it starts within it instead of waiting on heat. */ hotCap?: number; /** GY-3474: whose start this is — the install root and commit — written into its wait marker, so the gate counts its own check's wait alone. */ owner?: string; /** GY-5810: the name a waiting start shows for this holder (a release check, a sweep, a merge trial): the real holder of the slot it waits for. */ holder?: string; hotCelsius: number; /** GY-4255: explicit per-host heat limit override from the host list; overrides the per-CPU limit. */ hotCelsiusOverride?: number; floorBytes: number; hwmon: string; /** GY-4348: /proc/meminfo path override for tests. */ meminfo?: string; /** GY-4348: /proc/pressure/memory path override for tests. */ memoryPressure?: string; pressureBoundSeconds: number; /** Retry interval in seconds while waiting; defaults to 0.2 (GY-4333: a start waiting on the cap began up to 1 s after a slot freed). */ pollSeconds?: number }
+export interface TrialLoad { slots: string; cap: number; order: number; /** GY-3444: Docker --cpu-shares, set for the gate alone; GY-4929: also for a trial's e2e containers (e2eTrialLoad here, run-e2e in the host helper). */ cpuShares?: number; /** GY-3444: the gate's cap while the CPU is hot: it starts within it instead of waiting on heat. */ hotCap?: number; /** GY-3474: whose start this is — the install root and commit — written into its wait marker, so the gate counts its own check's wait alone. */ owner?: string; /** GY-5810: the name a waiting start shows for this holder (a release check, a sweep, a merge trial): the real holder of the slot it waits for. */ holder?: string; /** GY-5810: a post-verify sweep's start: it never takes the release check's half of the slots, so a release check always finds one free. */ sweep?: boolean; hotCelsius: number; /** GY-4255: explicit per-host heat limit override from the host list; overrides the per-CPU limit. */ hotCelsiusOverride?: number; floorBytes: number; hwmon: string; /** GY-4348: /proc/meminfo path override for tests. */ meminfo?: string; /** GY-4348: /proc/pressure/memory path override for tests. */ memoryPressure?: string; pressureBoundSeconds: number; /** Retry interval in seconds while waiting; defaults to 0.2 (GY-4333: a start waiting on the cap began up to 1 s after a slot freed). */ pollSeconds?: number }
 
 /** The load of one start for `root`'s install; `run.diskFloorGb` is the one setting it reads. */
 const hostCpu = trialCpuMonitor();
@@ -205,6 +205,7 @@ def take_slot():
         occupied = 0
         gate_occupied = 0
         holders = []
+        orders = []
         gate_holders = []
         for name in sorted(names):
             fd = locked(name, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -212,6 +213,7 @@ def take_slot():
                 occupied += 1
                 order, holder = slot_parts(name)
                 holders.append(holder)
+                orders.append(order)
                 if order == '0':
                     gate_occupied += 1
                     gate_holders.append(holder)
@@ -236,6 +238,11 @@ def take_slot():
                     os.close(spare)
                 return None, 'an earlier start is waiting'
             os.close(probe)
+        if load.get('sweep') and allowed >= 2 and occupied - gate_occupied >= allowed - gate_limit:
+            # GY-5810: a sweep queues in the merge trials' half: the release check's half stays free for its next start.
+            if spare is not None:
+                os.close(spare)
+            return None, 'the release check keeps ' + str(gate_limit) + ' of the ' + str(allowed) + ' trial containers' + held_by([holder for holder, order in zip(holders, orders) if order != '0'])
         if occupied < allowed and spare is not None:
             os.ftruncate(spare, 0)
             os.lseek(spare, 0, os.SEEK_SET)
@@ -316,6 +323,11 @@ def admit():
 `;
 
 /** The launcher's own lines from `chunks` of its stderr, each passed to `line` as it arrives (GY-3332): what a waiting start shows its caller. */
+/** GY-5810: a container start's wait, naming the holders it waits for, becomes the trial's step; its start puts back the step it waited in. */
+export const containerWaitSteps = (onStep: ((step: string) => void) | undefined, step: () => string) => launcherLines(line => {
+  if (line.startsWith('waiting: ')) onStep?.(`waiting for a trial container: ${line.slice('waiting: '.length)}`);
+  else if (line === 'starting') onStep?.(step());
+});
 export function launcherLines(line: (text: string) => void): (chunk: string) => void {
   let rest = '';
   return chunk => {
