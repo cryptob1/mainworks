@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { type CliCommand } from './registry.js';
 import { checkoutRoot } from './context.js';
+import { printBuilderTrial, requestBuilderTrial } from './check.js';
 import { checkRelativeImports } from './relative-imports.js';
 import { changeBase, selfVerification } from './verify.js';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
@@ -607,8 +608,22 @@ export const completeCommand: CliCommand = {
     const owner = status?.owner ? { name: String(status.owner.name), email: String(status.owner.email) } : undefined;
     const claimOwner = work.lastAssignment?.epoch === body.epoch ? work.lastAssignment.checkInOwner : null;
     await completePreflight(root, work, body.head, { baseBranch, owner, claimOwner });
+    // GY-5823: the build gate wants a passing trial check on the submitted head; complete runs the one check trial runs when none is recorded there.
+    if (work.passedTrialCheck?.head !== body.head) {
+      console.error(`mainworks: no passing trial check on ${body.head.slice(0, 12)} yet; running check trial before submitting`);
+      const trial = await requestBuilderTrial(context, work, { epoch: body.epoch, head: body.head });
+      printBuilderTrial(trial, console.error);
+      if (trial.head !== body.head)
+        throw new Error(`complete refused: the trial check ran on ${trial.head.slice(0, 12)}, not ${body.head.slice(0, 12)}; check out the head you submit and complete again`);
+      if (!trial.passed)
+        throw new Error(`complete refused: the trial check failed on ${body.head.slice(0, 12)}; fix each failure above on a new commit and complete again`);
+    }
     let verification: Awaited<ReturnType<typeof selfVerification>> | { state: 'unavailable'; reason: string };
     try { verification = await selfVerification(root, work.key); } catch (error: any) { verification = { state: 'unavailable', reason: `the worktree could not be read: ${error.message}` }; }
+    // A previous pass can also become stale while preflight runs.
+    const currentHead = worktreeHead(root);
+    if (currentHead !== body.head)
+      throw new Error(`complete refused: HEAD changed from ${body.head.slice(0, 12)} to ${currentHead.slice(0, 12)}. Run complete again on the new head.`);
     const submitted = await submitUntilAnswered(() => submitThroughPause(() => context.api(`work/${work.id}/submit`, body, requestId)));
     context.print({ ...submitted, selfVerification: verification });
   },

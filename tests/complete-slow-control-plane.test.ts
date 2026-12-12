@@ -45,7 +45,7 @@ async function slowPlane(head: string, first: { answerAfterMs: number } | { appl
     const send = (body: unknown) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.url === '/healthz') return send({});
     let raw = ''; for await (const chunk of req) raw += chunk;
-    if (req.method === 'GET' && req.url === '/api/work/GY-1') return send(work);
+    if (req.method === 'GET' && req.url === '/api/work/GY-1') return send({ ...work, passedTrialCheck: { head } });
     if (req.method === 'POST' && req.url === '/api/work/id-1/submit') {
       const key = req.headers['idempotency-key'];
       submissions.push({ key: key as string | undefined, body: JSON.parse(raw) });

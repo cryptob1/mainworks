@@ -108,7 +108,7 @@ test('unit:complete-preflight-refuses-what-the-trial-would — refuses missing p
       'tests/a.test.ts': "import { test } from 'node:test';\ntest('unit:clean-proof — works', () => {});\n",
       'e2e/cases/clean-case.json': JSON.stringify({ id: 'clean-case', title: 'Clean case', target: 'any', steps: [{ kind: 'command', run: 'true' }] }) + '\n',
     });
-    const work = workFixture({ id: 'id-5', key: 'GY-5', criteria: [{ id: 'AC-1', text: 'Unit', proofs: ['unit:clean-proof'] }, { id: 'AC-2', text: 'E2E', proofs: ['e2e:clean-case'] }] });
+    const work = workFixture({ id: 'id-5', key: 'GY-5', criteria: [{ id: 'AC-1', text: 'Unit', proofs: ['unit:clean-proof'] }, { id: 'AC-2', text: 'E2E', proofs: ['e2e:clean-case'] }], passedTrialCheck: { head, host: 'fixture', at: new Date().toISOString() } });
     const { context, calls } = stubContext(root, head);
     const started = performance.now();
     await completeCommand.run(context, work as never);
