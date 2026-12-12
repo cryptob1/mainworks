@@ -22,8 +22,7 @@ import type { Engine } from '../src/engine.js';
 import type { Work } from '../src/model.js';
 
 // GY-5187: Builder `verify GY-N` runs and Builder sessions' `npm run test:affected` runs use a ready
-// test machine when the Lead machine is at or over its cores, and run here below its cores or with no
-// free test machine, reporting as before. A proof the repository's own runner counts (vitest, pytest)
+// test machine whatever the Lead machine's load (GY-5749), and run here with no free test machine, reporting as before. A proof the repository's own runner counts (vitest, pytest)
 // is counted from the report that runner writes on the test machine, which this machine cannot read.
 
 const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
@@ -109,7 +108,7 @@ async function verifyWorld(t: { after(fn: () => unknown): unknown }, label: stri
   return { repository, hosts, slots, answers, label: `worker verification ${work.key}`, commit, runVerify };
 }
 
-test('e2e:verification-uses-remote-hosts — verify GY-N runs on a ready test machine at or over cores and here below cores or without a free test machine (GY-5187)', { timeout: 600_000 }, async t => {
+test('e2e:verification-uses-remote-hosts — verify GY-N runs on a ready test machine whatever the lead host load and here without a free test machine (GY-5187, GY-5749)', { timeout: 600_000 }, async t => {
   const world = await verifyWorld(t, 'verify-gy-machine', 'integration:verify-remote',
     { 'package.json': JSON.stringify({ name: 'fixture', type: 'module' }), 'package-lock.json': lockText, 'src.mjs': 'export const fixed = false;\n' }, '6187');
   const { repository, slots, answers, label } = world;
@@ -144,14 +143,14 @@ test('integration:verify-remote — records where it ran', () => {
   assert.ok(remote.ran.every(entry => entry.holders.includes(`${label}@${build}`)), `verify holds the test machine slot while running: ${JSON.stringify(remote.ran)}`);
   assert.deepEqual(heldSlots(slots), [], 'slot is released after verify');
 
-  // Below cores (4 on 24): runs here, taking no test machine slot.
+  // Below cores (4 on 24): GY-5749 still sends it to the free test machine.
   await writeFile(join(repository, 'tests/verify-remote.test.mjs'), proofTest(true) + '// second head\n');
   world.commit('second passing head');
   const cool = await runVerify(4, 1);
   assert.equal(cool.status, 0);
   assert.equal(cool.record.ran[0].result, 'pass');
-  assert.deepEqual([...new Set(cool.ran.map(entry => entry.where))], ['here'], `below cores verify runs here: ${JSON.stringify(cool.ran)}`);
-  assert.ok(cool.ran.every(entry => !entry.holders.some(holder => holder.endsWith(`@${build}`))), 'below cores takes no test machine slot');
+  assert.deepEqual([...new Set(cool.ran.map(entry => entry.where))], ['host-a'], `GY-5749: below cores verify still runs on host-a: ${JSON.stringify(cool.ran)}`);
+  assert.deepEqual(heldSlots(slots), [], 'slot is released after verify');
 
   // Above cores with a failing proof on HEAD: runs on host-a, exits non-zero, reports fail, frees slot.
   await writeFile(join(repository, 'tests/verify-remote.test.mjs'), proofTest(false));
@@ -225,7 +224,7 @@ test('${title}', () => { expect(fixed).toBe(true); });
   assert.deepEqual(heldSlots(slots), [], 'slot is released after failing verify');
 });
 
-test('e2e:verification-uses-remote-hosts — Builder session npm run test:affected runs on a ready test machine at or over cores and here below cores or without a free test machine (GY-5187)', { timeout: 600_000 }, async t => {
+test('e2e:verification-uses-remote-hosts — Builder session npm run test:affected runs on a ready test machine whatever the lead host load and here without a free test machine (GY-5187, GY-5749)', { timeout: 600_000 }, async t => {
   const warmTag = warmImageTag(imageDigest, warmLockHash(lockText), '0'.repeat(40));
   const images = { [image]: imageDigest, [warmTag]: `sha256:${'7187'.repeat(16)}` };
   const hosts = await shardHosts('session-affected-machine', ['host-a'], images);
@@ -304,12 +303,12 @@ process.exitCode = await runOnComputeHosts({ root, files, command }) ?? await ru
   assert.deepEqual(failed.ran.map(entry => [entry.file, entry.where]), [['tests/fails.test.ts', 'host-a']]);
   assert.deepEqual(heldSlots(slots), [], 'slot is released on failure');
 
-  // Below cores (4 on 24): runs here, taking no test machine slot.
+  // Below cores (4 on 24): GY-5749 still sends it to the free test machine.
   const cool = await runAffected(4, 1, ['tests/pass.test.ts']);
   assert.equal(cool.status, 0, cool.out);
   assert.match(cool.out, /ok tests\/pass\.test\.ts/);
-  assert.deepEqual(cool.ran.map(entry => [entry.file, entry.where]), [['tests/pass.test.ts', 'here']], `below cores test:affected runs here: ${JSON.stringify(cool.ran)}`);
-  assert.ok(cool.ran[0]!.holders.every(holder => !holder.endsWith(`@${build}`)), 'below cores takes no test machine slot');
+  assert.deepEqual(cool.ran.map(entry => [entry.file, entry.where]), [['tests/pass.test.ts', 'host-a']], `below cores test:affected still runs on host-a: ${JSON.stringify(cool.ran)}`);
+  assert.deepEqual(heldSlots(slots), [], 'slot is released when npm exits');
 
   // Above cores with test machine full (16 of 16) or away: runs here, taking no test machine slot.
   const full = await runAffected(64, 16, ['tests/pass.test.ts']);

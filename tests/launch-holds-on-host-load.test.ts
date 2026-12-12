@@ -29,7 +29,7 @@ import { until } from './helpers/until.js';
 
 const proof = 'e2e:launch-holds-on-host-load';
 const harness = cpuDispatchHarness({ label: 'launch-holds-on-host-load', proof, e2eProof: proof, repository: 'owner/host-load' });
-const swapText = (usedMb: number) => `MemTotal: 16384000 kB\nSwapTotal: 8388608 kB\nSwapFree: ${8388608 - usedMb * 1024} kB\n`;
+const swapText = (usedMb: number) => `MemTotal: 16384000 kB\nMemAvailable: 1048576 kB\nSwapTotal: 8388608 kB\nSwapFree: ${8388608 - usedMb * 1024} kB\n`;
 const loadText = (load5: number) => `0.20 ${load5.toFixed(2)} 0.30 1/100 1\n`;
 const t0 = Date.parse('2026-12-10T12:00:00Z');
 
@@ -43,8 +43,8 @@ test(`${proof} — a 5-minute load above twice the cores holds new sessions and 
   const cycle = async () => { clock += 60_000; await runCycle(config, state, daemon, () => clock, undefined, line => log.push(line)); await mergeWriterIdle(state); };
 
   await cycle();
-  assert.deepEqual(seen.dispatched, [], 'a load above twice the cores launches no Builder');
-  assert.deepEqual(seen.ticks, ['New sessions held: load 24.8 on 8 cores'], 'the dispatcher holds its reviewer and producer launches on the same line');
+  assert.deepEqual(seen.dispatched, [], 'a load above twice the cores launches no Builder on the lead host');
+  assert.deepEqual(seen.ticks, [undefined], 'GY-5749: the hold stops only launches on the lead host, so the dispatcher itself is not held');
   assert.equal(seen.closed.length, 0, 'the session already running is untouched');
   const running = (await harness.reload(runningItem.id)).sessions ?? [];
   assert.equal(running.at(-1)?.state, 'running', 'the session already running stays running');
@@ -85,7 +85,7 @@ test(`${proof} — swap use grown in the last 5 minutes holds new sessions and s
   usedMb = 100;
   await cycle();
   assert.deepEqual(seen.dispatched, [], 'growing swap launches no Builder');
-  assert.deepEqual(seen.ticks, [undefined, 'New sessions held: swap growing'], 'the dispatcher holds its reviewer and producer launches');
+  assert.deepEqual(seen.ticks, [undefined, undefined], 'GY-5749: the hold stops only launches on the lead host, so the dispatcher itself is not held');
   let report = await harness.status(config, state);
   assert.equal(report.cpuPressure?.waiting, 'New sessions held: swap growing', 'lead status says swap growing');
   assert.equal(overviewBottleneck({ cpu: { hold: report.cpuPressure?.waiting } } as any, [], clock)?.title, 'New sessions held: swap growing', 'the Overview banner says swap growing');

@@ -4,6 +4,7 @@ import { cpus, hostname, loadavg } from 'node:os';
 import type { FlakeBurstMachine } from './model/flake-burst.js';
 import { machineName } from './model/machine-load.js';
 import { trialAssertionBound } from './model/merge-ledger.js';
+import { neverRan } from './merge-writer/e2e-trial.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
 import {
@@ -55,8 +56,13 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   if (ports.seen?.loads) for (const check of rerun) delete ports.seen.loads[check];
   const again = rerun.length ? await ports.run!(newest, rerun, [], gateLimitMs, undefined, undefined, true).catch(() => { rerunCompleted = false; return rerun; }) : [];
   const defaultRerunLoad = rerun.length && rerunCompleted ? hostLoadFor(undefined, ports.machines?.()) : null;
-  const cleared = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !cleared.includes(check));
-  const flaked = newest === verified ? cleared : [];
+  // GY-5808: a case the run never started (its budget ran out) failed nothing of its own, so it is no failure and no
+  // flake; when the rerun did start it and failed, the rerun's own step names the failure that is filed.
+  const rerunDetail = (check: string) => ports.seen?.failures?.[`${newest} ${check}`]?.detail ?? null;
+  const failureDetail = (check: string) => neverRan(found[check]) ? rerunDetail(check) ?? found[check] : found[check];
+  const unrun = new Set(firstFailed.filter(check => neverRan(failureDetail(check))));
+  const cleared = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !cleared.includes(check) && !unrun.has(check));
+  const flaked = (newest === verified ? cleared : []).filter(check => !unrun.has(check));
   record.flakes = pushBounded(record.flakes, flaked.map(check => ({ file: check.startsWith('test:') ? check.slice(5) : check, tip: verified, at, assertion: found[check]?.slice(0, trialAssertionBound) ?? null })), 200);
   const fmtLoad = (reading: HostLoad, withCores = true) =>
     reading.load === null ? 'unknown' : `${reading.load.toFixed(1)}${withCores && reading.cores !== null ? ` on ${reading.cores} cores` : ''}`;
@@ -73,7 +79,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   const slowOnboarding = onboarding && onboardingFailure(onboarding), details = slowOnboarding ? { ...found, [onboardingCheck]: slowOnboarding } : found;
   const failed = [...new Set([...checks, ...previewCases.filter(run => run.verdict !== 'passed').map(run => `e2e:${run.case}`), ...(slowOnboarding ? [onboardingCheck] : [])])];
   // A sweep adds its failures to the daily run's; the daily run replaces them all.
-  record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: details[check]?.slice(0, trialAssertionBound) ?? null, at }])) };
+  record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: (check === onboardingCheck ? details[check] : failureDetail(check))?.slice(0, trialAssertionBound) ?? null, at }])) };
   // GY-5289: a check this run, or the batch gate that verified this commit, passed on it is no longer failing.
   const gated = record.lastOutcome?.outcome === 'verified' && record.lastOutcome.tip === verified ? Object.entries(record.lastOutcome.cases ?? {}).filter(([, verdict]) => verdict === 'pass').map(([id]) => `e2e:${id}`) : [];
   for (const check of [...passed, ...gated, ...cleared]) if (!failed.includes(check)) delete record.diagnosticFailures[check];

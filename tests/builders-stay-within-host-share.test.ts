@@ -34,8 +34,7 @@ test(`${proof} — builders on a shared host never exceed the session count this
   assert.deepEqual([...new Set(calls)], ['probe'], 'placement only probes the host: no key, helper or setting there is touched');
 });
 
-test(`${proof} — a host whose load leaves its trials no shard room takes no new builder`, async () => {
-  assert.equal(await remoteSessionHost('claude', () => [], (await fixture(8, 6)).run, (await fixture(8, 6)).file), null, '8 cores, 6 busy: no room past cores less two');
-  const roomy = await fixture(8, 5.5);
-  assert.equal(await remoteSessionHost('claude', () => [], roomy.run, roomy.file), shared, '8 cores, 5.5 busy: room left');
+test(`${proof} — GY-5749: a host whose load leaves its trials no shard room still takes a builder under its session count`, async () => {
+  const busy = await fixture(8, 6);
+  assert.equal(await remoteSessionHost('claude', () => [], busy.run, busy.file), shared, '8 cores, 6 busy: load or shard use never turns a builder away');
 });

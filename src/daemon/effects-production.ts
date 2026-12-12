@@ -68,7 +68,7 @@ import { collectUsage } from '../usage-capture.js';
 import { upstreamFiler } from './control-plane.js';
 import { trialRunsDirectory } from '../merge-writer/trial-run.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
-import { mainworksVolumes, measureDiskUseByKind, reclaimMainworksLeftovers, reclaimJobLeftovers, stopOrphanTrialContainers, trialContainerMaxAgeMs } from './disk-headroom.js';
+import { mainworksVolumes, measureDiskUseByKind, reclaimMainworksLeftovers, reclaimJobLeftovers, stopOrphanTrialContainers, sweepTrialCheckouts, trialContainerMaxAgeMs } from './disk-headroom.js';
 import { dataDirectory } from '../install/worktree-root.js';
 import { durableTemporaryRoot, trialCheckoutRoots } from '../merge-writer/trial-environment.js';
 import { installDirectory, readInstallRecord } from '../install/secrets.js';
@@ -220,8 +220,6 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       };
     },
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
-    // GY-5160: an item whose blocker says main already fixes it is closed as `master close` closes it, once per recorded blocker.
-    close: (work, input, idempotencyKey) => asOperatorAgent(`work/${work.id}/close`, input, idempotencyKey),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
     // GY-5021: the coordinator checkout, then the deploy's build clone, which holds the commit it serves.
@@ -286,8 +284,10 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     },
     refreshHostHelper: (host, login) => refreshHostHelper(host, { run, login }),
     stopOrphanTrials: () => stopOrphanTrialContainers(run, trialContainerMaxAgeMs(current().run)),
-    // GY-3188: hourly, so the builder and Docker are not asked every cycle.
-    reclaimJobLeftovers: async () => { if (Date.now() - leftoversSweptAt < 3_600_000) return null; leftoversSweptAt = Date.now(); return reclaimJobLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }); },
+    // GY-5750: every pass takes back the trials folders' checkouts no trial holds (a readdir and a few stats).
+    sweepTrialCheckouts: () => sweepTrialCheckouts(),
+    // GY-3188: hourly, so the builder and Docker are not asked every cycle; the trials folders are swept every pass above.
+    reclaimJobLeftovers: async () => { if (Date.now() - leftoversSweptAt < 3_600_000) return null; leftoversSweptAt = Date.now(); return reclaimJobLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' }, checkouts: [] }); },
     usage: master => collectUsage(root, current(), master),
     // GY-3334: hourly, like the job leftovers: the walk reads /proc and every release copy.
     sweepCliReleases: async () => {
@@ -302,7 +302,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       const directory = installDirectory(installIdFor(current().repository));
       return (await readInstallRecord(directory).catch(() => null))?.provider === 'compose' ? composeServer(join(directory, 'compose'), run) : null;
     },
-    dispatch: (work, profile, _agents, snapshot, launch) => dispatchWork(root, work, profile, { allWork: snapshot.work, observedAt: snapshot.now, coordinatorRoot: deps.coordinatorRoot, headless: deps.headless, capacity: event => mutate(`work/${work.id}/capacity`, event, randomUUID()), leadLoad, ...launch }),
+    dispatch: (work, profile, _agents, snapshot, launch) => dispatchWork(root, work, profile, { allWork: snapshot.work, observedAt: snapshot.now, coordinatorRoot: deps.coordinatorRoot, headless: deps.headless, capacity: event => mutate(`work/${work.id}/capacity`, event, randomUUID()), ...launch }),
     registry: () => fleetRequest(current() as Parameters<typeof fleetRequest>[0], 'agent-registry/document'),
     // GY-3593: the install's caretaker pass, every 30 minutes (daemon/caretaker.ts).
     caretaker: () => runCaretaker(root, current(), { headless: deps.headless, coordinatorRoot: deps.coordinatorRoot }),

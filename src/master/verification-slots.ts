@@ -236,18 +236,21 @@ export const waitStep = (directory: string) => `waiting for a host heavy-job slo
 
 /** GY-3460 / GY-3487: shared FIFO/fair queue of kernel-locked tickets in `queue/` (deploy path tier `0-`, ordinary `1-`; a deploy's ends `-deploy`, GY-4834). */
 export const queueDirectory = (directory: string) => join(directory, 'queue');
-async function enqueue(directory: string, options: AcquireOptions) {
-  const name = `${options.reserved ? 0 : 1}-${String(Date.now()).padStart(15, '0')}-${randomUUID()}${options.drainable ? '-drainable' : ''}${options.reserved === 'deploy' ? '-deploy' : ''}`;
+async function enqueue(directory: string, options: Pick<AcquireOptions, 'reserved' | 'drainable' | 'project'>, tag = '') {
+  const name = `${options.reserved ? 0 : 1}-${String(Date.now()).padStart(15, '0')}-${randomUUID()}${options.drainable ? '-drainable' : ''}${options.reserved === 'deploy' ? '-deploy' : ''}${tag}`;
   const pending = join(directory, `.ticket-${name}`), path = join(queueDirectory(directory), name);
   mkdirSync(queueDirectory(directory), { recursive: true });
   const fd = await placeLocked(pending, pending, path, options.project ?? '', 'heavy-job ticket');
   return { name, leave: () => { rmSync(path, { force: true }); closeSync(fd); } };
 }
-/** The live waiters in queue order, with their projects; a drained job does not hold up others while the drain stands. */
-export async function liveWaiters(directory: string, drained: boolean) {
+/** GY-5818: a waiting priority-0 Builder check's ticket: only other Builder checks yield to it. */
+export const isPriorityBuilderTicket = (name: string) => name.endsWith('-p0-builder');
+export const enqueuePriorityBuilder = (directory: string, project?: string) => enqueue(directory, { project }, '-p0-builder');
+/** The live waiters in queue order, with their projects; a drained job does not hold up others while the drain stands. Priority-0 Builder checks' tickets only with `builders`. */
+export async function liveWaiters(directory: string, drained: boolean, builders = false) {
   const waiters: { name: string; project: string }[] = [];
   for (const name of readdirSync(queueDirectory(directory)).sort()) {
-    if (drained && name.endsWith('-drainable')) continue;
+    if ((drained && name.endsWith('-drainable')) || (!builders && isPriorityBuilderTicket(name))) continue;
     const path = join(queueDirectory(directory), name);
     await withFileLock(path, 'r', (fd, locked) => { if (locked) rmSync(path, { force: true }); else waiters.push({ name, project: readFileSync(fd, 'utf8') }); });
   }
@@ -283,7 +286,7 @@ export function activeBuilderTrialCount(directory: string, project?: string, ent
 
 /** The projects queued now, oldest first, read without locking: only for the line a waiting job prints. */
 const queuedProjects = (directory: string) =>
-  readdirSync(queueDirectory(directory)).sort().flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });
+  readdirSync(queueDirectory(directory)).sort().filter(name => !isPriorityBuilderTicket(name)).flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });
 export const isDeploy = (name: string) => name.endsWith('-deploy');
 const deployQueued = async (directory: string) => (await liveWaiters(directory, false)).some(waiter => isDeploy(waiter.name));
 /** GY-3487, GY-3803, GY-4834: deploys go first, then other deploy-path waiters (`0-`); within each tier, oldest waiter whose project holds none, else oldest. */
