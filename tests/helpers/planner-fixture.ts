@@ -279,8 +279,9 @@ export async function plannerMasterStatus(config: MasterConfig, state: DaemonSta
   return masterStatusReport(
     root,
     config,
+    // GY-5751: master status names the view in its read's path (work-snapshot?view=bounded), so the stand-in answers every view of the snapshot.
     (async (path: string) =>
-      path === 'work-snapshot' ? { work, now: new Date(now ?? Date.now()).toISOString() } : { messages: [] }) as any,
+      path.startsWith('work-snapshot') ? { work, now: new Date(now ?? Date.now()).toISOString() } : { messages: [] }) as any,
     run,
   );
 }

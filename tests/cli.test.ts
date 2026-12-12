@@ -352,7 +352,8 @@ test('master run executes the durable loop as a supervised process and master st
     res.setHeader('Content-Type', 'application/json');
     // The durable loop refuses a server behind its merge protocol before reading any work; this stub speaks the current one.
     if (req.url === '/api/status') return res.end(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, build: { commit: null, protocol: skewed ? MERGE_PROTOCOL - 1 : MERGE_PROTOCOL } }));
-    if (req.url === '/api/work-snapshot') return res.end(JSON.stringify({ ...snapshot, now: now() }));
+    // GY-5751: master status reads work-snapshot?view=bounded; the loop and sync read the bare path.
+    if (req.url?.startsWith('/api/work-snapshot')) return res.end(JSON.stringify({ ...snapshot, now: now() }));
     res.statusCode = 404; res.end('{}');
   });
   try {
