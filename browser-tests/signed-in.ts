@@ -109,6 +109,7 @@ export async function startPlane(label: string, options: PlaneOptions = {}) {
   await store.init();
   const engine = new Engine(store, 120, options.repository ?? 'fixture/shop');
   if (options.gitRunner !== 'default') engine.gitRunner = options.gitRunner ?? null;
+  (await import('../tests/helpers/builder-check')).checkedSubmissions(engine);
   options.configure?.(engine);
   const http = server(engine, options.principals ?? [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },

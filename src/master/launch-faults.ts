@@ -46,6 +46,7 @@ export class RemoteLaunchFaultError extends Error {
     readonly stepLabel: string,
     readonly cooldownReason: string,
     readonly epoch: number,
+    readonly cool = true,
   ) {
     super(`remote Builder launch on ${host} failed during ${stepLabel}: ${cooldownReason}`);
   }

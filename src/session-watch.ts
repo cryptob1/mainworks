@@ -14,7 +14,7 @@ import { quotaTestConcurrency, sessionNice, sessionScopeProperties } from './ses
 import { setting } from './setting.js';
 import { captureTrackedRoot, darwinProcesses, linuxProcessRecord, procStatFields, processRecord, readProcTable, signalTrackedProcesses } from './session-process-table.js';
 import { errorText, retryWait, throughRestart, unreachableRenewalFailure, definiteRenewalRefusal, submittedRenewalRefusal, renewalGraceMs } from './renewal-errors.js';
-import { detectHeadlessExhaustion, detectLoggedOut, isLoginUnavailableMessage } from './master/runtime-prompt.js';
+import { detectHeadlessExhaustion, detectLoggedOut, detectLoginParseError, isLoginUnavailableMessage } from './master/runtime-prompt.js';
 
 export { captureTrackedRoot, linuxProcessRecord, psRows, signalTrackedProcesses, type ProcessRecord } from './session-process-table.js';
 export { definiteRenewalRefusal, renewalGraceMs, restartTolerantApi, submittedRenewalRefusal, throughRestart, transientControlPlaneFailure, unreachableRenewalFailure } from './renewal-errors.js';
@@ -479,6 +479,9 @@ function exitCause(log: string, from: number): { line: string; signedOut: boolea
     const named = (line: string, signedOut: boolean) => ({ line: maskSecrets(line).slice(0, 300), signedOut });
     const login = lines.findLast(line => isLoginUnavailableMessage(line));
     if (login) return named(login, false);
+    // GY-5817: a login the runtime could not parse is named in the runtime's words, never as a sign-out.
+    const unparsed = lines.findLast(line => detectLoginParseError(line));
+    if (unparsed) return named(unparsed, false);
     const signedOut = lines.findLast(line => detectLoggedOut(line));
     if (signedOut) return named(signedOut, true);
     const error = lines.findLast(line => /\b(?:error|failed|refused|denied|cannot|could not|invalid|not found|required)\b/i.test(line) && !/^at\s/.test(line));

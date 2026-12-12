@@ -4,6 +4,7 @@ import { cpus, hostname, loadavg } from 'node:os';
 import type { FlakeBurstMachine } from './model/flake-burst.js';
 import { machineName } from './model/machine-load.js';
 import { trialAssertionBound } from './model/merge-ledger.js';
+import { neverRan } from './merge-writer/e2e-trial.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
 import {
@@ -55,8 +56,13 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   if (ports.seen?.loads) for (const check of rerun) delete ports.seen.loads[check];
   const again = rerun.length ? await ports.run!(newest, rerun, [], gateLimitMs, undefined, undefined, true).catch(() => { rerunCompleted = false; return rerun; }) : [];
   const defaultRerunLoad = rerun.length && rerunCompleted ? hostLoadFor(undefined, ports.machines?.()) : null;
-  const cleared = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !cleared.includes(check));
-  const flaked = newest === verified ? cleared : [];
+  // GY-5808: a case the run never started (its budget ran out) failed nothing of its own, so it is no failure and no
+  // flake; when the rerun did start it and failed, the rerun's own step names the failure that is filed.
+  const rerunDetail = (check: string) => ports.seen?.failures?.[`${newest} ${check}`]?.detail ?? null;
+  const failureDetail = (check: string) => neverRan(found[check]) ? rerunDetail(check) ?? found[check] : found[check];
+  const unrun = new Set(firstFailed.filter(check => neverRan(failureDetail(check))));
+  const cleared = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !cleared.includes(check) && !unrun.has(check));
+  const flaked = (newest === verified ? cleared : []).filter(check => !unrun.has(check));
   record.flakes = pushBounded(record.flakes, flaked.map(check => ({ file: check.startsWith('test:') ? check.slice(5) : check, tip: verified, at, assertion: found[check]?.slice(0, trialAssertionBound) ?? null })), 200);
   const fmtLoad = (reading: HostLoad, withCores = true) =>
     reading.load === null ? 'unknown' : `${reading.load.toFixed(1)}${withCores && reading.cores !== null ? ` on ${reading.cores} cores` : ''}`;
@@ -73,7 +79,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   const slowOnboarding = onboarding && onboardingFailure(onboarding), details = slowOnboarding ? { ...found, [onboardingCheck]: slowOnboarding } : found;
   const failed = [...new Set([...checks, ...previewCases.filter(run => run.verdict !== 'passed').map(run => `e2e:${run.case}`), ...(slowOnboarding ? [onboardingCheck] : [])])];
   // A sweep adds its failures to the daily run's; the daily run replaces them all.
-  record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: details[check]?.slice(0, trialAssertionBound) ?? null, at }])) };
+  record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: (check === onboardingCheck ? details[check] : failureDetail(check))?.slice(0, trialAssertionBound) ?? null, at }])) };
   // GY-5289: a check this run, or the batch gate that verified this commit, passed on it is no longer failing.
   const gated = record.lastOutcome?.outcome === 'verified' && record.lastOutcome.tip === verified ? Object.entries(record.lastOutcome.cases ?? {}).filter(([, verdict]) => verdict === 'pass').map(([id]) => `e2e:${id}`) : [];
   for (const check of [...passed, ...gated, ...cleared]) if (!failed.includes(check)) delete record.diagnosticFailures[check];
@@ -84,17 +90,40 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   const formatOutput = (check: string) => outputs[check]?.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${outputs[check]!.join('\n').slice(-12_000)}\n\`\`\`` : '';
   const detailOf = (check: string) => record.diagnosticFailures![check]!.detail;
   const context = since ? `The post-verify sweep of the verified commit ${verified}` : `The scheduled full run against the verified commit ${verified}`;
+  // GY-5824: a browser spec and its e2e case are one test, so they reuse the diagnostic test key even when only one reports in a sweep;
+  // an item the record already holds under either key is reused while it is open.
+  const browserBases = new Set(failed.filter(check => check.startsWith('test:browser-tests/')).map(checkBase).filter((base): base is string => !!base));
+  const e2eBases = new Set(failed.filter(check => check.startsWith('e2e:')).map(checkBase).filter((base): base is string => !!base));
+  const pairedKey = (check: string): string | null => {
+    const base = checkBase(check), browser = check.startsWith('test:browser-tests/'), e2e = check.startsWith('e2e:');
+    if (!base || (!browser && !e2e)) return null;
+    const shared = sharedTestKey(base), sibling = browser ? `diagnostic:e2e:${base}` : `diagnostic:test:browser-tests/${base}.spec.ts`;
+    const paired = browser ? e2eBases.has(base) : browserBases.has(base);
+    if (!paired && !record.filed?.[shared] && !record.filed?.[sibling]) return null;
+    const candidates = browser ? [shared, sibling, `diagnostic:${check}`] : [shared, `diagnostic:${check}`, sibling];
+    const open = candidates.find(key => { const item = record.filed?.[key]?.item; return !!item && (!ports.open || ports.open(item)); });
+    return open ?? shared;
+  };
   await fileWithHostCauses(ports, record, () => at, failed, check => [detailOf(check) ?? '', ...(outputs[check] ?? [])].join('\n'), context,
     rest => {
       const { groups, rest: individual } = partitionChecks(rest, check => { const step = sharedBuildStep(detailOf(check)); return step ? { key: step, value: step } : null; }, 2);
+      // GY-5824: a browser spec and its e2e case are one item, even when only one of them reports.
+      const { groups: paired, rest: afterPaired } = partitionChecks(individual, check => { const key = pairedKey(check), base = checkBase(check); return key && base ? { key, value: { base, key } } : null; }, 1);
       // GY-5594: a test, its -pinned copies and its e2e case are one item, whatever each of them reported.
-      const { groups: tests, rest: unalike } = partitionChecks(individual, check => { const base = checkBase(check); return base ? { key: base, value: base } : null; }, 2);
+      const { groups: tests, rest: unalike } = partitionChecks(afterPaired, check => { const base = checkBase(check); return base ? { key: base, value: base } : null; }, 2);
       // GY-5101: cases failing on the same assertion share one item.
       const { groups: shared, rest: alone } = partitionChecks(unalike, check => detailOf(check) ? { key: detailOf(check)!, value: detailOf(check)! } : null, 2);
       return alone.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}`)).concat(groups.map(({ value: step, checks: hit }) => ({
           key: sharedBuildKey(step), title: `Diagnostic failure on main: ${step} (${hit.length} cases)`,
           description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
-        })), tests.map(({ value: base, checks: hit }) => {
+        })), paired.map(({ value: { base, key }, checks: hit }) => {
+          for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
+          const label = hit.length === 1 ? 'check' : 'checks';
+          return {
+            key, title: `Diagnostic failure on main: ${base} (${hit.length} ${label})`,
+            description: `${context} failed ${hit.length} ${label} of one test, ${base}: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; one fix at its cause repairs them all.${loadLine(hit)}${formatOutput(hit[0]!)}`,
+          };
+        }), tests.map(({ value: base, checks: hit }) => {
           const key = sharedTestKey(base);
           for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
           return {

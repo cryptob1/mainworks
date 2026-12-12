@@ -236,18 +236,21 @@ export const waitStep = (directory: string) => `waiting for a host heavy-job slo
 
 /** GY-3460 / GY-3487: shared FIFO/fair queue of kernel-locked tickets in `queue/` (deploy path tier `0-`, ordinary `1-`; a deploy's ends `-deploy`, GY-4834). */
 export const queueDirectory = (directory: string) => join(directory, 'queue');
-async function enqueue(directory: string, options: AcquireOptions) {
-  const name = `${options.reserved ? 0 : 1}-${String(Date.now()).padStart(15, '0')}-${randomUUID()}${options.drainable ? '-drainable' : ''}${options.reserved === 'deploy' ? '-deploy' : ''}`;
+async function enqueue(directory: string, options: Pick<AcquireOptions, 'reserved' | 'drainable' | 'project'>, tag = '') {
+  const name = `${options.reserved ? 0 : 1}-${String(Date.now()).padStart(15, '0')}-${randomUUID()}${options.drainable ? '-drainable' : ''}${options.reserved === 'deploy' ? '-deploy' : ''}${tag}`;
   const pending = join(directory, `.ticket-${name}`), path = join(queueDirectory(directory), name);
   mkdirSync(queueDirectory(directory), { recursive: true });
   const fd = await placeLocked(pending, pending, path, options.project ?? '', 'heavy-job ticket');
   return { name, leave: () => { rmSync(path, { force: true }); closeSync(fd); } };
 }
-/** The live waiters in queue order, with their projects; a drained job does not hold up others while the drain stands. */
-export async function liveWaiters(directory: string, drained: boolean) {
+/** GY-5818: a waiting priority-0 Builder check's ticket: only other Builder checks yield to it. */
+export const isPriorityBuilderTicket = (name: string) => name.endsWith('-p0-builder');
+export const enqueuePriorityBuilder = (directory: string, project?: string) => enqueue(directory, { project }, '-p0-builder');
+/** The live waiters in queue order, with their projects; a drained job does not hold up others while the drain stands. Priority-0 Builder checks' tickets only with `builders`. */
+export async function liveWaiters(directory: string, drained: boolean, builders = false) {
   const waiters: { name: string; project: string }[] = [];
   for (const name of readdirSync(queueDirectory(directory)).sort()) {
-    if (drained && name.endsWith('-drainable')) continue;
+    if ((drained && name.endsWith('-drainable')) || (!builders && isPriorityBuilderTicket(name))) continue;
     const path = join(queueDirectory(directory), name);
     await withFileLock(path, 'r', (fd, locked) => { if (locked) rmSync(path, { force: true }); else waiters.push({ name, project: readFileSync(fd, 'utf8') }); });
   }
@@ -257,6 +260,41 @@ export const isGateSlot = (entry: HeldEntry) => entry.slot === gateSlot || entry
 export const isBuilderTrialSlot = (entry: HeldEntry) => entry.owner?.step === 'builder trial check' || !!entry.owner?.label.startsWith('builder trial check ');
 const isMergeTrialSlot = (entry: HeldEntry) => !isGateSlot(entry) && (entry.owner?.step === 'merge trial' || !!entry.owner?.label.startsWith('test merge '));
 export const isTrialSlot = (entry: HeldEntry) => (entry.slot < gateSlot || (entry.slot >= hostTrialSlot && entry.slot < hostSlot)) && (isMergeTrialSlot(entry) || isBuilderTrialSlot(entry));
+const isReleaseCheckSlot = (entry: HeldEntry) =>
+  entry.owner?.step === 'batch gate'
+  || entry.owner?.label === 'test merge batch-gate'
+  || (entry.slot === gateSlot && !!entry.owner && !entry.owner.step?.startsWith('deploy') && !entry.owner.label.startsWith('deploy '));
+const isBuilderCheckSlot = (entry: HeldEntry) =>
+  !isReleaseCheckSlot(entry) && (isBuilderTrialSlot(entry) || entry.owner?.step === 'worker verification' || !!entry.owner?.label?.startsWith('worker verification '));
+
+/** GY-5836: trials holding slots on `host` (`null` for the lead host), split into Builder checks, merge trials and the release check. */
+export function hostTrialCounts(directory: string, host: string | null, entries = heldSlots(directory)): { builderChecks: number; mergeTrials: number; releaseCheck: number; total: number } {
+  const target = host ? machineName(host) : null;
+  const builder = new Set<string>(), merge = new Set<string>(), release = new Set<string>();
+  for (const entry of entries) {
+    const onThis = target === null
+      ? entry.slot < declarationSlot && !entry.owner?.host
+      : entry.slot >= hostTrialSlot && entry.slot < hostSlot && !!entry.owner?.host && machineName(entry.owner.host) === target;
+    if (!onThis) continue;
+    const key = entry.owner?.label ?? `slot-${entry.slot}`;
+    if (isReleaseCheckSlot(entry)) release.add(key);
+    else if (isBuilderCheckSlot(entry)) builder.add(key);
+    else if (isMergeTrialSlot(entry)) merge.add(key);
+  }
+  return { builderChecks: builder.size, mergeTrials: merge.size, releaseCheck: release.size, total: builder.size + merge.size + release.size };
+}
+
+/** GY-5836: trials in use on `host` (`null` for the lead host) as one compact phrase. */
+export function hostTrialsText(directory: string, host: string | null, entries = heldSlots(directory)): string {
+  const { builderChecks, mergeTrials, releaseCheck, total } = hostTrialCounts(directory, host, entries);
+  if (!total) return '0 trials';
+  const parts = [
+    ...(builderChecks ? [`${builderChecks} Builder check${builderChecks === 1 ? '' : 's'}`] : []),
+    ...(mergeTrials ? [`${mergeTrials} merge trial${mergeTrials === 1 ? '' : 's'}`] : []),
+    ...(releaseCheck ? [releaseCheck === 1 ? 'release check' : `${releaseCheck} release checks`] : []),
+  ];
+  return `${total} trial${total === 1 ? '' : 's'} (${parts.join(', ')})`;
+}
 
 /** GY-4952: active merge trials and builder trial checks holding slots (deduplicated by label so a local fallback of a remote trial counts once). */
 export function activeTrialCount(directory: string, project?: string, entries = heldSlots(directory)): number {
@@ -283,7 +321,7 @@ export function activeBuilderTrialCount(directory: string, project?: string, ent
 
 /** The projects queued now, oldest first, read without locking: only for the line a waiting job prints. */
 const queuedProjects = (directory: string) =>
-  readdirSync(queueDirectory(directory)).sort().flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });
+  readdirSync(queueDirectory(directory)).sort().filter(name => !isPriorityBuilderTicket(name)).flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });
 export const isDeploy = (name: string) => name.endsWith('-deploy');
 const deployQueued = async (directory: string) => (await liveWaiters(directory, false)).some(waiter => isDeploy(waiter.name));
 /** GY-3487, GY-3803, GY-4834: deploys go first, then other deploy-path waiters (`0-`); within each tier, oldest waiter whose project holds none, else oldest. */
