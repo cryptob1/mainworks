@@ -52,6 +52,8 @@ Mainworks is the factory around it: it hands each agent its next job, inspects e
 6. **Watch** — failed releases roll back and reopen.
 7. **Goal review** — once a goal is live, a reviewer walks it on your dashboard and files each shortfall.
 
+Builder checks return to the queue if a database disconnect prevents delivery to a build machine. When newer commits replace a pending check, only the newest valid head stays queued, including across restarts.
+
 ## Release check without smoke
 
 `mainworks lead config gateSmoke=off` leaves the shared smoke case out of each release check on this install. The daily run still covers smoke and files each failing step. `mainworks lead config gateSmoke=on` runs smoke in the release check again.
