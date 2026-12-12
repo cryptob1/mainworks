@@ -51,7 +51,7 @@ export interface DaemonEffects {
   architecture?: import('./architecture-step.js').ArchitectureEffects;
   inventory?: () => Promise<SessionInventory>;
   /** The coordination read: the work snapshot, one GET. */
-  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; epoch?: number; host: string; state: string }[] }>;
+  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; head?: string; epoch?: number; host: string; state: string }[] }>;
   /** Full session history, read only to recover ownership of leftover panes omitted by coordination. */
   sessionHistory?: (work: Work) => Promise<SessionHandle[]>;
   /** Herdr's agent inventory: an empty list when Herdr cannot be read. */
@@ -155,11 +155,7 @@ export interface DaemonEffects {
   environmentReadings?: () => Promise<Omit<EnvironmentReadings, 'heatClear'>>;
   /** GY-3553: clears a blocker whose environment cause is gone, as the operator agent. */
   unblock?: (work: Work, reason: string) => Promise<unknown>;
-  /**
-   * GY-5160: closes an item whose worker's blocker says main already fixes it (`POST work/:id/close`),
-   * as the operator agent, under one idempotency key per recorded blocker. The route judges the
-   * reference and refuses a close that does not hold; absent, such an item stays held.
-   */
+  /** GY-5764: closes a diagnostic item whose failing case passed on a newer verified main commit (`POST work/:id/close`), as the operator agent. */
   close?: (work: Work, input: CloseInput, idempotencyKey: string) => Promise<unknown>;
   /** The disk Mainworks's leftovers hold, read once a day for the leftovers report (GY-3190). */
   leftoverDisk?: () => Promise<LeftoverDisk>;

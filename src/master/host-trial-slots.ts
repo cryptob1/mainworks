@@ -7,7 +7,7 @@ import { machineName } from '../model/machine-load.js';
 import { flockCommand } from '../flock.js';
 import { heavyJobLimit, machineSlots, readHeavyDrain, readJson, readStrictCap, readyHosts, scaledMachines, writeJsonAtomic } from './verification-budget.js';
 import {
-  activeTrialCount, declarationSlot, envPollMs, gateSlot, heldSlots, isBuilderTrialSlot, isDeploy, isGateSlot, isTrialSlot, liveWaiters, makeOwner,
+  activeTrialCount, declarationSlot, envPollMs, gateSlot, heldSlots, isBuilderTrialSlot, isDeploy, isGateSlot, isPriorityBuilderTicket, isTrialSlot, liveWaiters, makeOwner,
   queueDirectory, readOwner, reclaimStaleSlots, running, sleep, slotPath, tryTake, type HeldEntry, type HeldSlot, type SlotOwner,
 } from './verification-slots.js';
 
@@ -185,9 +185,8 @@ export function hostShardRoom(directory: string, host: string): number {
   const reading = readyHosts(machines).find(machine => machine.name === host);
   if (!reading || (reading.busy !== null && reading.busy > reading.cores)) return 0;
   const free = Math.max(0, Math.ceil(reading.cores - 2 - (reading.busy ?? 0) - trialsOnHost(directory, host) * 6));
-  if (!reading.share) return free;
-  const borrowable = Math.max(0, reading.share.shardsTotal - reading.share.shardsOthers);
-  return Math.min(reading.share.shardsTotal, Math.max(reading.share.shards, Math.min(borrowable, free)));
+  // GY-5798: its free cores count, not only the share slots other installs leave; its own share is the floor.
+  return Math.max(reading.share?.shards ?? 0, free);
 }
 /** GY-3528: a slot on `host`'s share for one shard placed there, or null when its share is spent (never waits). */
 export async function takeHostSlot(directory: string, host: string, label: string, project?: string): Promise<HeldSlot | null> {
@@ -208,11 +207,14 @@ const gateAllowedNonGateSlots = (slots: number) => Math.floor(slots / 2);
 const builderAllowedSlots = (slots: number) => Math.max(1, Math.floor(slots / 2));
 /** GY-5591: the release check's own ticket in the queue: the deploy-path tier, a deploy's aside. */
 const isReleaseCheckTicket = (name: string) => name.startsWith('0-') && !isDeploy(name);
-/** GY-5591: the live waiters a Builder check yields to: every one, or for a priority-0 item's check (`ahead`) every one but the release check's own — a deploy's and a merge trial's still hold it. */
+/** GY-5591: the live waiters a Builder check yields to: every one, or for a priority-0 item's check (`ahead`) every one but the release check's own — a deploy's and a merge trial's still hold it. GY-5818: a waiting priority-0 Builder check's ticket holds every other Builder check. */
 async function waitersYieldedTo(directory: string, ahead?: boolean) {
-  const waiters = await liveWaiters(directory, false);
+  const waiters = await liveWaiters(directory, false, !ahead);
   return ahead ? waiters.filter(waiter => !isReleaseCheckTicket(waiter.name)) : waiters;
 }
+/** Why a Builder check yields to these waiters. */
+const yieldReason = (waiters: { name: string }[]) =>
+  waiters.some(waiter => isReleaseCheckTicket(waiter.name)) ? 'gate' : waiters.some(waiter => isPriorityBuilderTicket(waiter.name)) ? 'first' : 'busy';
 /** GY-5591: whether the release check in flight holds its half of each machine: never over a priority-0 item's check (`ahead`). */
 const gateClaims = (entries: readonly HeldEntry[], ahead?: boolean) => !ahead && entries.some(isGateSlot);
 const buildersOnHost = (entries: readonly HeldEntry[], host: string) =>
@@ -224,7 +226,7 @@ export interface IdleTrialSlotOptions {
   host?: string;
   /** GY-5591: a priority-0 item's check: the release check's first claim on trial slots does not hold it back. */
   ahead?: boolean;
-  onReason?: (reason: 'drain' | 'gate' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => void;
+  onReason?: (reason: 'drain' | 'gate' | 'first' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => void;
 }
 
 /** GY-4908 / GY-4952: a build machine's trial slot for a Builder's `check trial`, yielding to the batch gate (half of each machine while in flight), waiting jobs, and trialCap; never queues. GY-5591: a priority-0 item's check yields to everything but the batch gate. */
@@ -240,7 +242,7 @@ async function takeIdleHostTrialSlot(directory: string, label: string, project?:
   if (readHeavyDrain(directory)) { options?.onReason?.('drain'); return null; }
   const waiters = await waitersYieldedTo(directory, options?.ahead);
   if (waiters.length) {
-    options?.onReason?.(waiters.some(waiter => isReleaseCheckTicket(waiter.name)) ? 'gate' : 'busy');
+    options?.onReason?.(yieldReason(waiters));
     return null;
   }
   await reclaimIdleHostSlots(directory);
@@ -279,7 +281,9 @@ export async function takeIdleSlot(directory: string, label: string, project?: s
     if (!readHeavyDrain(directory)) {
       const waiters = await waitersYieldedTo(directory, options?.ahead);
       if (waiters.length) {
-        if (waiters.some(waiter => isReleaseCheckTicket(waiter.name))) notify('gate', 'waiting for the release check: it has first claim on trial slots');
+        const reason = yieldReason(waiters);
+        if (reason === 'gate') notify('gate', 'waiting for the release check: it has first claim on trial slots');
+        else if (reason === 'first') notify('first', 'waiting for a free trial slot: a priority-0 fix goes first');
         else notify('busy', 'waiting for a free trial slot: merge trials go first');
       } else {
         const live = await reclaimStaleSlots(directory);

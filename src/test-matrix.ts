@@ -29,7 +29,7 @@ export function gateCells(gate: GateRecord | null, id: string, ranNightly: boole
   if (!gate) return {};
   const cells: CaseMatrix = {}, check = `e2e:${id}`;
   const failure = gate.diagnosticFailures?.[check];
-  const filedKey = gate.filed?.[`diagnostic:${check}`]?.item ?? (failure?.filedKey ? gate.filed?.[failure.filedKey]?.item ?? null : null);
+  const filedKey = (failure?.filedKey ? gate.filed?.[failure.filedKey]?.item : null) ?? gate.filed?.[`diagnostic:${check}`]?.item;
   const filed = filedKey && items.has(filedKey) ? { item: items.get(filedKey)!, key: filedKey } : null;
   const main = gate.lastOutcome?.cases?.[id];
   if (main && gate.lastOutcome) cells.main = { result: main === 'pass' ? 'pass' : 'fail', at: gate.lastOutcome.finishedAt, link: null, detail: gate.lastOutcome.tip ? `gated ${gate.lastOutcome.tip.slice(0, 12)}` : null };

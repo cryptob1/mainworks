@@ -34,7 +34,7 @@ import { maskSecrets } from './redaction.js';
 import { gatedCases, rerunKey, stepKey, type CaseFailure, type CaseVerdict } from './model/gate-steps.js';
 import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
-import type { HostLoad } from './batch-gate-diagnostics.js';
+import { recordFixedOnMain, type HostLoad } from './batch-gate-diagnostics.js';
 import { backfillBreakages, forgetInnocent, recordBreakage, recordNamedBreakage, revertedLanding, type Breakage } from './breakages.js';
 
 export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeoutAttention, mainRed, mergesPaused, waitsForGreenMain } from './batch-gate-status.js';
@@ -99,7 +99,7 @@ function caseFailure(failure: CheckFailure): CaseFailure {
 }
 interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
-interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
+interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[]; /** GY-5731: the checks that failed on the verified commit, passed their one re-run at main's tip and filed nothing. */ passedOnRerun?: string }
 export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string; filedKey?: string }
 /** A check's failing step and the tail of its output, as one run reported them. */
@@ -150,6 +150,8 @@ export interface GateRecord {
   diagnosticsRun?: DiagnosticsRun;
   diagnosticsTrials?: { commit: string; input: string; directory: string }[];
   diagnosticFailures?: Record<string, DiagnosticFailure>;
+  /** GY-5764: each diagnostic filing whose failing checks all passed on a later verified commit, by filing key: the failing and passing commits and the merges between them. The loop closes its item before any Builder launch. */
+  fixedOnMain?: Record<string, { failed: string; passed: string; merges: string[]; at: string }>;
   /** E2E cases (main journeys) the last diagnostics run found failing on the verified commit, again on their rerun: each wakes the Lead to decide on a rollback. */
   journeysRed?: { check: string; commit: string }[];
   previewCases?: Record<string, PreviewCaseRun>;
@@ -308,9 +310,11 @@ export const sharedBuildStep = (detail: string | null | undefined): string | nul
   /^(the (?:(?:build|install) step .+?|node application's `[^`]+`)) failed(?:\s*\([^)]*\))?:/i.exec(detail?.trim() ?? '')?.[1]?.trim() ?? null;
 export const sharedBuildKey = (step: string) => `diagnostic:build:${createHash('sha256').update(step).digest('hex').slice(0, 12)}`;
 export const sharedAssertionKey = (assertion: string) => `diagnostic:assertion:${createHash('sha256').update(assertion).digest('hex').slice(0, 12)}`;
-/** GY-5594: the test a failing check is a copy of, whatever it reported: `test:tests/X-pinned-pinned.test.ts`, `test:tests/e2e-X-pinned.test.ts`, `test:tests/test-browser-tests-X-spec-ts-pinned.test.ts` and `e2e:X` are all `X`; null for any other check. */
+/** GY-5594: the test a failing check is a copy of, whatever it reported: `test:tests/X-pinned-pinned.test.ts`, `test:tests/e2e-X-pinned.test.ts`, `test:tests/test-browser-tests-X-spec-ts-pinned.test.ts`, `test:browser-tests/X.spec.ts` and `e2e:X` are all `X`; null for any other check. */
 export const checkBase = (check: string): string | null => {
-  const name = check.startsWith('test:tests/') ? check.slice('test:tests/'.length).replace(/\.test\.ts$/, '').replace(/-spec-ts$/, '') : check.startsWith('e2e:') ? check.slice(4) : null;
+  const name = check.startsWith('test:tests/') ? check.slice('test:tests/'.length).replace(/\.test\.ts$/, '').replace(/-spec-ts$/, '')
+    : check.startsWith('test:browser-tests/') ? check.slice('test:browser-tests/'.length).replace(/\.spec\.ts$/, '')
+      : check.startsWith('e2e:') ? check.slice(4) : null;
   return name?.replace(/^(?:e2e-|test-browser-tests-)/, '').replace(/(-pinned)+$/, '') || null;
 };
 export const sharedTestKey = (base: string) => `diagnostic:test:${base}`;
@@ -328,6 +332,26 @@ export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null,
   const own = (note: string) => (writer === 'diagnostics') === isDiagnosticNote(note);
   const kept = [...(latest?.notes ?? []).filter(note => !own(note)), ...(mine.notes ?? []).filter(own)];
   return { filed: { ...latest?.filed, ...mine.filed }, notes: [...new Set(kept)].slice(-filingNotesWindow) };
+}
+
+/** GY-5764: merges fixedOnMain across concurrent gate and diagnostics writers so a gate's newly verified pass survives a concurrent older diagnostics write and a diagnostics re-failure stays cleared. */
+export function mergeFixedOnMain(latest: Pick<GateRecord, 'fixedOnMain' | 'diagnosticFailures' | 'verified'> | null, mine: Pick<GateRecord, 'fixedOnMain' | 'diagnosticFailures' | 'verified'>, writer: 'gate' | 'diagnostics' = 'gate'): GateRecord['fixedOnMain'] {
+  const base = writer === 'gate' ? latest?.fixedOnMain : mine.fixedOnMain;
+  const extra = writer === 'gate' ? mine.fixedOnMain : latest?.fixedOnMain;
+  if (!base && !extra) return undefined;
+  const out = { ...base };
+  const failures = new Map<string, string>();
+  for (const [check, failure] of Object.entries((writer === 'gate' ? latest?.diagnosticFailures : mine.diagnosticFailures) ?? {})) {
+    const key = failure.filedKey ?? `diagnostic:${check}`;
+    if (!failures.has(key) || failure.at > failures.get(key)!) failures.set(key, failure.at);
+  }
+  for (const [key, entry] of Object.entries(extra ?? {})) {
+    if (writer === 'gate' ? entry.passed !== mine.verified : entry.passed === mine.verified) continue;
+    const failedAt = failures.get(key);
+    if (failedAt && failedAt >= entry.at) continue;
+    if (!out[key] || entry.at > out[key]!.at) out[key] = entry;
+  }
+  return Object.fromEntries(Object.entries(out).sort((a, b) => a[1].at.localeCompare(b[1].at)).slice(-200));
 }
 
 /** `resumed` (GY-5592): the finished steps of the previous run past the same verified commit that this run read instead of running, named in its outcome. */
@@ -811,6 +835,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     record.swept ??= verified; // the first verified commit after an upgrade sweeps from its predecessor
     record.verified = tip; record.verifiedAt = at(); record.attempt = { recuts: 0, timeouts: 0 };
     record.results = Object.fromEntries(Object.entries(record.results).filter(([commit]) => commit === tip));
+    const gatePassed = checks.filter(check => !knownRed.includes(check) && !knownFlaky.some(entry => entry.check === check) && !flakes.includes(check));
+    await recordFixedOnMain(ports, record, record.diagnosticFailures ?? {}, new Set(gatePassed), record.verifiedAt, false);
     if (ports.codeSize) await noteFailure(record, 'code-size', async () => {
       const reading = await ports.codeSize!(tip);
       if (reading) record.codeSize = recordCodeSize(record.codeSize, { day: record.verifiedAt!.slice(0, 10), commit: tip, ...reading });

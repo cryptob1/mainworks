@@ -7,11 +7,13 @@
 // GY-5609: a pass is what the build gate wants on the submitted head; the check also runs the release cases the head reaches.
 import { posix } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
+import { parseCase } from '../e2e/case.js';
 import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
 import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTrial } from './executor.js';
-import { heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
+import { gateRecordPath, readGateRecord } from '../batch-gate.js';
+import { enqueuePriorityBuilder, heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
 import type { Work } from '../model.js';
 import { readConfig } from '../model/repository-policy.js';
@@ -26,7 +28,7 @@ async function headChanges(root: string, baseBranch: string, head: string) {
   return { baseTip, changedFiles: (await git('diff', '--name-only', '--no-renames', baseTip, head)).split('\n').filter(Boolean) };
 }
 
-export async function runWorkerCheck(input: { root: string; base: string; baseBranch: string; key: string; head: string; check: string; trial?: typeof runTrial; onHost?: (host?: string) => void }): Promise<WorkerCheckResult> {
+export async function runWorkerCheck(input: { root: string; base: string; baseBranch: string; key: string; head: string; check: string; trial?: typeof runTrial; onHost?: (host?: string) => void; signal?: AbortSignal }): Promise<WorkerCheckResult> {
   const { baseTip, changedFiles } = await headChanges(input.root, input.baseBranch, input.head);
   const label = `worker verification ${input.key}: check ${input.check}`, directory = heavyJobsDirectory();
   // GY-5147: while this machine's one-minute load is at or over its cores, the check takes a ready, cool test machine's free trial slot, as a merge trial does, and runs whole there; without one it runs here.
@@ -38,6 +40,7 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
     const verdict = await (input.trial ?? runTrial)({
       root: input.root, base: input.base, mergeSha: input.head, baseTip, changedFiles, timeoutMs: workerVerificationTimeoutMs,
       key: input.key, retries: 0, secretScan: false, only: input.check, hidden: trialHiddenPaths(undefined), localSlot: label,
+      ...(input.signal ? { signal: input.signal } : {}),
       ...(machine ? { trialHost: machine.host, slotsDirectory: directory } : {}),
     });
     const passed = verdict.build === 'pass' && verdict.tests.failed.length === 0;
@@ -45,7 +48,12 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
   } finally { machine?.release(); }
 }
 
-const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>(done => {
+  if (signal?.aborted) { done(); return; }
+  const onAbort = () => { clearTimeout(timer); done(); };
+  const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); done(); }, ms);
+  signal?.addEventListener('abort', onAbort, { once: true });
+});
 
 /** How a file names `file`: its path, and for code its path up to the extension, as an import does. */
 const namings = (file: string) => [file, ...(/\.[cm]?[jt]sx?$/.test(file) ? [`${file.replace(/\.[cm]?[jt]sx?$/, '')}.`] : [])];
@@ -82,6 +90,51 @@ export async function reachedReleaseCases(root: string, head: string, changedFil
   return core.filter(id => runs.get(id)!.some(run => changedFiles.some(file => namings(file).some(text => run.includes(text))) || testsOf(run).some(test => reading.has(test))));
 }
 
+const singleTestCommand = /^(?:npm[ \t]+run[ \t]+test:browser[ \t]+--[ \t]+(browser-tests\/[\w./-]+\.spec\.[cm]?[jt]sx?)|node[ \t]+(?:--import[ \t]+tsx[ \t]+)?(?:tests\/helpers\/run-tests\.ts|--test)[ \t]+(tests\/[\w./-]+\.test\.[cm]?[jt]sx?))$/;
+const safeCaseId = /^[a-z0-9][a-z0-9._-]*$/;
+
+/** GY-5839: the one test or browser spec an e2e case explicitly wraps at `commit` (one whole-file command step, no `.d/` drop-ins, no filter). */
+async function explicitCaseTestFile(root: string, commit: string, id: string): Promise<string | null> {
+  if (!safeCaseId.test(id) || id.includes('..') || !/^[0-9a-f]{7,40}$/i.test(commit)) return null;
+  const git = (...args: string[]) => defaultChildRun('git', ['-C', root, ...args]);
+  const file = `e2e/cases/${id}.json`;
+  let source: string;
+  try { source = await git('show', `${commit}:${file}`); } catch { return null; }
+  let parsed: ReturnType<typeof parseCase>;
+  try { parsed = parseCase(file, source); } catch { return null; }
+  if (parsed.steps.length !== 1 || parsed.steps[0]!.kind !== 'command') return null;
+  let dropInList: string;
+  try { dropInList = await git('ls-tree', '--name-only', commit, '--', `e2e/cases/${id}.d/`); } catch { return null; }
+  if (dropInList.split('\n').some(line => line.trim().endsWith('.json'))) return null;
+  const match = singleTestCommand.exec(parsed.steps[0]!.run.trim());
+  const testFile = match?.[1] ?? match?.[2] ?? null;
+  return testFile && !testFile.includes('..') ? testFile : null;
+}
+
+/** GY-5799, GY-5839: the checks main's latest release check saw fail, plus any single test file an e2e case explicitly wraps at its recorded commit (never guessed by basename). */
+async function knownRedOnMain(root: string): Promise<Set<string>> {
+  const record = readGateRecord(gateRecordPath(root)), known = new Set<string>();
+  const cases = new Map<string, Set<string>>();
+  const note = (check: string, commit?: string | null) => {
+    known.add(check);
+    if (check.startsWith('e2e:') && commit) {
+      const id = check.slice(4), commits = cases.get(id) ?? new Set<string>();
+      commits.add(commit);
+      cases.set(id, commits);
+    }
+  };
+  for (const [check, failed] of Object.entries(record?.results?.[record.verified ?? ''] ?? {})) if (failed) note(check, record?.verified);
+  for (const [check, failure] of Object.entries(record?.diagnosticFailures ?? {})) note(check, failure.commit ?? record?.verified);
+  for (const entry of record?.journeysRed ?? []) note(entry.check, entry.commit ?? record?.verified);
+  for (const [id, commits] of cases) {
+    for (const commit of commits) {
+      const file = await explicitCaseTestFile(root, commit, id);
+      if (file) known.add(`test:${file}`);
+    }
+  }
+  return known;
+}
+
 export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'> & Partial<Pick<Work, 'priority'>>;
   trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void; onHost?: (host?: string) => void;
   trialCap?: number | null | (() => number | null); /** GY-5555: aborted when the item closes or its lease ends: the check stops and frees its slots. */ signal?: AbortSignal }): Promise<BuilderTrialResult> {
@@ -94,24 +147,30 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   // GY-5591: a priority-0 item's check (the fix for a red main) does not wait for the release check's first claim on trial slots.
   const ahead = work.priority === 0;
   const waited = new Set<string>();
-  const notify = (reason: 'drain' | 'gate' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => {
+  const notify = (reason: 'drain' | 'gate' | 'first' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => {
     if (waited.has(reason)) return;
     waited.add(reason);
     if (reason === 'trialCap' && detail) input.onWait?.(`waiting for a trial slot: trialCap (${detail.cap}) is reached by ${detail.active} running trial${detail.active === 1 ? '' : 's'}`);
     else if (reason === 'gate') input.onWait?.('waiting for the release check: it has first claim on trial slots');
+    else if (reason === 'first') input.onWait?.('waiting for a free build machine: a priority-0 fix goes first');
     else if (reason === 'drain') input.onWait?.('waiting for a free build machine: heavy work is drained');
     else input.onWait?.('waiting for a free build machine: merge trials go first');
   };
-  // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials; GY-5591: a priority-0 item's check yields to everything but the batch gate.
+  // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials; GY-5591: a priority-0 item's check yields to everything but the batch gate; GY-5818: while one waits, every other Builder check yields to it.
   // GY-4969: the check holds its build-machine slot only while it runs there; it says so, and gives the slot up on any wait.
   const take = async (host?: string) => {
     let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
-    while (!taken) {
-      input.signal?.throwIfAborted();
-      if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
-      await sleep(input.pollMs ?? 15_000);
-      taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
-    }
+    // GY-5818: a waiting priority-0 check holds a ticket every other Builder check yields to, so it takes the next freed slot.
+    const ticket = !taken && ahead ? await enqueuePriorityBuilder(directory, setting(projectVariable)) : null;
+    try {
+      while (!taken) {
+        input.signal?.throwIfAborted();
+        if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
+        await sleep(input.pollMs ?? 15_000, input.signal);
+        input.signal?.throwIfAborted();
+        taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
+      }
+    } finally { ticket?.leave(); }
     const resumed = host !== undefined || waited.size > 0;
     waited.clear();
     if (resumed) input.onWait?.(`running on ${taken.host}`);
@@ -136,12 +195,21 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
       proofs, e2eProofs: [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])], checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });
+    const reportedE2e = new Set((run.e2e ?? []).map(entry => entry.proof));
     const failures = [
-      ...(run.build === 'fail' ? ['the install or build failed'] : []),
-      ...run.tests.failed.map(file => `test ${file}${run.assertions?.[file] ? `: ${run.assertions[file]}` : ''}`),
+      ...(run.build === 'fail' ? [{ check: '', text: 'the install or build failed' }] : []),
+      ...run.tests.failed.map(file => ({ check: `test:${file}`, text: `test ${file}${run.assertions?.[file] ? `: ${run.assertions[file]}` : ''}` })),
       ...(run.e2e ?? []).filter(entry => entry.failed || entry.missing || !entry.executed)
-        .map(entry => `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}`),
+        .map(entry => ({ check: entry.missing || !entry.executed ? '' : `e2e:${entry.case}`, text: `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}` })),
+      ...(run.build === 'pass' ? Object.entries(run.proofs ?? {})
+        .filter(([proof, counts]) => counts.executed === 0 && !reportedE2e.has(proof))
+        .map(([proof, counts]) => ({ check: '', text: `${proof}: ${counts.reason ?? 'it did not run'}` })) : []),
     ];
-    return { head, host, passed: failures.length === 0, failures, output: run.logTail };
+    // GY-5799, GY-5839: a check main's latest batch gate already knows red never fails a Builder check; the check names it as already red on main.
+    // A missing or unexecuted required check, or a failed build, has no check key, so it always fails even when its name appears known red.
+    const known = failures.some(failure => failure.check) ? await knownRedOnMain(root) : new Set<string>();
+    const alreadyRed = failures.filter(failure => known.has(failure.check)), remaining = failures.filter(failure => !known.has(failure.check)).map(failure => failure.text);
+    return { head, host, passed: remaining.length === 0, failures: remaining,
+      output: alreadyRed.length ? [run.logTail.trimEnd(), ...alreadyRed.map(failure => `already red on main: ${failure.text}`)].filter(Boolean).join('\n') : run.logTail };
   } catch (error) { throw input.signal?.aborted ? input.signal.reason : error; } finally { held?.release(); }
 }

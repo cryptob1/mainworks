@@ -993,7 +993,7 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
     await reload();
     await open(clean);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
-    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('2 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('2 of 2 live · Failing: fault-row-clears · Pending: backlog-clean', { timeout: 15_000 });
   } finally {
     await page.close();
     await close();

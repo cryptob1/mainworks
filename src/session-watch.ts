@@ -7,14 +7,14 @@ import { appendFileSync, closeSync, fstatSync, openSync, readdirSync, readFileSy
 import { basename, dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { quotaExhaustedEnding } from './model/capacity.js';
+import { noRoomExit, noRoomReason, quotaExhaustedEnding } from './model/capacity.js';
 import { maskSecrets } from './redaction.js';
 import { reservedCpuPrefix, reservedCpuProperties } from './reserved-cpus.js';
 import { quotaTestConcurrency, sessionNice, sessionScopeProperties } from './session-share.js';
 import { setting } from './setting.js';
 import { captureTrackedRoot, darwinProcesses, linuxProcessRecord, procStatFields, processRecord, readProcTable, signalTrackedProcesses } from './session-process-table.js';
 import { errorText, retryWait, throughRestart, unreachableRenewalFailure, definiteRenewalRefusal, submittedRenewalRefusal, renewalGraceMs } from './renewal-errors.js';
-import { detectHeadlessExhaustion, detectLoggedOut, isLoginUnavailableMessage } from './master/runtime-prompt.js';
+import { detectHeadlessExhaustion, detectLoggedOut, detectLoginParseError, isLoginUnavailableMessage } from './master/runtime-prompt.js';
 
 export { captureTrackedRoot, linuxProcessRecord, psRows, signalTrackedProcesses, type ProcessRecord } from './session-process-table.js';
 export { definiteRenewalRefusal, renewalGraceMs, restartTolerantApi, submittedRenewalRefusal, throughRestart, transientControlPlaneFailure, unreachableRenewalFailure } from './renewal-errors.js';
@@ -56,8 +56,8 @@ export function systemdContainment(command: string, args: string[], run: typeof 
 }
 
 export interface SupervisedSession {
-  /** Records the cause on the assignment and releases the lease. */
-  surrender?: (cause: string) => Promise<void>;
+  /** Records the cause on the assignment and releases the lease; `notStarted` for a session that found no machine with room (GY-5833). */
+  surrender?: (cause: string, notStarted?: boolean) => Promise<void>;
   /** What the session still waits on from the host (GY-5029), or null when it waits on nothing. */
   waitingOn?: () => Promise<string | null>;
 }
@@ -76,8 +76,8 @@ export function assignmentSurrender(epoch: number, argv: string[] = process.argv
   const assignment = watchAssignment(argv);
   const url = setting('URL', env), token = setting('TOKEN', env);
   if (!assignment || Number(assignment.epoch) !== epoch || !url || !token) return undefined;
-  return async (cause: string) => {
-    const body = { epoch, cause: `Watch supervisor ended attempt ${epoch}: ${cause}`.slice(0, 2000) };
+  return async (cause: string, notStarted = false) => {
+    const body = { epoch, cause: `Watch supervisor ended attempt ${epoch}: ${cause}`.slice(0, 2000), ...(notStarted ? { notStarted: true as const } : {}) };
     await throughRestart(() => post(url, token, `work/${assignment.key}/release`, body), performance.now() + controlPlaneRestartWindowMs);
   };
 }
@@ -261,14 +261,14 @@ export async function supervise(command: string, args: string[], epoch: number, 
       }, Math.max(0, effectiveDeadline() - clock.now()));
     };
 
-    const surrenderAssignment = async (cause: string) => {
+    const surrenderAssignment = async (cause: string, notStarted?: boolean) => {
       if (!surrender) return;
-      try { await surrender(cause); }
+      try { await surrender(cause, notStarted); }
       catch (error) { console.error(`Mainworks could not release the lease after the worker session ended: ${error instanceof Error ? error.message : String(error)}`); }
     };
 
-    const endAttempt = (cause: string, code: number) => {
-      if (!stopping && !ending) ending = surrenderAssignment(cause);
+    const endAttempt = (cause: string, code: number, notStarted = false) => {
+      if (!stopping && !ending) ending = surrenderAssignment(cause, notStarted);
       stop(code);
     };
 
@@ -391,7 +391,9 @@ export async function supervise(command: string, args: string[], epoch: number, 
             }
             // GY-5232: the ending names what the run printed last as its cause, so the flow's endings split by cause.
             const cause = [outside, why?.line].filter(Boolean).join(': ');
-            endAttempt(spent ? quotaExhaustedEnding : `the agent process exited (${signal ?? `code ${code}`}) while its lease was live${cause ? `: ${cause}` : ''}`, code ?? 1);
+            // GY-5833: a session that found no machine with room ends with noRoomExit before anything started, and its last line says why; the lease goes back as no attempt.
+            const room = code === noRoomExit ? (options.log ? noRoomReason(stderrSince(options.log, logStart).trimEnd().split('\n').at(-1) ?? '') : null) ?? 'no machine had room for the session' : null;
+            endAttempt(room ? `${room}. The attempt did not start` : spent ? quotaExhaustedEnding : `the agent process exited (${signal ?? `code ${code}`}) while its lease was live${cause ? `: ${cause}` : ''}`, code ?? 1, room !== null);
           });
         };
         launch(containment?.command ?? command, containment?.args ?? args);
@@ -479,6 +481,9 @@ function exitCause(log: string, from: number): { line: string; signedOut: boolea
     const named = (line: string, signedOut: boolean) => ({ line: maskSecrets(line).slice(0, 300), signedOut });
     const login = lines.findLast(line => isLoginUnavailableMessage(line));
     if (login) return named(login, false);
+    // GY-5817: a login the runtime could not parse is named in the runtime's words, never as a sign-out.
+    const unparsed = lines.findLast(line => detectLoginParseError(line));
+    if (unparsed) return named(unparsed, false);
     const signedOut = lines.findLast(line => detectLoggedOut(line));
     if (signedOut) return named(signedOut, true);
     const error = lines.findLast(line => /\b(?:error|failed|refused|denied|cannot|could not|invalid|not found|required)\b/i.test(line) && !/^at\s/.test(line));

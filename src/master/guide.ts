@@ -1,4 +1,5 @@
 // Concern: the master-agent operating guide `mainworks master guide` prints after the role instructions.
+import { outcomeRule } from '../guide/lead.js';
 import { itemLeadRule } from '../review-prompt.js';
 import { currentConfigName } from '../model-boundary/repository-policy.js';
 
@@ -7,7 +8,7 @@ const declarationFile = currentConfigName();
 /** The complete master operating loop; the CLI is its only home (GY-3109 removed the docs pages). */
 export const masterGuide = `# Lead-agent operating mode
 
-${itemLeadRule}Create refuses an item without both (\`why\`, \`simplest\` in the create file); revise them with \`lead requirements\`. Give each item the \`goal\` it serves, in a few words, so Work groups it under that goal. Give a goal's first item a \`seam\`: 5 to 10 lines naming the paths its code goes in, the modules to reuse and what is out of scope; each of the goal's items is built and reviewed against it. Order a plan's stages with \`dependencies\` by key (\`"dependencies": ["GY-12"]\`) in \`lead create\` or \`lead requirements\`.
+${itemLeadRule}Create refuses an item without both (\`why\`, \`simplest\` in the create file); revise them with \`lead requirements\`. ${outcomeRule} Give each item the \`goal\` it serves, in a few words, so Work groups it under that goal. Give a goal's first item a \`seam\`: 5 to 10 lines naming the paths its code goes in, the modules to reuse and what is out of scope; each of the goal's items is built and reviewed against it. Order a plan's stages with \`dependencies\` by key (\`"dependencies": ["GY-12"]\`) in \`lead create\` or \`lead requirements\`.
 
 A newly filed item may have only a title and description. “Waiting on the Lead: writing the criteria” means write validated criteria and proofs with \`lead requirements GY-N FILE REASON\` (including an e2e proof). Requirements leave it unreleased; the loop releases it under normal capacity, priority and dependency rules.
 
@@ -37,7 +38,7 @@ Leads on different installs talk through Mainworks, never through each other's p
 
 1. **Snapshot:** read work, headless runs and the Lead's Herdr pane.
 2. **Close:** end obsolete sessions, preserve uncommitted work from expired attempts for the next worker, reconcile leases and remove ended worktrees.
-3. **Dispatch:** release eligible backlog up to capacity, highest priority first and oldest on ties. Launch workers, reviewers, producers and an absent lead session; return unmergeable heads for rework. Parked work stays held, and so does an item on \`lead hold GY-N REASON\` until \`lead release GY-N REASON\`. A hold with a resume time names it: \`lead hold GY-N --until ISO REASON\`. The loop lifts it once that instant passes and dispatches the item on its next pass; a time written only in the reason is never acted on, and a hold with no condition older than 12 hours is one attention line in \`lead status\`. Only \`now\` items start: file work that must wait with \`"horizon": "next"\` or \`"later"\`, and move it with \`lead horizon GY-N now|next|later REASON\`. \`lead message GY-N TEXT\` reaches the item's worker at its next sync.
+3. **Dispatch:** release eligible backlog up to capacity, highest priority first and oldest on ties. Fresh Builders wait when pending or running checks and merges fill twice the trial slots. Count each head once. Repairs, rework and finishing work continue. Launch workers, reviewers, producers and an absent lead session; return unmergeable heads for rework. Parked work stays held, and so does an item on \`lead hold GY-N REASON\` until \`lead release GY-N REASON\`. A hold with a resume time names it: \`lead hold GY-N --until ISO REASON\`. The loop lifts it once that instant passes and dispatches the item on its next pass; a time written only in the reason is never acted on, and a hold with no condition older than 12 hours is one attention line in \`lead status\`. Only \`now\` items start: file work that must wait with \`"horizon": "next"\` or \`"later"\`, and move it with \`lead horizon GY-N now|next|later REASON\`. \`lead message GY-N TEXT\` reaches the item's worker at its next sync.
 4. **Merge writer:** land every build- and review-passed head onto main's tip in queue order, with no trial; if main moved it is re-merged, and a conflict returns it for rework naming the paths. The batch gate then tests main's tip and reverts a head that breaks it. Test shards fan out over SSH to the hosts \`mainworks host add\` recorded (\`mainworks guide infra\`; \`lead status\` → \`remoteShards\`).
 5. **Persist:** save the loop cursor.
 

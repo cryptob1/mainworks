@@ -29,7 +29,7 @@ import { until } from './helpers/until.js';
 
 const proof = 'e2e:launch-holds-on-host-load';
 const harness = cpuDispatchHarness({ label: 'launch-holds-on-host-load', proof, e2eProof: proof, repository: 'owner/host-load' });
-const swapText = (usedMb: number) => `MemTotal: 16384000 kB\nSwapTotal: 8388608 kB\nSwapFree: ${8388608 - usedMb * 1024} kB\n`;
+const swapText = (usedMb: number) => `MemTotal: 16384000 kB\nMemAvailable: 1048576 kB\nSwapTotal: 8388608 kB\nSwapFree: ${8388608 - usedMb * 1024} kB\n`;
 const loadText = (load5: number) => `0.20 ${load5.toFixed(2)} 0.30 1/100 1\n`;
 const t0 = Date.parse('2026-12-10T12:00:00Z');
 

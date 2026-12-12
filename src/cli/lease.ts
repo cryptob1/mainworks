@@ -22,13 +22,16 @@ const checkHelp = [
   '                                prints its output and exits 1 when it fails. GY-N defaults to',
   '                                the item of the assigned mainworks/<key>-<epoch> branch',
   '  check trial [GY-N]            Run committed HEAD as its merge trial would on a free build',
-  '                                machine and list every failing test and e2e step; no proof',
+  '                                machine and list every failing test and e2e step (optional',
+  '                                earlier feedback; complete runs it on the final head if needed)',
 ];
 
 const completeHelp = [
   '  complete GY-N EPOCH [--head [SHA]]  Submit the commit (the worktree\'s HEAD when no SHA is',
   '                                given) and end the lease; gates decide completion. The shared',
-  '                                object store already holds it, so nothing is pushed. A submission',
+  '                                object store already holds it, so nothing is pushed. When no',
+  '                                trial check passed on the submitted head, complete runs check',
+  '                                trial on it first and submits only if it passes. A submission',
   '                                the control plane does not answer (its 120 s request bound, a',
   '                                dropped connection) is resent under one idempotency key for up',
   '                                to 10 minutes, so a slow plane strands no finished head. Reports',
@@ -136,9 +139,14 @@ export const leaseCommands = defineCommands([
   {
     name: 'unclaim',
     scope: 'work',
-    help: ['  unclaim GY-N EPOCH [REASON]   Release current lease, recording REASON as why the attempt ended'],
+    help: ['  unclaim GY-N EPOCH [REASON]   Release current lease, recording REASON as why the attempt ended',
+           '  unclaim GY-N EPOCH --not-started REASON',
+           '                                The same, for an attempt whose session found no machine with room: it counts as no attempt'],
     // GY-5028: an unclaim always records why the attempt ended, a default when no reason is given.
-    run: async (context, work) => context.print(await workMutation(context, work)('release', { epoch: Number(context.args[0]), cause: context.args.slice(1).join(' ').trim() || unclaimedWithoutReason })),
+    run: async (context, work) => {
+      const notStarted = context.args[1] === '--not-started', rest = notStarted ? context.args.slice(2) : context.args.slice(1);
+      context.print(await workMutation(context, work)('release', { epoch: Number(context.args[0]), ...(notStarted ? { notStarted: true as const } : {}), cause: rest.join(' ').trim() || unclaimedWithoutReason }));
+    },
   },
   {
     name: 'register',

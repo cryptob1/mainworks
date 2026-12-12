@@ -22,8 +22,11 @@ import { expandLoginHome } from './model/login-homes.js';
 import { remoteRuntimeKinds } from './model/registry.js';
 import { accountHomeEnvironment } from './master/runtimes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
-import { machineSlots } from './master/verification-slots.js';
+import { heavyJobsDirectory, heldSlots, hostTrialsText, machineSlots } from './master/verification-slots.js';
+import { machineName, stripHostAdd } from './model/machine-load.js';
 import { markRemoteTest } from './master/local-jobs.js';
+import { noRoomEnding, noRoomExit } from './model/capacity.js';
+import { HostDroppedError } from './shard-placement.js';
 
 export const remoteRuntimes = remoteRuntimeKinds;
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json', 'models.json'];
@@ -32,8 +35,8 @@ const marker = '\u001emainworks-';
 export interface RemoteSession {
   target: string; worktree: string; hostsFile?: string; account?: string; startupTimeoutMs?: number;
   localArgv?: string[]; noLocal?: boolean; onLocal?: () => void;
-  /** GY-5749: whether the lead host has room for this session under its cap; without room a failed preparation ends with remoteFallbackExit instead of running here. */
-  leadRoom?: () => boolean;
+  /** GY-5749, GY-5836: whether the lead host has room for this session under its cap; without room a failed preparation ends with remoteFallbackExit instead of running here. May return a release callback held until the local run ends. */
+  leadRoom?: () => boolean | (() => void);
   homes?: string[];
   loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; kind?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
@@ -64,8 +67,10 @@ export function borrowedSessionHome(lent: string, borrowed: { files: Record<stri
     env: { ...borrowedEnvironment(env, lent, home), ...(runtime.homeVariable ? { [runtime.homeVariable]: home } : {}), ...accountHomeEnvironment(runtime.kind, home) },
   };
 }
-/** GY-4131: exit code when `noLocal` is set and host preparation failed (distinct from 75 release handover). */
-export const remoteFallbackExit = 76;
+/** GY-4131: exit code when `noLocal` is set and host preparation failed (distinct from 75 release handover); GY-5833: also the exit of a session that found no machine with room. */
+export const remoteFallbackExit = noRoomExit;
+/** GY-5836: stderr line written when a failed remote preparation finds the lead host at its leadSessions cap and exits with remoteFallbackExit. */
+export const leadHostFullLine = 'The lead host is full, so this attempt waits for room on a compute host.';
 
 function remoteSettingsFiles(argv: readonly string[], worktree: string): string[] {
   const root = resolve(worktree), paths: string[] = [];
@@ -79,7 +84,7 @@ function remoteSettingsFiles(argv: readonly string[], worktree: string): string[
   return [...new Set(paths)];
 }
 
-/** The attempt starts here instead: `host` pauses the host's sessions, `full` and `lead` (a step that ran on this machine) leave it open, `account` keeps only this account off it. */
+/** The attempt starts here instead: `host` pauses the host's sessions, `full` (no room for it on the machine: no free slot, or its preparation did not complete) and `lead` (a step that ran on this machine) leave it open, `account` keeps only this account off it. */
 class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'lead' | 'account' = 'host', readonly lent = false) { super(message); } }
 
 /** Preparation never ends the attempt: the same supervisor starts its local command instead. */
@@ -90,34 +95,39 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (error.scope === 'full' || error.scope === 'lead') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
-    else {
-      // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
-      if (input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
-      if (error.scope === 'account') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
-      else {
-        if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
-        (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
-      }
+    const errors = input.errors ?? process.stderr;
+    // GY-5833: a session pauses its machine's sessions only when its own launch there failed, and a pause that already stands is not written again.
+    const pause = error.scope === 'host' ? paused ?? await coolSessionHost(input.target, error.message, input.hostsFile) : null;
+    // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
+    if (error.scope !== 'full' && error.scope !== 'lead' && input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
+    // GY-5833: with no room on the lead host the attempt has not started anywhere. Its last line says why the machine it was sent to could not take it,
+    // and the launch returns the claim to the queue as no attempt.
+    const leadClaim = !input.noLocal ? input.leadRoom?.() : true;
+    if (leadClaim === false) {
+      errors.write(`${pause ? `Sessions on ${input.target} are paused until ${pause.until}: ${error.message}` : error.message}${noRoomEnding}\n`);
+      return remoteFallbackExit;
     }
-    if (!input.noLocal && input.leadRoom?.() === false) { (input.errors ?? process.stderr).write('The lead host is full, so this attempt waits for room on a compute host.\n'); return remoteFallbackExit; }
-    input.onLocal?.();
-    if (input.noLocal) return remoteFallbackExit;
-    const [command, ...args] = input.localArgv ?? [...input.confine ?? [], ...input.argv];
-    const spawnLocal = (cmd: string, cmdArgs: string[], env: Record<string, string>) => new Promise<number>((done, fail) => {
-      const child = spawn(cmd, cmdArgs, { cwd: input.worktree, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-      child.stdout.on('data', chunk => (input.output ?? process.stdout).write(chunk));
-      child.stderr.on('data', chunk => (input.errors ?? process.stderr).write(chunk));
-      child.on('error', fail);
-      child.on('close', code => done(code ?? droppedExit));
-    });
-    if (!input.loginHome) return spawnLocal(command!, args, input.env);
-    const lh = input.loginHome;
-    return withBorrowedLogin(lh.client, { account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) }, ({ memoryHome }) => {
-      const localEnv = borrowedEnvironment(input.env, lh.home, memoryHome);
-      if (lh.homeVariable) localEnv[lh.homeVariable] = memoryHome;
-      return spawnLocal(command!, injectMemoryHomeIntoBwrap(command!, args, memoryHome, lh.homeVariable ?? undefined, lh.home), localEnv);
-    }, { log: line => { (input.errors ?? process.stderr).write(line); } });
+    const releaseLead = typeof leadClaim === 'function' ? leadClaim : null;
+    try {
+      errors.write(`${pause ? `Sessions paused on ${input.target}: ${error.message}` : error.message}. Starting this attempt on this machine.\n`);
+      input.onLocal?.();
+      if (input.noLocal) return remoteFallbackExit;
+      const [command, ...args] = input.localArgv ?? [...input.confine ?? [], ...input.argv];
+      const spawnLocal = (cmd: string, cmdArgs: string[], env: Record<string, string>) => new Promise<number>((done, fail) => {
+        const child = spawn(cmd, cmdArgs, { cwd: input.worktree, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        child.stdout.on('data', chunk => (input.output ?? process.stdout).write(chunk));
+        child.stderr.on('data', chunk => (input.errors ?? process.stderr).write(chunk));
+        child.on('error', fail);
+        child.on('close', code => done(code ?? droppedExit));
+      });
+      if (!input.loginHome) return await spawnLocal(command!, args, input.env);
+      const lh = input.loginHome;
+      return await withBorrowedLogin(lh.client, { account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) }, ({ memoryHome }) => {
+        const localEnv = borrowedEnvironment(input.env, lh.home, memoryHome);
+        if (lh.homeVariable) localEnv[lh.homeVariable] = memoryHome;
+        return spawnLocal(command!, injectMemoryHomeIntoBwrap(command!, args, memoryHome, lh.homeVariable ?? undefined, lh.home), localEnv);
+      }, { log: line => { (input.errors ?? process.stderr).write(line); } });
+    } finally { releaseLead?.(); }
   }
 }
 
@@ -131,7 +141,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
   // not the newest one for its own head: that one is new to the host and can be removed while it is still being sent.
   const baseTip = await git('rev-parse', '-q', '--verify', 'refs/remotes/origin/main').catch(() => '') || undefined;
   const transport = shardSshSession(run);
-  const shards = remoteShardSession({ root, sha, ...(baseTip ? { baseTip } : {}), image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport });
+  const shards = remoteShardSession({ root, sha, ...(baseTip ? { baseTip } : {}), image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport, hostsFile: input.hostsFile, ignoreBench: true });
   const scratch = await mkdtemp(join(tmpdir(), 'mainworks-session-'));
   let borrowed: Awaited<ReturnType<LoginHomeClient['lend']>> | null = null, borrowedReturned = false;
   // GY-5114: this session holds the refresh lease while it has one and hands each refresh straight back; without one it borrows again for the holder's.
@@ -142,7 +152,14 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     errors.write(`Preparing ${input.target}: sending this commit and any test image it lacks\n`);
     let runName: string;
     try { runName = await shards.ready(input.target); }
-    catch (error) { throw new SessionPreparationError(error instanceof Error ? error.message : String(error)); }
+    // GY-5833: a dropped or never opened SSH connection on the way to the machine is no fault of its sessions (a trial shard's fault too, which shard
+    // placement already handles), so it pauses nothing: the attempt starts elsewhere and the next one may still start here. Any other preparation
+    // failure of the launch itself (an old or missing helper, the image it needs or its warm image) still pauses the machine's sessions, as a failed
+    // `run-session` does. A silent shard's bench holds a session out of nothing (`ignoreBench`).
+    catch (error) {
+      const notHost = error instanceof HostDroppedError ? error.notHost : null;
+      throw new SessionPreparationError(`${input.target} could not be prepared for this session: ${String(error instanceof Error ? error.message : error).replace(/\.+$/, '')}`, notHost ? 'full' : 'host');
+    }
     let login: string[] = [], whole: Record<string, [number, string]> = {}, loginEntries: [string, string][] = [], containerHomes: string[] = [], containerHome = '', sessionEnv = input.env;
     if (input.loginHome) {
       const lh = input.loginHome;
@@ -378,10 +395,34 @@ export const loadRefusal = (error: unknown): string | null => { const tag = erro
 /** GY-5749: the builders and reviews the lead host takes at once, only when no compute host has room (`lead config leadSessions=N`). */
 export const defaultLeadSessions = 2;
 export const leadSessionsOf = (run: { leadSessions?: number } | undefined) => run?.leadSessions ?? defaultLeadSessions;
-/** GY-5749: why a session may not start on the lead host — its cap reached, or its load hold (GY-5698) standing — or null when it may. */
-export const leadRoomRefusal = (running: number, limit: number, hold?: string | null): string | null =>
-  hold ? `no compute host has room and the lead host is held (${hold.replace(/^New sessions held: /, '')})`
-    : running >= limit ? `no compute host has room and the lead host runs ${running} of ${limit} builders and reviews` : null;
+
+function cleanHostReason(reason: string | undefined, target?: string, max = 120): string {
+  if (!reason) return '';
+  let text = stripHostAdd(reason).replace(/\s+/g, ' ').trim();
+  if (target) {
+    const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`^${escaped}(?::\\s*|'s\\s+|\\s+is\\s+|\\s+)`, 'i'), '').trim();
+  }
+  if (text.length <= max) return text;
+  const cut = text.lastIndexOf(' ', max - 1);
+  return `${text.slice(0, cut > 0 ? cut : max - 1).trimEnd()}…`;
+}
+
+/** GY-5749, GY-5836: why a session may not start on the lead host — its cap reached, or its load hold (GY-5698) standing — naming each compute host's own refusal, sessions and trials in use; or null when it may. */
+export function leadRoomRefusal(
+  running: number,
+  limit: number,
+  hold?: string | null,
+  hostReasons: readonly string[] = [],
+  slotsDirectory: string = heavyJobsDirectory(),
+): string | null {
+  if (!hold && running < limit) return null;
+  const leadTrials = hostTrialsText(slotsDirectory, null);
+  const lead = hold
+    ? `lead host is held (${cleanHostReason(hold.replace(/^New sessions held: /, ''))}), sessions ${running} of ${limit}, ${leadTrials}`
+    : `lead host runs ${running} of ${limit} sessions, ${leadTrials}`;
+  return hostReasons.length ? `${hostReasons.join('; ')}; ${lead}` : `no compute host has room and the ${lead}`;
+}
 /** GY-5749: the wait a launch records when only the lead host could take it and it may not (cycle-dispatch.ts reads `loadWait`). */
 export const leadRoomWait = (reason: string) => Object.assign(new Error(`${loadWaitPhrase}: ${reason}`), { loadWait: reason });
 
@@ -393,42 +434,110 @@ export async function remoteSessionHost(
   file?: string,
   options?: RemoteSessionHostOptions & {
     considered?: string[];
+    /** GY-5836: human-readable per-host refusals with sessions and trials in use, for the load-wait line. */
+    reasons?: string[];
+    slotsDirectory?: string;
     factory?: string;
     failedHosts?: ReadonlySet<string>;
   },
 ): Promise<string | null> {
   const note = (line: string) => { options?.considered?.push(line); };
+  const addReason = (line: string) => { options?.reasons?.push(line); };
   const hosts = await readHosts(file).catch(() => []);
+  const slotsDir = options?.slotsDirectory ?? heavyJobsDirectory();
+  const slots = options?.reasons && hosts.length ? heldSlots(slotsDir) : [];
+  const hostStats = (host: HostRecord, liveTargets: readonly string[]) => {
+    const name = machineName(host.target);
+    const mine = liveTargets.filter(target => target === host.target).length;
+    const sessions = typeof host.sessions === 'number' ? `${mine} of ${host.sessions}` : `${mine}`;
+    const trials = options?.reasons ? hostTrialsText(slotsDir, host.target, slots) : '';
+    return { name, mine, sessions, trials };
+  };
   if (!remoteRuntimes.includes(kind)) {
-    for (const host of hosts) note(`${host.target} (${kind} runs on Lead only)`);
+    const liveTargets = options?.reasons ? live() : [];
+    for (const host of hosts) {
+      note(`${host.target} (${kind} runs on Lead only)`);
+      if (options?.reasons) {
+        const { name, sessions, trials } = hostStats(host, liveTargets);
+        addReason(`${name}: ${kind} runs on Lead only, sessions ${sessions}, ${trials}`);
+      }
+    }
     return null;
   }
   const liveTargets = live();
   for (const host of hosts) {
-    if (options?.failedHosts?.has(host.target)) { note(`${host.target} cooldown (failed this dispatch)`); continue; }
-    if (options?.factory && host.factories?.length && !host.factories.includes(options.factory)) { note(`${host.target} factory (${host.factories.join(',')})`); continue; }
+    const { name, mine, sessions, trials } = hostStats(host, liveTargets);
+    if (options?.failedHosts?.has(host.target)) {
+      const cooled = options?.reasons ? await sessionCooldown(host.target, file) : null;
+      note(`${host.target} cooldown (failed this dispatch)`);
+      addReason(`${name}: paused (${cleanHostReason(cooled?.reason, host.target) || 'failed this dispatch'}), sessions ${sessions}, ${trials}`);
+      continue;
+    }
+    if (options?.factory && host.factories?.length && !host.factories.includes(options.factory)) {
+      note(`${host.target} factory (${host.factories.join(',')})`);
+      addReason(`${name}: factory (${host.factories.join(',')}), sessions ${sessions}, ${trials}`);
+      continue;
+    }
     const cooldown = await sessionCooldown(host.target, file);
-    if (cooldown) { note(`${host.target} cooldown until ${cooldown.until}`); continue; }
-    const mine = liveTargets.filter(target => target === host.target).length;
-    if (host.sessions === 0) { note(`${host.target} slots (0 configured)`); continue; }
-    if (typeof host.sessions === 'number' && mine >= host.sessions) { note(`${host.target} slots (${mine}/${host.sessions} used)`); continue; }
+    if (cooldown) {
+      note(`${host.target} cooldown until ${cooldown.until}`);
+      addReason(`${name}: paused (${cleanHostReason(cooldown.reason, host.target) || `until ${cooldown.until}`}), sessions ${sessions}, ${trials}`);
+      continue;
+    }
+    if (host.sessions === 0) {
+      note(`${host.target} slots (0 configured)`);
+      addReason(`${name}: sessions 0 of 0, ${trials}`);
+      continue;
+    }
+    if (typeof host.sessions === 'number' && mine >= host.sessions) {
+      note(`${host.target} slots (${mine}/${host.sessions} used)`);
+      addReason(`${name}: sessions ${mine} of ${host.sessions}, ${trials}`);
+      continue;
+    }
     const probe = await probeHost(host.target, run);
-    if (!probe.ok) { note(`${host.target} away`); continue; }
-    if (!probe.verbs?.includes('run-session:1')) { note(`${host.target} away (old helper)`); continue; }
+    if (!probe.ok) {
+      note(`${host.target} away`);
+      const detail = cleanHostReason(probe.reason, host.target);
+      addReason(`${name}: away${detail ? ` (${detail})` : ''}, sessions ${sessions}, ${trials}`);
+      continue;
+    }
+    if (!probe.verbs?.includes('run-session:1')) {
+      note(`${host.target} away (old helper)`);
+      addReason(`${name}: away (old helper), sessions ${sessions}, ${trials}`);
+      continue;
+    }
     const cores = probe.cores ?? 0;
-    const limit = typeof host.hotCelsius === 'number' && Number.isFinite(host.hotCelsius) ? host.hotCelsius : probe.limit;
-    if (probe.celsius !== null && probe.celsius >= limit) { note(`${host.target} hot (${Math.round(probe.celsius)}°C/${Math.round(limit)}°C)`); continue; }
     const capacity = typeof host.sessions === 'number' ? host.sessions : Math.max(1, machineSlots(cores));
     const used = typeof host.sessions === 'number' ? mine : Math.max(mine, probe.runs ?? 0);
-    if (used >= capacity) { note(`${host.target} slots (${used}/${capacity} used)`); continue; }
+    const probedSessions = typeof host.sessions === 'number' ? sessions : `${used} of ${capacity}`;
+    const limit = typeof host.hotCelsius === 'number' && Number.isFinite(host.hotCelsius) ? host.hotCelsius : probe.limit;
+    if (probe.celsius !== null && probe.celsius >= limit) {
+      note(`${host.target} hot (${Math.round(probe.celsius)}°C/${Math.round(limit)}°C)`);
+      addReason(`${name}: hot (${Math.round(probe.celsius)}°C/${Math.round(limit)}°C), sessions ${probedSessions}, ${trials}`);
+      continue;
+    }
+    if (used >= capacity) {
+      note(`${host.target} slots (${used}/${capacity} used)`);
+      addReason(`${name}: sessions ${used} of ${capacity}, ${trials}`);
+      continue;
+    }
     if (probe.share) {
       const room = Math.min(probe.share.sessionsTotal, Math.max(probe.share.sessions, Math.max(0, probe.share.sessionsTotal - probe.share.sessionsOthers)));
       const shareLimit = Math.min(capacity, room);
-      if (probe.share.sessionsTotal <= 0 || mine >= shareLimit) { note(`${host.target} slots (${mine}/${Math.max(0, shareLimit)} share)`); continue; }
+      if (probe.share.sessionsTotal <= 0 || mine >= shareLimit) {
+        note(`${host.target} slots (${mine}/${Math.max(0, shareLimit)} share)`);
+        addReason(`${name}: sessions ${mine} of ${Math.max(0, shareLimit)} share, ${trials}`);
+        continue;
+      }
     }
-    if ((options?.account || options?.launchCheck || probe.launchChecks?.[kind]) && !(await checkHostAccountReadiness(host.target, { account: options?.account ?? kind, kind, homes: options?.homes, hasLoginHome: options?.hasLoginHome }, { run, file, probeLaunchChecks: probe.launchChecks, launchCheck: options?.launchCheck, loginFiles, readinessTtlMs: options?.readinessTtlMs })).ok) {
-      note(`${host.target} unready (${options?.account ?? kind})`);
-      continue;
+    if (options?.account || options?.launchCheck || probe.launchChecks?.[kind]) {
+      const readiness = await checkHostAccountReadiness(host.target, { account: options?.account ?? kind, kind, homes: options?.homes, hasLoginHome: options?.hasLoginHome }, { run, file, probeLaunchChecks: probe.launchChecks, launchCheck: options?.launchCheck, loginFiles, readinessTtlMs: options?.readinessTtlMs });
+      if (!readiness.ok) {
+        note(`${host.target} unready (${options?.account ?? kind})`);
+        const detail = cleanHostReason(readiness.reason, host.target);
+        addReason(`${name}: unready (${options?.account ?? kind}${detail ? `: ${detail}` : ''}), sessions ${probedSessions}, ${trials}`);
+        continue;
+      }
     }
     return host.target;
   }
