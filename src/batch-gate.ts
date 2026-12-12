@@ -99,7 +99,7 @@ function caseFailure(failure: CheckFailure): CaseFailure {
 }
 interface ReleaseOutcome { tip: string; outcome: 'verified' | 'reverted' | 'held'; at: string; items?: string[] }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
-interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
+interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[]; /** GY-5731: the checks that failed on the verified commit, passed their one re-run at main's tip and filed nothing. */ passedOnRerun?: string }
 export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string; filedKey?: string }
 /** A check's failing step and the tail of its output, as one run reported them. */

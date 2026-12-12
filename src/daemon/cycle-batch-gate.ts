@@ -2,6 +2,7 @@
 import { schedulesPaused } from '../master/profiles.js';
 import type { Work } from '../model.js';
 import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateOutcomeReason, gateRecordPath, mergeFilings, mergeFlakes, readGateRecord, runDiagnostics, runGate, writeGateRecord, type GateRecord } from '../batch-gate.js';
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { mainworksRepository } from '../scenarios.js';
 import { releaseNotesPath, releaseNote, appendReleaseNote } from '../release-notes.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
@@ -28,6 +29,12 @@ import { runFiles } from '../runner/pi.js';
 import { batchGatePorts } from './batch-gate-ports.js';
 
 export { batchGatePorts };
+
+// Existing self-installs can retain the original GitHub slug in either record.
+function isReleaseRepository(repository?: string | null) {
+  const slug = repository?.toLowerCase();
+  return slug === mainworksRepository || slug === `cryptob1/${legacyName}`;
+}
 
 /** Diagnostics job identity; keep the historic digest for runs without e2e cases, and separate reruns from first runs (GY-5101). */
 const trialInput = (proofs: readonly string[], files: readonly string[], e2e: readonly string[], rerun = false) =>
@@ -237,9 +244,11 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     // GY-4751: the full-suite diagnostic (no signal, test files) runs every test under the fixed gate limit, so it keeps the machine's
     // cores: cut by the share, its Lead-only test files got 2 lanes and ran past 2700 s. Gate checks and catalog lanes still share.
     const share = signal || !files.length ? Math.max(1, busyTrialSlots(cycle.state)) : 1, flight = gated.inFlight, proofs = criterionProofs(item), run = ended.signal;
+    // GY-5810: the release check alone holds the gate's half of the container slots; a post-verify sweep queues with the merge trials.
+    const sweep = !signal, sweepItem = sweep ? { ...item, sweep: true } : item;
     const input = createHash('sha256').update(JSON.stringify([proofs, files])).digest('hex'), e2e = e2eProofsOf(item);
     const { launchTrialRun, adoptTrialRun } = reads, detached = !!launchTrialRun && !!adoptTrialRun && !item.environments;
-    const launch = () => launchTrialRun!({ key: gateKey, head: sha, mergeSha: sha, baseTip: base ?? null, changedFiles: [...files], proofs, e2eProofs: e2e, ...(item.reason ? { reason: item.reason } : {}),
+    const launch = () => launchTrialRun!({ key: gateKey, head: sha, mergeSha: sha, baseTip: base ?? null, changedFiles: [...files], proofs, e2eProofs: e2e, ...(item.reason ? { reason: item.reason } : {}), ...(sweep ? { sweep: true } : {}),
       reproduce: item.type !== 'chore', cores: null, ...(item.localOnly ? { localOnly: true } : {}), ...(item.boundOnly ? { boundOnly: true } : {}), ...trialShareAllowance(share, timeout, reads.cores) });
     // Adoption precedes image preparation; only new runs checkpoint their directory.
     const detachedTrial = async (adopt: () => Promise<TrialRunHandle | null>, record: (handle: TrialRunHandle) => Promise<void>, onStep = step, gateCheck = false) => {
@@ -265,7 +274,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     }
     // Gate probes/bisects share its reserved slot and lifetime; diagnostics use an ordinary slot (GY-3800).
     if (flight?.tip !== sha) {
-      const other = () => reads.trial(sha, files, item, base, step, timing, heads, share, signal && AbortSignal.any([signal, run]), timeout);
+      const other = () => reads.trial(sha, files, sweepItem, base, step, timing, heads, share, signal && AbortSignal.any([signal, run]), timeout);
       return signal ? heavyTrial(gateKey, step, signal, other, run, true) : other();
     }
     // GY-3474: what the check is doing now — its wait, then its run's own steps — rides the record for status.
@@ -280,7 +289,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       heavyWait = false; const watch = gateStarts.get(cycle.state); if (watch) watch.started = true;
       progress('starting its check'); return job();
     }, run, true).finally(() => { heavyWait = false; active = false; });
-    if (!detached) return heavy(() => reads.trial(sha, files, item, base, progress, timing, heads, share, signal, timeout));
+    if (!detached) return heavy(() => reads.trial(sha, files, sweepItem, base, progress, timing, heads, share, signal, timeout));
     const earlier = flight.run?.commit === sha && flight.run.input === input ? flight.run : null;
     return heavy(() => detachedTrial(
       () => earlier ? adoptTrialRun!({ key: gateKey, head: sha, mergeSha: sha, directory: earlier.directory }) : Promise.resolve(null),
@@ -321,8 +330,8 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
   // Retire the former host publisher blocker.
   delete cycle.state.actions['publish-verified:blocker'];
   const deployed = readDeployRecord(deployRecordPath(gate.root));
-  if (reads.pushReleaseTag && gate.repository.toLowerCase() === mainworksRepository &&
-      deployed?.repository?.toLowerCase() === mainworksRepository && (deployed.verified || deployed.tip === record.verified) &&
+  if (reads.pushReleaseTag && deployed && isReleaseRepository(gate.repository) && isReleaseRepository(deployed.repository) &&
+      (deployed.verified || deployed.tip === record.verified) &&
       deployed.tip && !deployed.reason && !deployed.failed && !deployed.restore && record.releaseTagged !== deployed.tip && !tagPushes.has(cycle.state)) {
     // GY-3957: the push runs beside the cycle — a slow remote outlasts the step's timeout — one at a time.
     const tagged = record, tip = deployed.tip, push = reads.pushReleaseTag;

@@ -88,7 +88,14 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   // A failing E2E case is one of the main journeys: one that fails again on its rerun wakes the Lead.
   record.journeysRed = checks.filter(check => check.startsWith('e2e:') && again.includes(check)).map(check => ({ check, commit: verified }));
   if (!since && record.notes?.length) record.notes = record.notes.filter(note => !isDiagnosticNote(note));
-  const formatOutput = (check: string) => outputs[check]?.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${outputs[check]!.join('\n').slice(-12_000)}\n\`\`\`` : '';
+  const outputBlock = (whose: string, output: readonly string[] | undefined) => output?.length ? `\n\nThe last lines of ${whose}:\n\n\`\`\`\n${output.join('\n').slice(-12_000)}\n\`\`\`` : '';
+  const formatOutput = (check: string) => outputBlock('its output', outputs[check]);
+  // GY-5731: an item for a check that failed again carries the rerun's failing step and output after the first run's.
+  const failedAgain = (check: string) => {
+    if (!rerunCompleted || !again.includes(check)) return '';
+    const failure = ports.seen?.failures?.[`${newest} ${check}`];
+    return `\n\nIt failed again in the rerun at ${newest}${failure?.detail ? `: ${failure.detail}` : ''}.${outputBlock('the rerun\'s output', failure?.output)}`;
+  };
   const detailOf = (check: string) => record.diagnosticFailures![check]!.detail;
   const context = since ? `The post-verify sweep of the verified commit ${verified}` : `The scheduled full run against the verified commit ${verified}`;
   const isOpen = (key: string) => {
@@ -130,7 +137,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
       const { groups: shared, rest: alone } = partitionChecks(unalike, check => detailOf(check) ? { key: detailOf(check)!, value: detailOf(check)! } : null, 2);
       const repairs = alone.map(check => {
         const detail = detailOf(check);
-        const failure = checkFailure('diagnostic', check, `${context} failed ${check}${detail ? `: ${detail}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}`);
+        const failure = checkFailure('diagnostic', check, `${context} failed ${check}${detail ? `: ${detail}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}${failedAgain(check)}`);
         const key = ongoingRepair(check);
         if (key) {
           record.diagnosticFailures![check].filedKey = key;
@@ -140,7 +147,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
       });
       const group = (key: string, hit: string[], title: string, description: string) => {
         for (const check of hit) record.diagnosticFailures![check].filedKey = key;
-        repairs.push({ key, title: `Diagnostic failure on main: ${title}`, description: `${context} ${description}${loadLine(hit)}${formatOutput(hit[0])}` });
+        repairs.push({ key, title: `Diagnostic failure on main: ${title}`, description: `${context} ${description}${loadLine(hit)}${formatOutput(hit[0])}${failedAgain(hit[0]!)}` });
       };
       for (const { value: step, checks: hit } of groups) {
         group(sharedBuildKey(step), hit, `${step} (${hit.length} cases)`,
@@ -163,7 +170,9 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   if (since) return failed;
   record.catalogMs = checks.length ? Math.max(catalogMs, elapsed) : catalogMs;
   record.diagnosticsAt = at;
-  record.diagnosticsRun = { at, outcome: failed.length ? 'failed' : 'passed', reason: failed.length ? `${failed.length} failing: ${failed.join(', ')}`.slice(0, 500) : null, ...(shards?.length ? { shards } : {}) };
+  // GY-5731: the run's record says which checks passed on their re-run at main's tip, so nothing was filed for them.
+  record.diagnosticsRun = { at, outcome: failed.length ? 'failed' : 'passed', reason: failed.length ? `${failed.length} failing: ${failed.join(', ')}`.slice(0, 500) : null, ...(shards?.length ? { shards } : {}),
+    ...(cleared.length ? { passedOnRerun: `${cleared.join(', ')} passed on re-run at ${newest}`.slice(-500) } : {}) };
   if (previewCases.length) record.previewCases = Object.fromEntries(previewCases.map(run => [run.case, run]));
   if (onboarding) record.onboarding = onboarding;
   return failed;

@@ -88,7 +88,7 @@ const keepRefusal = (writer: MergeWriterState, { key, id, head, reason, cause }:
 
 /** What a trial reads of the item it carries (the batch gate's cases, or a revert's none), in this process or detached, and the host it runs on. */
 const trialItemInputs = (item: Parameters<MergePorts['trial']>[2], trialHost: string | undefined) =>
-  ({ proofs: criterionProofs(item), e2eProofs: e2eProofsOf(item), checkProofs: checkProofsOf(item), reproduce: item.type !== 'chore', ...(trialHost ? { trialHost } : {}) });
+  ({ proofs: criterionProofs(item), e2eProofs: e2eProofsOf(item), checkProofs: checkProofsOf(item), reproduce: item.type !== 'chore', ...(trialHost ? { trialHost } : {}), ...(item.sweep ? { sweep: true } : {}) });
 
 /** GY-3290: every trial (merge, batch gate, diagnostic, revert; in process or detached) is one heavy job: it waits for a slot of the host budget every project shares, naming the holders as its step. */
 export const heavyTrial = <T>(key: string, onStep: ((step: string) => void) | undefined, signal: AbortSignal | undefined, trial: (host?: string) => Promise<T>, until?: AbortSignal, gate?: boolean) =>
