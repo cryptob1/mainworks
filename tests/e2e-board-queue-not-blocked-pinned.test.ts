@@ -7,12 +7,16 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildBoard } from '../src/model/board.js';
+import { Engine } from '../src/engine.js';
+import { server } from '../src/server.js';
 import { Store } from '../src/store.js';
 import WorkPage from '../web/pages/work.js';
 import WorkDetails from '../web/pages/work-details.js';
 import { dashboard as baseDashboard } from './helpers/dashboard-fixture.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { databaseUrl } from './helpers/postgres.js';
+import { withEnv } from './helpers/env.js';
+import { listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-3968: the daily catalog failed e2e:board-queue-not-blocked at its browser step on a test machine.
@@ -101,4 +105,41 @@ test('unit:e2e-board-queue-not-blocked-pinned — seed script populates the merg
     await store.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// GY-5821: the post-verify sweep failed e2e:board-queue-not-blocked at its board step with the queued heads
+// missing from groups.moving. The case's seed writes the work straight into the serve's database, as every e2e
+// seed does, while /api/board answered the fleet read shared within the 5 s status-refresh tick. A reader that
+// had taken the board just before the seed kept its empty fleet for the rest of the tick, so the seed was
+// invisible. This takes the real entrypoint — the HTTP board route with the refresher on — primes that read,
+// writes through scripts/e2e-seed-merge-queue.mjs, and reads the board again at once.
+test('unit:e2e-board-queue-not-blocked-pinned — the board sees the merge queue a seed writes straight into the database', { timeout: 60_000 }, async () => {
+  await withEnv({ MAINWORKS_STATUS_REFRESH: undefined }, async () => {
+    const url = await databaseUrl('e2e-board-queue-not-blocked-fresh', { migrated: true });
+    const dir = await temporaryDirectory('e2e-board-queue-not-blocked-fresh');
+    const store = new Store(url);
+    const token = 'operator-' + 't'.repeat(32);
+    let close: (() => Promise<void>) | undefined;
+    try {
+      await store.init();
+      await mkdir(join(dir, '.mainworks'), { recursive: true });
+      await writeFile(join(dir, '.mainworks', 'e2e-serve-4391.json'), JSON.stringify({ databaseUrl: url }));
+      const serving = await listen(server(new Engine(store), [{ id: 'operator', role: 'admin', token }]));
+      close = serving.close;
+      const board = async () => (await (await fetch(`${serving.url}/api/board`, { headers: { Authorization: `Bearer ${token}` } })).json()) as { groups: { moving: Array<{ key: string; queue?: unknown }> } };
+
+      assert.equal((await board()).groups.moving.find(entry => entry.key === 'GY-QUEUED-1'), undefined, 'the board starts with no queued head');
+      execFileSync(process.execPath, ['--import', join(repo, 'node_modules', 'tsx', 'dist', 'loader.mjs'), join(repo, 'scripts', 'e2e-seed-merge-queue.mjs')], {
+        cwd: dir,
+        env: { ...process.env, TARGET_URL: 'http://127.0.0.1:4391' },
+        stdio: 'pipe',
+      });
+      const queued = (await board()).groups.moving.find(entry => entry.key === 'GY-QUEUED-1');
+      assert.deepEqual(queued?.queue, { position: 1, of: 3, ahead: 'GY-QFLIGHT', step: 'tests' });
+    } finally {
+      await close?.();
+      await store.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

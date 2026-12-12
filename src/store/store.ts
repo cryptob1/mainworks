@@ -116,6 +116,10 @@ export class Store {
    */
   /** GY-5660: transactions committed by this process, so a fleet read shared by readers (src/server/status-refresh.ts) is dropped once anything changed. */
   commits = 0;
+  /** GY-5821: advanced by every work-item write from any process, so a board read notices a seed written straight into the database. */
+  async workVersion(): Promise<string> {
+    return String((await this.pool.query('SELECT last_value FROM work_items_change_seq')).rows[0].last_value);
+  }
   async transaction<T>(fn: (db: pg.PoolClient, now: Date) => Promise<T>, options: StoreTransactionOptions = {}): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try { return await this.transactionOnce(fn, options); } catch (error) {

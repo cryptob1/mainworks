@@ -279,7 +279,7 @@ export const statusRoutes = defineRoutes('status', [
     async handle({ actor, services, operatorVisible }) {
       const { engine, production } = services;
       const now = ((await engine.store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date).getTime();
-      const work = operatorVisible(await tickFleet(engine.store));
+      const work = operatorVisible(await tickFleet(engine.store, now, { workVersion: true }));
       return boardFromStatus(work, now, { humanOnly: humanOnlyRows(await humanOnlySubjects(services, work), loopRegistry(engine).live(new Date(now))?.hosts, now), productionEnvironment: productionEnvironmentFromEnv(),
         production: actor.role === 'operator-agent' ? null : production?.status() ?? null });
     },
