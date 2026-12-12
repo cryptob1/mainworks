@@ -84,7 +84,8 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
           ? page.getByRole('region', { name: 'Changes by state' })
           : delivery
             ? page.locator('main .delivery-facts, main .delivery-row > summary, main .empty > h2')
-            : page.locator('main .page-heading .page-fact');
+            // GY-5725: with no map read, the Map names its state in its body ('No map yet') under no header fact.
+            : page.locator('main .page-heading .page-fact, main .map-stage .empty > h2').filter({ visible: true });
         await expect(facts.first(), `${route} shows its primary fact`).toBeVisible(settled);
         // Operator automation is listed only once it is configured, which this plane is not.
         if (route === 'automation') await expect(page.locator('main [data-setting="automation"]'), 'unconfigured automation is not listed').toHaveCount(0);

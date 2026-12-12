@@ -1,6 +1,5 @@
 // Concern: the cycle's close step — end finished, failed-launch and attempt-bound sessions, reclaim lapsed leases, leftover worktrees and panes, and read the host's headroom, pressure and blockers.
 import type { Work } from '../model/work.js';
-import { alreadyFixedClosure } from '../model/closure.js';
 import { gateRecordPath, readGateRecord } from '../batch-gate.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { settledPurpose } from '../model/session-state.js';
@@ -279,26 +278,13 @@ async function closeWork(cycle: Cycle, attemptedPanes: Set<string>): Promise<voi
       }
     }
   }
-  // GY-5160: an item whose worker's blocker says main already fixes it is closed on this pass, as superseded by the fix it names. The close route judges that reference;
-  // its refusal is the one note, per item and blocker, that says why the item cannot be closed, and the close is tried again next pass.
-  if (!planeOut() && effects.close) for (const item of snapshot.work) {
-    if (planeOut()) break;
-    const blocker = item.stage !== 'done' && item.ready && !item.lease ? item.blocker : null;
-    const fixed = blocker ? alreadyFixedClosure(blocker, item.key) : null;
-    if (!blocker || !fixed) continue;
-    const key = `already-fixed-close:${item.id}:${item.blockedAt ?? item.revision}`;
-    await tryNote(cycle, key, 'judgement', item.key, async () => {
-      await trackPlane(() => effects.close!(item, { kind: 'superseded', reason: blocker, ref: fixed.ref }, key));
-      return `${item.key} closed as superseded by ${fixed.ref}: its blocker says main already fixes it`;
-    }, `Could not close ${item.key}, whose blocker says main already fixes it`, config.operatorAgent?.id ?? null);
-  }
   // GY-5764: a diagnostic item whose failing case passed on a verified main commit recorded after it was filed is closed before any Builder launch,
   // as superseded by that commit, from the release check's own record: no trial runs.
-  const gateRoot = effects.close ? effects.mergeWriter?.gate?.root : undefined, fixedOnMain = gateRoot ? readGateRecord(gateRecordPath(gateRoot))?.fixedOnMain : undefined;
+  const gateRoot = !planeOut() && effects.close ? effects.mergeWriter?.gate?.root : undefined, fixedOnMain = gateRoot ? readGateRecord(gateRecordPath(gateRoot))?.fixedOnMain : undefined;
   if (fixedOnMain) for (const item of snapshot.work) {
     if (planeOut()) break;
-    const fixed = item.faultKey?.startsWith('diagnostic:') && item.stage !== 'done' && !item.lease ? fixedOnMain[item.faultKey] : undefined;
-    if (!fixed || fixed.at <= item.createdAt) continue;
+    const fixed = item.faultKey?.startsWith('diagnostic:') && item.stage !== 'done' && !item.lease && !item.observation?.merged ? fixedOnMain[item.faultKey] : undefined;
+    if (!fixed || Date.parse(fixed.at) <= Date.parse(item.createdAt)) continue;
     const reason = `Fixed on main: its failing case passed on verified commit ${fixed.passed.slice(0, 12)}, after failing on ${fixed.failed.slice(0, 12)}; merged between: ${fixed.merges.join(', ') || 'none recorded'}`;
     const key = `fixed-on-main-close:${item.id}:${fixed.passed}`;
     await tryNote(cycle, key, 'judgement', item.key, async () => {

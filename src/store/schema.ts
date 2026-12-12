@@ -19,6 +19,7 @@ import { schemaGenerationTables } from './tables/schema-generation.js';
 import { planeLivenessTables } from './tables/plane-liveness.js';
 import { registryRefusalTables } from './tables/registry-refusals.js';
 import { sessionUsage } from './tables/session-usage.js';
+import { workerChecks } from './tables/worker-checks.js';
 import { architectureTables } from './tables/architecture.js';
 import { viewerPreferences } from './tables/viewer-preferences.js';
 
@@ -29,7 +30,7 @@ import { viewerPreferences } from './tables/viewer-preferences.js';
 export const tables: readonly TableDefinition[] = [
   ...workTables, ...mergesTables, ...workIndexTables, ...delegationTables, ...operatorAgentTables,
   ...validationTables, ...scenarioTables, ...deliveryTables,
-  ...schemaGenerationTables, ...planeLivenessTables, ...registryRefusalTables, sessionUsage, humanSignInSessions, workerIdentities, reporterIdentities, caretakerIdentities, loopState, productBrief, homeVisits, releaseStage, releaseStageLog, sreActionLog,
+  ...schemaGenerationTables, ...planeLivenessTables, ...registryRefusalTables, sessionUsage, humanSignInSessions, workerIdentities, reporterIdentities, caretakerIdentities, loopState, productBrief, homeVisits, releaseStage, releaseStageLog, sreActionLog, workerChecks,
   ...architectureTables, viewerPreferences,
 ];
 

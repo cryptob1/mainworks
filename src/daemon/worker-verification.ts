@@ -28,6 +28,9 @@ export async function moveBranchToHead(root: string, branch: string, head: strin
 const keepVerificationSlot = (inFlight: ReadonlyMap<string, number>, work: readonly Pick<Work, 'key' | 'lease'>[], children: ReadonlyMap<string, number> = runningVerificationChildren) =>
   (key: string) => (children.get(key) ?? 0) > 0 || (inFlight.get(key) ?? 0) > 0 && work.some(item => item.key === key && item.lease);
 
+/** GY-5811: how often, and how many times, a run's verdict is resent while the control plane restarts: ten minutes in all. */
+const finishRetryMs = 5_000, finishTries = 120;
+
 /** Poll alongside the host loop; trials never hold up supervision or renewal. */
 export function workerVerificationPump(root: string, host: () => string,
   mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial, trialCap?: () => number | null) {
@@ -75,7 +78,13 @@ export function workerVerificationPump(root: string, host: () => string,
           reply = { id: job.id, result };
         } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }
         finally { trials.delete(controller); }
-        await mutate('worker-verifications/finish', reply);
+        // GY-5811: a control plane restarting adopts this run; its verdict is delivered once it answers again.
+        for (let tries = 1; ; tries++) {
+          try { await mutate('worker-verifications/finish', reply); break; } catch (error) {
+            if ((error as { confirmedRefusal?: boolean }).confirmedRefusal || tries >= finishTries) throw error;
+            await new Promise(resolve => setTimeout(resolve, finishRetryMs));
+          }
+        }
       })().catch(error => console.error('Worker verification delivery failed:', error)).finally(() => {
         const left = inFlight.get(job.work.key)! - 1;
         if (left) inFlight.set(job.work.key, left); else inFlight.delete(job.work.key);

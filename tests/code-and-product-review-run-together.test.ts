@@ -53,7 +53,7 @@ const launchBody = (token: string, fields: Record<string, unknown> = {}) => ({
   ...fields,
 });
 
-function featureItem(key: string, files = ['src/store/pools.ts', 'src/web/board.ts']): Work {
+function featureItem(key: string, files = ['src/store/pools.ts', 'src/web/board.ts'], approved = false): Work {
   const candidate = { sha: H, baseSha: B, pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: worker.id };
   const work = workFixture({
     id: randomUUID(),
@@ -77,6 +77,7 @@ function featureItem(key: string, files = ['src/store/pools.ts', 'src/web/board.
       source: 'control-plane',
       protected: false,
       files,
+      reviews: approved ? [{ id: 1, reviewer: 'review-code-1', state: 'APPROVED', sha: H, submittedAt: now(), source: 'control-plane' }] : [],
       scopeFiles: files.map(path => ({ path, status: 'modified' as const, sha: createHash('sha1').update(path).digest('hex'), additions: 1, deletions: 0, binary: false })),
     }),
   });
@@ -95,61 +96,42 @@ async function masterFixture(label: string) {
   return { host, config: await loadMasterConfig(host) };
 }
 
-test('integration:code-and-product-review-run-together — one head launches code and product review in the same tick with independent launch records and tokens; each verdict settles its own kind without withdrawing or overwriting the other', async () => {
+test('integration:code-and-product-review-run-together — code review launches first, product review opens after code approval, and both kinds keep independent launch records, tokens and slots', async () => {
   const { config } = await masterFixture('both-reviews');
   const work = await insert(featureItem('GY-7101'));
   assert.equal(work.autoDispatch?.review?.state, 'requested', 'code review is requested');
-  assert.equal(work.autoDispatch?.product?.state, 'requested', 'product review is requested');
+  assert.equal(work.autoDispatch?.product ?? null, null, 'product review waits until code review approves the head (GY-5812)');
 
   const codeToken = freshToken(), productToken = freshToken();
   const launchedKinds: string[] = [];
-  let codeLaunchId = '', productLaunchId = '', inFlight = 0, maxInFlight = 0;
+  let codeLaunchId = '', productLaunchId = '';
 
-  const tick = await runDispatchTick(config, emptyDispatchCursor(config), dispatchEffectsFixture({
-    snapshot: async () => ({ work: [work], now: now() }),
+  const effectsFor = (current: () => Promise<Work>) => dispatchEffectsFixture({
+    snapshot: async () => ({ work: [await current()], now: now() }),
     credentials: async () => ({}),
     launchReview: async (item: Work) => {
-      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
-      try {
-        launchedKinds.push('code');
-        const res = await post(tokenOf(coordinator), `work/${item.id}/review-launch`, launchBody(codeToken, { reviewer: 'review-code-1' }));
-        assert.equal(res.status, 200, JSON.stringify(res.body));
-        codeLaunchId = res.body.launch;
-        await new Promise(resolve => setTimeout(resolve, 40));
-        return { agentName: 'review-code-1', pane: null };
-      } finally { inFlight--; }
+      launchedKinds.push('code');
+      const res = await post(tokenOf(coordinator), `work/${item.id}/review-launch`, launchBody(codeToken, { reviewer: 'review-code-1' }));
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      codeLaunchId = res.body.launch;
+      return { agentName: 'review-code-1', pane: null };
     },
     launchProductReview: async (item: Work) => {
-      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
-      try {
-        launchedKinds.push('product');
-        const res = await post(tokenOf(coordinator), `work/${item.id}/review-launch`, launchBody(productToken, { reviewer: 'review-product-1', product: true }));
-        assert.equal(res.status, 200, JSON.stringify(res.body));
-        productLaunchId = res.body.launch;
-        await new Promise(resolve => setTimeout(resolve, 40));
-        return { agentName: 'review-product-1', pane: null };
-      } finally { inFlight--; }
+      launchedKinds.push('product');
+      const res = await post(tokenOf(coordinator), `work/${item.id}/review-launch`, launchBody(productToken, { reviewer: 'review-product-1', product: true }));
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      productLaunchId = res.body.launch;
+      return { agentName: 'review-product-1', pane: null };
     },
     launchProducer: async () => { throw new Error('no producer expected'); },
-  }), Date.now);
+  });
 
-  assert.equal(maxInFlight, 2, 'code and product review launches run concurrently in the same dispatch step');
-
-  assert.deepEqual([...launchedKinds].sort(), ['code', 'product'], 'both code and product review launch in the same dispatch tick');
-  assert.equal(tick.launched.length, 2, 'tick reports both launches');
-  assert.notEqual(codeLaunchId, productLaunchId, 'each kind has its own launch record id');
+  const codeTick = await runDispatchTick(config, emptyDispatchCursor(config), effectsFor(() => stored(work.id)), Date.now);
+  assert.deepEqual(launchedKinds, ['code'], 'only code review launches before approval');
+  assert.equal(codeTick.launched.length, 1, 'first tick reports the code review launch');
   assert.equal(await tokenRegistered(http.services, hashOf(codeToken)), true, 'code review token is active');
-  assert.equal(await tokenRegistered(http.services, hashOf(productToken)), true, 'product review token is active at the same time');
 
-  // Both live reviewer sessions of the one item keep their registry slots: neither kind supersedes the other.
-  const registry = emptyRegistry(), selected = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-  const reviewerSession = (id: string, group: string | null, minutes: number): FleetSession => ({ id, role: 'reviewer', account: id, runtime: 'claude', model: 'm', host: 'h', work: work.key, principal: null, group, selectedAt: selected(minutes), selectedBy: 'loop', reason: 'review', skipped: [], endedAt: null, endReason: null } as FleetSession);
-  registry.sessions.push(reviewerSession('code', null, 5), reviewerSession('product', 'product', 4));
-  assert.deepEqual(settleSessions(registry, [work], now()).map(entry => entry.id), [], 'a product review session never supersedes the code review session of its item');
-  registry.sessions.push(reviewerSession('code-relaunch', null, 3));
-  assert.deepEqual(settleSessions(registry, [work], now()).map(entry => entry.id), ['code'], 'a relaunch of the same kind still supersedes that kind only');
-
-  // Code review verdict settles without withdrawing or overwriting the product review launch.
+  // Code review approves the head -> evaluation opens the product review request on the same head.
   const codeVerdict = await post(codeToken, `work/${work.id}/review-verdict`, {
     event: 'APPROVE',
     body: 'AC-1 met.\nResolved threads: none\nFollow-up threads: none\nOverridden threads: none',
@@ -158,7 +140,23 @@ test('integration:code-and-product-review-run-together — one head launches cod
   });
   assert.equal(codeVerdict.status, 200, JSON.stringify(codeVerdict.body));
   assert.equal(await tokenRegistered(http.services, hashOf(codeToken)), false, 'code token is spent after its verdict');
-  assert.equal(await tokenRegistered(http.services, hashOf(productToken)), true, 'product token is NOT withdrawn by code verdict');
+  const afterCode = await stored(work.id);
+  assert.equal(afterCode.autoDispatch?.product?.state, 'requested', 'product review opens once code review approves');
+
+  const productTick = await runDispatchTick(config, emptyDispatchCursor(config), effectsFor(() => stored(work.id)), Date.now);
+  assert.deepEqual(launchedKinds, ['code', 'product'], 'product review launches on the next tick after code approval');
+  assert.equal(productTick.launched.length, 1, 'second tick reports the product review launch');
+  assert.notEqual(codeLaunchId, productLaunchId, 'each kind has its own launch record id');
+  assert.equal(await tokenRegistered(http.services, hashOf(productToken)), true, 'product review token is active');
+
+  // Live reviewer sessions of different kinds keep their registry slots: neither kind supersedes the other.
+  const registry = emptyRegistry(), selected = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const reviewerSession = (id: string, group: string | null, minutes: number): FleetSession => ({ id, role: 'reviewer', account: id, runtime: 'claude', model: 'm', host: 'h', work: work.key, principal: null, group, selectedAt: selected(minutes), selectedBy: 'loop', reason: 'review', skipped: [], endedAt: null, endReason: null } as FleetSession);
+  const bothOpen = { ...afterCode, autoDispatch: { ...afterCode.autoDispatch!, review: work.autoDispatch!.review } } as Work;
+  registry.sessions.push(reviewerSession('code', null, 5), reviewerSession('product', 'product', 4));
+  assert.deepEqual(settleSessions(registry, [bothOpen], now()).map(entry => entry.id), [], 'a product review session never supersedes the code review session of its item');
+  registry.sessions.push(reviewerSession('code-relaunch', null, 3));
+  assert.deepEqual(settleSessions(registry, [bothOpen], now()).map(entry => entry.id), ['code'], 'a relaunch of the same kind still supersedes that kind only');
 
   // Product review verdict settles independently and leaves code review recorded.
   const productVerdict = await post(productToken, `work/${work.id}/review-verdict`, {
@@ -188,6 +186,9 @@ test('integration:code-and-product-review-run-together — one head launches cod
   assert.equal(await tokenRegistered(http.services, hashOf(code2)), false, 'relaunch of code review replaces earlier code launch');
   assert.equal(await tokenRegistered(http.services, hashOf(code3)), true, 'new code launch token is active');
   assert.equal(await tokenRegistered(http.services, hashOf(product2)), true, 'code relaunch does not withdraw product launch token');
+  assert.equal((await post(code3, `work/${work.id}/review-verdict`, { event: 'APPROVE', body: 'AC-1 met.\nResolved threads: none\nFollow-up threads: none\nOverridden threads: none', sha: H, token: code3 })).status, 200);
+  assert.equal(await tokenRegistered(http.services, hashOf(code3)), false, 'code3 token is spent after its verdict');
+  assert.equal(await tokenRegistered(http.services, hashOf(product2)), true, 'product token is NOT withdrawn by code verdict');
 });
 
 test('unit:product-reviews-share-only-a-fixed-port — two product reviews launch side by side on distinct ports when the serve command uses PORT, and take turns with a wait line when it binds a fixed port', async () => {
@@ -202,7 +203,7 @@ test('unit:product-reviews-share-only-a-fixed-port — two product reviews launc
     await writeFile(join(worktree, 'serve.mjs'), stub(`const port = Number(process.env.PORT) || ${declaredPort};`));
     const serve = { command: 'node serve.mjs', url: declared, readySeconds: 30 };
 
-    const itemA = featureItem('GY-7201'), itemB = featureItem('GY-7202');
+    const itemA = featureItem('GY-7201', undefined, true), itemB = featureItem('GY-7202', undefined, true);
     const served: { key: string; url: string; close: () => Promise<void> }[] = [];
     let inFlight = 0, maxInFlight = 0;
     try {
@@ -242,7 +243,7 @@ test('unit:product-reviews-share-only-a-fixed-port — two product reviews launc
     await writeFile(join(worktree, 'serve.mjs'), stub(`const port = ${declaredPort};`));
     const serve = { command: 'node serve.mjs', url: declared, readySeconds: 30 };
 
-    const itemA = featureItem('GY-7203'), itemB = featureItem('GY-7204');
+    const itemA = featureItem('GY-7203', undefined, true), itemB = featureItem('GY-7204', undefined, true);
     const served: { key: string; url: string; close: () => Promise<void> }[] = [];
     try {
       const effects = dispatchEffectsFixture({

@@ -39,7 +39,7 @@ test('e2e:heat-limit-laptop — with a fixture hwmon reporting package 95C and c
   await writeFile(daemonStatePath(config), JSON.stringify(state));
   const { root } = await gitRepo({ label: 'heat-limit-laptop-root' });
   const run = async (command: string, args: string[]) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`;
-  const report = await masterStatusReport(root, config, async path => { if (path === 'work-snapshot') return snapshot; throw Object.assign(new Error('absent'), { status: 404 }); }, run);
+  const report = await masterStatusReport(root, config, async path => { if (path.startsWith('work-snapshot')) return snapshot; throw Object.assign(new Error('absent'), { status: 404 }); }, run);
   assert.equal(report.cpuPressure?.celsius, 96, 'the reading is the hottest package or core sensor, not the cooler one master status once showed');
   assert.equal(report.cpuPressure?.waiting, null, 'master status shows no launch held by the heat');
 

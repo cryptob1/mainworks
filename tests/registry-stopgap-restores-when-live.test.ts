@@ -89,7 +89,7 @@ test('unit:registry-stopgap-restores-when-live — each --until-live stopgap is 
   patchEnv({ HOME: statusRoot, MAINWORKS_CONFIG_HOME: configDir, MAINWORKS_CONFINEMENT: 'master' }, t);
   const master = loopConfig({ url, repository, hostId: 'fixture-host', credentialFile }) as MasterConfig;
   const status = await masterStatus(repo, master, async path => path.startsWith('agent-registry') ? call(token(coordinator.id), 'GET', path)
-    : path === 'work-snapshot' ? { work: [], now: new Date().toISOString() } : path === 'not-moving' ? { notMoving: [], held: [] } : {}) as { stopgaps: string[] };
+    : path.startsWith('work-snapshot') ? { work: [], now: new Date().toISOString() } : path === 'not-moving' ? { notMoving: [], held: [] } : {}) as { stopgaps: string[] };
   assert.equal(status.stopgaps.length, 2);
   assert.match(status.stopgaps[0]!, new RegExp(`pi-d.*disabled.*${first.key}`));
   assert.match(status.stopgaps[1]!, new RegExp(`reviewer concurrency is 6 until ${second.key} is live, then 10`));
