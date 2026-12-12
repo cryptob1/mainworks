@@ -107,7 +107,7 @@ test(`${proof} — one loop cycle on host 'new' ends the master and worker sessi
   await writeFile(daemonStatePath(config), JSON.stringify(state));
   const { root } = await gitRepo({ label: 'host-move-status' });
   const later = new Date(Date.now() + 10 * 60_000).toISOString();
-  const statusApi = async (path: string) => path === 'work-snapshot' ? { ...await coordinationSnapshot(), now: later } : api(token(coordinator.id), path);
+  const statusApi = async (path: string) => path.startsWith('work-snapshot') ? { ...await coordinationSnapshot(), now: later } : api(token(coordinator.id), path);
   const run = async (command: string, args: string[]) => isHerdrCommand(command)
     ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [{ name: MASTER, pane_id: 'pane-master', agent: 'claude', agent_status: 'working' }, ...herdr] }) : 'Coordinating work.')
     : `${'b'.repeat(40)}\n`;
