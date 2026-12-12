@@ -18,7 +18,7 @@ const machines = (msiReading: Partial<Machine> = {}): Machine[] => [
   { name: lead, local: true, away: false, cores: 24, busy: 89, celsius: 80 },
   { name: msi, away: false, cores: 24, busy: 2, celsius: 55, share, ...msiReading },
 ];
-const reading = (machine: Machine): HostReading => ({ name: machine.name, cores: machine.cores ?? 0, busy: machine.busy ?? 0, steal: 0, celsius: machine.celsius, limit: 90, away: machine.away, share: machine.share ? { install: 'graphyard', ...machine.share, shardsUsed: machine.share.shardsOthers, containers: 0, containersTotal: 22, containersUsed: 0, sessions: 0, sessionsTotal: 4, sessionsUsed: 0, sessionsOthers: 0 } : null });
+const reading = (machine: Machine): HostReading => ({ name: machine.name, cores: machine.cores ?? 0, busy: machine.busy ?? 0, steal: 0, celsius: machine.celsius, limit: 90, away: machine.away, share: machine.share ? { install: 'mainworks', ...machine.share, shardsUsed: machine.share.shardsOthers, containers: 0, containersTotal: 22, containersUsed: 0, sessions: 0, sessionsTotal: 4, sessionsUsed: 0, sessionsOthers: 0 } : null });
 
 let slots: string;
 before(async () => { slots = join(await temporaryDirectory('gate-shards-prefer-idle-build-machine'), 'heavy-jobs'); mkdirSync(slots, { recursive: true }); });
