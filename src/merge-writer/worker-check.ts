@@ -16,6 +16,7 @@ import { gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { clearBuilderWait, enqueuePriorityBuilder, heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
 import { machineName } from '../model/machine-load.js';
+import { HostGoneError } from '../shard-placement.js';
 import type { Work } from '../model.js';
 import { readConfig } from '../model/repository-policy.js';
 
@@ -162,7 +163,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   // GY-5860: a check taking back its build machine ends when that machine is away: a retryable error that gives up its place in the queue, so other checks go on.
   const gone = (host?: string) => {
     if (host && !readMachines(directory)?.some(machine => !machine.local && !machine.away && machine.cores && machineName(machine.name) === machineName(host)))
-      throw new Error(`${machineName(host)} went away while this check waited to take it back: run check trial again`);
+      throw new HostGoneError(machineName(host));
   };
   const take = async (host?: string) => {
     const project = setting(projectVariable);

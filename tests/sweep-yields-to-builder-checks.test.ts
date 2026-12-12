@@ -448,6 +448,29 @@ test('unit:tests/sweep-yields-to-builder-checks.test.ts — an extra slot that c
   assert.ok(more <= caseIds.length + 1, `it asked for a slot more a bounded number of times (${more})`);
 });
 
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — a sweep whose catalog finds no build machine to run parts on runs its cases as one whole trial on the build machine it holds, never on the Lead', { timeout: 30_000 }, async () => {
+  const line = await world('sweep-no-lanes', { remoteHosts: () => [] });
+  try {
+    const verdict = await line.diagnose();
+    assert.deepEqual(verdict.failed, []);
+    assert.deepEqual(line.here, [], 'no catalog case ran on the Lead');
+    assert.deepEqual(line.onBuild.map(run => [run.host, run.sweepSlots]), [[build, 1]], 'one trial on the held build machine, on its one slot');
+    assert.deepEqual(line.onBuild.flatMap(run => run.proofs).sort(), line.caseIds.map(id => `e2e:${id}`).sort());
+    assert.equal(line.sweepSlots().length, 0);
+  } finally { line.restore(); }
+});
+
+test('unit:tests/sweep-yields-to-builder-checks.test.ts — a build machine too small for a trial slot is not waited for: the sweep runs here at once', { timeout: 30_000 }, async () => {
+  const line = await world('sweep-small-host');
+  try {
+    writeMachines(line.slots, [{ name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 }, { name: build, away: false, cores: 4, busy: 0, celsius: 40 }]);
+    const verdict = await Promise.race([line.diagnose(true), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the daily run waited for a machine with no trial slot')), 3_000))]);
+    assert.deepEqual(verdict.failed, []);
+    assert.deepEqual(line.suites, [{ files: ['package.json'] }]);
+    assert.deepEqual(line.parts, []);
+  } finally { line.restore(); }
+});
+
 test('unit:tests/sweep-yields-to-builder-checks.test.ts — builder wait files are scoped by project so one project taking a slot never clears another project\'s waiting check', { timeout: 30_000 }, async () => {
   const line = await world('sweep-wait-project-scope');
   const held: HeldSlot[] = [];

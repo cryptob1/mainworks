@@ -365,7 +365,11 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       // release check or waiting Builder check could take it; their suite runs whole there and their catalog in parts on it, so no test shard
       // lands on this machine. With no build machine ready they run here as before.
       const slots = setting(slotsDirectoryVariable), project = setting(projectVariable);
-      const take = (hosts?: readonly string[]) => takeSweepSlot(slots!, project, { signal: stop, ...(hosts ? { hosts } : {}) }).catch((error: unknown) => { if (stop?.aborted) return null; throw error; });
+      // A move mid-catalog waits no longer than the catalog's own limit.
+      const take = (hosts?: readonly string[]) => {
+        const signal = hosts ? AbortSignal.any([AbortSignal.timeout(gateLimitMs), ...(stop ? [stop] : [])]) : stop;
+        return takeSweepSlot(slots!, project, { ...(signal ? { signal } : {}), ...(hosts ? { hosts } : {}) }).catch((error: unknown) => { if (signal?.aborted) return null; throw error; });
+      };
       let sweep = slots ? await take() : null;
       // The held slot moves to another ready build machine when its own went away: the old one goes back first, so the sweep never holds two.
       const move = async (hosts: readonly string[]) => { sweep?.release(); sweep = null; sweep = await take(hosts); if (sweep) slotsOfSweep!.host = sweep.host; return !!sweep; };

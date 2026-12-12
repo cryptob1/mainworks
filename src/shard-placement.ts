@@ -6,6 +6,8 @@ export interface ShardPlacement { ran: string[]; queuedWhileIdle: number; droppe
 
 /** `notHost` (GY-5833): `transport`, its SSH connection dropped or never opened on the way there, which says nothing about whether the host can run a Builder session. */
 export class HostDroppedError extends Error { constructor(readonly host: string, readonly reason: string, readonly notHost: 'transport' | null = null) { super(`host ${host} dropped a shard: ${reason}`); this.name = 'HostDroppedError'; } }
+/** GY-5860: a Builder check's build machine went away while it waited to take it back: the check ends, retryable, and nothing of it falls back to this machine. */
+export class HostGoneError extends Error { constructor(readonly host: string) { super(`${host} went away while this check waited to take it back: run check trial again`); this.name = 'HostGoneError'; } }
 export class HostBusyError extends Error { constructor(readonly host: string) { super(`host ${host} is at its heavy-job share`); this.name = 'HostBusyError'; } }
 
 export const realFreeCores = (reading: HostReading) => Math.max(0, reading.cores - reading.busy - reading.steal * reading.cores);

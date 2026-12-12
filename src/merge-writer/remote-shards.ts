@@ -11,7 +11,7 @@ import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2, yieldedShareLine } from '../host-shim.js';
 import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe } from '../hosts.js';
-import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, underLoadLimit, type HostReading, type PlacedHost } from '../shard-placement.js';
+import { HostBusyError, HostDroppedError, HostGoneError, readyHost, realFreeCores, underHeatLimit, underLoadLimit, type HostReading, type PlacedHost } from '../shard-placement.js';
 export * from '../shard-placement.js';
 import { generateTrialVerdictNonce, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
@@ -471,7 +471,7 @@ export async function trialE2eOnHosts(input: Parameters<typeof catalogHosts>[0] 
     const ready = [...remote.hosts].sort((a, b) => realFreeCores(b) - realFreeCores(a));
     if (!ready.length) return { cases, here: [...input.proofs], faults };
     await Promise.all(ready.map(async ({ name: host }, index) => {
-      const group = input.proofs.filter((_, at) => at % ready.length === index), ran = !group.length ? null : await remote.run(host, index + 1, group).catch((error: unknown) => { here.push(...group); faults.push(`${group.join(', ')} on ${host}: ${error instanceof Error ? error.message : String(error)}`); return null; });
+      const group = input.proofs.filter((_, at) => at % ready.length === index), ran = !group.length ? null : await remote.run(host, index + 1, group).catch((error: unknown) => { if (error instanceof HostGoneError) throw error; here.push(...group); faults.push(`${group.join(', ')} on ${host}: ${error instanceof Error ? error.message : String(error)}`); return null; });
       for (const proof of ran ? group : []) {
         const entry = ran!.find(result => result.proof === proof);
         if (!entry || entry.hostFailure) { here.push(proof); faults.push(`${proof} on ${host}: ${entry?.failingStep ?? 'no result came back'}`); }

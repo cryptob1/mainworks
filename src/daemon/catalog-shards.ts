@@ -152,6 +152,13 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     }
     // With no test machine every case runs here.
     if (!lanes.length) { here.push(...roaming); roaming.length = 0; }
+    // GY-5795: a sweep holding a build-machine slot whose catalog found no build machine to run parts on runs its cases as one whole trial there, never here.
+    if (sweep && !lanes.length) {
+      const all = [...here, ...sandboxed];
+      if (!all.length || sweep.stop?.aborted) return { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] };
+      const started = reads.now(), run = await runHere(all, sweep.host);
+      return { ...run, failed: [...new Set(run.failed)], passed: run.passed ?? [], loads: run.loads ?? {}, shards: [{ host: sweep.host, cases: all.length, ms: reads.now() - started }] };
+    }
     const sandboxLanes = lanes.flatMap((host, index) => host.sandbox ? [index] : []);
     if (!sandboxLanes.length) here.push(...sandboxed);
     const dropped = new Set<string>(), started = reads.now();
