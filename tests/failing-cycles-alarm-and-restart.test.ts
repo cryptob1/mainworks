@@ -37,7 +37,7 @@ const fetchJson = async (path: string, token = 'loop-coord-token', headers: Reco
   return res.json();
 };
 
-test('integration:failing-cycles-alarm-and-restart — failing persist raises Home and status incident after 3 cycles, watchdog restarts within window, recovery clears incident, and Lead can restart its own loop', { timeout: 60_000 }, async () => {
+test('integration:failing-cycles-alarm-and-restart — failing persist raises Home and status incident after 3 cycles, a genuinely hung cycle is restarted within the window, recovery clears the incident, and the Lead can restart its own loop', { timeout: 60_000 }, async () => {
   const dir = await temporaryDirectory('failing-cycles');
   const credentialFile = join(dir, 'coordinator.token');
   await writeFile(credentialFile, 'loop-coord-token\n', { mode: 0o600 });
@@ -112,6 +112,9 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
       statusAtThree = (await callApi(baseUrl, 'admin-1-token', 'status')).body;
       homeIncidentsAtThree = incidentsFromStatus(statusAtThree, [], Date.now());
       masterStatusAtThree = await masterStatusReport(root, config, path => fetchJson(path), async () => '');
+      // GY-5882: failed cycles now report progress, so this run is stopped here; the hung-cycle
+      // half below proves the watchdog still restarts a loop that actually stops.
+      host.emit('SIGUSR2');
     }
   };
 
@@ -127,16 +130,40 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
     return snap;
   };
 
+  // GY-5882: an unsupervised loop, so its incident line names no unit whatever cgroup this test runs in.
   const startedAt = Date.now();
-  const firstRun = await runDaemon(config, state, failingEffects, daemonOptionsFixture({ intervalMs, identity: { pid: process.pid, host: 'test-host' }, signals: ['SIGUSR2'], process: host, environment }));
+  const firstRun = await runDaemon(config, state, failingEffects, daemonOptionsFixture({ intervalMs, identity: { pid: process.pid, host: 'test-host' }, signals: ['SIGUSR2'], process: host, environment, supervisorUnit: null }));
   if (watchdogTimer) clearTimeout(watchdogTimer);
   const elapsedMs = Date.now() - startedAt;
 
-  // 1. Watchdog was NOT fed by failing cycles, so supervisor restart fired within the window.
+  // 1. GY-5882: a failed cycle that settled is real progress, so it feeds the watchdog and no restart is owed.
   assert.ok(firstRun.failed.length >= 3, `at least 3 cycles failed (got ${firstRun.failed.length})`);
-  assert.equal(beats.filter(b => b === 'alive').length, 0, 'no alive watchdog beat was sent while every cycle failed');
-  assert.equal(supervisorRestarts, 1, 'supervisor watchdog fired a restart when no cycle completed');
-  assert.ok(elapsedMs < watchdogWindowMs * 3, `supervisor restart fired promptly (${elapsedMs}ms)`);
+  assert.ok(beats.filter(b => b === 'alive').length >= 3, 'each failed cycle told the watchdog the loop is alive');
+  assert.equal(supervisorRestarts, 0, 'a slow or failing snapshot no longer causes a watchdog restart storm');
+  assert.ok(elapsedMs < watchdogWindowMs * 3, `the failures ran under their own backoff before the third incident stopped the run (${elapsedMs}ms)`);
+
+  // 1b. A cycle that genuinely stops still sends no keep-alive and is restarted within the window: the
+  // supervisor ends the loop, and the run in part 3 below is the restarted loop, on the same cursor.
+  let hungRestart = 0;
+  const hungHost = new EventEmitter() as unknown as NodeJS.Process;
+  let hungTimer: NodeJS.Timeout | undefined;
+  let unlatch = () => {};
+  const hung = new Promise<never>((_, reject) => { unlatch = () => reject(new Error('the snapshot never answered')); });
+  const hungRun = runDaemon(config, state, {
+    ...baseEffects,
+    snapshot: () => hung,
+    notify: async beat => {
+      if (beat !== 'ready') return;
+      if (hungTimer) clearTimeout(hungTimer);
+      hungTimer = setTimeout(() => { hungRestart += 1; hungHost.emit('SIGUSR2'); unlatch(); }, watchdogWindowMs);
+    },
+  }, daemonOptionsFixture({ intervalMs, identity: { pid: process.pid, host: 'test-host' }, signals: ['SIGUSR2'], process: hungHost, environment }));
+  const hungStarted = Date.now();
+  const hungResult = await hungRun;
+  if (hungTimer) clearTimeout(hungTimer);
+  assert.equal(hungRestart, 1, 'the supervisor watchdog restarted a cycle that never settled');
+  assert.ok(Date.now() - hungStarted < watchdogWindowMs * 4, `the hung cycle was restarted within the watchdog window (${Date.now() - hungStarted}ms)`);
+  assert.equal(hungResult.failed.length, 1, 'the stopped cycle is recorded as the failure it is');
 
   // 2. After 3 consecutive failed cycles, /api/status, Home, and master status all showed the one incident line.
   assert.ok(sawBeforeThree, 'verified no incident after 2 consecutive failures');

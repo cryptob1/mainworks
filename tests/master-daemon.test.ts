@@ -370,9 +370,17 @@ test('unit:fast-failure-backoff — a transient read failure costs seconds, not 
   assert.equal(cycleFailureStart(5_000), 5_000, 'an interval shorter than the actionable one is its own start');
   // The retry pause is a jittered second or so.
   assert.deepEqual([snapshotRetryDelayMs(() => 0), snapshotRetryDelayMs(() => 1)], [500, 1500]);
-  // A snapshot GET that fails once and then answers is retried inside the cycle: not a failed cycle.
+  // GY-5882: a read that ran out its own time is the measured wait, not a transient refusal: it is
+  // not retried, so the cycle's snapshot step can never spend two timeouts before failing.
+  let timeouts = 0;
+  const timedOutRun = await runDaemon(master, loopState(master), effects({ snapshot: retriedSnapshot(async () => {
+    timeouts += 1; throw new Error('The operation was aborted due to timeout');
+  }, () => 1) }), { once: true, intervalMs: interval, identity: { pid: process.pid, host: 'machine-a' }, signals: ['SIGUSR2' as NodeJS.Signals], now: () => clock, log: () => {} });
+  assert.equal(timeouts, 1, 'a timed-out read is not tried again');
+  assert.equal(timedOutRun.failed.length, 1, 'the timeout fails that cycle once');
+  // A refused or reset read fails fast and is retried inside the cycle: not a failed cycle.
   let reads = 0;
-  const flaky = async () => { reads += 1; if (reads === 1) throw new Error('The operation was aborted due to timeout'); return { work: [], now: iso(0) }; };
+  const flaky = async () => { reads += 1; if (reads === 1) throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); return { work: [], now: iso(0) }; };
   const fresh = loopState(master);
   const once = { once: true, intervalMs: interval, identity: { pid: process.pid, host: 'machine-a' }, signals: ['SIGUSR2' as NodeJS.Signals], now: () => clock, log: () => {} };
   const recovered = await runDaemon(master, fresh, effects({ snapshot: retriedSnapshot(flaky, () => 1) }), once);
