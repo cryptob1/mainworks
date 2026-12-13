@@ -15,6 +15,7 @@ import { endRegistrySessionById, registryDocument } from '../master/registry-slo
 import { launchReview, reconcileReviews, updateReviewLedger, type ReviewRecord } from '../reviewer.js';
 import { readProjectMemory, recordReviewNits, writeProjectMemory } from '../project-memory.js';
 import { agentToken } from '../master/autonomy.js';
+import { trialMerge } from '../merge-writer/trial.js';
 import { launchProducer, reconcileProducers, type ProducerRecord } from '../producer.js';
 import { type DispatchCursor, observationWakeIntervalMs, writeDispatchCursor } from './cursor.js';
 import { watchInstantExit } from './launch-failover.js';
@@ -33,6 +34,12 @@ export interface DispatchEffects {
   reconcileReviews: (work: Work[], agents: RuntimeSession[] | null, registry?: AgentRegistry | null) => Promise<{ reviews: ReviewRecord[]; released?: { pane: string; agentName: string }[]; notLive?: { key: string; sha: string; requestId?: string; id: string; agentName: string; account?: string; session?: string; resolution: string }[] }>;
   reconcileProducers: (work: Work[], agents: RuntimeSession[] | null) => Promise<{ producers: ProducerRecord[] }>;
   launchReview: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
+  /**
+   * GY-5765: a dry-run merge of the requested head onto main's tip before its reviewer launches. A head
+   * that conflicts goes back to its Builder as a sync naming the conflicting paths; the reason is returned and
+   * no reviewer launches. Null when the head merges cleanly or the check could not run (the merge writer still checks).
+   */
+  syncBeforeReview?: (work: Work, request: DispatchRequest) => Promise<string | null>;
   /** GY-2989: the product review of a user-facing feature, launched like a review on the same reviewer lanes. A dispatcher wired without it waits the request instead. */
   launchProductReview?: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string, handoff: <T>(start: () => Promise<T>) => Promise<T>) => Promise<unknown>;
   launchProducer: (work: Work, request: DispatchRequest, profile: ProducerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
@@ -124,6 +131,21 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
     // Each launch's reads of its own pane are watched: a runtime that exited on its provider's
     // limit notice is failed over below rather than counted as a refusal.
     launchReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, ...(deps.headlessStartupMs !== undefined ? { headlessStartupMs: deps.headlessStartupMs } : {}), ...(deps.probe ? { probe: deps.probe } : {}), coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, ...clock }),
+    syncBeforeReview: async (work, request) => {
+      const git = async (args: string[], env?: Record<string, string>) => String(await run('git', ['-C', root, ...args], env ? { env: { ...process.env, ...env } } : undefined));
+      // Main's current tip: the ref the merge writer fetches, else the tip last observed.
+      const fetched = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${current().baseBranch}^{commit}`]).catch(() => '')).trim();
+      const tip = /^[0-9a-f]{40}$/.test(fetched) ? fetched : work.observation?.baseTip ?? request.baseSha;
+      const merged = await trialMerge(git, { head: request.sha, baseTip: tip, ref: null }).catch(() => null);
+      if (!merged || !('conflict' in merged)) return null;
+      const reason = `${work.key}: candidate ${request.sha.slice(0, 12)} conflicts with main tip ${tip.slice(0, 12)} in ${merged.conflict.join(', ')}. The base moved: run sync ${work.key}, resolve, then complete ${work.key} EPOCH --head NEWSHA.`;
+      const config = current(), binding = `${request.sha}:sync:${tip}`;
+      const response = await fetch(`${config.url}/api/work/${encodeURIComponent(work.id)}/rework`, { method: 'POST', signal: AbortSignal.timeout(30_000),
+        headers: { Authorization: `Bearer ${await agentToken(root, config, 'operatorAgent')}`, 'Content-Type': 'application/json', 'Idempotency-Key': `rework:${work.id}:${binding}` },
+        body: JSON.stringify({ reason, previousWorkerStopped: true, binding }) });
+      if (!response.ok) throw new Error(`Mainworks refused the sync of ${work.key} before review (${response.status}): ${(await response.text()).slice(0, 200)}`);
+      return reason;
+    },
     // The product review (GY-2989): the same session machinery, with the product prompt and a product launch registration.
     launchProductReview: (work, request, profile, agents, observedAt, handoff) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, product: true, refuseServeTurn: true, handoff, ...clock }),
     launchProducer: (work, request, profile, agents, observedAt) => { const watch = watchInstantExit(run, deps.now); return launchProducer(root, work, request, profile, agents, observedAt, { run: watch.run, start: watch.start, coordinatorRoot: deps.coordinatorRoot }).catch(error => { throw watch.classify(error); }); },
