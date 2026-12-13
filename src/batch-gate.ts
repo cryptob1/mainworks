@@ -34,7 +34,7 @@ import { maskSecrets } from './redaction.js';
 import { gatedCases, rerunKey, stepKey, type CaseFailure, type CaseVerdict } from './model/gate-steps.js';
 import { gateInFlightSummary, gateTimeout, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
-import type { HostLoad } from './batch-gate-diagnostics.js';
+import { recordFixedOnMain, type HostLoad } from './batch-gate-diagnostics.js';
 import { backfillBreakages, forgetInnocent, recordBreakage, recordNamedBreakage, revertedLanding, type Breakage } from './breakages.js';
 
 export { codeSizeSummary, diagnosticsAttention, gateHoldAttention, gateTimeoutAttention, mainRed, mergesPaused, waitsForGreenMain } from './batch-gate-status.js';
@@ -150,6 +150,8 @@ export interface GateRecord {
   diagnosticsRun?: DiagnosticsRun;
   diagnosticsTrials?: { commit: string; input: string; directory: string }[];
   diagnosticFailures?: Record<string, DiagnosticFailure>;
+  /** GY-5764: each diagnostic filing whose failing checks all passed on a later verified commit, by filing key: the failing and passing commits and the merges between them. The loop closes its item before any Builder launch. */
+  fixedOnMain?: Record<string, { failed: string; passed: string; merges: string[]; at: string }>;
   /** E2E cases (main journeys) the last diagnostics run found failing on the verified commit, again on their rerun: each wakes the Lead to decide on a rollback. */
   journeysRed?: { check: string; commit: string }[];
   previewCases?: Record<string, PreviewCaseRun>;
@@ -332,6 +334,26 @@ export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null,
   return { filed: { ...latest?.filed, ...mine.filed }, notes: [...new Set(kept)].slice(-filingNotesWindow) };
 }
 
+/** GY-5764: merges fixedOnMain across concurrent gate and diagnostics writers so a gate's newly verified pass survives a concurrent older diagnostics write and a diagnostics re-failure stays cleared. */
+export function mergeFixedOnMain(latest: Pick<GateRecord, 'fixedOnMain' | 'diagnosticFailures' | 'verified'> | null, mine: Pick<GateRecord, 'fixedOnMain' | 'diagnosticFailures' | 'verified'>, writer: 'gate' | 'diagnostics' = 'gate'): GateRecord['fixedOnMain'] {
+  const base = writer === 'gate' ? latest?.fixedOnMain : mine.fixedOnMain;
+  const extra = writer === 'gate' ? mine.fixedOnMain : latest?.fixedOnMain;
+  if (!base && !extra) return undefined;
+  const out = { ...base };
+  const failures = new Map<string, string>();
+  for (const [check, failure] of Object.entries((writer === 'gate' ? latest?.diagnosticFailures : mine.diagnosticFailures) ?? {})) {
+    const key = failure.filedKey ?? `diagnostic:${check}`;
+    if (!failures.has(key) || failure.at > failures.get(key)!) failures.set(key, failure.at);
+  }
+  for (const [key, entry] of Object.entries(extra ?? {})) {
+    if (writer === 'gate' ? entry.passed !== mine.verified : entry.passed === mine.verified) continue;
+    const failedAt = failures.get(key);
+    if (failedAt && failedAt >= entry.at) continue;
+    if (!out[key] || entry.at > out[key]!.at) out[key] = entry;
+  }
+  return Object.fromEntries(Object.entries(out).sort((a, b) => a[1].at.localeCompare(b[1].at)).slice(-200));
+}
+
 /** `resumed` (GY-5592): the finished steps of the previous run past the same verified commit that this run read instead of running, named in its outcome. */
 /** `repeats` (GY-5699): a case that failed the same way twice on the tip or three rounds running, named in the outcome. */
 interface Resumed { resumed?: string; repeats?: string[] }
@@ -348,8 +370,16 @@ class SwitchTip extends Error { constructor(readonly tip: string) { super(tip); 
 
 function boundCases(record: Pick<GateRecord, 'merges'>, landings: readonly ServeLanding[]): { id: string; item: string }[] {
   const reverted = revertedShas(record);
-  return landings.filter(landing => !reverted.has(landing.sha)).flatMap(landing =>
-    landing.item?.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:')).map(proof => ({ id: proof.slice(4), item: landing.item!.key }))) ?? []);
+  return landings.filter(landing => !reverted.has(landing.sha)).flatMap(landing => {
+    const item = landing.item;
+    if (!item) return [];
+    const bound = (proof: string) => ({ id: proof.slice(4), item: item.key });
+    // GY-5786: beside the cases its criteria bind, a landing owes the e2e cases its Builder check deferred for that head to its merge trial.
+    const deferred = item.passedTrialCheck && (!item.candidate?.sha || item.passedTrialCheck.head === item.candidate.sha)
+      ? (item.passedTrialCheck.deferred ?? []).filter(proof => proof.startsWith('e2e:')).map(bound)
+      : [];
+    return [...item.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:')).map(bound)), ...deferred];
+  });
 }
 
 const pageGuardCase = 'page-guard';
@@ -813,6 +843,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     record.swept ??= verified; // the first verified commit after an upgrade sweeps from its predecessor
     record.verified = tip; record.verifiedAt = at(); record.attempt = { recuts: 0, timeouts: 0 };
     record.results = Object.fromEntries(Object.entries(record.results).filter(([commit]) => commit === tip));
+    const gatePassed = checks.filter(check => !knownRed.includes(check) && !knownFlaky.some(entry => entry.check === check) && !flakes.includes(check));
+    await recordFixedOnMain(ports, record, record.diagnosticFailures ?? {}, new Set(gatePassed), record.verifiedAt, false);
     if (ports.codeSize) await noteFailure(record, 'code-size', async () => {
       const reading = await ports.codeSize!(tip);
       if (reading) record.codeSize = recordCodeSize(record.codeSize, { day: record.verifiedAt!.slice(0, 10), commit: tip, ...reading });

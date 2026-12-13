@@ -105,7 +105,7 @@ process.exit(0);
   // Fake ssh that runs the real sessionBoot Python script in remoteWorktree (no Docker/bwrap needed).
   const bin = await temporaryDirectory('remote-oversized-ssh-bin');
   const bootFile = join(directory, 'boot.py');
-  await writeFile(bootFile, sessionBoot);
+  await writeFile(bootFile, sessionBoot.replaceAll('/tmp/mainworks-session', join(directory, 'session')));
   const fakeSsh = join(bin, 'ssh');
   await writeFile(fakeSsh, `#!/usr/bin/env node
 import { spawn } from 'node:child_process';

@@ -16,7 +16,7 @@ import { cachedCasePasses, cachedPasses, caseResultKeysFromGit, recordCaseResult
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, takeHostLaneSlot, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, computeLaneHosts, type HostReading, type PlacedHost } from './remote-shards.js';
+import { HostBusyError, HostDroppedError, HostGoneError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, readyHost, computeLaneHosts, trialShardHosts, type HostReading, type PlacedHost } from './remote-shards.js';
 import { TrialRepositoryImageError } from './repository-trial-image.js';
 import { startCheckServices } from '../compose-preview.js';
 import { containerWaitSteps, gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
@@ -119,6 +119,8 @@ export interface RunTrialInput {
   /** GY-5810: a post-verify diagnostic sweep: its containers queue with the merge trials, never in the release check's half of the slots. */
   sweep?: boolean;
   keepGoing?: boolean; // GY-4908 check trial: every check and e2e step runs and reports; a local part takes only an idle slot.
+  /** GY-5786: a Builder's budgeted check: the epoch time after which no e2e case starts (each case left is deferred to the merge trial), and a case that passes on its retry is flaky, not failed. */
+  caseDeadline?: number;
   /** GY-4969: a check trial's build-machine slot, given up while a local part waits for this machine and taken back before the run goes on. */
   yieldHost?: { release: (line: string) => void; retake: () => Promise<void> };
 }
@@ -276,7 +278,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const runProofs = allProofs.filter(proof => !earlier.has(proof.slice(4))), order = new Map(allProofs.map((proof, index) => [proof, index]));
       const finish = async (executed: TrialE2eCase[]) => {
         if (caseKeys.size) {
-          const passed = executed.filter(entry => entry.executed > 0 && !entry.failed && !entry.missing && !entry.hostFailure).flatMap(entry => { const key = caseKeys.get(entry.case); return key ? [{ key, sha: input.mergeSha }] : []; });
+          const passed = executed.filter(entry => entry.executed > 0 && !entry.failed && !entry.flaky && !entry.missing && !entry.hostFailure).flatMap(entry => { const key = caseKeys.get(entry.case); return key ? [{ key, sha: input.mergeSha }] : []; });
           const failed = executed.filter(entry => !entry.hostFailure && (entry.missing || (entry.executed > 0 && entry.failed > 0))).flatMap(entry => caseKeys.get(entry.case) ?? []);
           await recordCaseResults(caches, passed, failed).catch(error => log.push(`the case-result cache was not written: ${errorMessage(error)}`));
         }
@@ -284,7 +286,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       };
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env: casesKeepGoing(input) ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
-        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
+        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), caseDeadline: input.caseDeadline, run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
         containerWait: () => containerWaitSteps(input.onStep, () => e2eStep.label || stepLabel),
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
@@ -324,8 +326,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           const laned = !remoteTrial && !lanes.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
           if (!hostable.length && !laned.length) return await finish(await here(runProofs));
           const [remote, local] = await Promise.all([
-            !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
-              .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
+            !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), caseDeadline: input.caseDeadline, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
+              .catch(error => { if (error instanceof HostGoneError) throw error; log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
             here(stay),
           ]);
           // Local-only cases stay off the lanes; smoke runs after them, so one served head at a time.
@@ -573,14 +575,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const release = wholeRemote ? async () => {} : await declareTrialFiles(slotsDirectory, input.key ?? input.mergeSha.slice(0, 12), lanes * breadth);
     try {
       const hostShare = (host: string) => wholeRemote ? Infinity : slotsDirectory ? slots.hostShardRoom(slotsDirectory, host) : Infinity;
-      const local: PlacedHost<string> = { name: readings[0]?.name ?? 'local', room: lanes, reading: readings[0] ?? localReading('local') };
-      const placed = [local, ...hosts.map((host, index) => {
-        const reading = readings[index + 1]!;
-        if (!underLoadLimit(reading)) return { name: host, remote: host, reading, room: 0 };
-        const byCores = Math.max(wholeRemote ? 1 : 0, Math.floor(realFreeCores(reading) / breadth));
-        const byShare = reading.share ? Math.min(reading.share.shardsTotal, Math.max(reading.share.shards, Math.min(Math.max(0, reading.share.shardsTotal - reading.share.shardsOthers), byCores))) : byCores;
-        return { name: host, remote: host, reading, room: Math.min(byShare, hostShare(host)) };
-      })];
+      const placed = trialShardHosts(readings[0] ?? localReading('local'), hosts, readings, lanes, breadth, hostShare, Boolean(wholeRemote)), local = placed[0]!;
       const placement = await (async () => {
         const weights = shards.map(group => group.reduce((sum, file) => sum + (durations[file] ?? 0), 0));
         if (!wholeRemote) return runShardsOnHosts({ count: shards.length, hosts: placed, breadth, pinned, load, browser, weights, stopped: () => stopped !== null, run: (host, index) => shard(index, host.remote) });

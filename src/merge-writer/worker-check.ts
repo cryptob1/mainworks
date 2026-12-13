@@ -7,19 +7,31 @@
 // GY-5609: a pass is what the build gate wants on the submitted head; the check also runs the release cases the head reaches.
 import { posix } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
-import { parseCase } from '../e2e/case.js';
+import { loadCaseFromGit, parseCase } from '../e2e/case.js';
+import { countCaseSteps } from '../e2e/runner.js';
 import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
 import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTrial } from './executor.js';
 import { gateRecordPath, readGateRecord } from '../batch-gate.js';
-import { enqueuePriorityBuilder, heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
+import { clearBuilderWait, enqueuePriorityBuilder, heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
+import { machineName } from '../model/machine-load.js';
+import { HostGoneError } from '../shard-placement.js';
 import type { Work } from '../model.js';
 import { readConfig } from '../model/repository-policy.js';
+import { defaultBuilderCheckBudgetMinutes } from '../master/profiles.js';
 
 export interface WorkerCheckResult { check: string; head: string; passed: boolean; output: string }
-export interface BuilderTrialResult { head: string; host: string; passed: boolean; failures: string[]; output: string }
+export interface BuilderTrialResult {
+  head: string; host: string; passed: boolean; failures: string[]; output: string;
+  /** GY-5786: the e2e cases the budget kept this check from starting, as `e2e:NAME`: the merge trial of this head runs them. */
+  deferred?: string[];
+  /** GY-5786: each case that failed and passed on its retry inside this check, with the step that failed: flaky, so no failure. */
+  flaky?: string[];
+  /** GY-5786: total defined steps vs distinct independent commands across all selected e2e cases of this check. */
+  steps?: { defined: number; distinct: number };
+}
 
 /** The head's own changes since it left the base branch: a check that selects its files selects them as the trial would. */
 async function headChanges(root: string, baseBranch: string, head: string) {
@@ -137,7 +149,10 @@ async function knownRedOnMain(root: string): Promise<Set<string>> {
 
 export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'> & Partial<Pick<Work, 'priority'>>;
   trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void; onHost?: (host?: string) => void;
-  trialCap?: number | null | (() => number | null); /** GY-5555: aborted when the item closes or its lease ends: the check stops and frees its slots. */ signal?: AbortSignal }): Promise<BuilderTrialResult> {
+  trialCap?: number | null | (() => number | null);
+  /** GY-5786: the check's budget in milliseconds from the start of its run: no e2e case starts once it is spent. The default 5 minutes when absent. */
+  budgetMs?: number;
+  /** GY-5555: aborted when the item closes or its lease ends: the check stops and frees its slots. */ signal?: AbortSignal }): Promise<BuilderTrialResult> {
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
   // GY-5609: with no build machine the check runs nothing and passes its head, so the build gate does not refuse every head: the merge trial alone checks it, as before.
   if (!readMachines(directory)?.some(machine => !machine.local)) return { head, host: '', passed: true, failures: [], output: 'This install has no build machine, so check trial runs nothing: the merge trial alone checks this head.' };
@@ -158,48 +173,68 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   };
   // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials; GY-5591: a priority-0 item's check yields to everything but the batch gate; GY-5818: while one waits, every other Builder check yields to it.
   // GY-4969: the check holds its build-machine slot only while it runs there; it says so, and gives the slot up on any wait.
+  // GY-5860: a check taking back its build machine ends when that machine is away: a retryable error that gives up its place in the queue, so other checks go on.
+  const gone = (host?: string) => {
+    if (host && !readMachines(directory)?.some(machine => !machine.local && !machine.away && machine.cores && machineName(machine.name) === machineName(host)))
+      throw new HostGoneError(machineName(host));
+  };
   const take = async (host?: string) => {
-    let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
-    // GY-5818: a waiting priority-0 check holds a ticket every other Builder check yields to, so it takes the next freed slot.
-    const ticket = !taken && ahead ? await enqueuePriorityBuilder(directory, setting(projectVariable)) : null;
+    const project = setting(projectVariable);
     try {
-      while (!taken) {
-        input.signal?.throwIfAborted();
-        if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
-        await sleep(input.pollMs ?? 15_000, input.signal);
-        input.signal?.throwIfAborted();
-        taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host, ahead });
-      }
-    } finally { ticket?.leave(); }
-    const resumed = host !== undefined || waited.size > 0;
-    waited.clear();
-    if (resumed) input.onWait?.(`running on ${taken.host}`);
-    return taken;
+      gone(host);
+      let taken = await tryTakeIdleHostTrialSlot(directory, label, project, { trialCap: readCap(), onReason: notify, host, ahead });
+      // GY-5818: a waiting priority-0 check holds a ticket every other Builder check yields to, so it takes the next freed slot.
+      const ticket = !taken && ahead ? await enqueuePriorityBuilder(directory, project) : null;
+      try {
+        while (!taken) {
+          input.signal?.throwIfAborted();
+          if (Date.now() >= deadline) throw new Error('No build machine was free before the 55-minute limit: run check trial again later');
+          await sleep(input.pollMs ?? 15_000, input.signal);
+          input.signal?.throwIfAborted();
+          gone(host);
+          taken = await tryTakeIdleHostTrialSlot(directory, label, project, { trialCap: readCap(), onReason: notify, host, ahead });
+        }
+      } finally { ticket?.leave(); }
+      const resumed = host !== undefined || waited.size > 0;
+      waited.clear();
+      if (resumed) input.onWait?.(`running on ${taken.host}`);
+      return taken;
+    } catch (error) {
+      clearBuilderWait(directory, label, project);
+      throw error;
+    }
   };
   input.signal?.throwIfAborted();
   let held: Awaited<ReturnType<typeof take>> | null = await take();
   deadline = Date.now() + workerVerificationTimeoutMs;
   const host = held.host;
   input.onHost?.(host);
+  // GY-5786: the check keeps to a budget, counted from here: no e2e case starts once it is spent. The case running finishes, and each case left is deferred to the merge trial.
+  const caseDeadline = Date.now() + (input.budgetMs ?? defaultBuilderCheckBudgetMinutes * 60_000);
   const yieldHost = {
     release: (line: string) => { held?.release(); held = null; input.onWait?.(line); },
     retake: async () => { held?.release(); held = null; held = await take(host); },
   };
   try {
     const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());
+    // GY-5609: beside the item's own cases, the release cases its change reaches.
+    const e2eProofs = [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])];
+    const git = (args: readonly string[]) => defaultChildRun('git', ['-C', root, ...args]);
+    const selectedCases = (await Promise.all(e2eProofs.map(proof => loadCaseFromGit(git, head, `e2e/cases/${proof.slice(4)}.json`).catch(() => null)))).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    const steps = selectedCases.length ? countCaseSteps(selectedCases) : undefined;
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
       root, base: input.base, mergeSha: head, baseTip, changedFiles, caches: 'results', timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
-      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, ahead, yieldHost, attribute: false,
-      // GY-5609: beside the item's own cases, the release cases its change reaches.
-      proofs, e2eProofs: [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])], checkProofs: checkProofsOf(work), proofFiles: [],
+      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, caseDeadline, ahead, yieldHost, attribute: false,
+      proofs, e2eProofs, checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });
-    const reportedE2e = new Set((run.e2e ?? []).map(entry => entry.proof));
+    const e2e = run.e2e ?? [], deferred = e2e.filter(entry => entry.deferred).map(entry => entry.proof), flaky = e2e.filter(entry => entry.flaky).map(entry => `e2e case ${entry.case}: ${entry.failingStep}`);
+    const reportedE2e = new Set(e2e.map(entry => entry.proof));
     const failures = [
       ...(run.build === 'fail' ? [{ check: '', text: 'the install or build failed' }] : []),
       ...run.tests.failed.map(file => ({ check: `test:${file}`, text: `test ${file}${run.assertions?.[file] ? `: ${run.assertions[file]}` : ''}` })),
-      ...(run.e2e ?? []).filter(entry => entry.failed || entry.missing || !entry.executed)
+      ...e2e.filter(entry => !entry.deferred && (entry.failed || entry.missing || !entry.executed))
         .map(entry => ({ check: entry.missing || !entry.executed ? '' : `e2e:${entry.case}`, text: `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}` })),
       ...(run.build === 'pass' ? Object.entries(run.proofs ?? {})
         .filter(([proof, counts]) => counts.executed === 0 && !reportedE2e.has(proof))
@@ -209,7 +244,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     // A missing or unexecuted required check, or a failed build, has no check key, so it always fails even when its name appears known red.
     const known = failures.some(failure => failure.check) ? await knownRedOnMain(root) : new Set<string>();
     const alreadyRed = failures.filter(failure => known.has(failure.check)), remaining = failures.filter(failure => !known.has(failure.check)).map(failure => failure.text);
-    return { head, host, passed: remaining.length === 0, failures: remaining,
+    return { head, host, passed: remaining.length === 0, failures: remaining, ...(deferred.length ? { deferred } : {}), ...(flaky.length ? { flaky } : {}), ...(steps?.defined ? { steps } : {}),
       output: alreadyRed.length ? [run.logTail.trimEnd(), ...alreadyRed.map(failure => `already red on main: ${failure.text}`)].filter(Boolean).join('\n') : run.logTail };
   } catch (error) { throw input.signal?.aborted ? input.signal.reason : error; } finally { held?.release(); }
 }

@@ -146,31 +146,48 @@ function parseDropIn(file: string, source: string): { steps: E2eStep[]; pin?: st
 /** Validate one file under `<case>.d/`: the steps it adds (none for a pin file). */
 export const parseStepFile = (file: string, source: string): E2eStep[] => parseDropIn(file, source).steps;
 
-/** Load one case file and append any step files from its `<case>.d/` directory in name order (GY-4138), folding each pin into the first pins step with room. */
-export async function loadCase(root: string, file: string): Promise<CaseFile> {
-  const definition = parseCase(file, await readFile(join(root, file), 'utf8'));
-  const dir = file.replace(/\.json$/, '.d');
-  let names: string[];
-  try { names = (await readdir(join(root, dir))).filter(name => name.endsWith('.json')).sort(); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { file, definition };
-    throw error;
-  }
-  if (!names.length) return { file, definition };
+/** Assemble one case definition from its JSON text and sorted `<case>.d/` drop-in files, folding each pin into the first pins step with room. */
+function assembleCase(file: string, source: string, dropIns: readonly { file: string; source: string }[]): CaseFile {
+  const definition = parseCase(file, source);
+  if (!dropIns.length) return { file, definition };
   const steps = [...definition.steps], pins: { file: string; pin: string }[] = [], pinSteps = new Set<number>();
-  for (const name of names) {
-    const stepFile = `${dir}/${name}`, dropIn = parseDropIn(stepFile, await readFile(join(root, stepFile), 'utf8'));
-    if (name.startsWith('pins')) dropIn.steps.forEach((s, index) => { if (s.kind === 'command') pinSteps.add(steps.length + index); });
+  for (const entry of dropIns) {
+    const dropIn = parseDropIn(entry.file, entry.source);
+    if (basename(entry.file).startsWith('pins')) dropIn.steps.forEach((s, index) => { if (s.kind === 'command') pinSteps.add(steps.length + index); });
     steps.push(...dropIn.steps);
-    if (dropIn.pin) pins.push({ file: stepFile, pin: dropIn.pin });
+    if (dropIn.pin) pins.push({ file: entry.file, pin: dropIn.pin });
   }
   for (const { file: pinFile, pin } of pins) {
     const at = steps.findIndex((s, index) => pinSteps.has(index) && s.kind === 'command' && step.safeParse({ ...s, run: `${s.run} ${pin}` }).success && JSON.stringify(s).length + pin.length < 2000);
-    if (at < 0) throw new Error(`${pinFile}: no step of ${definition.id} has room for this pin: add a command step in a new ${dir}/pins-N.json`);
+    if (at < 0) throw new Error(`${pinFile}: no step of ${definition.id} has room for this pin: add a command step in a new ${file.replace(/\.json$/, '.d')}/pins-N.json`);
     const target = steps[at] as Extract<E2eStep, { kind: 'command' }>;
     steps[at] = { ...target, run: `${target.run} ${pin}` };
   }
   return { file, definition: { ...definition, steps } };
+}
+
+/** Load one case file and append any step files from its `<case>.d/` directory in name order (GY-4138), folding each pin into the first pins step with room. */
+export async function loadCase(root: string, file: string): Promise<CaseFile> {
+  const source = await readFile(join(root, file), 'utf8');
+  const dir = file.replace(/\.json$/, '.d');
+  let names: string[];
+  try { names = (await readdir(join(root, dir))).filter(name => name.endsWith('.json')).sort(); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return assembleCase(file, source, []);
+    throw error;
+  }
+  const dropIns = await Promise.all(names.map(async name => ({ file: `${dir}/${name}`, source: await readFile(join(root, dir, name), 'utf8') })));
+  return assembleCase(file, source, dropIns);
+}
+
+/** GY-5786: load one case file and its `<case>.d/` drop-ins as `commit` defines them through `git`, with no temporary directory. */
+export async function loadCaseFromGit(git: (args: readonly string[]) => Promise<string>, commit: string, file: string): Promise<CaseFile> {
+  const source = await git(['show', `${commit}:${file}`]);
+  const dir = file.replace(/\.json$/, '.d');
+  const listed = await git(['ls-tree', '--name-only', commit, '--', `${dir}/`]).catch(() => '');
+  const paths = listed.split('\n').map(line => line.trim()).filter(line => line.endsWith('.json')).sort();
+  const dropIns = await Promise.all(paths.map(async path => ({ file: path, source: await git(['show', `${commit}:${path}`]) })));
+  return assembleCase(file, source, dropIns);
 }
 
 /** Every case file under `directory` (relative to `root`), sorted by id: the valid ones, and each malformed file with why. */
