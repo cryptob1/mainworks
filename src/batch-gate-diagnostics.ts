@@ -5,6 +5,7 @@ import type { FlakeBurstMachine } from './model/flake-burst.js';
 import { machineName } from './model/machine-load.js';
 import { trialAssertionBound } from './model/merge-ledger.js';
 import { neverRan } from './merge-writer/e2e-trial.js';
+import { cancelledStep } from './e2e/runner.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
 import {
@@ -56,11 +57,12 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   if (ports.seen?.loads) for (const check of rerun) delete ports.seen.loads[check];
   const again = rerun.length ? await ports.run!(newest, rerun, [], gateLimitMs, undefined, undefined, true).catch(() => { rerunCompleted = false; return rerun; }) : [];
   const defaultRerunLoad = rerun.length && rerunCompleted ? hostLoadFor(undefined, ports.machines?.()) : null;
-  // GY-5808: a case the run never started (its budget ran out) failed nothing of its own, so it is no failure and no
+  // GY-5808 / GY-5853: a case the run never started or cancelled mid-step failed nothing of its own, so it is no failure and no
   // flake; when the rerun did start it and failed, the rerun's own step names the failure that is filed.
+  const inconclusive = (detail: string | null | undefined) => neverRan(detail) || (detail?.split('\n')[0] ?? '').endsWith(`: ${cancelledStep}`);
   const rerunDetail = (check: string) => ports.seen?.failures?.[`${newest} ${check}`]?.detail ?? null;
-  const failureDetail = (check: string) => neverRan(found[check]) ? rerunDetail(check) ?? found[check] : found[check];
-  const unrun = new Set(firstFailed.filter(check => neverRan(failureDetail(check))));
+  const failureDetail = (check: string) => inconclusive(found[check]) ? rerunDetail(check) ?? found[check] : found[check];
+  const unrun = new Set(firstFailed.filter(check => inconclusive(failureDetail(check))));
   const cleared = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !cleared.includes(check) && !unrun.has(check));
   const flaked = (newest === verified ? cleared : []).filter(check => !unrun.has(check));
   record.flakes = pushBounded(record.flakes, flaked.map(check => ({ file: check.startsWith('test:') ? check.slice(5) : check, tip: verified, at, assertion: found[check]?.slice(0, trialAssertionBound) ?? null })), 200);
