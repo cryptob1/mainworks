@@ -329,8 +329,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   // GY-5749, GY-5836: with no compute host taking it, the Builder starts on the lead host only under its cap and with no load hold standing; else it waits naming each host's own refusal.
   const leadPlace = host ? null : reserveLeadSession(root, leadSessionsOf(config.run), hostReasons);
   // GY-5185: a session on a build machine takes an item's source refs from this repository; one it lacks refuses before the claim spends an attempt.
-  // GY-5865: the commit an interrupted attempt's work is kept as rides with them, so a resumed Builder on a build machine can read what its brief names.
-  if (host) for (const source of sessionSources(work)) await sourceCommit(defaultChildRun, root, source);
+  if (host) for (const source of work.sourceRefs ?? []) await sourceCommit(defaultChildRun, root, source);
   let prepared: PreparedWorker;
   try { prepared = await prepare(root, work.key, profile.name, undefined, claimBy, keep, cycle); }
   catch (error) { leadPlace?.(); await keepAlive?.stop(); throw error; }
@@ -367,7 +366,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       const forwarded = [...Object.keys(environment), 'VITEST_MAX_WORKERS', 'PLAYWRIGHT_WORKERS'].filter(name => !['MAINWORKS_TOKEN_FILE', 'MAINWORKS_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
       // GY-4086, GY-5056: build-machine sessions borrow in memory via --login-home-* only; never copy --home.
       const loginFlags = host && launch.loginHome ? remoteLoginFlags(launch.loginHome, launch.kind, continuable(launch.kind, launch.contract) ? `${launch.loginHome.factory ?? launch.loginHome.holder}:${work.key}` : undefined) : [];
-      const remote = host ? { host, words: [process.execPath, config.cliPath, 'host', 'session', host, '--lead-sessions', String(leadSessionsOf(config.run)), ...(launch.account ? ['--account', launch.account] : []), ...loginFlags, ...forwarded.flatMap(name => ['--env', name]), ...sessionSources(activeWork).flatMap(source => ['--source', source]), '--cli', config.cliPath, '--'] } : undefined;
+      const remote = host ? { host, words: [process.execPath, config.cliPath, 'host', 'session', host, '--lead-sessions', String(leadSessionsOf(config.run)), ...(launch.account ? ['--account', launch.account] : []), ...loginFlags, ...forwarded.flatMap(name => ['--env', name]), ...(work.sourceRefs ?? []).flatMap(source => ['--source', source]), '--cli', config.cliPath, '--'] } : undefined;
       const sessionAgent = workerSessionName(profile, launch, work.key, prepared.epoch);
       const start = (session: string | null) => startHeadlessWorker({ remote, ...(leadPlace ? { bindLeadRun: leadPlace.bindRun } : {}), ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}), name: sessionAgent, ...(sessionAgent !== profile.agentName ? { profileAgentName: profile.agentName } : {}), work: work.key, subject: `${work.key}: ${work.title}`, epoch: prepared.epoch, principal: profile.principal, account: launch.account ?? null,
         kind: launch.kind!, args: [...args, ...sessionHarness.args], contract: launch.contract, credentialMask, role: sessionHarness.role, directory: prepared.path, prompt: session ? continuedPrompt(config, work, prepared.epoch, rework!) : prompt, session, freshPrompt: prompt, root, exec: headless, coordinatorRoot,
@@ -588,23 +587,11 @@ function attemptBoundSection(run: MasterConfig['run'] | undefined, work: Partial
   return `Your session ends at ${new Date(claimed + attemptBoundMs(run)).toISOString()} (extends on worktree edits/commits; nothing runs past ${new Date(claimed + attemptCeilingMs(run)).toISOString()}); commit forward often, and a successor receives your diff. `;
 }
 
-const interruptedAttempt = (work: Partial<Pick<Work, 'capacity'>>) => work.capacity?.exhaustions.filter(entry => entry.role === 'worker').at(-1);
-/** GY-5865: the commit the brief names as the previous attempt's kept work; none when that work was discarded. */
-export function keptSourceCommit(work: Partial<Pick<Work, 'capacity'>>) {
-  const interrupted = interruptedAttempt(work);
-  return interrupted?.partialWork.commit && interrupted.partialWork.state !== 'discarded' ? interrupted.partialWork.commit : null;
-}
-/** GY-5185, GY-5865: what a build-machine session receives under refs/mainworks/source/: the item's source refs, then the kept commit its brief names. */
-export function sessionSources(work: Partial<Pick<Work, 'capacity' | 'sourceRefs'>>) {
-  const kept = keptSourceCommit(work), named = work.sourceRefs ?? [];
-  return kept && !named.includes(kept) ? [...named, kept] : named;
-}
-
 function resumedAttempt(work: Partial<Pick<Work, 'capacity' | 'humanRequests'>>) {
-  const interrupted = interruptedAttempt(work), keptCommit = keptSourceCommit(work);
+  const interrupted = work.capacity?.exhaustions.filter(entry => entry.role === 'worker').at(-1);
   const ended = interrupted?.cause === 'interrupted' ? `${interrupted.reason.replace(/\.\s*$/, '')}` : 'stopped when its provider account ran out of quota';
-  const kept = interrupted && keptCommit
-    ? `The previous attempt (epoch ${interrupted.epoch}) ${ended}; its work is kept as commit ${keptCommit}${interrupted.partialWork.branch ? ` on local branch ${interrupted.partialWork.branch}` : ''}${interrupted.partialWork.path ? ` (worktree ${interrupted.partialWork.path})` : ''}; a build machine also holds it under refs/mainworks/source/${keptCommit}. Read it with git log and git show, and bring what is sound into your branch with git cherry-pick or git merge instead of redoing it. `
+  const kept = interrupted?.partialWork.commit && interrupted.partialWork.state !== 'discarded'
+    ? `The previous attempt (epoch ${interrupted.epoch}) ${ended}; its work is kept as commit ${interrupted.partialWork.commit}${interrupted.partialWork.branch ? ` on local branch ${interrupted.partialWork.branch}` : ''}${interrupted.partialWork.path ? ` (worktree ${interrupted.partialWork.path})` : ''}. Read it with git log and git show, and bring what is sound into your branch with git cherry-pick or git merge instead of redoing it. `
     : interrupted?.partialWork.state === 'discarded' ? `The previous attempt (epoch ${interrupted.epoch}) ${ended}; its uncommitted changes could not be committed and were discarded (${interrupted.partialWork.detail ?? 'no detail recorded'}), so nothing of them is left to read${interrupted.partialWork.branch ? `; its committed work is on local branch ${interrupted.partialWork.branch}` : ''}. ` : '';
   const last = work.humanRequests?.at(-1);
   const answered = last?.answer?.outcome === 'provided' ? `An earlier attempt asked the human for ${last.needed} (${humanDecisionLabel[last.kind]}); the human answered: ${last.answer.text}. Continue from that answer. ` : '';
