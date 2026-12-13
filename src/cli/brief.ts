@@ -112,7 +112,7 @@ export async function deliverBrief(file: string, options: { install?: string; cw
   // never fall back to the checkout A happens to be in.
   const configuredRoot = setting('REPOSITORY_ROOT')?.trim();
   const checkout = options.install
-    ? (await resolveInstallPaths({ install: installName, cwd: configuredRoot ? resolve(cwd, configuredRoot) : cwd, configHome: home })).checkout
+    ? (await resolveInstallPaths({ install: options.install, cwd: configuredRoot ? resolve(cwd, configuredRoot) : cwd, configHome: home })).checkout
     : configuredRoot ? resolve(cwd, configuredRoot) : cwd;
   if (!checkout) throw new Error(`Cannot resolve the repository root for install ${installName}: no recorded loop unit, compose mount or checkout names one`);
   // The main checkout's root, not a worktree's: the Lead reads the coordinator checkout it runs in.
