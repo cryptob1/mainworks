@@ -99,7 +99,32 @@ test('unit:readme-commands-and-links-resolve — the README opens with the promi
 });
 
 test('unit:readme-commands-and-links-resolve — docs/how-mainworks-works.md opens with the owner-approved Why Mainworks exists section, word for word', () => {
-  assert.equal(read('docs/how-mainworks-works.md'), `# How Mainworks works\n\n${whyMainworksExists}\n`);
+  const guide = read('docs/how-mainworks-works.md');
+  const opening = `# How Mainworks works\n\n${whyMainworksExists}\n`;
+  assert.equal(guide.slice(0, opening.length), opening);
+});
+
+test('unit:readme-commands-and-links-resolve — the walkthrough separates current delivery, the pending handoff and future experiments', () => {
+  const sections = read('docs/how-mainworks-works.md').split('\n## ');
+  assert.deepEqual(sections.slice(2).map(section => section.split('\n')[0]), [
+    'From goal to live today', 'What trade-offs did we make?', 'What changes in V2?', 'Future experiments',
+  ]);
+  const [, , flow, choices, pending, future] = sections;
+  assert.deepEqual([...flow.matchAll(/^(\d+)\. \*\*(.+?)\*\*/gm)].map(m => m[1] + ' ' + m[2]), [
+    '1 You set a goal.', '2 The Lead plans the work.', '3 The scheduler assigns a Builder.',
+    '4 The Builder writes and tests the change.', '5 The Builder submits the commit.',
+    '6 A reviewer checks the work.', '7 The merge queue checks readiness.',
+    '8 The merge writer updates main.', '9 Mainworks checks the release.',
+    '10 The project deploys.', '11 A reviewer checks the live result.',
+  ]);
+  assert.match(flow, /waits for the required check on that exact commit/);
+  assert.deepEqual([...choices.matchAll(/^- \*\*(.+?)\*\*/gm)].map(m => m[1]), [
+    'Planning', 'Parallel work', 'Task size', 'Test coverage', 'Independent review',
+    'Batch checks', 'Compute limits', 'Release timing', 'Recovery', 'Upgrades',
+  ]);
+  assert.match(pending, /opt-in change is off by default and still awaits final verification/);
+  assert.match(pending, /A receipt means verification is pending/);
+  assert.match(future, /We may try assigning checks/);
 });
 
 // GY-3940: the getting-started guide's commands resolve the same way; its links and anchors are checked by setup-guide-is-the-approved-text.
