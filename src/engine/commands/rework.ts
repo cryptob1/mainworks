@@ -30,6 +30,7 @@ export async function run(c: Ctx) {
   if (actor.role !== 'operator-agent') admin(actor);
   demand(!work.observation?.merged, 'Merged work requires a follow-up task');
   work.reworkRequested = true;
+  work.finishedBlockerHead = null;
   clearLaunchRefusal(work);
   // The round's brief: the next worker's request carries this reason and the attempt ledger (master/rework-brief.ts).
   const at = now.toISOString();

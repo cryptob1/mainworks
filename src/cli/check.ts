@@ -37,8 +37,14 @@ export async function requestBuilderTrial(
 /** Print a trial check's output and every failure, and say whether it passed; GY-5823: complete prints its own the same way. */
 export function printBuilderTrial(result: BuilderTrialResult, write: (line: string) => void = console.log) {
   if (result.output.trimEnd()) write(result.output.trimEnd());
+  if (result.steps && !result.output.includes(`[e2e] steps: ${result.steps.defined} defined, ${result.steps.distinct} distinct`))
+    write(`\n[e2e] steps: ${result.steps.defined} defined, ${result.steps.distinct} distinct`);
   for (const failure of result.failures) write(`\nFAILED ${failure}`);
-  write(`\ntrial check ${result.passed ? 'passed' : `failed: ${result.failures.length} failure(s)`} on ${result.head.slice(0, 12)}${result.host ? ` on ${result.host}` : ''}; no proof recorded, the merge trial still decides`);
+  // GY-5786: a flaky case failed then passed on its retry, so it is set aside on its own; a deferred case never started inside the budget and the merge trial runs it.
+  for (const flaky of result.flaky ?? []) write(`\nFLAKY ${flaky}; it passed on retry, so this check sets it aside as flaky`);
+  for (const deferred of result.deferred ?? []) write(`\nDEFERRED e2e case ${deferred.slice(4)}: deferred to merge trial`);
+  const setAside = [...(result.deferred?.length ? [`${result.deferred.length} case(s) deferred to merge trial`] : []), ...(result.flaky?.length ? [`${result.flaky.length} flaky case${result.flaky.length === 1 ? '' : 's'}`] : [])];
+  write(`\ntrial check ${result.passed ? 'passed' : `failed: ${result.failures.length} failure(s)`} on ${result.head.slice(0, 12)}${result.host ? ` on ${result.host}` : ''}${setAside.length ? `; ${setAside.join(', ')}` : ''}; no proof recorded, the merge trial still decides`);
 }
 
 /** The item of an assigned `mainworks/<key>-<epoch>` branch, or of one named under the former name before GY-5025's rename, as in-flight items' are. */

@@ -1,10 +1,11 @@
 // GY-3874: one shard of the daily e2e catalog on a test machine. The host shim runs it in the trial
 // image over the commit's checkout: it reads the case files the shard holds from LIST, runs them as a
 // trial runs its bound cases, and writes one JSON line per case to RECORDS for the coordinator.
-// Usage: node --import tsx scripts/e2e-shard.mjs LIST RECORDS BUDGET_MS [screenshots|none] [keep-going]
+// Usage: node --import tsx scripts/e2e-shard.mjs LIST RECORDS BUDGET_MS [screenshots|none] [keep-going] [case-deadline=MS]
 // GY-4002: a merge trial's shard passes `screenshots` to keep each case's last screenshot; a shard that
 // cannot make its worktree or build marks its cases host failures, so a trial runs them on the coordinator.
 // GY-4908: a Builder's `check trial` passes `keep-going`, so each case runs every step and names each failing one.
+// GY-5786: it also passes `case-deadline=MS`: no case starts after that epoch time, and each case left is deferred to the merge trial.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -13,7 +14,8 @@ import { keepGoingVariable } from '../src/e2e/runner.ts';
 import { npmCiEnvironment } from '../src/cli/test-isolation.ts';
 import { buildArgv, buildStepFailure, declaredBuildArgv, installArgv, packageManager } from '../src/package-manager.ts';
 
-const [list, records, budget, keep, going] = process.argv.slice(2), written = resolve(records);
+const [list, records, budget, keep, ...flags] = process.argv.slice(2), written = resolve(records), going = flags.includes('keep-going') ? 'keep-going' : undefined;
+const caseDeadline = flags.find(flag => flag.startsWith('case-deadline='))?.slice('case-deadline='.length);
 // GY-5062: BUDGET_MS counts from the shard's start, so checkout, install and build spend it too and the
 // cases stop, each recorded, before the coordinator's kill of the same length leaves no record at all.
 const deadline = Date.now() + Number(budget);
@@ -90,6 +92,7 @@ const env = {
   ...(going === 'keep-going' ? { [keepGoingVariable]: '1' } : {}),
 };
 const cases = await runTrialE2eCases({ worktree, mergeSha, proofs, env, scratch,
-  budgetMs: Math.max(1_000, deadline - Date.now()), holds: async path => existsSync(join(worktree, path)), log: line => console.log(line) });
+  budgetMs: Math.max(1_000, deadline - Date.now()), ...(caseDeadline === undefined ? {} : { caseDeadline: Number(caseDeadline) }), holds: async path => existsSync(join(worktree, path)), log: line => console.log(line) });
 for (const entry of cases) appendFileSync(written, `${JSON.stringify(keep === 'screenshots' ? entry : { ...entry, screenshot: undefined })}\n`);
-finish(cases.some(entry => entry.failed > 0 || entry.missing || entry.executed === 0) ? 1 : 0);
+// GY-5786: a case the deadline deferred failed nothing, so it does not fail the shard.
+finish(cases.some(entry => entry.failed > 0 || entry.missing || (entry.executed === 0 && !entry.deferred)) ? 1 : 0);

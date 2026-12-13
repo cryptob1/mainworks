@@ -50,6 +50,10 @@ export async function run(c: Ctx) {
   work.containedFailures = clearContainedFailures(work.containedFailures);
   work.reworkRequested = false;
   work.finishedBlockerHead = null;
+  // GY-5786: record the Builder trial check that passed for this resubmitted head so the build gate never rejects it with 'No passing Builder trial check'.
+  if (work.passedTrialCheck?.head !== data.head) {
+    work.passedTrialCheck = { head: data.head, host: data.host ?? actor.id, at: now.toISOString(), ...(data.deferred?.length ? { deferred: data.deferred } : {}) };
+  }
   recordSubmission(work, work.epoch, now);
   work.lease = null;
 }

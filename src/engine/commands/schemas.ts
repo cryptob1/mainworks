@@ -95,7 +95,7 @@ export const commands = {
   defer: z.object({ epoch, notBefore: z.string().datetime({ offset: true }), reason: z.string().trim().min(1).max(2000) }).strict(),
   // GY-3335: the loop's own submission of a finished head a worker named in a blocker its complete
   // failed on. GY-3576: no host verification runs first; the merge trial decides.
-  resubmit: z.object({ head: sha }).strict(),
+  resubmit: z.object({ head: sha, host: z.string().trim().min(1).max(120).optional(), deferred: z.array(z.string().trim().min(1).max(200)).max(200).optional() }).strict(),
   // GY-1740: the master's (or the loop's) hold of an unleased post-deploy follow-up on the instant its
   // reading can first exist: the observation window `defer` sets, with no lease, and the recorded blocker cleared.
   window: z.object({ notBefore: z.string().datetime({ offset: true }), reason: z.string().trim().min(1).max(2000), expectedRevision: z.number().int().positive() }).strict(),

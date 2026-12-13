@@ -370,8 +370,16 @@ class SwitchTip extends Error { constructor(readonly tip: string) { super(tip); 
 
 function boundCases(record: Pick<GateRecord, 'merges'>, landings: readonly ServeLanding[]): { id: string; item: string }[] {
   const reverted = revertedShas(record);
-  return landings.filter(landing => !reverted.has(landing.sha)).flatMap(landing =>
-    landing.item?.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:')).map(proof => ({ id: proof.slice(4), item: landing.item!.key }))) ?? []);
+  return landings.filter(landing => !reverted.has(landing.sha)).flatMap(landing => {
+    const item = landing.item;
+    if (!item) return [];
+    const bound = (proof: string) => ({ id: proof.slice(4), item: item.key });
+    // GY-5786: beside the cases its criteria bind, a landing owes the e2e cases its Builder check deferred for that head to its merge trial.
+    const deferred = item.passedTrialCheck && (!item.candidate?.sha || item.passedTrialCheck.head === item.candidate.sha)
+      ? (item.passedTrialCheck.deferred ?? []).filter(proof => proof.startsWith('e2e:')).map(bound)
+      : [];
+    return [...item.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:')).map(bound)), ...deferred];
+  });
 }
 
 const pageGuardCase = 'page-guard';

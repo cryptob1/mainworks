@@ -253,7 +253,9 @@ export interface Work extends Create {
    */
   passedVerification?: { head: string; policyRevision: number; at: string; result: unknown } | null;
   /** GY-5609: the last head a Builder trial check (`mainworks check trial`) passed on; the build gate wants it to be the submitted head. */
-  passedTrialCheck?: { head: string; host: string; at: string } | null;
+  passedTrialCheck?: { head: string; host: string; at: string;
+    /** GY-5786: the e2e cases (`e2e:NAME`) the check's budget kept from starting on that head. The batch gate runs them for its landing, as a bound case. */
+    deferred?: string[] } | null;
   // Durable state for a blocking lead ruling. History records the ruling; this
   // field is what the gate evaluator and the merge broker read independently.
   leadHold?: { action: BlockingRulingAction; rulingId: string; leadId: string; slice: SliceId; ruleId: string; reason: string; at: string } | null;
