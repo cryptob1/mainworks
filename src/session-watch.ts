@@ -223,7 +223,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
     let child: ReturnType<typeof spawn> | undefined;
     let stopping = false, pending = false, prelaunchInterrupted = false, finished = false, scopeSeen = false, restarting = false;
     const supervisedPids = new Map<number, string>();
-    let expiry: unknown, timer: unknown, ending: Promise<void> | undefined;
+    let expiry: unknown, timer: unknown, replaceKill: unknown, ending: Promise<void> | undefined;
     // How far the run log has been read for a fatal runtime error (GY-4702).
     let scanned = 0;
 
@@ -244,7 +244,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
 
     const stop = (code: number) => {
       if (stopping) return;
-      stopping = true; clock.clearInterval(timer); clock.clearTimeout(expiry);
+      stopping = true; clock.clearInterval(timer); clock.clearTimeout(expiry); clock.clearTimeout(replaceKill);
       signalGroup('SIGTERM');
       const groupGone = () => { if (!detached || platform === 'win32' || containment || !child?.pid) return false; try { process.kill(-child.pid, 0); return false; } catch { return true; } };
       if (groupGone()) { finish(null, code); return; }
@@ -356,10 +356,11 @@ export async function supervise(command: string, args: string[], epoch: number, 
           child.on('error', error => { console.error(error.message); stop(1); });
           child.on('exit', async (code, signal) => {
             const exited = child!;
+            clock.clearTimeout(replaceKill);
             // The run log's last lines land once the pipes close. A failed run is then read for its runtime's own
             // limit notice (GY-5065): three Builders that ended in under a minute on cursor's weekly-limit message
             // were each ended as a process exit and charged a launch failure, though the loop read the notice.
-            if (code && options.log && !stopping) {
+            if ((code || replacing) && options.log && !stopping) {
               restarting = true;
               await new Promise(done => { exited.once('close', done); setTimeout(done, 1000).unref(); });
               restarting = false;
@@ -415,7 +416,10 @@ export async function supervise(command: string, args: string[], epoch: number, 
               scanned = fatal.end;
               if (fatal.line && fresh) {
                 replacing = restarting = true;
+                const victim = child;
                 signalGroup('SIGTERM');
+                clock.clearTimeout(replaceKill);
+                replaceKill = clock.setTimeout(() => { if (child === victim && replacing && !stopping) signalGroup('SIGKILL'); }, options.graceMs ?? 5000);
                 return;
               }
               if (fatal.line) {
