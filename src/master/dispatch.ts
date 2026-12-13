@@ -305,6 +305,10 @@ async function verifyLoginHomeAllowed(
   }
 }
 
+/** GY-5875: the host helper's own refusal of a session because every slot on the host is taken (run-session, exit 75). The session then ended as no room, or started on the lead host: capacity, never a fault of the host. */
+const noSessionSlotLine = 'mainworks-host-shim: no session slot is free on this host';
+/** The fault of the host in what a run printed before its agent started, or null. The helper's no-slot refusal line alone makes it null: only the helper's own line, at the head of its line, counts. */
+export const remoteLaunchFaultOf = (output: string) => output.split('\n').some(line => line.trim().startsWith(noSessionSlotLine)) ? null : classifyRemoteLaunchFault(output);
 interface WorkerLaunchOptions { mockedHeadless: boolean; probe?: FleetProbe; settleReservation?: (reason: string) => Promise<unknown>; onRun?: DispatchOptions['onRun']; sandboxProbe: SandboxExec | 'host' | null; claimBy?: number; coordinatorRoot?: string; renew: LeaseRenewer | null; renewIntervalMs?: number; verificationMaps: NonNullable<DispatchOptions['verificationMaps']>; rework: AppliedRework | null; cycle?: string; diagnosis: string; maskProbe?: MaskProbe; headless: HeadlessExec; startupMs?: HeadlessWorker['startupMs']; capacity?: DispatchOptions['capacity']; continuing?: Builder | null; remoteHost?: DispatchOptions['remoteHost']; failedHosts?: ReadonlySet<string> }
 async function launchWorker(root: string, config: MasterConfig, work: Work, profile: WorkerProfile, launch: Awaited<ReturnType<typeof workerSessionLaunch>>, prepare: WorkerPreparer, release: WorkerRelease, { mockedHeadless, probe, settleReservation, onRun, sandboxProbe, claimBy, coordinatorRoot, renew, renewIntervalMs, verificationMaps, rework, cycle, diagnosis, maskProbe, headless, startupMs, capacity, continuing, remoteHost, failedHosts }: WorkerLaunchOptions) {
   const mergeWriter = 'control-plane' as const;
@@ -374,7 +378,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         settle: outcome => settleHeadless(outcome, undefined, host) });
       runtimeStartedAt = new Date().toISOString();
       let started = await start(resume?.session ?? null);
-      if (resume && started.ended && !started.ended.ok && !detectHeadlessExhaustion(started.ended.output, launch.kind!, Date.now(), false) && !detectLoggedOut(started.ended.output) && !(host && (classifyRemoteLaunchFault(started.ended.output) || noRoomReason(started.ended.output.trimEnd().split('\n').at(-1) ?? '')))) {
+      if (resume && started.ended && !started.ended.ok && !detectHeadlessExhaustion(started.ended.output, launch.kind!, Date.now(), false) && !detectLoggedOut(started.ended.output) && !(host && (remoteLaunchFaultOf(started.ended.output) || noRoomReason(started.ended.output.trimEnd().split('\n').at(-1) ?? '')))) {
         fresh = `the continue launch failed: ${started.ended.output.trim().slice(-300) || 'no output'}`;
         resume = null;
         started = await start(null);
@@ -417,7 +421,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     const room = !ok && remoteTarget ? noRoomReason(output.trimEnd().split('\n').at(-1) ?? '') : null;
     // A session that outlived its start watch and then found no room was released by its own supervisor as no attempt; nothing else is read from it.
     if (!early && room) { await settleReservation?.(`the ${launch.kind} launch on ${remoteTarget} found no room, so no session started`); return; }
-    const hostFault = !ok && !signedOut && !loginUnavailable && remoteTarget ? classifyRemoteLaunchFault(output.trim() ? output : (containedStep?.error ?? '')) : null;
+    const hostFault = !ok && !signedOut && !loginUnavailable && remoteTarget ? remoteLaunchFaultOf(output.trim() ? output : (containedStep?.error ?? '')) : null;
     if (!early && hostFault && remoteTarget) {
       if (exitCode !== remoteFallbackExit && !await sessionCooldown(remoteTarget).catch(() => null)) {
         await coolSessionHost(remoteTarget, hostFault.cooldownReason, undefined, { durationMs: remoteLaunchCooldownMs, step: hostFault.stepLabel }).catch(() => {});

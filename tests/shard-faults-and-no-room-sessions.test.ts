@@ -10,8 +10,8 @@ import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { noRoomEnding, noRoomExit, noRoomReason } from '../src/model/capacity.js';
 import { remoteShardSession } from '../src/merge-writer/remote-shards.js';
 import { loadRefusal, loadWaitDetailOf, loadWaitPhrase, remoteFallbackExit, remoteSessionHost, runRemoteSession } from '../src/remote-session.js';
-import { assertDispatchable, dispatchWork, HeadlessWorkerExit } from '../src/master/dispatch.js';
-import { classifyRemoteLaunchFault, readAccountStartFailures } from '../src/master/launch-faults.js';
+import { assertDispatchable, dispatchWork, HeadlessWorkerExit, remoteLaunchFaultOf } from '../src/master/dispatch.js';
+import { readAccountStartFailures } from '../src/master/launch-faults.js';
 import { dispatchedFile } from '../src/master/dispatch-reservation.js';
 import { workerRunsDirectory, type HeadlessExec } from '../src/headless-session.js';
 import { loadMasterConfig } from '../src/master/config.js';
@@ -207,9 +207,9 @@ async function sessionTest() {
     const pause = await sessionCooldown(target, file);
     assert.match(pause?.reason ?? '', /helper Docker launch failed/);
     // GY-5875: only the helper's own no-slot refusal is capacity; a fault is hidden by no other text that mentions a slot, nor by a line that merely carries the refusal after other words.
-    assert.equal(classifyRemoteLaunchFault(run.printed)?.step, 'container-boot', 'a container that fails to start is still a fault of the machine');
-    assert.equal(classifyRemoteLaunchFault(`${run.printed}\nno free slot in the session pool`)?.step, 'container-boot');
-    assert.equal(classifyRemoteLaunchFault(`mainworks relay: mainworks-host-shim: no session slot is free on this host\n${run.printed}`)?.step, 'container-boot');
+    assert.equal(remoteLaunchFaultOf(run.printed)?.step, 'container-boot', 'a container that fails to start is still a fault of the machine');
+    assert.equal(remoteLaunchFaultOf(`${run.printed}\nno free slot in the session pool`)?.step, 'container-boot');
+    assert.equal(remoteLaunchFaultOf(`mainworks relay: mainworks-host-shim: no session slot is free on this host\n${run.printed}`)?.step, 'container-boot');
     await hosts.mode('omarchypc', 'ok');
     // The pause stands: the next Builder attempt sent there is not started while the Lead machine is full, and says why.
     const paused = await attempt(false);
@@ -226,8 +226,8 @@ async function sessionTest() {
     assert.ok(run.local, run.printed);
     assert.match((await sessionCooldown(target, file))?.reason ?? '', /closed during image transfer/, run.printed);
     // GY-5875: a failed transfer of the image the session needs is still a fault of the machine.
-    assert.equal(classifyRemoteLaunchFault(run.printed)?.step, 'transfer');
-    assert.equal(classifyRemoteLaunchFault('ssh: connect to host gy-compute@omarchypc port 22: Connection refused')?.step, 'ssh');
+    assert.equal(remoteLaunchFaultOf(run.printed)?.step, 'transfer');
+    assert.equal(remoteLaunchFaultOf('ssh: connect to host gy-compute@omarchypc port 22: Connection refused')?.step, 'ssh');
   });
 
 }

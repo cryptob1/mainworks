@@ -7,7 +7,7 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { sessionCooldown } from '../src/hosts.js';
-import { classifyRemoteLaunchFault } from '../src/master/launch-faults.js';
+import { remoteLaunchFaultOf } from '../src/master/dispatch.js';
 import { noRoomReason } from '../src/model/capacity.js';
 import { remoteFallbackExit, runRemoteSession } from '../src/remote-session.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
@@ -52,8 +52,8 @@ test(`${proof} — a full build machine refuses the session at once and the atte
   assert.match(printed, /gy-compute@full has no free session slot\. Starting this attempt on this machine\./);
   assert.equal(await sessionCooldown(target, hostsFile), null, 'a full host is not paused');
   // GY-5875: the real helper's refusal is capacity: never a launch fault of the host, whatever the attempt that started here went on to print.
-  assert.equal(classifyRemoteLaunchFault(printed), null);
-  assert.equal(classifyRemoteLaunchFault(`${printed}docker: Error response from daemon: this machine's container did not start\n`), null, "GY-5875: the helper's own refusal is not read as a fault of the host");
+  assert.equal(remoteLaunchFaultOf(printed), null);
+  assert.equal(remoteLaunchFaultOf(`${printed}docker: Error response from daemon: this machine's container did not start\n`), null, "GY-5875: the helper's own refusal is not read as a fault of the host");
 });
 
 test(`${proof} — GY-5875: with the Lead machine full too, the real helper's refusal ends the attempt as a wait for room that names the host and pauses nothing`, { timeout: 120_000 }, async () => {
@@ -68,7 +68,7 @@ test(`${proof} — GY-5875: with the Lead machine full too, the real helper's re
   const reason = noRoomReason(printed.trimEnd().split('\n').at(-1) ?? '');
   assert.equal(reason, 'gy-compute@full has no free session slot', printed);
   assert.doesNotMatch(reason!, /sessions \d+ of \d+/, 'the helper gives no count, and none is made up');
-  assert.equal(classifyRemoteLaunchFault(printed), null);
+  assert.equal(remoteLaunchFaultOf(printed), null);
   assert.equal(await sessionCooldown(target, hostsFile), null, 'a full host is not paused');
 });
 
