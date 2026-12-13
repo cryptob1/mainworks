@@ -56,6 +56,8 @@ export interface MergeWriterReads extends MergePorts {
   recordCaseRun?(id: string, body: unknown, idempotencyKey: string): Promise<unknown>;
   gate?: { root: string; repository: string; environments?: ReturnType<typeof import('../app-environments.js').environmentLifecycle>; previews?(commit: string): Promise<PreviewCaseRun[]>; onboarding?(commit: string): Promise<import('../onboarding-time.js').OnboardingRun>; slots?: string; warmImage?(commit: string): Promise<unknown>; deploy?(commit: string): Promise<import('../deploy-commands.js').DeployAttempt>; deployBranch?(branch: string, commit: string): Promise<import('../deploy-commands.js').BranchDeployRecord | null>; catalogHosts?(commit: string, deadline: number, signal?: AbortSignal): Promise<{ hosts: import('../merge-writer/remote-shards.js').HostReading[]; run(host: string, index: number, cases: readonly string[], signal?: AbortSignal): Promise<import('../merge-writer/e2e-trial.js').TrialE2eCase[]>; close(): Promise<void> }> };
   pushVerified?(commit: string): Promise<void>;
+  /** GY-5888: the commit refs/mainworks/verified holds on the remote — read with the push's own remote and credential — or null when the remote holds none. */
+  remoteVerifiedRef?(): Promise<string | null>;
   /** GY-5364: fast-forward the base branch (e.g. main) to a batch-gate-verified integration commit. */
   fastForwardBase?(commit: string): Promise<void>;
   pushReleaseTag?(commit: string): Promise<string>;
@@ -188,6 +190,12 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
     },
     // GY-3199: the batch gate's own publication, the verified commit at refs/mainworks/verified.
     pushVerified: commit => publish(`${commit}:${mainworksVerifiedRef}`),
+    // GY-5888: the verified ref as the remote holds it, read as its push goes: the same remote and credential.
+    remoteVerifiedRef: async () => {
+      await counted('observation', tokenRemote);
+      const listing = await run('git', ['-C', root, 'ls-remote', remote, mainworksVerifiedRef], { env: pushEnvironment(settings, options.environment) });
+      return /^([0-9a-f]{40})\s+refs\/mainworks\/verified\s*$/m.exec(listing)?.[1]?.toLowerCase() ?? null;
+    },
     ...(hasIntegration ? {
       fastForwardBase: async (commit: string) => {
         const currentBase = await fetchBranch(base);

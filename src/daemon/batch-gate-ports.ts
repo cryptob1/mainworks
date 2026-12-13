@@ -17,7 +17,7 @@ import { configFile, readConfig, readConfigWithName } from '../model/repository-
 import { itemAlreadyFiled } from '../model/refusal.js';
 import { judgeSmoke } from '../model/smoke-failure.js';
 import { onboardingCase } from '../onboarding-time.js';
-import { mainworksRepository } from '../scenarios.js';
+import { isReleaseRepository, mainworksRepository } from '../release.js';
 import { caseDetails, caseFailed, caseOutputs, lines, neverRanRun, outputLines, recordGateE2eRuns, shardedCatalog, type CatalogRun } from './catalog-shards.js';
 import { fileLoopFault, gateFiledItem, heldRevertItem, readProjectCapabilities, reportFault } from './control-plane.js';
 import { oweServeRevertRecord, type MergeWriterReads } from './cycle-merge-writer.js';
@@ -206,8 +206,8 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
   const countNonBlankLines = (commit: string, directory: string) => git(['grep', '-I', '-c', '[^[:space:]]', commit, '--', directory]).then(
     out => lines(out).reduce((total, line) => total + (Number(line.slice(line.lastIndexOf(':') + 1)) || 0), 0),
     error => { if ((error as { status?: unknown })?.status === 1) return 0; throw error; });
-  // GY-3199: only the install gating Mainworks itself publishes refs/mainworks/verified; GY-5364: any repository with delivery.integrationBranch fast-forwards its base branch on every verified commit.
-  const pushVerified = reads.gate?.repository.toLowerCase() === mainworksRepository && reads.pushVerified ? reads.pushVerified : null;
+  // GY-3199: only the install gating Mainworks itself publishes refs/mainworks/verified — under either official repository name (GY-5888), as its tag does; GY-5364: any repository with delivery.integrationBranch fast-forwards its base branch on every verified commit.
+  const pushVerified = reads.gate && isReleaseRepository(reads.gate.repository) && reads.pushVerified ? reads.pushVerified : null;
   const fastForwardBase = reads.fastForwardBase ?? null;
   const publish = fastForwardBase || pushVerified
     ? async (commit: string) => {
