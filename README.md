@@ -56,6 +56,10 @@ Mainworks is the factory around it: it hands each agent its next job, inspects e
 
 `mainworks lead config gateSmoke=off` leaves the shared smoke case out of each release check on this install. The daily run still covers smoke and files each failing step. `mainworks lead config gateSmoke=on` runs smoke in the release check again.
 
+## Slow snapshots and watchdog cores
+
+The master loop reads coordination once with a 20-second bound, records a timeout's unit, loaded revision and wait source, and fails one cycle rather than retrying the wait. A failed cycle still reports progress to the watchdog; a genuinely hung cycle sends nothing and is restarted within its window. Generated loop and deploy units set `LimitCORE=0`, so watchdog recovery writes no core, and `master init` or an upgrade reconciles a unit written before that bound. Existing dumps are left untouched.
+
 ## Try it
 
 Needs Linux, Docker, Git, Node 24 and a Claude Code, Codex or Gemini account.

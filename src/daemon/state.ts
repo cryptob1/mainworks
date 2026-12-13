@@ -69,6 +69,10 @@ const cycleFailureSchema = z.object({
     reason: z.string().max(1000),
     /** The delay chosen before the next cycle, and when that cycle is due. */
     delayMs: z.number().int().min(0), nextAt: z.string(),
+    /** GY-5882: the exact supervisor unit and loaded revision the failure belongs to, and the wait it was in. */
+    unit: z.string().max(200).nullable().default(null),
+    revision: z.string().max(40).nullable().default(null),
+    wait: z.string().max(100).nullable().default(null),
   }).strict().nullable().default(null),
   /** Unhandled rejections and uncaught exceptions the process caught and survived. */
   unhandled: z.number().int().min(0).default(0),

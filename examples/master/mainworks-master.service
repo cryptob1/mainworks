@@ -45,6 +45,9 @@ KillSignal=SIGTERM
 StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=yes
+# GY-5882: systemd's watchdog signal is SIGABRT; without a bound a hung loop leaves a full Node core
+# in the checkout and repeated watchdog recovery fills the disk. No core is written.
+LimitCORE=0
 # No PrivateTmp: producer sessions run in Herdr, outside this unit, and create their detached proof
 # worktrees under the shared /tmp. A private /tmp would hide every one of them from the loop, which
 # reads the repository's worktree inventory on each cycle. (The loop also survives a worktree whose

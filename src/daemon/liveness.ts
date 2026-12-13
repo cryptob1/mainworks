@@ -81,6 +81,21 @@ export const cycleFailureStart = (intervalMs: number) => Math.min(intervalMs, ac
 export const cycleFailureCeiling = (watchdogWindowMs: number | null) => watchdogWindowMs ? Math.min(cycleFailureCeilingMs, Math.floor(watchdogWindowMs / 2)) : cycleFailureCeilingMs;
 export const describeFailingCall = (failure: Pick<NonNullable<CycleFailures['last']>, 'phase' | 'call'>) =>
   failure.phase === 'reload' ? 'the configuration reload' : failure.call ? `the ${failure.call} call` : 'the cycle itself';
+
+/**
+ * GY-5882: which wait a failed snapshot ended in. The loop's read is bounded by its own
+ * AbortSignal, and the store bounds every statement, so a failure names the wait rather than only
+ * the runtime's words: the next diagnosis can tell a slow read from a database lock or a dead plane.
+ */
+export function snapshotWaitSource(error: unknown): string {
+  const name = (error as { name?: unknown } | null)?.name, code = (error as { code?: unknown } | null)?.code;
+  const text = message(error);
+  if (name === 'TimeoutError' || name === 'AbortError' || /aborted due to timeout|timed out/i.test(text)) return 'snapshot read timeout';
+  if (code === '57014' || /statement timeout|canceling statement/i.test(text)) return 'database statement timeout';
+  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|fetch failed|socket hang up/i.test(text)) return 'control plane connection';
+  if (/deadlock|lock timeout|lock not available/i.test(text)) return 'database lock';
+  return 'snapshot read';
+}
 /** The failed-cycle wait the loop is in, if any: the last failure with its retry still ahead (allowing one interval of slack). */
 function backingOff(failures: CycleFailures | undefined, now: number) {
   const last = failures?.last;
@@ -94,7 +109,9 @@ export const cycleFailureIncidentThreshold = 3;
 export function cycleFailureIncident(failures: Pick<CycleFailures, 'consecutive' | 'last'> | null | undefined): string | null {
   if (!failures || failures.consecutive < cycleFailureIncidentThreshold || !failures.last) return null;
   const firstLine = failures.last.reason.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? 'unknown error';
-  return `The loop has failed ${failures.consecutive} cycles in a row: ${firstLine}`;
+  // GY-5882: name the exact unit, loaded revision and wait the last failure belongs to, when recorded.
+  const where = [failures.last.unit ? `unit ${failures.last.unit}` : null, failures.last.revision ? `revision ${failures.last.revision.slice(0, 12)}` : null, failures.last.wait ? `wait ${failures.last.wait}` : null].filter(Boolean);
+  return `The loop has failed ${failures.consecutive} cycles in a row: ${firstLine}${where.length ? ` (${where.join(', ')})` : ''}`;
 }
 
 /**
@@ -102,12 +119,13 @@ export function cycleFailureIncident(failures: Pick<CycleFailures, 'consecutive'
  * cycle: the counter advances, the failure and its cause are kept on the cursor, and the delay
  * before the next cycle is chosen from the consecutive count. The loop itself keeps cycling.
  */
-export async function noteCycleFailure(state: DaemonState, error: unknown, phase: 'cycle' | 'reload', options: { now: number; intervalMs: number; ceilingMs?: number; persist: DaemonEffects['persist'] }) {
+export async function noteCycleFailure(state: DaemonState, error: unknown, phase: 'cycle' | 'reload', options: { now: number; intervalMs: number; ceilingMs?: number; persist: DaemonEffects['persist']; unit?: string | null; revision?: string | null; wait?: string | null }) {
   const call = phase === 'reload' ? 'reload' : failingCall(error);
   const consecutive = state.failures.consecutive + 1;
   const delayMs = cycleFailureDelay(consecutive, cycleFailureStart(options.intervalMs), options.ceilingMs);
   const at = new Date(options.now).toISOString();
-  const last = { cycle: state.cycle, at, phase, call, reason: message(error).slice(0, 1000), delayMs, nextAt: new Date(options.now + delayMs).toISOString() };
+  const last = { cycle: state.cycle, at, phase, call, reason: message(error).slice(0, 1000), delayMs, nextAt: new Date(options.now + delayMs).toISOString(),
+    unit: options.unit ?? null, revision: options.revision ?? null, wait: phase === 'cycle' && call === 'snapshot' ? options.wait ?? null : null };
   state.failures = { ...state.failures, consecutive, total: state.failures.total + 1, last };
   // The cycle ended, failed, and the loop is alive: the counter and the heartbeat both say so.
   state.cycle += 1;

@@ -37,6 +37,15 @@ import { ensureLoginHomeService } from '../../install/loop-unit.js';
 import { deployLines, promoteApproved } from '../../deploy-commands.js';
 import { leadFlowRead } from '../../daemon/outcome-alarm.js';
 
+/**
+ * GY-5882: the loop's coordination read gets one 20 s attempt. It used to inherit masterApi's 30 s
+ * bound and then retry the timeout, so a slow snapshot held the cycle for 60 s; the generated unit's
+ * 180 s watchdog then restarted a loop that was only waiting. A timeout now fails the cycle once,
+ * the loop reports that failure as progress and backs off, and a genuinely stopped cycle still
+ * sends no keep-alive to the watchdog.
+ */
+export const loopSnapshotTimeoutMs = 20_000;
+
 /** The Herdr server the loop names on each read (GY-1511): the instance its herdr calls target, its host, whether it last answered, and the master's pane (GY-3211). */
 const loopHerdrReport = (host: string | null, master: string | null = null) => encodeLoopPanes({ configHome: herdrTarget()?.configHome ?? null, session: herdrTarget()?.session ?? null, host, running: herdrServerSeen(), master });
 
@@ -85,7 +94,7 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
       const fallbacks = lastHostFallbacks(root);
       return encodeLoopHosts(hostsWithSlots(hosts, heavyJobBudget(heavyJobsDirectory())).map(host => ({ ...host, fallback: fallbacks.get(host.host) })));
     };
-    const coordinationSnapshot = async (timeoutMs?: number) => {
+    const coordinationSnapshot = async (timeoutMs = loopSnapshotTimeoutMs) => {
       const pinnedCli = pinnedCliLine(state);
       const cycleFailure = cycleFailureIncident(state.failures);
       // GY-5434: and the newest Builder launch waiting for load headroom, so the Overview reads the same account refusals as lead status's Builders line.

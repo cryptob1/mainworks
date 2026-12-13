@@ -136,6 +136,9 @@ KillSignal=SIGTERM
 StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=yes
+# GY-5882: systemd's watchdog signal is SIGABRT; without a bound a single hung loop leaves a full
+# Node core in the checkout, and repeated watchdog recovery fills the disk. No core is written.
+LimitCORE=0
 # GY-3438: the loop outweighs every agent session (CPUWeight ${sessionWeight}), so it keeps deciding under full load.
 CPUWeight=${controlPlaneWeight}
 # No PrivateTmp: producer sessions run in Herdr, outside this unit, and create their detached proof
@@ -167,6 +170,8 @@ WorkingDirectory=${unitDirectoryValue(input.root, 'checkout')}
 ExecStart=${unitValue(input.execPath ?? process.execPath, 'Node executable')} ${unitValue(unitCliPath(input), 'CLI path')} upgrade --watch --checkout ${unitValue(deployCheckoutOf(installDir), 'deploy checkout')}
 Restart=always
 RestartSec=${loopRestartSeconds}
+# GY-5882: the deploy watch runs Node in the same repository; a crash leaves no full core there.
+LimitCORE=0
 StandardOutput=journal
 StandardError=journal
 

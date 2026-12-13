@@ -10,7 +10,7 @@ import { defaultChildRun } from '../child-runner.js';
 import { carryUndeclared } from './state.js';
 import { actionLine, acquireDaemonLock, masterSummary, type DaemonAction, type DaemonState, message, storeAction } from './state.js';
 export { actionLine } from './state.js';
-import { boundedPersist, cycleFailureCeiling, cycleFailureIncidentThreshold, describeFailingCall, loopLiveness, markedEffects, namedEffects, noteCycleFailure, noteCycleSuccess, noteUnhandled, watchdogPlan } from './liveness.js';
+import { boundedPersist, cycleFailureCeiling, cycleFailureIncidentThreshold, describeFailingCall, loopLiveness, markedEffects, namedEffects, noteCycleFailure, noteCycleSuccess, noteUnhandled, snapshotWaitSource, watchdogPlan } from './liveness.js';
 import type { DaemonEffects } from './effects.js';
 import { Launcher, defaultLaunchConcurrency, runCycle } from './cycle.js';
 import { awaitSupervisorRestart, detectLoopSupervisorUnit, loopUnitDirectory, readUnitLauncher, repointDeployUnit, repointLoopUnit, restartEndedBySupervisorStop } from '../install/loop-unit.js';
@@ -193,6 +193,8 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
   repointLoop?: () => Promise<{ changed: boolean; refused: string | null }>;
   /** Override for the loop's systemd unit file path (defaults to the detected supervisor unit). */
   loopUnitPath?: string | null;
+  /** GY-5882: the exact supervisor unit a failure is recorded against; defaults to the unit this process runs under. */
+  supervisorUnit?: string | null;
   /** Reads what runs in the deploy unit (GY-3136); defaults to its cgroup. */
   deployUnit?: () => DeployUnitProcess | null;
   restartDeploy?: (unit: string) => Promise<unknown>;
@@ -222,6 +224,7 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
     // still stamps state.lock.heartbeatAt so loopLiveness sees a slow progressing cycle as running.
     const watchdog = watchdogPlan(options.environment ?? process.env, interval());
     if (watchdog.refusal) log(`[mainworks-master] ${watchdog.refusal}`);
+    const supervisorUnit = options.supervisorUnit !== undefined ? options.supervisorUnit : detectLoopSupervisorUnit();
     const supervisorNotify = async (beat: 'ready' | 'alive') => { if (!watchdog.supervised) return; try { await raw.notify?.(beat); } catch (error) { log(`[mainworks-master] supervisor notification failed: ${message(error)}`); } };
     let progress: () => void = () => {};
     let cycling = true;
@@ -314,12 +317,17 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
           for (const action of result.actions) log(actionLine(result.metrics.cycle, action));
           log(`[mainworks-master] cycle ${result.metrics.cycle} complete with ${result.metrics.open} open and ${result.actions.length} action(s)${recovered ? `; recovered after ${recovered} failed cycle(s)` : ''}`);
         } catch (error) {
-          const failure = await noteCycleFailure(state, error, phase, { now: now(), intervalMs: interval(), ceilingMs: cycleFailureCeiling(watchdog.windowMs), persist: effects.persist });
+          const failure = await noteCycleFailure(state, error, phase, { now: now(), intervalMs: interval(), ceilingMs: cycleFailureCeiling(watchdog.windowMs), persist: effects.persist,
+            unit: supervisorUnit, revision: state.release?.commit ?? null, wait: snapshotWaitSource(error) });
           failed.push({ cycle: failure.cycle, call: failure.call, reason: failure.reason, delayMs: failure.delayMs });
           log(`[mainworks-master] cycle ${failure.cycle} failed in ${describeFailingCall(failure)}: ${failure.reason}; ${state.failures.consecutive} consecutive failure(s), the next cycle runs in ${Math.round(failure.delayMs / 1000)}s`);
           wait = failure.delayMs;
           await noteControlPlane(state, { ...failure, answered: typeof (error as { status?: unknown })?.status === 'number' }, now(), effects.composeServer, log);
           if (state.controlPlane) await effects.persist(state).catch(() => {});
+          // GY-5882: a failed cycle that settled is real progress — the loop is alive and backoff is
+          // bounded — so it feeds the watchdog instead of leaving a slow snapshot to be killed as a
+          // hang. A cycle that truly stops still sends nothing and is restarted within the window.
+          await supervisorNotify('alive');
           if (state.failures.consecutive >= cycleFailureIncidentThreshold) await raw.reportCycleFailure?.().catch(() => {});
         }
         cycling = false;

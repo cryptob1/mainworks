@@ -1,0 +1,34 @@
+{
+  "id": "master-watchdog-storage-recovery",
+  "title": "A slow master snapshot is bounded and a hung master still restarts without writing cores",
+  "description": "The loop's coordination read gets one bounded attempt instead of two 30-second attempts, and a failed cycle reports that progress to the watchdog while a genuinely hung cycle still sends nothing and is restarted within its window. The generated loop and deploy units write no core on the watchdog SIGABRT, and an upgrade reconciles a unit written before that bound. A disposable real Postgres holds representative coordination history and answers eight concurrent coordination reads; disposable child processes exercise repeated snapshot timeouts and a real hung master, showing restart occurs and no core is left behind.",
+  "tags": ["loop", "recovery"],
+  "target": "any",
+  "required": false,
+  "steps": [
+    {
+      "kind": "command",
+      "name": "snapshot wait, repeated failures, a real hung process and concurrent coordination reads",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/master-watchdog-storage-recovery.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "a timed-out read is one failed cycle; a refused read is still retried",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/master-daemon.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "failed cycles report progress while a hung cycle is restarted within the watchdog window",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/failing-cycles-alarm-and-restart.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "install writes and an upgrade reconciles the generated units",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/deploy-unit.test.ts tests/one-refresh-lease-per-account-pinned.test.ts",
+      "timeoutSeconds": 300
+    }
+  ]
+}
