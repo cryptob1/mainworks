@@ -7,6 +7,7 @@ import { declaredServeFromText, type TrialE2eCase } from '../merge-writer/e2e-tr
 import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, servedApplication, type HostReading } from '../merge-writer/remote-shards.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
 import { message } from './state.js';
+import { machineName } from '../model/machine-load.js';
 
 /** `passed`: the checks the run executed and passed (GY-5289). */
 export type CatalogRun = { failed: string[]; passed?: string[]; details: Record<string, string>; outputs: Record<string, string[]>; loads?: Record<string, HostLoad> };
@@ -72,10 +73,27 @@ function dealCases(cases: readonly string[], lanes: number, weighs: Record<strin
   return shards;
 }
 
-/** The catalog's `cases` at `commit` over the test machines and this one; `runHere` runs a group of cases on this machine. */
+const joinDetails = (ran: readonly CatalogRun[]) => ran.reduce<Record<string, string>>((all, shard) => {
+  for (const [check, detail] of Object.entries(shard.details)) all[check] = all[check] ? `${all[check]}; ${detail}` : detail;
+  return all;
+}, {});
+/** GY-5795: the build-machine slot the diagnostics sweep holds, one more free slot when nothing waits for it (`more`), and whether a slot it grew onto must go back now (`yielding`). */
+export interface SweepSlots {
+  host: string; more(): Promise<{ host: string; release(): void } | null>; yielding?(): Promise<boolean>;
+  /** Moves the held slot to one of `hosts` (it waits for a free one); false when none of them is ready. `host` then names it. */
+  move?(hosts: readonly string[]): Promise<boolean>;
+  /** Aborted when a newer verified commit supersedes this sweep (GY-5448). */
+  stop?: AbortSignal;
+}
+/** GY-5795: the length of one part of the sweep's catalog, by the cases' timing weights. */
+const sweepPartMs = 5 * 60_000;
+
+/** The catalog's `cases` at `commit` over the test machines and this one; `runHere` runs a group of cases as one trial, on this machine or, given `host`, whole on that
+ * build machine; `sweep`: the diagnostics sweep's slots, null when it holds none (GY-5795). */
 export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> }, commit: string, cases: readonly string[], deadline: number,
-  runHere: (group: readonly string[]) => Promise<CatalogRun>, machines: () => readonly FlakeBurstMachine[] = () => reads.machines?.() ?? []): Promise<CatalogRun & { shards: CatalogShard[] }> {
-  const remote = await reads.gate?.catalogHosts?.(commit, deadline).catch(() => undefined);
+  runHere: (group: readonly string[], host?: string) => Promise<CatalogRun>, machines: () => readonly FlakeBurstMachine[] = () => reads.machines?.() ?? [], sweep?: SweepSlots | null): Promise<CatalogRun & { shards: CatalogShard[] }> {
+  // GY-5795: a sweep that holds no build-machine slot (`null`: none is ready) runs every case here.
+  const remote = sweep === null ? undefined : await reads.gate?.catalogHosts?.(commit, deadline, sweep?.stop).catch(() => undefined);
   try {
     const ready = [...remote?.hosts ?? []].sort((a, b) => realFreeCores(b) - realFreeCores(a));
     const lanes = ready.flatMap(host => Array<typeof host>(hostLanes(host)).fill(host));
@@ -134,14 +152,115 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     }
     // With no test machine every case runs here.
     if (!lanes.length) { here.push(...roaming); roaming.length = 0; }
+    // GY-5795: a sweep holding a build-machine slot whose catalog found no build machine to run parts on runs its cases as one whole trial there, never here.
+    if (sweep && !lanes.length) {
+      const all = [...here, ...sandboxed];
+      if (!all.length || sweep.stop?.aborted) return { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] };
+      const started = reads.now(), run = await runHere(all, sweep.host);
+      return { ...run, failed: [...new Set(run.failed)], passed: run.passed ?? [], loads: run.loads ?? {}, shards: [{ host: sweep.host, cases: all.length, ms: reads.now() - started }] };
+    }
     const sandboxLanes = lanes.flatMap((host, index) => host.sandbox ? [index] : []);
     if (!sandboxLanes.length) here.push(...sandboxed);
-    const local = dealCases(here, Math.min(lanesHere, Math.max(1, Math.ceil(here.length / laneCases))), weighs, provisioned).filter(group => group.length);
-    const shards = dealCases(roaming, lanes.length, weighs);
-    if (sandboxLanes.length) dealCases(sandboxed, sandboxLanes.length, weighs).forEach((group, index) => shards[sandboxLanes[index]!]!.push(...group));
     const dropped = new Set<string>(), started = reads.now();
     const shard = (host: string, group: readonly string[], run: CatalogRun) => ({ host, cases: group.length, ms: reads.now() - started, ...run });
     const failure = (detail: string): CatalogRun => ({ failed: ['e2e-catalog'], details: { 'e2e-catalog': detail }, outputs: {} });
+    const remoteRun = async (host: HostReading, index: number, group: readonly string[], signal?: AbortSignal) => {
+      const results = await remote!.run(host.name, index, group, signal), failing = results.filter(caseFailed);
+      const current = machines();
+      const loads = Object.fromEntries(failing.map(entry => [entry.proof, hostLoadFor(entry.host ?? host.name, current, { cores: host.cores, load: host.busy })]));
+      return shard(host.name, group, { failed: failing.map(entry => entry.proof), passed: results.filter(entry => !caseFailed(entry)).map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing), loads });
+    };
+    const lanesOf = (cases: readonly string[]) => dealCases(cases, Math.min(lanesHere, Math.max(1, Math.ceil(cases.length / laneCases))), weighs, provisioned).filter(group => group.length);
+    if (sweep && lanes.length) {
+      // GY-5795: the sweep's cases run in parts of about five minutes on the build-machine slot it holds; between parts it takes one more free
+      // slot for one part only while nothing waits for it, so a Builder check or merge trial takes each freed slot first.
+      const weight = (group: readonly string[]) => group.reduce((sum, proof) => sum + weighs[proof]!, 0);
+      const parts = [...dealCases(roaming, Math.ceil(weight(roaming) / sweepPartMs), weighs), ...sandboxLanes.length ? dealCases(sandboxed, Math.ceil(weight(sandboxed) / sweepPartMs), weighs) : []]
+        .filter(group => group.length), ran: Awaited<ReturnType<typeof remoteRun>>[] = [], left: string[] = [], running = new Set<Promise<void>>();
+      let index = 0, extras = 0, growing = false, watching: ReturnType<typeof setInterval> | null = null;
+      const going = () => reads.now() < deadline && !sweep.stop?.aborted;
+      const usable = (name: string) => ready.find(entry => machineName(entry.name) === machineName(name) && !dropped.has(entry.name));
+      const startable = (host: HostReading) => parts.findIndex(group => host.sandbox || !group.some(proof => sandboxed.includes(proof)));
+      const track = (work: Promise<void>) => { running.add(work); void work.finally(() => running.delete(work)); };
+      // A slot the sweep grew onto goes back the moment a Builder check waits or the release check runs: its part stops and its cases wait for a held slot.
+      const yielding = new Set<AbortController>();
+      const watchYields = () => {
+        if (watching || !sweep.yielding) return;
+        let asking = false;
+        watching = setInterval(() => {
+          if (asking) return;
+          asking = true;
+          void sweep.yielding?.().then(yieldNow => { if (yieldNow) for (const controller of yielding) controller.abort(); }).catch(() => undefined).finally(() => { asking = false; });
+        }, 1000);
+        watching.unref?.();
+      };
+      const stopWatching = () => { if (watching) clearInterval(watching); watching = null; };
+      /** One part on `host`; true when it ran to its end. A part stopped (yielded or the sweep superseded) goes back; a dropped host's waits for a held slot. */
+      const runPart = async (host: HostReading, signal?: AbortSignal) => {
+        const at = going() ? startable(host) : -1;
+        if (at < 0) return false;
+        const [group] = parts.splice(at, 1), part = ++index;
+        try { ran.push(await remoteRun(host, part, group!, signal)); return true; }
+        catch (error) {
+          if (signal?.aborted || sweep.stop?.aborted) { parts.unshift(group!); return false; }
+          if (error instanceof HostDroppedError) { dropped.add(host.name); left.push(...group!); return false; }
+          ran.push(shard(host.name, group!, failure(`part ${part} on ${host.name}: ${message(error)}`)));
+          return true;
+        }
+      };
+      // Each extra slot starts a part as it is taken, or goes back at once; it asks for another only after its part ran to its end, so growing is bounded by the parts.
+      const grow = async () => {
+        if (growing) return;
+        growing = true;
+        try {
+          while (going() && parts.length) {
+            const slot = await sweep.more().catch(() => null);
+            if (!slot) return;
+            const host = usable(slot.host);
+            if (!host || !going() || startable(host) < 0) { slot.release(); return; }
+            const controller = new AbortController();
+            yielding.add(controller); extras++; watchYields();
+            track(runPart(host, controller.signal).finally(() => { yielding.delete(controller); slot.release(); if (!--extras) stopWatching(); }).then(ended => ended ? grow() : undefined));
+          }
+        } finally { growing = false; }
+      };
+      // The held slot moves to another ready build machine when its own went away or dropped, or takes no part left (sandboxed ones on a machine without the sandbox).
+      const settle = async () => {
+        const home = usable(sweep.host);
+        if (home && (!parts.length || startable(home) >= 0)) return home;
+        const others = ready.filter(entry => !dropped.has(entry.name) && entry !== home && (!parts.length || startable(entry) >= 0)).map(entry => entry.name);
+        if (!others.length || !sweep.move || !going() || !await sweep.move(others)) return home;
+        return usable(sweep.host);
+      };
+      const held = async () => {
+        for (;;) {
+          const host = await settle();
+          if (!host) return;
+          track(grow());
+          if (!await runPart(host)) return;
+        }
+      };
+      // A part an extra slot handed back after the held slot's last pass waits for the held slot, never this machine; every slot's work,
+      // extras grown on the way included, ends before the run does. The held slot goes again until a pass starts no part.
+      for (let before = -1; before !== index && going();) {
+        before = index;
+        track(held());
+        while (running.size) await Promise.all([...running]);
+      }
+      stopWatching();
+      // The cases no build-machine part may take (Docker, nested confinement, a named environment) and a part a dropped host left run as
+      // one whole trial on the held build machine, on its slot; only when no build machine is left do they run here, as a dropped shard
+      // does. A part past the deadline is not started; a superseded sweep starts nothing more.
+      const rest = sweep.stop?.aborted ? [] : [...here, ...left, ...reads.now() < deadline ? parts.flat() : []];
+      const home = rest.length ? await settle() : undefined;
+      const after = !rest.length ? [] : home ? [shard(home.name, rest, await runHere(rest, sweep.host))]
+        : await Promise.all(lanesOf(rest).map(async group => shard('local', group, await runHere(group))));
+      const all = [...ran, ...after];
+      return { failed: [...new Set(all.flatMap(entry => entry.failed))], passed: all.flatMap(entry => entry.passed ?? []), outputs: Object.assign({}, ...all.map(entry => entry.outputs)),
+        loads: Object.assign({}, ...all.map(entry => entry.loads ?? {})), details: joinDetails(all), shards: all.filter(entry => entry.cases).map(({ host, cases, ms }) => ({ host, cases, ms })) };
+    }
+    const shards = dealCases(roaming, lanes.length, weighs);
+    if (sandboxLanes.length) dealCases(sandboxed, sandboxLanes.length, weighs).forEach((group, index) => shards[sandboxLanes[index]!]!.push(...group));
     const onHost = async (index: number) => {
       const group = shards[index]!, unresolved: string[] = [];
       const sandbox = group.some(proof => sandboxed.includes(proof));
@@ -151,10 +270,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
         try {
           // A case the trial leaves out (a Compose preview or the fixture's own application) returns no
           // result, here as on this machine; the daily served run proves it.
-          const results = await remote!.run(host.name, index + 1, group), failing = results.filter(caseFailed);
-          const current = machines();
-          const loads = Object.fromEntries(failing.map(entry => [entry.proof, hostLoadFor(entry.host ?? host.name, current, { cores: host.cores, load: host.busy })]));
-          return shard(host.name, group, { failed: failing.map(entry => entry.proof), passed: results.filter(entry => !caseFailed(entry)).map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing), loads });
+          return await remoteRun(host, index + 1, group);
         } catch (error) {
           if (!(error instanceof HostDroppedError)) return shard(host.name, group, failure(`shard ${index + 1} on ${host.name}: ${message(error)}`));
           dropped.add(host.name);
@@ -168,14 +284,10 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     };
     const ran = await Promise.all([
       ...shards.map((group, index) => group.length ? onHost(index) : shard('none', group, { failed: [], details: {}, outputs: {} })),
-      ...local.map(async group => shard('local', group, await runHere(group))),
+      ...lanesOf(here).map(async group => shard('local', group, await runHere(group))),
     ]);
     return { failed: [...new Set(ran.flatMap(shard => shard.failed))], passed: ran.flatMap(shard => shard.passed ?? []), outputs: Object.assign({}, ...ran.map(shard => shard.outputs)),
-      loads: Object.assign({}, ...ran.map(shard => shard.loads ?? {})),
-      details: ran.reduce<Record<string, string>>((all, shard) => {
-        for (const [check, detail] of Object.entries(shard.details)) all[check] = all[check] ? `${all[check]}; ${detail}` : detail;
-        return all;
-      }, {}),
+      loads: Object.assign({}, ...ran.map(shard => shard.loads ?? {})), details: joinDetails(ran),
       shards: ran.filter(shard => shard.cases).map(({ host, cases, ms }) => ({ host, cases, ms })) };
   } finally { await remote?.close().catch(() => undefined); }
 }
