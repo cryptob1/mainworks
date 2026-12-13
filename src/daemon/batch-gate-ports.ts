@@ -383,7 +383,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
         // GY-5870: a catalog part whose trial timed out in its tests gave none of its cases a verdict: each is named as never ran with the timeout as its
         // part's context on the machine it ran on, never as a failing e2e-catalog case. Any other end of its trial is the catalog's own failure.
         const catalogPart = (group: readonly string[], host: string | undefined, run: Promise<CatalogRun>): Promise<CatalogRun> => run.catch((error: unknown) =>
-          error instanceof TrialTimeoutError && error.phase === 'tests' ? neverRanRun(group, `its part on ${host ?? 'this machine'}: ${message(error)}`) : crashed('e2e-catalog', error));
+          !stop?.aborted && error instanceof TrialTimeoutError && error.phase === 'tests' ? neverRanRun(group, `its part on ${host ?? 'this machine'}: ${message(error)}`) : crashed('e2e-catalog', error));
         if (stop?.aborted) return { failed: [], passed: [], details: {}, outputs: {}, catalogMs: 0 };
         const suite = await survive(since ? 'affected-tests' : 'full-suite', trialFailures(reads, commit, ['build', 'affected'], since ? lines(await git(['diff', '--name-only', since, commit])) : ['package.json'], gateLimitMs, trusted, false, stop, undefined, false, false, machines, since ? 'affected tests' : 'full suite', sweep?.host));
         if (stop?.aborted) return { ...suite, catalogMs: 0 };
