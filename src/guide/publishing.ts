@@ -16,7 +16,7 @@ Every commit the batch gate verifies is published as \`refs/mainworks/verified\`
 
     git ls-remote https://github.com/cryptob1/mainworks refs/mainworks/verified
 
-The SHA is the commit every install's deploy watch adopts; it is never main's unverified tip. The coordinator reads the ref back once per verified commit and on every cycle a push failed: a remote holding none or an older commit is brought to the verified commit, a remote already holding a newer one is left alone, and an existing release tag is never rewritten. A refused push is one line in \`mainworks lead status\` quoting the remote, retried until it lands.
+The SHA is the commit every install's deploy watch adopts; it is never main's unverified tip. The coordinator reads the ref back once per verified commit and again on each cycle a push is still owed: a remote holding none or an older commit is brought to the verified commit, a remote already holding a newer one is left alone, and an existing release tag is never rewritten. A refused push is one line in the master loop's journal quoting the remote, and is retried until it lands.
 
 ## Installs still on the original ref
 
