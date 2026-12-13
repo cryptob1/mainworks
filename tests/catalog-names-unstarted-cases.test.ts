@@ -27,6 +27,8 @@ const passed = (proof: string): TrialE2eCase => ({ proof, case: proof.slice(4), 
 const failed = (proof: string): TrialE2eCase => ({ proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: `step 1 check ${proof.slice(4)}: assert.equal(1, 2)` });
 const neverRan = (proof: string): TrialE2eCase => ({ proof, case: proof.slice(4), executed: 0, failed: 1, failingStep: neverRanStep() });
 const runOf = (e2e: readonly TrialE2eCase[]) => mergeTrialRunFixture({ e2e } as unknown as MergeTrialRun);
+/** The catalog cases a sweep's result passed; the suite's own `build` pass beside them is not a case. */
+const casesPassed = (result: { passed?: readonly string[] }) => (result.passed ?? []).filter(check => check.startsWith('e2e:'));
 /** The rerun's trial: `verdicts` by case, a pass for any case it names none. */
 const rerunOf = (verdicts: Record<string, (proof: string) => TrialE2eCase>) => async (proofs: readonly string[]) => runOf(proofs.map(proof => verdicts[proof]?.(proof) ?? passed(proof)));
 
@@ -149,7 +151,7 @@ test(`${own} — the remaining Lead-only cases whose whole trial on the held bui
     const rest = ['e2e:needs-bwrap-1', 'e2e:needs-bwrap-2'];
     assert.deepEqual(line.here, [{ host: build, proofs: rest }], 'the Lead-only cases ran as one whole trial on the held slot');
     assert.deepEqual(result.failed, ['e2e:a-fails', ...rest], 'no e2e-catalog: the part\'s own cases, each once');
-    assert.deepEqual(result.passed, ['e2e:b-passes'], 'the part that ran keeps its verdict');
+    assert.deepEqual(casesPassed(result), ['e2e:b-passes'], 'the part that ran keeps its verdict');
     assert.equal(result.details?.['e2e:a-fails'], 'step 1 check a-fails: assert.equal(1, 2)', 'the genuine failure keeps its assertion');
     for (const proof of rest) assert.equal(result.details?.[proof], `the case never ran: its part on ${build}: ${timedOut}`, 'the timeout stays the part\'s context on its host');
     assert.deepEqual(result.shards?.map(shard => [shard.host, shard.cases]), [[build, 2], [build, 2]], 'both parts are on record with their host');
@@ -174,7 +176,7 @@ test(`${own} — cases left to this machine's lane, by a dropped build machine o
       const result = await line.ports().diagnose(verified);
       assert.deepEqual(line.here, [{ proofs: line.cases }], 'every case ran in this machine\'s lane, once');
       assert.deepEqual(result.failed, line.cases, 'no e2e-catalog: each case once');
-      assert.deepEqual(result.passed, [], 'nothing that never ran is a pass');
+      assert.deepEqual(casesPassed(result), [], 'nothing that never ran is a pass');
       for (const proof of line.cases) assert.equal(result.details?.[proof], `the case never ran: its part on this machine: ${timedOut}`);
       assert.deepEqual(result.shards?.map(shard => [shard.host, shard.cases]), [['local', 4]], 'the lane is on record with its host');
 
@@ -200,7 +202,7 @@ test(`${own} — a part whose remote run timed out is named as never ran with it
     line.hooks.trial = rerunOf({});
     const result = await line.ports().diagnose(verified);
     assert.deepEqual(result.failed, firstPart, 'the timed-out part\'s cases, each once, and no e2e-catalog');
-    assert.deepEqual(result.passed, secondPart, 'the part that ran keeps its verdict');
+    assert.deepEqual(casesPassed(result), secondPart, 'the part that ran keeps its verdict');
     const why = `part 1 on ${build}: remote shard timed out after 2700000 ms: cases still running at the deadline`;
     for (const proof of firstPart) assert.equal(result.details?.[proof], `the case never ran: ${why}`);
     assert.deepEqual(result.shards?.map(shard => [shard.host, shard.cases]), [[build, 2], [build, 2]]);
@@ -217,6 +219,6 @@ test(`${own} — a part whose remote run timed out is named as never ran with it
     const result = await other.ports().diagnose(verified);
     assert.deepEqual(result.failed, ['e2e-catalog']);
     assert.equal(result.details?.['e2e-catalog'], `part 1 on ${build}: Cannot find package 'not-installed-loader'`);
-    assert.deepEqual(result.passed, secondPart);
+    assert.deepEqual(casesPassed(result), secondPart);
   } finally { other.restore(); }
 });

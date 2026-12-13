@@ -6,6 +6,7 @@ import { failureLines, gateLimitMs, hostLoadFor, type CheckFailure, type Diagnos
 import { installSecretsDirectory } from '../e2e/steps.js';
 import { e2eProofsOf, openFlakyItem, type MergeTrialRun } from '../merge-writer/executor.js';
 import { baseStillFails, buildErrorLines, relandItemFor, revertMergeCommit, serveLandings, serveRangeCommits, tipRevertsMerge, trialAndPushRevert, type ServeRevertPorts } from '../merge-writer/serve-revert.js';
+import { TrialTimeoutError } from '../merge-writer/trial-log.js';
 import { scopeOf } from '../merge-writer/base-failure-hold.js';
 import { notCovered, servedPreviewCases } from '../merge-writer/served-previews.js';
 import { gateTrialKey as gateKey } from '../merge-writer/trial-load.js';
@@ -17,7 +18,7 @@ import { itemAlreadyFiled } from '../model/refusal.js';
 import { judgeSmoke } from '../model/smoke-failure.js';
 import { onboardingCase } from '../onboarding-time.js';
 import { mainworksRepository } from '../scenarios.js';
-import { caseDetails, caseFailed, caseOutputs, lines, outputLines, recordGateE2eRuns, shardedCatalog, type CatalogRun } from './catalog-shards.js';
+import { caseDetails, caseFailed, caseOutputs, lines, neverRanRun, outputLines, recordGateE2eRuns, shardedCatalog, type CatalogRun } from './catalog-shards.js';
 import { fileLoopFault, gateFiledItem, heldRevertItem, readProjectCapabilities, reportFault } from './control-plane.js';
 import { oweServeRevertRecord, type MergeWriterReads } from './cycle-merge-writer.js';
 import type { Cycle } from './cycle.js';
@@ -377,15 +378,19 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       try {
         // GY-3779: a trial that crashes or times out is that check's failure, not the run's end: the
         // catalog and onboarding still run and the day's run is recorded. GY-5448: a stopped sweep's trial found nothing.
-        const survive = (check: string, run: Promise<CatalogRun>): Promise<CatalogRun> =>
-          run.catch((error: unknown) => stop?.aborted ? { failed: [], details: {}, outputs: {} } : { failed: [check], details: { [check]: message(error) } as Record<string, string>, outputs: {} as Record<string, string[]> });
+        const crashed = (check: string, error: unknown): CatalogRun => stop?.aborted ? { failed: [], details: {}, outputs: {} } : { failed: [check], details: { [check]: message(error) } as Record<string, string>, outputs: {} as Record<string, string[]> };
+        const survive = (check: string, run: Promise<CatalogRun>): Promise<CatalogRun> => run.catch((error: unknown) => crashed(check, error));
+        // GY-5870: a catalog part whose trial timed out in its tests gave none of its cases a verdict: each is named as never ran with the timeout as its
+        // part's context on the machine it ran on, never as a failing e2e-catalog case. Any other end of its trial is the catalog's own failure.
+        const catalogPart = (group: readonly string[], host: string | undefined, run: Promise<CatalogRun>): Promise<CatalogRun> => run.catch((error: unknown) =>
+          error instanceof TrialTimeoutError && error.phase === 'tests' ? neverRanRun(group, `its part on ${host ?? 'this machine'}: ${message(error)}`) : crashed('e2e-catalog', error));
         if (stop?.aborted) return { failed: [], passed: [], details: {}, outputs: {}, catalogMs: 0 };
         const suite = await survive(since ? 'affected-tests' : 'full-suite', trialFailures(reads, commit, ['build', 'affected'], since ? lines(await git(['diff', '--name-only', since, commit])) : ['package.json'], gateLimitMs, trusted, false, stop, undefined, false, false, machines, since ? 'affected tests' : 'full suite', sweep?.host));
         if (stop?.aborted) return { ...suite, catalogMs: 0 };
         const held = await catalog(commit), cases = held.map(id => `e2e:${id}`), started = reads.now();
         // GY-3874: the whole catalog, sharded across the ready test machines and this one, within the 45-minute limit.
         const { failed, passed = [], details, outputs, loads, shards } = cases.length ? await shardedCatalog(reads, commit, cases, started + gateLimitMs,
-          (group, host) => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, stop, undefined, !host, false, machines, 'catalog sweep', host)), machines,
+          (group, host) => catalogPart(group, host, trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, stop, undefined, !host, false, machines, 'catalog sweep', host)), machines,
           slotsOfSweep) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
         const previews = reads.gate?.previews;
         const previewCases = since || !servedPreviewCases.some(id => held.includes(id)) ? []

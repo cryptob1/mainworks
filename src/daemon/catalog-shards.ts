@@ -3,7 +3,7 @@
 import { readConfig } from '../model/repository-policy.js';
 import { hostLoadFor, type CatalogShard, type HostLoad } from '../batch-gate.js';
 import type { FlakeBurstMachine } from '../model/flake-burst.js';
-import { declaredServeFromText, type TrialE2eCase } from '../merge-writer/e2e-trial.js';
+import { declaredServeFromText, neverRanStep, type TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, servedApplication, type HostReading } from '../merge-writer/remote-shards.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
 import { message } from './state.js';
@@ -21,6 +21,11 @@ export const caseDetails = (entries: readonly TrialE2eCase[]): Record<string, st
   Object.fromEntries(entries.filter(entry => entry.failingStep).map(entry => [entry.proof, entry.failingStep!]));
 export const caseOutputs = (entries: readonly TrialE2eCase[]): Record<string, string[]> =>
   Object.fromEntries(entries.filter(entry => entry.output?.length).map(entry => [entry.proof, entry.output!.slice(-outputLines)]));
+/**
+ * GY-5870: `cases` as never ran, each once: a part no slot started by the sweep's deadline, or one whose whole run ended with no verdict for any of
+ * them. The inconclusive path (GY-5808, GY-5853) files nothing for such a case and the rerun or a later sweep runs it; `why` keeps its part's context.
+ */
+export const neverRanRun = (cases: readonly string[], why: string): CatalogRun => ({ failed: [...cases], details: Object.fromEntries(cases.map(proof => [proof, `${neverRanStep()}: ${why}`])), outputs: {} });
 
 /**
  * GY-4732: persist completed batch-gate E2E case runs — the target and time they ran, their step evidence and PNG screenshots; best-effort, it never blocks gating.
@@ -204,6 +209,8 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
         catch (error) {
           if (signal?.aborted || sweep.stop?.aborted) { parts.unshift(group!); return false; }
           if (error instanceof HostDroppedError) { dropped.add(host.name); left.push(...group!); return false; }
+          // GY-5870: a part whose run timed out gave none of its cases a verdict: each is named as never ran, the timeout staying with the part's host.
+          if ((error as { timedOut?: unknown }).timedOut === true) { ran.push(shard(host.name, group!, neverRanRun(group!, `part ${part} on ${host.name}: ${message(error)}`))); return true; }
           ran.push(shard(host.name, group!, failure(`part ${part} on ${host.name}: ${message(error)}`)));
           return true;
         }
@@ -251,11 +258,14 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       // The cases no build-machine part may take (Docker, nested confinement, a named environment) and a part a dropped host left run as
       // one whole trial on the held build machine, on its slot; only when no build machine is left do they run here, as a dropped shard
       // does. A part past the deadline is not started; a superseded sweep starts nothing more.
-      const rest = sweep.stop?.aborted ? [] : [...here, ...left, ...reads.now() < deadline ? parts.flat() : []];
+      // GY-5870: such a part is not dropped either: each of its cases is named as never ran, on no host, and the rerun or a later sweep runs it.
+      const past = !sweep.stop?.aborted && reads.now() >= deadline, unstarted = past ? parts.flat() : [];
+      const rest = sweep.stop?.aborted ? [] : [...here, ...left, ...(past ? [] : parts.flat())];
       const home = rest.length ? await settle() : undefined;
       const after = !rest.length ? [] : home ? [shard(home.name, rest, await runHere(rest, sweep.host))]
         : await Promise.all(lanesOf(rest).map(async group => shard('local', group, await runHere(group))));
       const all = [...ran, ...after];
+      if (unstarted.length) all.push({ host: 'none', cases: unstarted.length, ...neverRanRun(unstarted, 'the sweep reached its deadline before any slot started its part') });
       return { failed: [...new Set(all.flatMap(entry => entry.failed))], passed: all.flatMap(entry => entry.passed ?? []), outputs: Object.assign({}, ...all.map(entry => entry.outputs)),
         loads: Object.assign({}, ...all.map(entry => entry.loads ?? {})), details: joinDetails(all), shards: all.filter(entry => entry.cases).map(({ host, cases, ms }) => ({ host, cases, ms })) };
     }

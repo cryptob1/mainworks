@@ -25,8 +25,8 @@ import { legacyPrefix } from '../../bin/legacy-names.mjs';
 export const neverRanStep = (stoppedBy?: string | null) => stoppedBy ? `the run stopped at required case ${stoppedBy}` : 'the case never ran';
 /** GY-5786: a case the check's budget kept from starting; the merge trial of that head runs it. */
 export const deferredStep = 'deferred to merge trial';
-/** Whether a failing step says the case never started, so the case itself never failed. */
-export const neverRan = (step: string | null | undefined) => !!step && (step === 'the case never ran' || step.startsWith('the run stopped at required case '));
+/** Whether a failing step says the case never started, so the case itself never failed; GY-5870: the sweep's own part may follow it with its context (`the case never ran: …`). */
+export const neverRan = (step: string | null | undefined) => !!step && (step === neverRanStep() || step.startsWith(`${neverRanStep()}: `) || step.startsWith('the run stopped at required case '));
 
 /** How one bound case came out of the trial's run against the served head. */
 export interface TrialE2eCase {
