@@ -31,28 +31,22 @@ after(async () => { for (const close of closers.reverse()) await close(); });
 let engine: Engine;
 useTestStore('brief_delivers_to_inbox', { repository: 'owner/factory' }, ctx => { engine = ctx.engine; });
 
-test('integration:brief-delivers-to-inbox — install creates inbox readable by Lead and caretaker, mainworks brief copies file (refusing > 1 MB) and sends one Lead input naming it', async () => {
-  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
-  const scratch = await temporaryDirectory('brief-inbox', join(process.cwd(), '.mainworks'));
+test('unit:tests/brief-delivers-to-inbox.test.ts — mainworks brief saves into the repository\'s .mainworks/master-inbox, names that path to the Lead, writes nothing under the install directory, and still refuses over 1 MB', async () => {
+  const scratch = await temporaryDirectory('brief-master-inbox');
   const root = await temporaryDirectory('repo', scratch);
   const configHome = await temporaryDirectory('config', scratch);
   (await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } })).git('remote', 'add', 'origin', 'https://github.com/owner/factory.git');
+  const masterInbox = join(root, '.mainworks', 'master-inbox');
 
-  // 1. Install prepares <install config>/inbox/.
+  // Install tokens, install.json and a real control plane on the test database.
   const installId = 'owner-factory';
   const dir = installDirectory(installId, configHome);
   await prepareInstallDirectory(dir, root);
-  const inbox = join(dir, 'inbox');
-  const inboxStat = await stat(inbox);
-  assert.ok(inboxStat.isDirectory(), 'install creates <install config>/inbox/');
-  assert.equal(inboxStat.mode & 0o777, 0o700);
-
-  // Set up install tokens, install.json, and control plane.
   const principals = plannedPrincipals(installId, { workers: 1 });
   const vault = new Vault();
   const tokens = await ensureTokens(dir, principals, vault);
-  const operator = principals.find(p => p.role === 'admin' && p.sessionKind === 'human')!;
   const coordinator = principals.find(p => p.role === 'coordinator')!;
+  const operator = principals.find(p => p.role === 'admin' && p.sessionKind === 'human')!;
   const serverPrincipals: (Principal & { token: string })[] = principals.map(p => ({ id: p.id, role: p.role, ...(p.sessionKind ? { sessionKind: p.sessionKind } : {}), token: tokens.get(p.id)! }));
 
   const plane = await listen(server(engine, serverPrincipals));
@@ -74,11 +68,15 @@ test('integration:brief-delivers-to-inbox — install creates inbox readable by 
   });
   const config = await loadMasterConfig(root);
 
-  // 2. Both Lead and caretaker confinements keep <install config>/inbox/ readable.
+  // The install still creates its inbox beside tokens, and the Lead and caretaker confinements
+  // keep it readable; the brief now lands in the repository inbox the Lead's harness allows.
+  const inbox = join(dir, 'inbox');
+  const inboxStat = await stat(inbox);
+  assert.ok(inboxStat.isDirectory(), 'install creates <install config>/inbox/');
+  assert.equal(inboxStat.mode & 0o777, 0o700);
   const leadMask = masterCredentialMask(config, [], configHome);
   assert.ok(!leadMask.hostPaths?.includes(dir), 'Lead keeps its own install directory (including inbox) readable');
   assert.ok(!leadMask.hostPaths?.includes(inbox), 'Lead does not mask its own inbox');
-
   const caretakerDir = join(dir, 'tokens', 'caretaker');
   await mkdir(caretakerDir, { recursive: true, mode: 0o700 });
   assert.equal(caretakerInboxDirectory(config), inbox, 'caretaker resolves the install inbox beside tokens');
@@ -89,36 +87,37 @@ test('integration:brief-delivers-to-inbox — install creates inbox readable by 
   assert.ok(maskIdx >= 0, 'caretaker masks configHome');
   assert.ok(inboxBindIdx > maskIdx, 'caretaker re-exposes <install config>/inbox/ read-only after the configHome mask');
 
-  // 3. Files over 1 MB are refused before copying or messaging.
+  const installTree = async () => (await readdir(dir, { recursive: true })).map(String).sort();
+  const installBefore = await installTree();
+
+  // Files over 1 MB are refused before anything is copied or messaged.
   const tooBig = join(scratch, 'huge.bin');
   await writeFile(tooBig, Buffer.alloc(1024 * 1024 + 1, 0x41));
-  const refused = await runCli(['brief', tooBig, '--install', installId], {
-    cwd: scratch, env: { ...process.env, MAINWORKS_CONFIG_HOME: configHome },
-  });
+  const refused = await runCli(['brief', tooBig, '--install', installId], { cwd: root, env: { ...process.env, MAINWORKS_CONFIG_HOME: configHome } });
   assert.notEqual(refused.status, 0, 'files over 1 MB must be refused');
   assert.match(refused.stderr + refused.stdout, /1 MB/i);
-  assert.deepEqual(await readdir(inbox), [], 'refused file is not copied to inbox');
+  assert.deepEqual(await readdir(masterInbox).catch(() => []), [], 'refused file is not copied to the master inbox');
+  assert.equal((await apiOk(plane.url, tokens.get(coordinator.id)!, 'master/messages')).messages.length, 0, 'refused file sends no Lead message');
 
-  // 4. mainworks brief FILE --install NAME copies the file to inbox and sends one Lead input naming it.
+  // mainworks brief FILE --install NAME saves under the repository and sends one Lead input naming it.
   const briefFile = join(scratch, 'launch-plan.md');
-  const briefContent = '# Launch plan\nShip the inbox brief command.\n';
+  const briefContent = '# Launch plan\nShip the master inbox brief command.\n';
   await writeFile(briefFile, briefContent, 'utf8');
 
-  const delivered = await runCli(['brief', briefFile, '--install', installId], {
-    cwd: scratch, env: { ...process.env, MAINWORKS_CONFIG_HOME: configHome },
-  });
+  const delivered = await runCli(['brief', briefFile, '--install', installId], { cwd: root, env: { ...process.env, MAINWORKS_CONFIG_HOME: configHome } });
   assert.equal(delivered.status, 0, delivered.stderr || delivered.stdout);
   const result = JSON.parse(delivered.stdout);
-  assert.ok(typeof result.path === 'string' && result.path.startsWith(`${inbox}/`), `delivered path should be under ${inbox}: ${delivered.stdout}`);
+  assert.ok(result.path.startsWith(`${masterInbox}/`), `delivered path should be under ${masterInbox}: ${delivered.stdout}`);
 
-  const files = await readdir(inbox);
-  assert.equal(files.length, 1, 'exactly one file copied to inbox');
-  const deliveredPath = join(inbox, files[0]!);
+  const files = await readdir(masterInbox);
+  assert.equal(files.length, 1, 'exactly one file saved to the repository master inbox');
+  const deliveredPath = join(masterInbox, files[0]!);
   assert.equal(result.path, deliveredPath);
   assert.equal(await readFile(deliveredPath, 'utf8'), briefContent);
-  assert.equal((await stat(deliveredPath)).mode & 0o777, 0o600);
+  assert.equal((await stat(deliveredPath)).isFile(), true);
+  assert.deepEqual(await installTree(), installBefore, 'nothing is written under the install directory');
 
-  // The control plane recorded one message and the loop delivers one Lead input naming the delivered path.
+  // The control plane recorded one message and the loop delivers one Lead input naming the saved path.
   const api = (path: string, body?: unknown) => apiOk(plane.url, tokens.get(coordinator.id)!, path, { body });
   const messages = (await api('master/messages')).messages;
   assert.equal(messages.length, 1);
@@ -138,17 +137,19 @@ test('integration:brief-delivers-to-inbox — install creates inbox readable by 
   for (let cycle = 0; cycle < 3; cycle++) await runCycle(config, state, effects);
   const woke = inputs.filter(input => input.includes(deliveredPath));
   assert.equal(woke.length, 1, `expected exactly one Lead input naming ${deliveredPath}, got: ${JSON.stringify(inputs)}`);
-  assert.match(woke[0]!, /from the owner .*brief delivered to the install inbox/i);
+  assert.match(woke[0]!, /from the owner .*brief delivered to the master inbox/i);
   assert.ok(tokenFile(dir, operator.id));
 
-  // 5. mainworks brief FILE without --install resolves the install from the checkout.
+  // mainworks brief FILE without --install, run from a subdirectory, resolves the install and the
+  // repository root the Lead reads, not the subdirectory.
   const secondFile = join(scratch, 'followup.md');
   await writeFile(secondFile, 'Followup brief.\n', 'utf8');
-  const deliveredDefault = await runCli(['brief', secondFile], {
-    cwd: root, env: { ...process.env, MAINWORKS_CONFIG_HOME: configHome },
-  });
+  const subdirectory = join(root, 'docs');
+  await mkdir(subdirectory, { recursive: true });
+  const deliveredDefault = await runCli(['brief', secondFile], { cwd: subdirectory, env: { ...process.env, MAINWORKS_CONFIG_HOME: configHome } });
   assert.equal(deliveredDefault.status, 0, deliveredDefault.stderr || deliveredDefault.stdout);
   const secondResult = JSON.parse(deliveredDefault.stdout);
-  assert.ok(secondResult.path.startsWith(`${inbox}/`));
+  assert.ok(secondResult.path.startsWith(`${masterInbox}/`));
   assert.equal(await readFile(secondResult.path, 'utf8'), 'Followup brief.\n');
+  assert.deepEqual(await installTree(), installBefore, 'the default path writes nothing under the install directory');
 });

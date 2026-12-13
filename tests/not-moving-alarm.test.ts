@@ -236,11 +236,11 @@ test('integration:not-moving-items-reach-status-wake-and-lead-page — oldest fi
   const { root } = await gitRepo({ label: 'not-moving-status' });
   const run = async (command: string, args: string[]) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'c'.repeat(40)}\n`;
 
-  const reportWith = await masterStatusReport(root, config, async (path: string) => path === 'work-snapshot' ? { work: openWork, now: new Date(clock).toISOString() } : path === 'not-moving' ? { notMoving: currentNotMoving } : { messages: [] }, run);
+  const reportWith = await masterStatusReport(root, config, async (path: string) => path.startsWith('work-snapshot') ? { work: openWork, now: new Date(clock).toISOString() } : path === 'not-moving' ? { notMoving: currentNotMoving } : { messages: [] }, run);
   assert.ok(Array.isArray((reportWith as any).notMoving) && (reportWith as any).notMoving.length === 6);
   assert.match((reportWith as any).notMoving[0], /GY-201/);
 
-  const reportEmpty = await masterStatusReport(root, config, async (path: string) => path === 'work-snapshot' ? { work: [], now: new Date(clock).toISOString() } : path === 'not-moving' ? { notMoving: [] } : { messages: [] }, run);
+  const reportEmpty = await masterStatusReport(root, config, async (path: string) => path.startsWith('work-snapshot') ? { work: [], now: new Date(clock).toISOString() } : path === 'not-moving' ? { notMoving: [] } : { messages: [] }, run);
   assert.equal('notMoving' in reportEmpty, false, 'empty notMoving is omitted from master status');
   assert.equal(JSON.stringify(reportEmpty).toLowerCase().includes('stall none'), false);
 
@@ -333,7 +333,7 @@ test('integration:held-item-not-alarmed — held item with reason is shown as he
   const { root } = await gitRepo({ label: 'held-item-not-alarmed-status' });
   const run = async (command: string, args: string[]) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'c'.repeat(40)}\n`;
   const report = await masterStatusReport(root, config, async (path: string) =>
-    path === 'work-snapshot' ? { work: openWork, now: new Date(clock).toISOString() }
+    path.startsWith('work-snapshot') ? { work: openWork, now: new Date(clock).toISOString() }
       : path === 'not-moving' ? derived
       : { messages: [] }, run);
   assert.equal(((report as any).notMoving ?? []).some((line: string) => line.includes('GY-4010')), false, 'master status omits held item from notMoving');

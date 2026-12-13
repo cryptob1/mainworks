@@ -54,7 +54,7 @@ export interface MergeWriterReads extends MergePorts {
   attest?(work: Work, proof: string, reason: string, idempotencyKey: string): Promise<unknown>;
   /** GY-4732: record a completed batch-gate E2E case run with step evidence and screenshots. */
   recordCaseRun?(id: string, body: unknown, idempotencyKey: string): Promise<unknown>;
-  gate?: { root: string; repository: string; environments?: ReturnType<typeof import('../app-environments.js').environmentLifecycle>; previews?(commit: string): Promise<PreviewCaseRun[]>; onboarding?(commit: string): Promise<import('../onboarding-time.js').OnboardingRun>; slots?: string; warmImage?(commit: string): Promise<unknown>; deploy?(commit: string): Promise<import('../deploy-commands.js').DeployAttempt>; deployBranch?(branch: string, commit: string): Promise<import('../deploy-commands.js').BranchDeployRecord | null>; catalogHosts?(commit: string, deadline: number): Promise<{ hosts: import('../merge-writer/remote-shards.js').HostReading[]; run(host: string, index: number, cases: readonly string[]): Promise<import('../merge-writer/e2e-trial.js').TrialE2eCase[]>; close(): Promise<void> }> };
+  gate?: { root: string; repository: string; environments?: ReturnType<typeof import('../app-environments.js').environmentLifecycle>; previews?(commit: string): Promise<PreviewCaseRun[]>; onboarding?(commit: string): Promise<import('../onboarding-time.js').OnboardingRun>; slots?: string; warmImage?(commit: string): Promise<unknown>; deploy?(commit: string): Promise<import('../deploy-commands.js').DeployAttempt>; deployBranch?(branch: string, commit: string): Promise<import('../deploy-commands.js').BranchDeployRecord | null>; catalogHosts?(commit: string, deadline: number, signal?: AbortSignal): Promise<{ hosts: import('../merge-writer/remote-shards.js').HostReading[]; run(host: string, index: number, cases: readonly string[], signal?: AbortSignal): Promise<import('../merge-writer/e2e-trial.js').TrialE2eCase[]>; close(): Promise<void> }> };
   pushVerified?(commit: string): Promise<void>;
   /** GY-5364: fast-forward the base branch (e.g. main) to a batch-gate-verified integration commit. */
   fastForwardBase?(commit: string): Promise<void>;
@@ -88,7 +88,7 @@ const keepRefusal = (writer: MergeWriterState, { key, id, head, reason, cause }:
 
 /** What a trial reads of the item it carries (the batch gate's cases, or a revert's none), in this process or detached, and the host it runs on. */
 const trialItemInputs = (item: Parameters<MergePorts['trial']>[2], trialHost: string | undefined) =>
-  ({ proofs: criterionProofs(item), e2eProofs: e2eProofsOf(item), checkProofs: checkProofsOf(item), reproduce: item.type !== 'chore', ...(trialHost ? { trialHost } : {}) });
+  ({ proofs: criterionProofs(item), e2eProofs: e2eProofsOf(item), checkProofs: checkProofsOf(item), reproduce: item.type !== 'chore', ...(trialHost ? { trialHost } : {}), ...(item.sweep ? { sweep: true } : {}) });
 
 /** GY-3290: every trial (merge, batch gate, diagnostic, revert; in process or detached) is one heavy job: it waits for a slot of the host budget every project shares, naming the holders as its step. */
 export const heavyTrial = <T>(key: string, onStep: ((step: string) => void) | undefined, signal: AbortSignal | undefined, trial: (host?: string) => Promise<T>, until?: AbortSignal, gate?: boolean) =>
@@ -171,8 +171,12 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
       return { mergeSha: merged.mergeSha, files: changes.map(([, path]) => path), addedOrModified: changes.filter(([status]) => status === 'A' || status === 'M').map(([, path]) => path), added: changes.filter(([status]) => status === 'A').map(([, path]) => path) };
     },
     // Proof files are discovered inside each retried attempt (GY-1832), so a git grep that fails or times out is timed and retried like the trial's other reads.
-    trial: async (mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => heavyTrial(item.key, onStep, signal, trialHost => (options.trial ?? runMergeTrial)({ root, base: options.base, caches: true, mergeSha, changedFiles: files, ...trialItemInputs(item, item.localOnly ? undefined : trialHost), ...(item.localOnly ? { remote: { hosts: [] } } : {}), ...(item.boundOnly ? { boundOnly: true } : {}), proofFiles: [],
-      discoverProofFiles: runOptions => proofTestFiles(run, root, mergeSha, criterionProofs(item), runOptions), ...(item.environments ? { e2eOrigins: item.environments } : {}), key: item.key, run, environment: options.environment, hidden, ...(baseTip ? { baseTip } : {}), ...(onStep ? { onStep } : {}), ...(onTiming ? { onTiming } : {}), ...(signal ? { signal } : {}), ...trialShareAllowance(share, timeoutMs) })),
+    // GY-5795: the diagnostics sweep's suite runs on the build-machine slot the sweep already holds (`item.trialHost`), never queuing for another.
+    trial: async (mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => {
+      const trialOn = (trialHost?: string) => (options.trial ?? runMergeTrial)({ root, base: options.base, caches: true, mergeSha, changedFiles: files, ...trialItemInputs(item, item.localOnly ? undefined : trialHost), ...(item.localOnly ? { remote: { hosts: [] } } : {}), ...(item.boundOnly ? { boundOnly: true } : {}), proofFiles: [],
+      discoverProofFiles: runOptions => proofTestFiles(run, root, mergeSha, criterionProofs(item), runOptions), ...(item.environments ? { e2eOrigins: item.environments } : {}), key: item.key, run, environment: options.environment, hidden, ...(baseTip ? { baseTip } : {}), ...(onStep ? { onStep } : {}), ...(onTiming ? { onTiming } : {}), ...(signal ? { signal } : {}), ...trialShareAllowance(share, timeoutMs) });
+      return item.trialHost ? trialOn(item.trialHost) : heavyTrial(item.key, onStep, signal, trialOn);
+    },
     // GY-1902: an item citing a case bound to a declared static application is previewed from the coordinator checkout, its record written through the merge-record route.
     itemPreviews: { root, base: options.base, timeoutMs: trialTimeoutMinutes * 60_000, run, hostEnvironment: options.environment, now: options.now,
       delivery: () => loadProjectDelivery(options.environment ?? process.env, root), baseTip: tip, record: (item, preview, site) => options.record(item, previewRecordEvent(preview, site)), ...options.itemPreviews },

@@ -51,6 +51,6 @@ test(`${proof} — a host at its heat limit takes no builder: it runs on the coo
 });
 
 test(`${proof} — master status counts the builders each host runs and the coordinator's`, () => {
-  assert.deepEqual(builderSessionCounts([msi, null, msi, null, null], [{ target: omarchy, sessions: 3 }, { target: msi, sessions: 3 }, { target: 'gy-compute@shards-only' }]),
-    { coordinator: 3, hosts: [{ host: omarchy, running: 0, room: 3 }, { host: msi, running: 2, room: 3 }] });
+  assert.deepEqual(builderSessionCounts([msi, null, msi, null, null], { running: 3, limit: 2 }, [{ target: omarchy, sessions: 3 }, { target: msi, sessions: 3 }, { target: 'gy-compute@unset' }, { target: 'gy-compute@shards-only', sessions: 0 }]),
+    { coordinator: 3, lead: { running: 3, limit: 2 }, hosts: [{ host: omarchy, running: 0, room: 3 }, { host: msi, running: 2, room: 3 }, { host: 'gy-compute@unset', running: 0, room: null }] });
 });

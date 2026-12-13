@@ -18,12 +18,34 @@ export function activeMergeEntries(work: readonly Work[], mergeWriter: MergeWrit
     return !item || (item.id !== excludeId && item.stage !== 'done' && !item.reworkRequested);
   });
 }
-/** GY-3694: current test-queue count beside its limit (twice the available trial slots). */
-export function testQueueStatus(work: readonly Work[], mergeWriter: MergeWriterQueue, hosts: readonly { local?: boolean; away: boolean }[] = [], now: number = Date.now(), localLimit: number = heavyJobLimit(heavyJobsDirectory())) {
+/** GY-3694, GY-5836: current test-queue merge count and pending/running Builder checks beside the limit (twice the available trial slots). */
+export function testQueueStatus(
+  work: readonly Work[],
+  mergeWriter: MergeWriterQueue,
+  hosts: readonly { local?: boolean; away: boolean }[] = [],
+  now: number = Date.now(),
+  localLimit: number = heavyJobLimit(heavyJobsDirectory()),
+  workerVerifications: Cycle['snapshot']['workerVerifications'] = [],
+) {
   const slots = localLimit + hosts.filter(host => !host.local && !host.away).length, ledger = snapshotLedger(work);
-  const keys = new Set(work.filter(item => awaitsMerge(item, ledger)).map(item => item.key));
-  for (const entry of activeMergeEntries(work, mergeWriter)) keys.add(entry.key);
-  return { count: keys.size, limit: slots * 2, slots };
+  const byKey = new Map(work.map(item => [item.key, item]));
+  const merges = new Map(work.filter(item => awaitsMerge(item, ledger)).map(item => [item.key, item.candidate!.sha.toLowerCase()]));
+  for (const entry of activeMergeEntries(work, mergeWriter)) {
+    const item = byKey.get(entry.key);
+    if (item?.candidate && item.candidate.sha.toLowerCase() !== entry.head.toLowerCase()) continue;
+    merges.set(entry.key, entry.head.toLowerCase());
+  }
+  // A check can still be visible as its head enters the merge queue.
+  const checks = new Set<string>();
+  for (const check of workerVerifications) {
+    if (check.state !== 'queued' && check.state !== 'pending' && check.state !== 'running') continue;
+    const item = byKey.get(check.key);
+    if (item?.stage === 'done' || (item && check.epoch !== undefined && check.epoch !== item.epoch)) continue;
+    const head = check.head?.toLowerCase();
+    if (merges.has(check.key) && (!head || merges.get(check.key) === head)) continue;
+    checks.add(`${check.key}:${head ?? check.epoch}`);
+  }
+  return { count: merges.size, builderChecks: checks.size, limit: slots * 2, slots };
 }
 
 /** GY-2991, GY-3694, GY-3102: backlog items eligible for auto-release, ordered by yardRepair, priority, then age. */

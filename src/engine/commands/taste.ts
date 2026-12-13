@@ -12,7 +12,7 @@ import type { Ctx } from './types.js';
 /**
  * The follow-up one send-back files, worded like a post-merge review's (model/post-merge-review.ts):
  * a bug at priority 1 whose reason is the note, reusing the delivered item's E2E cases beside its
- * own unit proof — legacy Mainworks items with no E2E proof use create-work-item.
+ * own unit proof — legacy Mainworks items with no E2E proof use work-item-intake.
  */
 export function tasteFollowUp(delivered: Pick<Work, 'key' | 'title' | 'policy'> & Partial<Pick<Work, 'criteria'>>, note: string, by: string, at: string) {
   const e2e = delivered.criteria?.flatMap(criterion => criterion.proofs).filter(proof => proof.startsWith('e2e:')) ?? [];
@@ -22,7 +22,7 @@ export function tasteFollowUp(delivered: Pick<Work, 'key' | 'title' | 'policy'> 
     simplest: 'A follow-up item reuses the delivery loop rather than reopening the merge.',
     description: `Sent back from the Work page's Taste feed by ${by} at ${at}. The note is this item's reason:\n\n${note}\n\nProposed master lesson carrying the note — keep it with \`mainworks master lesson add "${note.slice(0, 280)}"\` or drop it by recording nothing.`,
     type: 'bug' as const, priority: 1, summary: `Sent back from Taste: ${note}`.slice(0, 400), dependencies: [], systemDriven: true,
-    criteria: [{ id: 'AC-1', text: `The send-back note is addressed: ${note}`.slice(0, 2000), proofs: ['unit:taste-follow-up', ...(e2e.length ? [...new Set(e2e)] : ['e2e:create-work-item'])] }],
+    criteria: [{ id: 'AC-1', text: `The send-back note is addressed: ${note}`.slice(0, 2000), proofs: ['unit:taste-follow-up', ...(e2e.length ? [...new Set(e2e)] : ['e2e:work-item-intake'])] }],
     policy: { checks: delivered.policy?.checks ?? ['test', 'typecheck'], review: true },
     origin: { proposedLesson: { text: note, from: delivered.key, by, at } },
   };

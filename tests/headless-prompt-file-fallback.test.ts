@@ -89,6 +89,8 @@ useTestStore('headless-prompt-file-fallback', { credentials: [{ ...coordinator, 
   bin = await temporaryDirectory('bin', scratch);
   credentials = await temporaryDirectory('credentials', scratch);
   home = await temporaryDirectory('home', scratch);
+  // GY-5784: a Pi reviewer needs its model's key (GY-5738 skips a keyless account), as a real one has.
+  await writeFile(join(home, 'auth.json'), JSON.stringify({ zai: { type: 'api_key', key: 'zai-fixture-key' } }), { mode: 0o600 });
   await writeFile(join(bin, 'pi'), pointerStub, { mode: 0o755 });
   await writeFile(join(bin, 'cursor-agent'), pointerStub, { mode: 0o755 });
   await writeFile(join(bin, 'muse'), pointerStub, { mode: 0o755 });

@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { gateLimitMs, gateSummary } from '../src/batch-gate.js';
+import { gateLimitMs, gateSummary, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep, noteBatchGateStopping } from '../src/daemon/cycle-batch-gate.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { batchGateFlights } from '../src/daemon/trial-slots.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
+import type { HostReading } from '../src/merge-writer/remote-shards.js';
 import { trialStartOrder, trialStartOwner } from '../src/merge-writer/trial-load.js';
 import type { WorkerProfile } from '../src/master/profiles.js';
+import { gateSlot, heldSlots, hostShardRoom, slotsDirectoryVariable, writeMachines } from '../src/master/verification-slots.js';
 import { loopFixture } from './helpers/loop-fixture.js';
+import { patchEnv } from './helpers/env.js';
 import { gateWorld, iso, passingTrial as passing, type Land } from './helpers/gate-world.js';
 import { until } from './helpers/until.js';
 import { workFixture } from './helpers/work-fixture.js';
@@ -208,4 +211,97 @@ test('integration:batch-gate-survives-restart — a gate timeout that overlapped
   const record = world.record();
   assert.equal(record.held, null, 'a timeout never holds');
   assert.equal(record.verified, world.newest());
+});
+
+test('integration:batch-gate-first-release-check-over-sweep — while a post-verify sweep runs on a build machine, the release check keeps its first claim on trial slots and the sweep yields its extra slots to it', { timeout: 60_000 }, async t => {
+  const build = 'gy-compute@build-a';
+  const caseIds = Array.from({ length: 8 }, (_, index) => `case-${index + 1}`);
+  const files: Record<string, string> = {
+    'README.md': 'base\n',
+    'tests/helpers/timing-baseline.json': JSON.stringify({ files: { 'tests/slow.test.ts': 200_000 } }),
+    'tests/slow.test.ts': 'export const ok = true;\n',
+    ...Object.fromEntries(caseIds.map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, title: id, target: 'any', steps: [{ kind: 'command', name: 'runs', run: 'node tests/slow.test.ts' }] })])),
+  };
+  const world = await gateWorld('batch-gate-first-over-sweep', { start, files, change: firstMerge });
+  // Verified at world.tip with swept still at world.verified: a post-verify sweep of world.tip is due now.
+  await writeGateRecord(world.file, { ...world.record(), verified: world.tip, swept: world.verified, diagnosticsAt: iso(start) });
+  writeMachines(world.slots, [
+    { name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 },
+    { name: build, away: false, cores: 24, busy: 0, celsius: 40 },
+  ]);
+  patchEnv({ [slotsDirectoryVariable]: world.slots, MAINWORKS_VERIFICATION_POLL_MS: '10' }, t);
+
+  let newest: string | null = null;
+  let catalogOpen = false, activeParts = 0;
+  let gateStartedResolve!: () => void;
+  const gateStarted = new Promise<void>(resolve => { gateStartedResolve = resolve; });
+  let releaseGate!: () => void;
+  const gateHold = new Promise<void>(resolve => { releaseGate = resolve; });
+  const reading: HostReading = { name: build, cores: 24, busy: 0, steal: 0, celsius: null, limit: 90, away: false };
+  const reads = world.reads({
+    trial: async commit => {
+      if (newest && commit === newest) { gateStartedResolve(); await gateHold; }
+      return passing;
+    },
+    gate: {
+      root: world.coordinator,
+      repository,
+      slots: world.trialSlots,
+      catalogHosts: async () => ({
+        hosts: [reading],
+        close: async () => {},
+        run: async (_host: string, _index: number, cases: readonly string[], signal?: AbortSignal) => {
+          signal?.throwIfAborted();
+          activeParts++;
+          try {
+            await new Promise<void>((resolve, reject) => {
+              if (signal?.aborted) { reject(signal.reason ?? new Error('aborted')); return; }
+              let done = false;
+              const onAbort = () => { if (done) return; done = true; clearInterval(poll); reject(signal?.reason ?? new Error('aborted')); };
+              signal?.addEventListener('abort', onAbort, { once: true });
+              const poll = setInterval(() => {
+                if (catalogOpen && !done) { done = true; clearInterval(poll); signal?.removeEventListener('abort', onAbort); resolve(); }
+              }, 10);
+              poll.unref();
+            });
+            return cases.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 }));
+          } finally { activeParts--; }
+        },
+      }),
+    },
+  });
+  const cycle = world.cycle(reads);
+  let flights: Awaited<ReturnType<typeof batchGateStep>> = null;
+  try {
+    // 1. Start the post-verify sweep with nothing else queued: it expands onto all 4 build-machine slots.
+    flights = await batchGateStep(cycle);
+    await flights?.gate;
+    await until(() => activeParts === 4, 'the post-verify sweep fills all four build-machine slots while idle', 10_000);
+
+    // 2. A new merge lands on main: the release check starts immediately with first claim on trial slots.
+    newest = await world.merge('item-2', 'src/f2.ts', 'ok\n', 'change 2', 'Merge GY-2: change 2');
+    flights = await batchGateStep(cycle);
+    assert.ok(flights?.gate, 'the release check starts without waiting for the post-verify sweep');
+    await Promise.race([gateStarted, flights!.gate!.then(() => { throw new Error('the release check ended before holding its slot'); })]);
+    assert.ok(heldSlots(world.slots).some(entry => entry.slot === gateSlot && entry.owner?.step === 'batch gate'), 'the release check holds its reserved gate slot');
+    assert.match(gateSummary(world.record())!.inFlight!.holds, /first claim on trial slots/, 'master status shows the release check holding first claim');
+
+    // 3. While the release check is in flight, the sweep yields its extra slots immediately so the build machine keeps room for the release check.
+    const hostSlots = () => heldSlots(world.slots).filter(entry => entry.owner?.host === build).length;
+    await until(() => activeParts <= 1 && hostSlots() <= 1, 'the post-verify sweep yields its extra build-machine slots to the release check', 5_000);
+    assert.ok(hostShardRoom(world.slots, build) >= 12, `the build machine keeps shard room for the release check (room=${hostShardRoom(world.slots, build)})`);
+
+    // 4. The release check finishes and verifies newest; the sweep settles and frees every slot.
+    releaseGate();
+    await flights!.gate;
+    assert.equal(world.record().verified, newest, 'the release check verified the newest tip');
+    catalogOpen = true;
+    await flights?.diagnostics;
+    assert.equal(heldSlots(world.slots).length, 0, 'every release-check and sweep slot is released');
+  } finally {
+    catalogOpen = true;
+    releaseGate();
+    noteBatchGateStopping(cycle.state);
+    await Promise.allSettled([flights?.gate, flights?.diagnostics].filter(Boolean));
+  }
 });

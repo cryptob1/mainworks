@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "claiming an item removes a leftover directory at the fresh worktree path that git does not list, and never a registered worktree (GY-5326)",
-  "run": "test ! -e tests/worktree-removes-leftover-directory.test.ts || node --import tsx tests/helpers/run-tests.ts tests/worktree-removes-leftover-directory.test.ts",
-  "timeoutSeconds": 180
-}

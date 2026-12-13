@@ -51,7 +51,7 @@ export interface DaemonEffects {
   architecture?: import('./architecture-step.js').ArchitectureEffects;
   inventory?: () => Promise<SessionInventory>;
   /** The coordination read: the work snapshot, one GET. */
-  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; epoch?: number; host: string; state: string }[] }>;
+  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; head?: string; epoch?: number; host: string; state: string }[] }>;
   /** Full session history, read only to recover ownership of leftover panes omitted by coordination. */
   sessionHistory?: (work: Work) => Promise<SessionHandle[]>;
   /** Herdr's agent inventory: an empty list when Herdr cannot be read. */
@@ -145,6 +145,8 @@ export interface DaemonEffects {
   /** Takes back what ended jobs left: owner-gone trial and verification scratch, stopped trial containers with their volumes, unused warm and preview images and build cache older than 12 hours (GY-3188, GY-5100), answering what was removed. */
   /** Null when the hourly sweep is not due. */
   reclaimJobLeftovers?: () => Promise<import('./disk-headroom.js').Reclaimed | null>;
+  /** GY-5750: every pass, the trials folders' checkouts no trial holds (a dead owner's, an unowned hour-old one, a kept build a day unused): what went and the bytes it held. */
+  sweepTrialCheckouts?: () => Promise<{ removed: string[]; bytes: number }>;
   /** Removes the install's CLI release copies nothing uses (GY-3334), answering what went, the bytes freed and the copies left with why. */
   sweepCliReleases?: () => Promise<{ removed: string[]; bytes: number; left: string[] }>;
   /** GY-3553: restamps the served CLI release when its commit stamp names another commit than it holds; what it rewrote, or null. */
@@ -153,11 +155,7 @@ export interface DaemonEffects {
   environmentReadings?: () => Promise<Omit<EnvironmentReadings, 'heatClear'>>;
   /** GY-3553: clears a blocker whose environment cause is gone, as the operator agent. */
   unblock?: (work: Work, reason: string) => Promise<unknown>;
-  /**
-   * GY-5160: closes an item whose worker's blocker says main already fixes it (`POST work/:id/close`),
-   * as the operator agent, under one idempotency key per recorded blocker. The route judges the
-   * reference and refuses a close that does not hold; absent, such an item stays held.
-   */
+  /** GY-5764: closes a diagnostic item whose failing case passed on a newer verified main commit (`POST work/:id/close`), as the operator agent. */
   close?: (work: Work, input: CloseInput, idempotencyKey: string) => Promise<unknown>;
   /** The disk Mainworks's leftovers hold, read once a day for the leftovers report (GY-3190). */
   leftoverDisk?: () => Promise<LeftoverDisk>;
