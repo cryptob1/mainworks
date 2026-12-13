@@ -30,6 +30,35 @@ export function changedRoutes(files: readonly string[]): string[] {
     return route ? [route] : [];
   }))];
 }
+/**
+ * GY-5787: the pages a repository other than Mainworks has walked after each deploy: each featureMap entry with a
+ * url, as `route=path` (the route a lowercase slug of its name, under which its defects are filed).
+ */
+export function featurePages(config: { featureMap?: unknown } | null | undefined): string[] {
+  const features = Array.isArray(config?.featureMap) ? config.featureMap : [];
+  const usedRoutes = new Set<string>(), usedPaths = new Set<string>(), out: string[] = [];
+  for (const feature of features) {
+    const path = typeof (feature as any)?.url === 'string' ? (feature as any).url.trim() : '';
+    const name = typeof (feature as any)?.name === 'string' ? (feature as any).name : '';
+    if (!path.startsWith('/') || path.startsWith('//') || /[\s,]/.test(path) || !name.trim() || usedPaths.has(path)) continue;
+    const base = (name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'page').slice(0, 60);
+    let route = base, suffix = 2;
+    while (usedRoutes.has(route)) route = `${base}-${suffix++}`;
+    const entry = `${route}=${path}`;
+    if (entry.length > 300) continue;
+    usedRoutes.add(route);
+    usedPaths.add(path);
+    out.push(entry);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+/** Why lead status says a repository's app is not walked. */
+export const qaPagesMissing = (file: string) => `no featureMap entry in ${file} has a url`;
+/** GY-5787: the daemon action key recording why a repository's app is not walked, read by lead status. */
+export const qaWalkMissingKey = 'qa-walk:missing-urls';
+/** `route` → path of the `route=path` pages a walk opens on a project's app. */
+export const pagePaths = (pages: readonly string[]) => Object.fromEntries(pages.flatMap(page => page.includes('=') ? [page.split(/=(.*)/s).slice(0, 2)] : []));
 /** The changed routes plus the next two rotating pages not among them. */
 export function walkPages(changed: readonly string[], walk: number): string[] {
   const rest = qaRotation.filter(page => !changed.includes(page));
@@ -59,7 +88,7 @@ const listed = (routes: readonly string[]) => routes.length > 1 ? `${routes.slic
  * The item one fault key files: a bug fixing every page that showed the symptom, and extending the guard
  * that catches its kind. `defects` share a key (defectGroups); the first stands for them.
  */
-export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: string) {
+export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: string, paths: Record<string, string> = {}) {
   const [lead] = defects;
   const routes = defects.map(defect => defect.route), several = routes.length > 1, shared = !pageSymptoms.includes(lead.symptom);
   const [page, pages] = symptomText[lead.symptom], subject = several ? `The ${listed(routes)} pages` : `The ${lead.route} page`;
@@ -67,7 +96,7 @@ export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: str
     faultKey: qaFaultKey(lead),
     title: `${subject} ${several ? pages : page} on the live dashboard`,
     type: 'bug' as const, priority: 1, dependencies: [],
-    description: `The QA walk after the deploy of ${sha} saw this on the live dashboard:\n\n${defects.map(defect => `- ${url}/#${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`).join('\n')}\n\nKey: ${shared ? '' : `route ${lead.route}, `}symptom ${lead.symptom}.`,
+    description: `The QA walk after the deploy of ${sha} saw this on the live dashboard:\n\n${defects.map(defect => `- ${url}${paths[defect.route] ?? `/#${defect.route}`}: ${defect.detail} (screenshot ${defect.screenshot})`).join('\n')}\n\nKey: ${shared ? '' : `route ${lead.route}, `}symptom ${lead.symptom}.`,
     why: 'A defect only real data shows reaches the owner unless a walk of the live dashboard catches it.',
     simplest: shared ? `Fix the one cause behind ${several ? 'these pages' : 'this page'}, and extend the shared page guard so its kind is caught before merge.` : `Fix only what the walk saw on the ${lead.route} page, and extend the shared page guard so its kind is caught before merge.`,
     criteria: [
@@ -78,8 +107,8 @@ export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: str
   };
 }
 /** The note a repeat adds to the open item of its key: the sha, and each page and screenshot that showed it again. */
-export const qaRepeatNote = (defects: readonly QaDefect[], sha: string) =>
-  `The QA walk after the deploy of ${sha} saw this again on ${defects.map(defect => `#${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`).join('; ')}`.slice(0, 1000);
+export const qaRepeatNote = (defects: readonly QaDefect[], sha: string, paths: Record<string, string> = {}) =>
+  `The QA walk after the deploy of ${sha} saw this again on ${defects.map(defect => `${paths[defect.route] ?? `#${defect.route}`}: ${defect.detail} (screenshot ${defect.screenshot})`).join('; ')}`.slice(0, 1000);
 
 /**
  * The walk's defects as it files them: one group per fault key, in first-seen order, each page of that key
@@ -111,7 +140,7 @@ export function parseQaJudgeAnswer(output: string, shots: readonly string[]): Qa
   let parsed: { defects?: unknown };
   try { parsed = from < 0 ? {} : JSON.parse(output.slice(from, to + 1)); } catch { throw new Error('the QA walker answered no {"defects": [...]} JSON object'); }
   if (!Array.isArray(parsed.defects)) throw new Error('the QA walker\'s answer has no defects list');
-  return parsed.defects.flatMap((entry: any) => typeof entry?.route === 'string' && /^[a-z-]+$/.test(entry.route) && qaSymptoms.includes(entry.symptom) && typeof entry.detail === 'string' && entry.detail.trim()
+  return parsed.defects.flatMap((entry: any) => typeof entry?.route === 'string' && /^[a-z0-9-]+$/.test(entry.route) && qaSymptoms.includes(entry.symptom) && typeof entry.detail === 'string' && entry.detail.trim()
     ? [{ route: entry.route, symptom: entry.symptom, detail: entry.detail.trim().slice(0, 600), screenshot: shots.includes(entry.screenshot) ? entry.screenshot : shots[0] ?? '' }] : []);
 }
 
