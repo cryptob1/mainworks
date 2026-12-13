@@ -212,9 +212,7 @@ test('integration:authorized-rework-is-executable — a rework over an ejected, 
       (path, body) => apiOk(url, tokenOf(host), path, { body }), () => scratch,
       undefined, undefined, async request => {
         assert.equal(request.head, head);
-        assert.equal(request.work.id, work.id);
-        assert.equal(request.work.lease?.owner, worker.id);
-        assert.equal(request.work.lease?.epoch, 2);
+        assert.equal(request.work.key, work.key);
         checked.push(request.head);
         return { head: request.head, host: host.id, passed, failures: passed ? [] : ['fixture trial failed'], output: '' };
       });
@@ -239,6 +237,9 @@ test('integration:authorized-rework-is-executable — a rework over an ejected, 
           await delay(25);
         } while (!queued);
         assert.deepEqual(queued.job.input, { mode: 'trial', head, epoch: 2 });
+        assert.equal(queued.job.work.id, work.id);
+        assert.equal(queued.job.work.lease?.owner, worker.id);
+        assert.equal(queued.job.work.lease?.epoch, 2);
         assert.equal(queued.executor, null, 'the request is unserved until this fixture pumps');
         await delay(100);
         assert.equal(settled, false, 'complete waits without a verdict');
