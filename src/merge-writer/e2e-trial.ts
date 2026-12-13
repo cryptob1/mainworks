@@ -10,7 +10,7 @@ import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { randomUUID } from 'node:crypto';
 import { loadCase, parseCase, type CaseFile } from '../e2e/case.js';
 import { projectCaseSuite } from '../release-project.js';
-import { budgetSpent, commandStepFiles, defaultStepLanes, relayLane, summarizeStepEvidence, type CaseOutcome, type E2eReport } from '../e2e/runner.js';
+import { budgetSpent, commandStepFiles, defaultStepLanes, relayLane, summarizeStepEvidence, type CaseOutcome, type CommandCache, type E2eReport } from '../e2e/runner.js';
 import type { RunStepEvidence } from '../model/test-cases.js';
 import { confinedSession } from '../e2e/steps.js';
 import { composeProjectName } from '../compose-preview.js';
@@ -146,6 +146,8 @@ export async function runTrialE2eCases(input: {
   relay?: { directory: string; hosts: readonly { name: string; slots: number }[] };
   /** GY-5786: a Builder's budgeted check: no case starts after this epoch time (each one left is deferred to the merge trial), and a case that passes on its retry is flaky, not failed. */
   caseDeadline?: number;
+  /** GY-5786: shared across groups of one Builder check so identical independent command steps run once. */
+  commandCache?: CommandCache;
 }): Promise<TrialE2eCase[]> {
   const cases: TrialE2eCase[] = [];
   const pending: string[] = [];
@@ -224,10 +226,11 @@ export async function runTrialE2eCases(input: {
     groups.set(id!, group);
   }
   const deadline = input.endsAt ?? Date.now() + input.budgetMs;
+  const commandCache = input.commandCache ?? (input.caseDeadline !== undefined ? new Map() as CommandCache : undefined);
   for (const group of groups.values()) {
     // GY-5786: once the check's budget is spent, a group still owing cases is not even served: each of its cases is deferred to the merge trial.
     if (input.caseDeadline !== undefined && Date.now() >= input.caseDeadline) { cases.push(...group.proofs.map((proof): TrialE2eCase => ({ proof, case: proof.slice(4), executed: 0, failed: 0, deferred: true, failingStep: deferredStep }))); continue; }
-    cases.push(...await (input.runGroup ?? runTrialE2eGroup)(group.target, group.proofs, { ...input, budgetMs: Math.max(1_000, deadline - Date.now()) }, group.origin));
+    cases.push(...await (input.runGroup ?? runTrialE2eGroup)(group.target, group.proofs, { ...input, budgetMs: Math.max(1_000, deadline - Date.now()), ...(commandCache ? { commandCache } : {}) }, group.origin));
   }
   return cases;
 }
@@ -278,6 +281,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         // whole catalog (the batch gate's diagnostics) seconds to wait for what it waits a minute for alone.
         waitUntil: Infinity,
         caseDeadline: input.caseDeadline,
+        commandCache: input.commandCache,
         onProgress: input.log,
         report: value => { report = value; },
       });

@@ -428,8 +428,11 @@ export async function catalogHosts(input: { withHostStep?: HostStep; root: strin
       const files = cases.map(proof => `e2e/cases/${proof.slice(4)}.json`), reading = readings.find(entry => entry.name === host);
       const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, '{budget}', input.screenshots ? 'screenshots' : 'none', ...(input.keepGoing ? ['keep-going'] : []), ...(input.caseDeadline === undefined ? [] : [`case-deadline=${input.caseDeadline}`])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e', signal);
       // GY-4929: the e2e container's own reading of its load and cores reaches the trial log; the harness prints it last, so the last match is never a case's text.
-      const cpu = ended.out.split('\n').map(line => line.trim()).filter(line => /^\[cpu\] e2e: load [\d.]+ \/ \d+ cores \(/.test(line)).at(-1);
+      const lines = ended.out.split('\n').map(line => line.trim());
+      const cpu = lines.filter(line => /^\[cpu\] e2e: load [\d.]+ \/ \d+ cores \(/.test(line)).at(-1);
       if (cpu) input.onLog?.(cpu.replace(/^\[cpu\] /, `[cpu] [${host}] `));
+      // GY-5786: forward the Builder check's defined vs distinct step counts from the shard into the trial log.
+      for (const stepLine of lines.filter(line => /^\[e2e\] steps: \d+ defined, \d+ distinct$/.test(line))) input.onLog?.(stepLine);
       return ended.verdictError ? cases.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, failingStep: ended.verdictError! })) : ended.records.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as TrialE2eCase);
     },
     close: () => session.close(),

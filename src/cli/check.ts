@@ -37,6 +37,8 @@ export async function requestBuilderTrial(
 /** Print a trial check's output and every failure, and say whether it passed; GY-5823: complete prints its own the same way. */
 export function printBuilderTrial(result: BuilderTrialResult, write: (line: string) => void = console.log) {
   if (result.output.trimEnd()) write(result.output.trimEnd());
+  if (result.steps && !result.output.includes(`[e2e] steps: ${result.steps.defined} defined, ${result.steps.distinct} distinct`))
+    write(`\n[e2e] steps: ${result.steps.defined} defined, ${result.steps.distinct} distinct`);
   for (const failure of result.failures) write(`\nFAILED ${failure}`);
   // GY-5786: a flaky case failed then passed on its retry, so it is set aside on its own; a deferred case never started inside the budget and the merge trial runs it.
   for (const flaky of result.flaky ?? []) write(`\nFLAKY ${flaky}; it passed on retry, so this check sets it aside as flaky`);

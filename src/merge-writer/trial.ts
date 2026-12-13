@@ -278,7 +278,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const runProofs = allProofs.filter(proof => !earlier.has(proof.slice(4))), order = new Map(allProofs.map((proof, index) => [proof, index]));
       const finish = async (executed: TrialE2eCase[]) => {
         if (caseKeys.size) {
-          const passed = executed.filter(entry => entry.executed > 0 && !entry.failed && !entry.missing && !entry.hostFailure).flatMap(entry => { const key = caseKeys.get(entry.case); return key ? [{ key, sha: input.mergeSha }] : []; });
+          const passed = executed.filter(entry => entry.executed > 0 && !entry.failed && !entry.flaky && !entry.missing && !entry.hostFailure).flatMap(entry => { const key = caseKeys.get(entry.case); return key ? [{ key, sha: input.mergeSha }] : []; });
           const failed = executed.filter(entry => !entry.hostFailure && (entry.missing || (entry.executed > 0 && entry.failed > 0))).flatMap(entry => caseKeys.get(entry.case) ?? []);
           await recordCaseResults(caches, passed, failed).catch(error => log.push(`the case-result cache was not written: ${errorMessage(error)}`));
         }

@@ -30,7 +30,7 @@ import { dispatchReadTimeoutMs, readDispatchCursor, type DispatchCursor } from '
 import { runDispatchTick } from '../dispatch/tick.js';
 import { launchBoundMs } from '../master/launch-bound.js';
 import { masterProfile, masterSessionEffects } from '../master/master-session.js';
-import { standingLimit, type MasterConfig } from '../master/profiles.js';
+import { defaultBuilderCheckBudgetMinutes, standingLimit, type MasterConfig } from '../master/profiles.js';
 import { agentToken } from '../master/autonomy.js';
 import { listHerdrAgents, closeHerdrPane, observeHerdrAgents } from '../master/herdr.js';
 import { readSessionScreen } from '../master/launch.js';
@@ -107,6 +107,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
   github?: GithubCallsOptions;
   /** GY-5074: this machine's one-minute load and cores; a test's fixed reading, or the operating system's. */
   leadLoad?: () => { host: string; load: number; cores: number };
+  /** GY-5786: Builder trial check runner for resubmitting a finished head; defaults to runBuilderTrial. */
+  builderTrial?: typeof runBuilderTrial;
 }): DaemonEffects {
   const current = typeof source === 'function' ? source : () => source;
   const slackDirectory = () => installDirectory(installIdFor(current().repository));
@@ -144,12 +146,16 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     let deferred = work.passedTrialCheck?.head === head ? work.passedTrialCheck.deferred : undefined;
     if (work.passedTrialCheck?.head !== head) {
       const baseBranch = landingBranchFor(current().baseBranch ?? 'main', loadProjectDelivery({}, root).integrationBranch);
-      const trial = await runBuilderTrial({
+      const trial = await (deps.builderTrial ?? runBuilderTrial)({
         root, base: worktreeRoot(root, current()), baseBranch, head, work,
         trialCap: () => standingLimit(current().run.trialCap, Date.now()) ?? null,
-        budgetMs: current().run.builderCheckBudgetMinutes * 60_000,
+        budgetMs: (current().run.builderCheckBudgetMinutes ?? defaultBuilderCheckBudgetMinutes) * 60_000,
       });
-      if (!trial.passed) throw new Error(`Builder trial check failed on ${head.slice(0, 12)}: ${trial.failures.slice(0, 3).join('; ') || 'failed'}`);
+      if (!trial.passed) {
+        const failures = trial.failures.slice(0, 5).join('; ') || 'failed';
+        await rework(work, `${work.key}: Builder trial check failed on finished head ${head.slice(0, 12)}: ${failures}. Fix each failure on a new commit and complete with the new head.`, `${head}:builder-check`);
+        return `${work.key}: Builder trial check failed on finished head ${head.slice(0, 12)}; returned for rework (${failures})`;
+      }
       host = trial.host;
       deferred = trial.deferred;
     }
@@ -172,7 +178,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
   // GY-3691: where the working copies live: the attempt worktrees and the managed worktree root.
   const workingCopyRoots = () => [worktreesDirectory(root), worktreeRoot(root, current())];
   const verifyWorkers = workerVerificationPump(root, () => current().hostId, mutate, () => worktreeRoot(root, current()),
-    undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null, () => current().run.builderCheckBudgetMinutes * 60_000);
+    undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null, () => (current().run.builderCheckBudgetMinutes ?? defaultBuilderCheckBudgetMinutes) * 60_000);
   const askInvestigator = investigatorAskPump(root, () => current().hostId, mutate);
   let cursor: DispatchCursor | null = null, ticking: Promise<unknown> | null = null;
   // The Lead's load and cores: worker dispatch gates on it, and the dispatch tick records it each minute for the flow numbers (GY-5574).

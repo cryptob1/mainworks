@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -24,9 +24,18 @@ import { useTestStore } from './helpers/test-store.js';
 import { apiOk } from './helpers/api.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import { listen } from './helpers/http-server.js';
-import { loopConfigWithToken } from './helpers/loop-fixture.js';
+import { loopConfig, loopConfigWithToken, loopEffects } from './helpers/loop-fixture.js';
+import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
+import { runCycle } from '../src/daemon/cycle.js';
+import { emptyDaemonState } from '../src/daemon/state.js';
+import { daemonEffects } from '../src/daemon/effects-production.js';
+import { loadCase, type CaseFile } from '../src/e2e/case.js';
+import { runCases } from '../src/e2e/runner.js';
+import blockedGuide from '../src/guide/blocked.js';
+import { buildFamily } from '../src/model/landability.js';
 import type { ServeLanding } from '../src/merge-writer/serve-revert.js';
 import type { Engine } from '../src/engine.js';
+import type { Work } from '../src/model.js';
 
 // GY-5786: a Builder's `mainworks check trial` keeps to a time budget. Past it no e2e case starts: the case running
 // finishes and each case left is reported "deferred to merge trial", which runs it for that head before the batch
@@ -36,14 +45,16 @@ import type { Engine } from '../src/engine.js';
 
 const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const worker = { id: 'worker', role: 'worker' as const }, operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const };
-const credentials = [{ ...worker, token: 'worker-test-token' }, { id: 'host', role: 'coordinator' as const, token: 'host-test-token' }];
+const adminToken = 'admin-test-token-0123456789abcdef0123456';
+const opAgentToken = 'op-agent-test-token-0123456789abcdef0123';
+const credentials = [{ ...operator, token: adminToken }, { ...worker, token: 'worker-test-token' }, { id: 'host', role: 'coordinator' as const, token: 'host-test-token' }];
 let engine: Engine, url = '';
-useTestStore('builder-check-budget', { leaseSeconds: 600, principals: [operator, ...credentials], credentials }, ctx => { ({ engine, url } = ctx); engine.gitRunner = null; });
+useTestStore('builder-check-budget', { leaseSeconds: 600, principals: [operator, ...credentials], credentials, builderCheck: 'required' }, ctx => { ({ engine, url } = ctx); engine.gitRunner = null; });
 
 const build = 'gy-compute@build-a';
 /** What the session's git was given to trust a checkout its user does not own; the CLI child reads the head with the same git. */
 const gitTrust = Object.fromEntries(['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'].flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
-const caseFile = (id: string, run: string) => JSON.stringify({ id, title: id, tags: ['api'], target: 'any', required: false, steps: [{ kind: 'command', name: 'its one step', run, timeoutSeconds: 60 }] });
+const caseFile = (id: string, run: string | readonly string[]) => JSON.stringify({ id, title: id, tags: ['api'], target: 'any', required: false, steps: (Array.isArray(run) ? run : [run]).map((cmd, i) => ({ kind: 'command', name: Array.isArray(run) ? `step ${i + 1}` : 'its one step', run: cmd, timeoutSeconds: 60 })) });
 /** `pause.mjs ID MS LOG`: notes the moment its case started in LOG, then takes about MS. */
 const pauseScript = `import { appendFileSync } from 'node:fs';
 const [id, ms, log] = process.argv.slice(2);
@@ -51,8 +62,8 @@ appendFileSync(log, id + ' ' + Date.now() + '\\n');
 setTimeout(() => {}, Number(ms));
 `;
 
-/** A head holding `cases` (id → its one command step) for an item proving `proofs`, with `core` as the release cases it reaches; `check` runs the real `check trial` on it under `budgetMs`. */
-async function budgeted(label: string, options: { cases: Record<string, string>; proofs: string[]; core?: string[]; files?: Record<string, string>; budgetMs: number; servedCommit?: false }) {
+/** A head holding `cases` (id → its command step or steps) for an item proving `proofs`, with `core` as the release cases it reaches; `check` runs the real `check trial` on it under `budgetMs`. */
+async function budgeted(label: string, options: { cases: Record<string, string | readonly string[]>; proofs: string[]; core?: string[]; files?: Record<string, string>; budgetMs: number; servedCommit?: false }) {
   const root = await temporaryDirectory(label, process.cwd());
   const slots = await temporaryDirectory('slots', root), base = await temporaryDirectory('trials', root);
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: build, away: false, cores: 6, busy: 0, celsius: 40 }]);
@@ -73,7 +84,7 @@ async function budgeted(label: string, options: { cases: Record<string, string>;
   writeFileSync(join(repository, 'mainworks.json'), mergeGateConfigFixture([{ check: 'noop', command: 'node -e 0' }], { top: { gate: { core: options.core ?? [] } } }));
   mkdirSync(join(repository, 'e2e', 'cases'), { recursive: true });
   for (const [id, run] of Object.entries(options.cases)) writeFileSync(join(repository, 'e2e', 'cases', `${id}.json`), caseFile(id, run));
-  for (const [path, text] of Object.entries(options.files ?? {})) writeFileSync(join(repository, path), text);
+  for (const [path, text] of Object.entries(options.files ?? {})) { mkdirSync(dirname(join(repository, path)), { recursive: true }); writeFileSync(join(repository, path), text); }
   git(repository, 'add', '-A'); git(repository, 'commit', '-qm', 'a head with budgeted cases');
   const head = git(repository, 'rev-parse', 'HEAD');
   work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host, path: repository, branch }, randomUUID());
@@ -308,9 +319,9 @@ test('integration:builder-check-budget — a build machine\'s shard defers the c
   assert.doesNotMatch(deferred.out, /served site/, 'a budget already spent is spent on no serving either');
   assert.equal(await ran(), '', 'no case started');
 
-  // What a trial placed on a build machine sends its shard.
+  // What a trial placed on a build machine sends its shard, and that the shard's `[e2e] steps:` summary reaches the trial log.
   const argvOf = async (caseDeadline?: number) => {
-    const sent: string[][] = [];
+    const sent: string[][] = [], logged: string[] = [];
     const reading = (name: string): HostReading => ({ name, cores: 8, busy: 0, steal: 0, celsius: 50, limit: 92, away: false });
     const run: ChildRun = async (command, args) => {
       if (command === 'ssh' && args.includes('-G')) return 'hostname box\nuser gy-compute\n';
@@ -322,26 +333,21 @@ test('integration:builder-check-budget — a build machine\'s shard defers the c
         const body = JSON.parse(payload[1]!) as { argv: string[]; nonce?: string };
         sent.push(body.argv);
         const record = JSON.stringify({ proof: 'e2e:alpha', case: 'alpha', executed: 1, failed: 0 });
-        return body.nonce ? `mainworks-verdict:${body.nonce} ${JSON.stringify({ status: 0, records: `${record}\n` })}\n` : '';
+        return body.nonce ? `[e2e] steps: 53 defined, 41 distinct\nmainworks-verdict:${body.nonce} ${JSON.stringify({ status: 0, records: `${record}\n` })}\n` : '';
       }
       return '';
     };
     const catalog = await catalogHosts({ root, commit: 'a'.repeat(40), image: 'mainworks-trial:local', hosts: ['gy-compute@box'], keepGoing: true, ...(caseDeadline === undefined ? {} : { caseDeadline }),
-      deadline: Date.now() + 40 * 60_000, run, read: async () => [reading('local'), reading('gy-compute@box')] });
+      deadline: Date.now() + 40 * 60_000, run, read: async () => [reading('local'), reading('gy-compute@box')], onLog: line => logged.push(line) });
     try { await catalog.run('gy-compute@box', 1, ['e2e:alpha']); } finally { await catalog.close(); }
-    return sent[0]!;
+    return { argv: sent[0]!, logged };
   };
-  assert.deepEqual((await argvOf()).slice(-2), ['none', 'keep-going'], 'a gate trial\'s shard is sent no case deadline');
+  assert.deepEqual((await argvOf()).argv.slice(-2), ['none', 'keep-going'], 'a gate trial\'s shard is sent no case deadline');
   const deadline = Date.now() + 60_000;
-  assert.deepEqual((await argvOf(deadline)).slice(-3), ['none', 'keep-going', `case-deadline=${deadline}`], 'a Builder check\'s shard is sent the deadline');
+  const budgetedShard = await argvOf(deadline);
+  assert.deepEqual(budgetedShard.argv.slice(-3), ['none', 'keep-going', `case-deadline=${deadline}`], 'a Builder check\'s shard is sent the deadline');
+  assert.ok(budgetedShard.logged.includes('[e2e] steps: 53 defined, 41 distinct'), `shard forwards defined and distinct step counts: ${JSON.stringify(budgetedShard.logged)}`);
 });
-
-import { loadCase, type CaseFile } from '../src/e2e/case.js';
-import { runCases } from '../src/e2e/runner.js';
-import blockedGuide from '../src/guide/blocked.js';
-import { run as runResubmit } from '../src/engine/commands/resubmit.js';
-import { buildFamily } from '../src/model/landability.js';
-import type { Work } from '../src/model.js';
 
 test('unit:builder-check-budget — AC-4: pages-seeded-review runs browser-tests/seeded once and keeps the GY-5439 node test as its own step', async () => {
   const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -354,9 +360,55 @@ test('unit:builder-check-budget — AC-4: pages-seeded-review runs browser-tests
   assert.equal(commands.some(cmd => /browser-tests\/seeded\/[\w.-]+\.spec\.ts/.test(cmd)), false, 'no fragment re-runs an individual seeded spec');
 });
 
-test('integration:builder-check-budget — AC-5: a Builder check runs each identical step command once across all its selected cases and reports defined and distinct step counts', async () => {
-  const ran: string[] = [];
-  const progress: string[] = [];
+test('integration:builder-check-budget — AC-5: a Builder check runs each identical independent command once across GY-5848-sized selection (53 defined steps), keeps stateful scripts/ steps per case, and handles retries cleanly', { timeout: 180_000 }, async t => {
+  // Real `check trial` on a GY-5848-shaped 53-defined-step selection (two bound cases + reviews + smoke):
+  // 12 + 6 + 11 + 24 = 53 defined steps, with 12 repeated independent commands (10 across cases, 2 parallel inside bound-one)
+  // and 2 stateful `scripts/state.mjs` steps (not deduplicated) => 41 distinct steps, every distinct step runs once.
+  const marks = join(await temporaryDirectory('builder-check-budget-ac5'), 'ran');
+  const rec = (name: string) => `node rec.mjs ${marks} ${name}`;
+  const shared = Array.from({ length: 5 }, (_, i) => rec(`shared-${i + 1}`));
+  const stateCmd = `node scripts/state.mjs ${marks}`;
+  const boundOne = [
+    shared[0]!, shared[1]!, shared[0]!, shared[1]!, // 2 parallel duplicates inside one case
+    stateCmd,
+    ...Array.from({ length: 7 }, (_, i) => rec(`b1-${i + 1}`)),
+  ]; // 12 steps
+  const boundTwo = [
+    shared[0]!, shared[2]!, shared[3]!, // 3 cross-case duplicates (shared-0 dup; shared-2, shared-3 first seen here)
+    stateCmd,
+    rec('b2-1'), rec('b2-2'),
+  ]; // 6 steps
+  const reviews = [
+    shared[1]!, shared[2]!, shared[4]!, // 2 cross-case duplicates + shared-4 first seen here
+    ...Array.from({ length: 8 }, (_, i) => rec(`rev-${i + 1}`)),
+  ]; // 11 steps
+  const smoke = [
+    shared[0]!, shared[1]!, shared[2]!, shared[3]!, shared[4]!, shared[0]!, shared[3]!, // 7 duplicates across cases
+    ...Array.from({ length: 17 }, (_, i) => rec(`smoke-${i + 1}`)),
+  ]; // 24 steps
+  assert.equal(boundOne.length + boundTwo.length + reviews.length + smoke.length, 53, 'GY-5848 selection shape has 53 defined steps');
+  const recScript = "import { appendFileSync } from 'node:fs';\nappendFileSync(process.argv[2], process.argv[3] + '\\n');\n";
+  const stateScript = "import { appendFileSync } from 'node:fs';\nappendFileSync(process.argv[2], 'state-script\\n');\n";
+  const world = await budgeted('builder-check-budget-ac5', {
+    cases: { 'bound-one': boundOne, 'bound-two': boundTwo, reviews, smoke },
+    proofs: ['e2e:bound-one', 'e2e:bound-two'],
+    core: ['reviews', 'smoke'],
+    budgetMs: 120_000,
+    files: { 'rec.mjs': recScript, 'scripts/state.mjs': stateScript },
+  });
+  t.after(() => world.close());
+  const result = await world.check();
+  assert.equal(result.code, 0, result.out);
+  assert.match(result.out, /\[e2e\] steps: 53 defined, 41 distinct/, `check trial reports defined and distinct counts: ${result.out}`);
+  const executed = readFileSync(marks, 'utf8').trim().split('\n').filter(Boolean);
+  assert.equal(executed.length, 41, `every distinct step ran once (39 independent + 2 stateful scripts/): ${executed.length}`);
+  assert.equal(executed.filter(name => name === 'state-script').length, 2, 'stateful scripts/ step ran once per case, never deduplicated');
+  for (const name of ['shared-1', 'shared-2', 'shared-3', 'shared-4', 'shared-5', 'b1-1', 'b2-1', 'rev-1', 'smoke-1']) {
+    assert.equal(executed.filter(entry => entry === name).length, 1, `${name} ran exactly once`);
+  }
+
+  // Retries + deduplication: a flaky shared step that passes on case 1's retry is cached as passing for case 2;
+  // a deterministically broken shared step that fails both attempts in case 1 is cached as a confirmed failure for case 2.
   const mkCase = (id: string, commands: string[]): CaseFile => ({
     file: `e2e/cases/${id}.json`,
     definition: {
@@ -364,47 +416,109 @@ test('integration:builder-check-budget — AC-5: a Builder check runs each ident
       steps: commands.map((run, i) => ({ kind: 'command' as const, name: `${id}-${i}`, run, timeoutSeconds: 30 })),
     },
   });
-  const sharedA = 'node --import tsx tests/helpers/run-tests.ts tests/shared-a.test.ts';
-  const sharedB = 'npm run test:browser -- browser-tests/seeded';
-  const cases = [
-    mkCase('bound-1', [sharedA, 'node --import tsx tests/helpers/run-tests.ts tests/only-1.test.ts']),
-    mkCase('bound-2', [sharedA, sharedB, 'node --import tsx tests/helpers/run-tests.ts tests/only-2.test.ts']),
-    mkCase('review', [sharedB, 'node --import tsx tests/helpers/run-tests.ts tests/only-3.test.ts']),
-    mkCase('smoke', [sharedA, sharedB, 'node --import tsx tests/helpers/run-tests.ts tests/only-4.test.ts']),
-  ];
-  const report = await runCases(cases, {
-    url: 'http://127.0.0.1:1', token: 't', caseDeadline: Date.now() + 60_000,
-    onProgress: line => progress.push(line),
+  const counts = new Map<string, number>();
+  const retryReport = await runCases([mkCase('c1', ['cmd-flaky', 'cmd-broken']), mkCase('c2', ['cmd-flaky']), mkCase('c3', ['cmd-broken'])], {
+    url: 'http://127.0.0.1:1', token: 't', retries: 1, caseDeadline: Date.now() + 60_000,
+    hostEnvironment: { MAINWORKS_E2E_KEEP_GOING: '1' },
     fetcher: (async () => new Response('{}', { status: 200 })) as typeof fetch,
-    processRunner: async (command) => { ran.push(command); return { code: 0, output: 'ok', timedOut: false }; },
+    processRunner: async (command) => {
+      const n = (counts.get(command) ?? 0) + 1;
+      counts.set(command, n);
+      if (command === 'cmd-flaky') return { code: n === 1 ? 1 : 0, output: n === 1 ? 'flaked once' : 'ok', timedOut: false };
+      return { code: 1, output: 'always broken', timedOut: false };
+    },
   });
-  assert.deepEqual(report.steps, { defined: 10, distinct: 6 }, 'reports defined and distinct step counts');
-  assert.ok(progress.some(line => line.includes('[e2e] steps: 10 defined, 6 distinct')), `progress reports counts: ${progress.join('\n')}`);
-  assert.equal(ran.length, 6, `each distinct command ran once: ${JSON.stringify(ran)}`);
-  assert.equal(report.passed, 4, 'all 4 cases pass');
-  assert.equal(report.failed, 0);
+  assert.equal(counts.get('cmd-flaky'), 2, 'flaky step failed attempt 1, passed attempt 2, and was reused by c2 without re-running');
+  assert.equal(counts.get('cmd-broken'), 2, 'broken step failed attempt 1 and attempt 2 in c1, and c3 reused the confirmed failure without re-running');
+  assert.equal(retryReport.cases.find(c => c.id === 'c1')?.verdict, 'failed');
+  assert.equal(retryReport.cases.find(c => c.id === 'c2')?.verdict, 'passed', 'c2 reused the passing retry result of cmd-flaky');
+  assert.equal(retryReport.cases.find(c => c.id === 'c3')?.verdict, 'failed');
 });
 
-test('unit:builder-check-budget — AC-6: resubmitting a finished head records passedTrialCheck so the build gate never rejects it with No passing Builder trial check, and the blocked guide states this path', async () => {
+test('integration:builder-check-budget — AC-6: loop resubmit runs Builder trial check on the finished head, submits on pass with passedTrialCheck recorded, sends failing head to rework without looping, and retries host faults', { timeout: 120_000 }, async t => {
   assert.match(blockedGuide, /runs the Builder trial check on that same head and submits it on a pass/, 'blocked guide states the exact resubmit path');
-  const head = 'a'.repeat(40), baseSha = 'b'.repeat(40);
-  const now = new Date();
-  const work = {
-    id: 'w-ac6', key: 'GY-5848', title: 'Test', description: '', type: 'feature', priority: 1, criteria: [], policyRevision: 1,
-    ready: true, epoch: 1, stage: 'build', revision: 1, blocker: null, lease: null, submission: null, reworkRequested: false,
-    candidate: null, observation: null, evidence: [], reviewHistory: [], containedFailures: [],
-    workspaces: [{ host: 'vishrog', path: '/tmp/wt', branch: 'mainworks/gy-5848-1', epoch: 1, owner: 'worker-1' }],
-    finishedBlockerHead: { head, epoch: 1, branch: 'mainworks/gy-5848-1', owner: 'worker-1', at: now.toISOString(), reason: 'host fault' },
-  } as unknown as Work;
-  const fakeDb = { query: async () => ({ rows: [{ number: 1 }] }) } as any;
-  await runResubmit({
-    db: fakeDb, actor: { id: 'loop', role: 'coordinator' } as any,
-    data: { head, host: 'omarchypc-compute', deferred: ['e2e:slow'] },
-    now, work,
-    observation: { at: now.toISOString(), baseTip: baseSha, changedFiles: ['src/a.ts'], mergeable: true } as any,
-  } as any);
-  assert.equal(work.passedTrialCheck?.head, head, 'resubmit records passedTrialCheck on the resubmitted head');
-  assert.deepEqual(work.passedTrialCheck?.deferred, ['e2e:slow'], 'resubmit preserves deferred cases');
-  const reasons = buildFamily(work, [work], now).map(entry => entry.reason);
-  assert.equal(reasons.some(r => /No passing Builder trial check/.test(r)), false, `build gate has no trial-check refusal: ${JSON.stringify(reasons)}`);
+
+  const root = await temporaryDirectory('builder-check-budget-ac6');
+  const checkout = join(root, 'checkout');
+  await gitRepo({ root: checkout, files: { 'README.md': '# Fixture\n' }, origin: true });
+  const prevGitRunner = engine.gitRunner;
+  const prevBaseBranch = engine.baseBranch;
+  engine.gitRunner = gitRunnerFor(checkout);
+  engine.baseBranch = 'main';
+  t.after(() => { engine.gitRunner = prevGitRunner; engine.baseBranch = prevBaseBranch; });
+
+  const opTokenFile = join(root, 'op-agent.token');
+  writeFileSync(opTokenFile, `${opAgentToken}\n`, { mode: 0o600 });
+  await apiOk(url, adminToken, 'operator-agents', { method: 'POST', body: { id: 'op-agent', displayName: 'Loop', capabilities: [], scope: { repositories: ['owner/project'], workItems: ['*'] }, token: opAgentToken, reason: 'resubmit rework on failed Builder check' } });
+  const config = loopConfig({
+    url, credentialFile: join(root, 'coord.token'), cliPath: cli, hostId: 'lead', masterAgentName: 'master',
+    operatorAgent: { id: 'op-agent', credentialFile: opTokenFile },
+    run: { builderCheckBudgetMinutes: 7, masterHeartbeatMinutes: 240 },
+  });
+  const coordinator = { id: 'host', role: 'coordinator' as const };
+  const makeBlockedHead = async (name: string) => {
+    const branch = `mainworks/${name}-1`, wt = join(root, name);
+    git(checkout, 'worktree', 'add', '-q', '-b', branch, wt);
+    writeFileSync(join(wt, `${name}.ts`), `export const ${name.replace(/-/g, '_')} = 1;\n`);
+    git(wt, 'add', `${name}.ts`);
+    git(wt, 'commit', '-q', '-m', `finished head ${name}`);
+    const head = git(wt, 'rev-parse', 'HEAD');
+    let work = await lifecycle(engine, operator, { type: 'bug', title: `Finished ${name}`, criteria: [{ id: 'AC-1', text: 'Passes', proofs: ['e2e:builder-check-budget'] }] }, { claim: worker, workspace: { host: 'lead', path: wt, branch } });
+    work = await engine.execute(worker, 'blocked', work.id, { epoch: 1, reason: 'complete failed: host fault', finishedHead: head }, randomUUID());
+    work = await engine.execute(operator, 'unblock', work.id, { reason: 'host recovered' }, randomUUID());
+    return { work, head };
+  };
+  const readItem = async (id: string) => (await engine.store.list()).find(entry => entry.id === id)!;
+  const runOneCycle = async (work: Work, builderTrial: Parameters<typeof daemonEffects>[2]['builderTrial'], state = emptyDaemonState(config)) => {
+    const mutate = async (path: string, data: unknown) => {
+      const [, id, command] = path.split('/');
+      return engine.execute(coordinator, command as never, id, data, randomUUID());
+    };
+    const snapshot = async () => ({ work: [await readItem(work.id)], now: new Date().toISOString() });
+    const production = daemonEffects(checkout, () => config, { snapshot, mutate, builderTrial });
+    const effects = loopEffects({ snapshot, dispatch: async () => {}, resubmit: production.resubmit! });
+    await runCycle(config, state, effects, () => Date.now());
+    return state;
+  };
+
+  // 1. Pass path: loop runs Builder trial check on the finished head with configured budget, records passedTrialCheck + deferred, and build gate accepts it.
+  const passing = await makeBlockedHead('ac6-pass');
+  const checkedHeads: { head: string; budgetMs?: number }[] = [];
+  await runOneCycle(passing.work, async req => {
+    checkedHeads.push({ head: req.head, budgetMs: req.budgetMs });
+    return { head: req.head, host: 'omarchypc-compute', passed: true, failures: [], deferred: ['e2e:slow-one'], output: 'ok' };
+  });
+  assert.deepEqual(checkedHeads, [{ head: passing.head, budgetMs: 7 * 60_000 }], 'loop ran Builder check on the exact finished head under configured budget');
+  const submitted = await readItem(passing.work.id);
+  assert.equal(submitted.finishedBlockerHead, null, 'finished head consumed after pass');
+  assert.equal(submitted.candidate?.sha, passing.head);
+  assert.equal(submitted.passedTrialCheck?.head, passing.head, 'passedTrialCheck recorded on resubmitted head');
+  assert.equal(submitted.passedTrialCheck?.host, 'omarchypc-compute');
+  assert.deepEqual(submitted.passedTrialCheck?.deferred, ['e2e:slow-one'], 'deferred cases carried into passedTrialCheck');
+  const reasons = buildFamily(submitted, [submitted], new Date()).map(entry => entry.reason);
+  assert.equal(reasons.some(r => /No passing Builder trial check/.test(r)), false, `build gate never sends it straight back: ${JSON.stringify(reasons)}`);
+
+  // 2. Real check failure path: loop returns the item for rework, clears finishedBlockerHead, and does NOT loop forever on a second cycle.
+  const failing = await makeBlockedHead('ac6-fail');
+  let failChecks = 0;
+  const failState = await runOneCycle(failing.work, async req => {
+    failChecks++;
+    return { head: req.head, host: 'omarchypc-compute', passed: false, failures: ['test tests/broken.test.ts: expected 1'], output: 'fail' };
+  });
+  await runOneCycle(failing.work, async req => {
+    failChecks++;
+    return { head: req.head, host: 'omarchypc-compute', passed: false, failures: ['should not rerun'], output: 'fail' };
+  }, failState);
+  assert.equal(failChecks, 1, `failing finished head is checked once and returned for rework, never looped every cycle: ${JSON.stringify(failState.actions)}`);
+  const reworked = await readItem(failing.work.id);
+  assert.equal(reworked.finishedBlockerHead, null, 'rework clears finishedBlockerHead so a Builder can claim it');
+  assert.equal(reworked.reworkRequested, true);
+  assert.match(reworked.lastRework?.reason ?? '', /Builder trial check failed on finished head .*tests\/broken\.test\.ts/);
+
+  // 3. Transient host fault path: thrown host error keeps finishedBlockerHead so the next cycle retries.
+  const faulted = await makeBlockedHead('ac6-fault');
+  const faultState = await runOneCycle(faulted.work, async () => { throw new Error('omarchypc-compute went away'); });
+  const stillWaiting = await readItem(faulted.work.id);
+  assert.equal(stillWaiting.finishedBlockerHead?.head, faulted.head, 'transient host error preserves finishedBlockerHead for retry');
+  assert.equal(faultState.actions[`resubmit:${faulted.work.id}:${faulted.head}:1`]?.state, 'failed');
 });

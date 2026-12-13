@@ -189,7 +189,7 @@ const contractPendingCases = (contract: Pick<ReleaseContract, 'outcomes'> | null
   !contract || !pendingOutcomes?.length ? [] : [...new Set(contract.outcomes.filter(outcome => pendingOutcomes.includes(outcome.id)).flatMap(outcome => outcome.cases))]
     .filter(id => !contract.outcomes.some(outcome => !pendingOutcomes.includes(outcome.id) && outcome.cases.includes(id)));
 
-type E2eSuiteOptions = Pick<RunOptions, 'fetcher' | 'launcher' | 'stepTimeoutMs' | 'root' | 'signal' | 'withholdSecrets' | 'hostEnvironment' | 'artifactsDirectory' | 'policy' | 'processRunner' | 'lanes' | 'versionPath' | 'waitUntil' | 'now' | 'sleep' | 'onProgress' | 'caseDeadline'> & {
+type E2eSuiteOptions = Pick<RunOptions, 'fetcher' | 'launcher' | 'stepTimeoutMs' | 'root' | 'signal' | 'withholdSecrets' | 'hostEnvironment' | 'artifactsDirectory' | 'policy' | 'processRunner' | 'lanes' | 'versionPath' | 'waitUntil' | 'now' | 'sleep' | 'onProgress' | 'caseDeadline' | 'commandCache'> & {
   report?: (report: E2eReport) => void | Promise<void>;
   select?: (entry: CaseFile) => boolean;
   runAll?: boolean;
@@ -209,7 +209,7 @@ export const e2eSuite = (cases: readonly CaseFile[], token: string, options: E2e
     const suspendedPreviews = applicationSuspendedCases(selected, probed.previewsServed);
     const pendingCases = pendingUnder([...contractPendingCases(options.contract, candidate?.pendingOutcomes), ...suspended, ...suspendedPreviews], policy);
     const report = await runCases(selected, { url, token, environment: 'uat', runId: candidate ? `rc-${candidate.id}` : undefined, fetcher: options.fetcher, launcher: options.launcher, stepTimeoutMs: options.stepTimeoutMs,
-      root: options.root, retries: releaseRetries, waitUntil: options.waitUntil ?? (options.now ?? Date.now)() + releaseWaitBudgetMs, now: options.now, sleep: options.sleep, stopOnRequiredFailure: !options.runAll, signal: options.signal, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, pendingCases, policy, processRunner: options.processRunner, lanes: options.lanes, versionPath: options.versionPath, caseDeadline: options.caseDeadline, onProgress: options.onProgress });
+      root: options.root, retries: releaseRetries, waitUntil: options.waitUntil ?? (options.now ?? Date.now)() + releaseWaitBudgetMs, now: options.now, sleep: options.sleep, stopOnRequiredFailure: !options.runAll, signal: options.signal, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, pendingCases, policy, processRunner: options.processRunner, lanes: options.lanes, versionPath: options.versionPath, caseDeadline: options.caseDeadline, commandCache: options.commandCache, onProgress: options.onProgress });
     if (suspended.length) report.suspendedDeliveries = { cases: suspended, merger: probed.merger, repositoryWired: probed.repositoryWired };
     if (suspendedPreviews.length) report.suspendedPreviews = { cases: suspendedPreviews };
     if (!options.signal && probed.merger === 'unreadable') report.deliveryProbe = 'unreadable';

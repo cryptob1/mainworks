@@ -374,9 +374,11 @@ function boundCases(record: Pick<GateRecord, 'merges'>, landings: readonly Serve
     const item = landing.item;
     if (!item) return [];
     const bound = (proof: string) => ({ id: proof.slice(4), item: item.key });
-    // GY-5786: beside the cases its criteria bind, a landing owes the e2e cases its Builder check deferred to its merge trial.
-    return [...item.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:')).map(bound)),
-      ...(item.passedTrialCheck?.deferred ?? []).filter(proof => proof.startsWith('e2e:')).map(bound)];
+    // GY-5786: beside the cases its criteria bind, a landing owes the e2e cases its Builder check deferred for that head to its merge trial.
+    const deferred = item.passedTrialCheck && (!item.candidate?.sha || item.passedTrialCheck.head === item.candidate.sha)
+      ? (item.passedTrialCheck.deferred ?? []).filter(proof => proof.startsWith('e2e:')).map(bound)
+      : [];
+    return [...item.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:')).map(bound)), ...deferred];
   });
 }
 

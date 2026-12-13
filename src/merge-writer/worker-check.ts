@@ -7,7 +7,8 @@
 // GY-5609: a pass is what the build gate wants on the submitted head; the check also runs the release cases the head reaches.
 import { posix } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
-import { parseCase } from '../e2e/case.js';
+import { loadCaseFromGit, parseCase } from '../e2e/case.js';
+import { countCaseSteps } from '../e2e/runner.js';
 import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
@@ -28,6 +29,8 @@ export interface BuilderTrialResult {
   deferred?: string[];
   /** GY-5786: each case that failed and passed on its retry inside this check, with the step that failed: flaky, so no failure. */
   flaky?: string[];
+  /** GY-5786: total defined steps vs distinct independent commands across all selected e2e cases of this check. */
+  steps?: { defined: number; distinct: number };
 }
 
 /** The head's own changes since it left the base branch: a check that selects its files selects them as the trial would. */
@@ -214,12 +217,16 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   };
   try {
     const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());
+    // GY-5609: beside the item's own cases, the release cases its change reaches.
+    const e2eProofs = [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])];
+    const git = (args: readonly string[]) => defaultChildRun('git', ['-C', root, ...args]);
+    const selectedCases = (await Promise.all(e2eProofs.map(proof => loadCaseFromGit(git, head, `e2e/cases/${proof.slice(4)}.json`).catch(() => null)))).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    const steps = selectedCases.length ? countCaseSteps(selectedCases) : undefined;
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
       root, base: input.base, mergeSha: head, baseTip, changedFiles, caches: 'results', timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
       hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, caseDeadline, ahead, yieldHost, attribute: false,
-      // GY-5609: beside the item's own cases, the release cases its change reaches.
-      proofs, e2eProofs: [...new Set([...e2eProofsOf(work), ...(await reachedReleaseCases(root, head, changedFiles)).map(id => `e2e:${id}`)])], checkProofs: checkProofsOf(work), proofFiles: [],
+      proofs, e2eProofs, checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });
     const e2e = run.e2e ?? [], deferred = e2e.filter(entry => entry.deferred).map(entry => entry.proof), flaky = e2e.filter(entry => entry.flaky).map(entry => `e2e case ${entry.case}: ${entry.failingStep}`);
@@ -237,7 +244,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     // A missing or unexecuted required check, or a failed build, has no check key, so it always fails even when its name appears known red.
     const known = failures.some(failure => failure.check) ? await knownRedOnMain(root) : new Set<string>();
     const alreadyRed = failures.filter(failure => known.has(failure.check)), remaining = failures.filter(failure => !known.has(failure.check)).map(failure => failure.text);
-    return { head, host, passed: remaining.length === 0, failures: remaining, ...(deferred.length ? { deferred } : {}), ...(flaky.length ? { flaky } : {}),
+    return { head, host, passed: remaining.length === 0, failures: remaining, ...(deferred.length ? { deferred } : {}), ...(flaky.length ? { flaky } : {}), ...(steps?.defined ? { steps } : {}),
       output: alreadyRed.length ? [run.logTail.trimEnd(), ...alreadyRed.map(failure => `already red on main: ${failure.text}`)].filter(Boolean).join('\n') : run.logTail };
   } catch (error) { throw input.signal?.aborted ? input.signal.reason : error; } finally { held?.release(); }
 }

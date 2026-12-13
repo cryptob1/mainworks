@@ -26,12 +26,14 @@ export function projectCaseSuite(root: string, token: string, options: { fetcher
   waitUntil?: number;
   /** GY-5786: the epoch time after which no case starts (a Builder's budgeted check leaves the rest to the merge trial). */
   caseDeadline?: number;
+  /** GY-5786: shared across groups of one Builder check so identical independent command steps run once. */
+  commandCache?: import('./e2e/runner.js').CommandCache;
   onProgress?: (line: string) => void } = {}) {
   return {
     name: 'e2e',
     run: async (url: string, candidate: { id: string; pendingOutcomes?: readonly string[] } | null) => {
       const suite = e2eSuite(options.cases ? [...options.cases] : await loadCases(root), token, { fetcher: options.fetcher, launcher: options.launcher, stepTimeoutMs: options.stepTimeoutMs, root, report: options.report, signal: options.signal,
-        select: options.select ?? (entry => entry.definition.required || entry.definition.target === 'uat'), runAll: true, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, contract: options.contract, processRunner: options.processRunner, lanes: options.lanes, versionPath: options.versionPath, waitUntil: options.waitUntil, caseDeadline: options.caseDeadline, onProgress: options.onProgress });
+        select: options.select ?? (entry => entry.definition.required || entry.definition.target === 'uat'), runAll: true, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, contract: options.contract, processRunner: options.processRunner, lanes: options.lanes, versionPath: options.versionPath, waitUntil: options.waitUntil, caseDeadline: options.caseDeadline, commandCache: options.commandCache, onProgress: options.onProgress });
       return suite.run(url, candidate);
     },
   };
