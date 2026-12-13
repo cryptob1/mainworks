@@ -16,7 +16,7 @@ test('unit:secrets-scan-in-trial — the trial secret scan uses the pinned gitle
   assert.equal(gitleaksSha256.length, 64);
 });
 
-test('unit:gitleaksignore-test-fixtures-only: every ignored finding is a fake credential in a test file', async () => {
+test('unit:gitleaksignore-test-fixtures-only — every ignored finding is a fake credential in a test file', async () => {
   const entries = (await readFile('.github/gitleaksignore.txt', 'utf8')).split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   assert.ok(entries.length > 0);
   for (const entry of entries) {
