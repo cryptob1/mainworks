@@ -41,6 +41,8 @@ export const stepFailureKey = (step: string) => `step-failure:${step}`;
 export const herdrSnapshotKey = 'herdr:snapshot';
 const stuckStepBoundMs = 10 * 60_000;
 const runningSteps = new WeakMap<DaemonState, Map<CycleStep, { startedAt: number; stuck?: NodeJS.Timeout }>>();
+/** GY-5882: whether a step's work is still running from a cycle that ended without it (its step ran past its timeout): the loop has made no progress a watchdog could be told of. */
+export const stepStillRunning = (state: DaemonState) => (runningSteps.get(state)?.size ?? 0) > 0;
 /** Standing step-failure and still-running lines on the cursor, newest first. */
 export const standingStepFailures = (state: Pick<DaemonState, 'actions'>) =>
   Object.entries(state.actions).filter(([key, action]) => (key.startsWith('step-failure:') || key.startsWith('step-running:')) && action.state === 'failed')

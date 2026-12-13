@@ -69,6 +69,14 @@ const cycleFailureSchema = z.object({
     reason: z.string().max(1000),
     /** The delay chosen before the next cycle, and when that cycle is due. */
     delayMs: z.number().int().min(0), nextAt: z.string(),
+    /**
+     * GY-5882: the supervisor unit the loop ran under and the release it had loaded when it failed, and for the
+     * snapshot step the wait it ended in (`snapshotWaitSource`, or the step still running). A watchdog event in
+     * the journal is read against the exact unit and revision; each is null when unknown.
+     */
+    unit: z.string().max(200).nullable().default(null),
+    revision: z.string().max(40).nullable().default(null),
+    wait: z.string().max(100).nullable().default(null),
   }).strict().nullable().default(null),
   /** Unhandled rejections and uncaught exceptions the process caught and survived. */
   unhandled: z.number().int().min(0).default(0),
