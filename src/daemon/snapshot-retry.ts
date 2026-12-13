@@ -17,7 +17,7 @@ export function snapshotWaitSource(error: unknown): SnapshotWait | null {
   const text = error instanceof Error ? error.message : String(error);
   if (name === 'TimeoutError' || name === 'AbortError' || /aborted due to timeout|timed out/i.test(text)) return 'snapshot read timeout';
   if (code === '57014' || /statement timeout|canceling statement/i.test(text)) return 'database statement timeout';
-  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|fetch failed|socket hang up/i.test(text)) return 'control plane connection';
+  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up/i.test(text)) return 'control plane connection';
   if (/deadlock|lock timeout|lock not available/i.test(text)) return 'database lock';
   return null;
 }

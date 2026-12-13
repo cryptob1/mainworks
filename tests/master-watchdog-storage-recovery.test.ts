@@ -14,10 +14,12 @@ import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixt
 import { retriedSnapshot, type DaemonEffects } from '../src/daemon/effects.js';
 import { cycleFailureIncident } from '../src/daemon/liveness.js';
 import { runDaemon } from '../src/daemon/run.js';
+import { snapshotWaitSource } from '../src/daemon/snapshot-retry.js';
 import { stepStillRunning } from '../src/daemon/cycle.js';
 import { deployUnitText, loopRestartSeconds, loopUnitText, loopWatchdogSeconds } from '../src/install/loop-unit-files.js';
 import { alignLoopUnit } from '../src/install/loop-unit.js';
-import { loopSnapshotTimeoutMs } from '../src/cli/master/loop.js';
+import { alignOwnUnitAtStart, loopSnapshotTimeoutMs } from '../src/cli/master/loop.js';
+import type { LoopUnitInput } from '../src/install/loop-unit.js';
 import { MERGE_PROTOCOL } from '../src/protocol-version.js';
 import { coordinationViewHeader } from '../src/server/work-view.js';
 import { loopPresenceHeader } from '../src/model/loop-presence.js';
@@ -88,6 +90,16 @@ test(`unit:${label} — an upgrade reconciles a loop unit and deploy unit writte
   assert.equal(await readFile(join(unitDirectory, input.unit), 'utf8'), loopUnitText(input), 'the installed loop unit gains LimitCORE=0');
   assert.equal(await readFile(join(unitDirectory, 'mainworks-deploy-owner-project.service'), 'utf8'), deployUnitText(input), 'the deploy unit is reconciled too');
   assert.equal((await alignLoopUnit(input, { ...host, run: () => { throw new Error('a current unit must not be rewritten or reloaded'); } })).wrote, 'unchanged', 'a second alignment finds both current and runs nothing');
+});
+
+test(`unit:${label} — the loop brings its own units up to date at start only under its own unit, and a supervisor that refuses is logged, never a failed start`, async () => {
+  const input: LoopUnitInput = { root: '/home/op/repo', cliPath: '/home/op/repo/bin/mainworks.mjs', repository: 'owner/repo', intervalSeconds: 20 };
+  const aligned: LoopUnitInput[] = [];
+  const align = async (own: LoopUnitInput): Promise<{ wrote: 'unchanged'; reason: null; unitPath: string }> => { aligned.push(own); throw new Error('systemctl --user refused'); };
+  await alignOwnUnitAtStart(input, null, align);
+  assert.equal(aligned.length, 0, 'a loop started by hand touches no unit');
+  await alignOwnUnitAtStart(input, 'mainworks-master-cortex.service', align);
+  assert.deepEqual(aligned, [input], 'a loop under its unit aligns that unit and the deploy unit beside it with its checkout, launcher, repository and interval; the refusal above was logged, not thrown');
 });
 
 // ---- The loop's snapshot wait: one bounded read, recorded -------------------------------------------
@@ -194,6 +206,9 @@ test(`unit:${label} — a read that failed fast is still retried once, and the w
   assert.equal(await waits(new Error('fetch failed')), 'control plane connection');
   assert.equal(await waits(new Error('{"error":"deadlock detected"}')), 'database lock');
   assert.equal(await waits(new Error('work-snapshot answered 503')), null, 'an error that names no wait is not given one');
+  assert.equal(snapshotWaitSource(new Error('connect ETIMEDOUT 10.0.0.1:443')), 'control plane connection', 'a connect timeout is the plane not answering, not the read running out its bound');
+  assert.equal(snapshotWaitSource('The operation was aborted due to timeout'), 'snapshot read timeout', 'a rejection that is not an Error is read too');
+  for (const absent of [undefined, null, '', new Error('')]) assert.equal(snapshotWaitSource(absent), null, 'no error names no wait');
   assert.ok(loopSnapshotTimeoutMs < 30_000, 'the loop\'s own bound is shorter than the 30 s a masterApi call otherwise waits');
 });
 
@@ -257,7 +272,7 @@ test(`integration:${label} — a real master whose snapshot never answers is end
     } finally { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await ended; }
     await delay(restartMs);
   }
-  assert.deepEqual((await readdir(checkout)).sort(), ['core.424242'], 'three watchdog restarts wrote no core into the checkout');
+  assert.deepEqual((await readdir(checkout)).filter(name => /^core/.test(name)), ['core.424242'], 'three watchdog restarts wrote no core into the checkout');
   assert.equal((await stat(earlier)).mtimeMs, earlierMtime, 'and left the earlier dump where it was');
   assert.deepEqual(await readFile(earlier), bytes);
   record(`a hung master was ended by its watchdog and restarted 3 times (${windowMs} ms windows): 0 core bytes written; one core per restart was about ${Math.round(residentKb / 1024)} MB, the loop's resident memory`);

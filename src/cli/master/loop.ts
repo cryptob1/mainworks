@@ -33,7 +33,7 @@ import { heavyJobBudget, heavyJobsDirectory, hostsWithSlots, joinHostHeavyBudget
 import { lastHostFallbacks } from '../../merge-writer/trial-run.js';
 import { recordLoopOwner } from '../../check-in-author.js';
 import { runSlackBridge, syncSlackSetup } from '../../master/slack.js';
-import { alignLoopUnit, detectLoopSupervisorUnit, ensureLoginHomeService } from '../../install/loop-unit.js';
+import { alignLoopUnit, detectLoopSupervisorUnit, ensureLoginHomeService, type LoopUnitInput } from '../../install/loop-unit.js';
 import { deployLines, promoteApproved } from '../../deploy-commands.js';
 import { leadFlowRead } from '../../daemon/outcome-alarm.js';
 
@@ -47,6 +47,17 @@ import { leadFlowRead } from '../../daemon/outcome-alarm.js';
  * left to the watchdog.
  */
 export const loopSnapshotTimeoutMs = 20_000;
+
+/**
+ * GY-5882: a loop that runs under its own supervisor unit brings that unit and the deploy unit beside it up to
+ * date at every start, the way `master init` and `master recover` write them. An install that upgraded past their
+ * core bound gets it without a command: the restart after this one starts under `LimitCORE=0`. A loop started by
+ * hand touches nothing, and a supervisor that refuses is logged, never a failed start.
+ */
+export async function alignOwnUnitAtStart(input: LoopUnitInput, under: string | null = detectLoopSupervisorUnit(), align: typeof alignLoopUnit = alignLoopUnit) {
+  if (!under) return;
+  await align(input).catch(error => console.error(`[mainworks-master] its own unit was not brought up to date: ${error instanceof Error ? error.message : String(error)}`));
+}
 
 /** The Herdr server the loop names on each read (GY-1511): the instance its herdr calls target, its host, whether it last answered, and the master's pane (GY-3211). */
 const loopHerdrReport = (host: string | null, master: string | null = null) => encodeLoopPanes({ configHome: herdrTarget()?.configHome ?? null, session: herdrTarget()?.session ?? null, host, running: herdrServerSeen(), master });
@@ -71,11 +82,7 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     joinHostHeavyBudget(master.repository);
     // GY-5056: ensure the local login-home lease service is installed and running on upgrade/start.
     if (!values.once) await ensureLoginHomeService({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: master.run.intervalSeconds }).catch(() => {});
-    // GY-5882: a loop running under its own unit brings that unit and the deploy unit beside it up to date at
-    // every start, the way `master init` and `master recover` write them. An install that upgraded past their core
-    // bound gets it without a command: the restart after this one starts under `LimitCORE=0`.
-    if (!values.once && detectLoopSupervisorUnit()) await alignLoopUnit({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: master.run.intervalSeconds })
-      .catch(error => console.error(`[mainworks-master] its own unit was not brought up to date: ${error instanceof Error ? error.message : String(error)}`));
+    if (!values.once) await alignOwnUnitAtStart({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: master.run.intervalSeconds });
     const state = await readDaemonState(root, master);
     // The deploy unit pins new tips while this loop still runs from its own pin; it keeps the one recorded here.
     try { recordRunningPin(installDirectory(installIdFor(master.repository))); } catch { /* no install directory: no pin to keep */ }
