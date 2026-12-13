@@ -193,6 +193,8 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       const track = (work: Promise<void>) => { running.add(work); void work.finally(() => running.delete(work)); };
       // A slot the sweep grew onto goes back the moment a Builder check waits or the release check runs: its part stops and its cases wait for a held slot.
       const yielding = new Set<AbortController>();
+      // GY-5870: the build machine whose slot handed each part back, where one did.
+      const handed = new Map<string, string>();
       const watchYields = () => {
         if (watching || !sweep.yielding) return;
         let asking = false;
@@ -211,7 +213,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
         const [group] = parts.splice(at, 1), part = ++index;
         try { ran.push(await remoteRun(host, part, group!, signal)); return true; }
         catch (error) {
-          if (signal?.aborted || sweep.stop?.aborted) { parts.unshift(group!); return false; }
+          if (signal?.aborted || sweep.stop?.aborted) { parts.unshift(group!); for (const proof of group!) handed.set(proof, host.name); return false; }
           if (error instanceof HostDroppedError) { dropped.add(host.name); left.push(...group!); return false; }
           // GY-5870: a part whose run timed out gave none of its cases a verdict: each is named as never ran, the timeout staying with the part's host.
           if (timedOut(error)) { ran.push(shard(host.name, group!, neverRanRun(group!, `part ${part} on ${host.name}: ${message(error)}`))); return true; }
@@ -262,14 +264,20 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       // The cases no build-machine part may take (Docker, nested confinement, a named environment) and a part a dropped host left run as
       // one whole trial on the held build machine, on its slot; only when no build machine is left do they run here, as a dropped shard
       // does. A part past the deadline is not started; a superseded sweep starts nothing more.
-      // GY-5870: such a part is not dropped either: each of its cases is named as never ran, on no host, and the rerun or a later sweep runs it.
+      // GY-5870: such a part is not dropped either: each of its cases is named as never ran, on no host and naming the machine whose slot handed it
+      // back where one did, and the rerun or a later sweep runs it.
       const past = !sweep.stop?.aborted && reads.now() >= deadline, unstarted = past ? parts.flat() : [];
       const rest = sweep.stop?.aborted ? [] : [...here, ...left, ...(past ? [] : parts.flat())];
       const home = rest.length ? await settle() : undefined;
       const after = !rest.length ? [] : home ? [shard(home.name, rest, await runHere(rest, sweep.host))]
         : await Promise.all(lanesOf(rest).map(async group => shard('local', group, await runHere(group))));
       const all = [...ran, ...after];
-      if (unstarted.length) all.push({ ...shard('none', unstarted, neverRanRun(unstarted, 'the sweep reached its deadline before any slot started its part')), ms: 0 });
+      const unstartedBy = new Map<string, string[]>();
+      for (const proof of unstarted) {
+        const why = handed.has(proof) ? `${handed.get(proof)} handed its part back and no slot restarted it before the sweep's deadline` : 'the sweep reached its deadline before any slot started its part';
+        unstartedBy.set(why, [...unstartedBy.get(why) ?? [], proof]);
+      }
+      for (const [why, group] of unstartedBy) all.push({ ...shard('none', group, neverRanRun(group, why)), ms: 0 });
       return { failed: [...new Set(all.flatMap(entry => entry.failed))], passed: all.flatMap(entry => entry.passed ?? []), outputs: Object.assign({}, ...all.map(entry => entry.outputs)),
         loads: Object.assign({}, ...all.map(entry => entry.loads ?? {})), details: joinDetails(all), shards: all.filter(entry => entry.cases).map(({ host, cases, ms }) => ({ host, cases, ms })) };
     }

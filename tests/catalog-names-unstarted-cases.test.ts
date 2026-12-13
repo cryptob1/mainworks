@@ -20,6 +20,7 @@ const own = 'e2e:catalog-names-unstarted-cases';
 const build = 'gy-compute@build-a', repository = 'owner/project', verified = 'b'.repeat(40), since = 'a'.repeat(40);
 const timedOut = `The trial timed out during its tests after ${Math.round(gateLimitMs / 1000)}s`;
 const deadlinePassed = 'the sweep reached its deadline before any slot started its part';
+const handedBack = `${build} handed its part back and no slot restarted it before the sweep's deadline`;
 /** Eight roaming cases of equal weight deal into three parts; a-fails sorts first, so it is in the part the held slot starts. */
 const eight = ['a-fails', ...Array.from({ length: 7 }, (_, index) => `case-${index + 1}`)];
 /** Four roaming cases of equal weight deal into two parts of two. */
@@ -149,7 +150,8 @@ test(`${own} — a part an extra slot handed back that no slot restarted by the 
     assert.deepEqual(await run, ['e2e:a-fails']);
     assert.deepEqual(line.parts.map(part => [part.part, part.cases]), [[1, firstPart], [2, secondPart]], 'the handed-back part never started again');
     assert.deepEqual(line.filed.map(item => item.key), ['diagnostic:e2e:a-fails']);
-    assert.deepEqual(neverRanOf(record.diagnosticsRun!, deadlinePassed).sort(), secondPart);
+    assert.deepEqual(neverRanOf(record.diagnosticsRun!, handedBack).sort(), secondPart, 'named with the machine whose slot handed the part back');
+    assert.deepEqual(record.diagnosticsRun!.shards?.map(shard => [shard.host, shard.cases]), [[build, 2], ['none', 2]], 'the part that ran and the part no host restarted are both on record');
     assert.deepEqual(record.flakes ?? [], []);
     assert.equal(record.diagnosticsRun!.passedOnRerun, undefined, 'a rerun that never started them passes none');
   } finally { line.restore(); }
