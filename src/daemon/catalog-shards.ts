@@ -21,13 +21,13 @@ export const caseDetails = (entries: readonly TrialE2eCase[]): Record<string, st
   Object.fromEntries(entries.filter(entry => entry.failingStep).map(entry => [entry.proof, entry.failingStep!]));
 export const caseOutputs = (entries: readonly TrialE2eCase[]): Record<string, string[]> =>
   Object.fromEntries(entries.filter(entry => entry.output?.length).map(entry => [entry.proof, entry.output!.slice(-outputLines)]));
+/** The most of a part's context a never-ran entry keeps: the timeout's own words come first, the files still running last. */
+const contextBound = 300;
 /**
  * GY-5870: `cases` as never ran, each once: a part no slot started by the sweep's deadline, or one whose whole run ended with no verdict for any of
  * them. The inconclusive path (GY-5808, GY-5853) files nothing for such a case and the rerun or a later sweep runs it; `why` keeps its part's context.
  */
 export const neverRanRun = (cases: readonly string[], why: string): CatalogRun => ({ failed: [...cases], details: Object.fromEntries(cases.map(proof => [proof, `${neverRanStep()}: ${why.slice(0, contextBound)}`])), outputs: {} });
-/** The most of a part's context a never-ran entry keeps: the timeout's own words come first, the files still running last. */
-const contextBound = 300;
 /** GY-5870: whether a catalog run ended at its own deadline, so none of its cases got a verdict; such a timeout is the host's, not a failing case. */
 const timedOut = (error: unknown) => (error as { timedOut?: unknown }).timedOut === true;
 
