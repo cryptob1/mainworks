@@ -49,6 +49,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 
 - A compute machine lends Mainworks its CPU and nothing else.
 - Batch gate trials and worker checks send it test shards first, falling back to the coordinator only when none is ready.
+- A Builder check whose take loses its database returns to the queue; concurrent newer heads revalidate before replacing, keeping only the newest valid head.
 - Add one with `mainworks host add you@HOST` in a terminal. It asks for that machine's sudo password once.
 - It creates the unprivileged `gy-compute` user (no sudo, not in the docker group) with rootless Docker.
 - It limits this machine's SSH key there to `mainworks-host-shim`: no shell.
