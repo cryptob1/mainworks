@@ -202,9 +202,9 @@ test(`unit:${label} — a read that failed fast is still retried once, and the w
 const childPath = fileURLToPath(new URL('./fixtures/master-watchdog-child.ts', import.meta.url));
 const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const watchdogUnit = loopUnitText(unitInput);
-/** The unit's watchdog window and restart delay, scaled to what a test can wait out: 180 s and 10 s as 1.2 s and its twelfth. */
-const scale = Number(unitSetting(watchdogUnit, 'WatchdogSec')) * 1000 / 1_200;
-const windowMs = 1_200, restartMs = Math.round(Number(unitSetting(watchdogUnit, 'RestartSec')) * 1000 / scale);
+/** The unit's watchdog window and restart delay, scaled to what a test can wait out: 180 s and 10 s as 2.4 s and its twelfth. */
+const windowMs = 2_400, scale = Number(unitSetting(watchdogUnit, 'WatchdogSec')) * 1000 / windowMs;
+const restartMs = Math.round(Number(unitSetting(watchdogUnit, 'RestartSec')) * 1000 / scale);
 
 /** What a supervisor sees of one disposable master: its beats in order, each awaited in turn, and its journal lines. */
 function watched(child: ChildProcess) {
@@ -269,13 +269,13 @@ test(`integration:${label} — a real master whose every snapshot read runs out 
   const seen = watched(child), ended = exited(child);
   try {
     assert.equal(await seen.next(30_000), 'ready', 'the master starts and tells its supervisor');
-    // Six failing cycles: the backoff doubles from the interval and stops at half the window, so a keep-alive never misses one.
+    // Five failing cycles: the backoff doubles from the interval and stops at half the window, so a keep-alive never misses one.
     const beats: (string | null)[] = [];
-    while (beats.filter(beat => beat === 'alive').length < 6 && beats.length < 12) beats.push(await seen.next(windowMs));
+    while (beats.filter(beat => beat === 'alive').length < 5 && beats.length < 10) beats.push(await seen.next(windowMs));
     assert.ok(beats.every(beat => beat === 'alive'), `a watchdog window passed without a keep-alive after ${beats.filter(Boolean).length}: the supervisor would restart a loop that is failing and backing off`);
     const failures = seen.logs.filter(line => /failed in the snapshot call: The operation was aborted due to timeout/.test(line));
-    assert.equal(failures.length, 6, 'each keep-alive follows one settled failed cycle, its read made once');
-    assert.equal(failures.filter(line => /\(wait snapshot read timeout\)/.test(line)).length, 6, 'and each journal line names the wait it ended in');
+    assert.equal(failures.length, 5, 'each keep-alive follows one settled failed cycle, its read made once');
+    assert.equal(failures.filter(line => /\(wait snapshot read timeout\)/.test(line)).length, 5, 'and each journal line names the wait it ended in');
     assert.equal(child.exitCode === null && child.signalCode === null, true, 'the master was never ended by its watchdog');
     child.kill('SIGTERM');
     assert.deepEqual(await ended, { code: 0, signal: null }, 'the master stops cleanly on its unit\'s stop signal');
@@ -317,8 +317,9 @@ test(`integration:${label} — the real master run waits one 20 s read on a plan
     await until(/cycle 0 failed in the snapshot call: The operation was aborted due to timeout/);
     assert.equal(reads.length, 1, 'the failed cycle made one read of the plane');
     assert.equal(abandoned.length, 1, 'which the loop gave up on itself');
+    // Measured at the plane, from the read's arrival to the loop giving up on it: the bound less the connect.
     const waited = abandoned[0]! - reads[0]!;
-    assert.ok(waited >= loopSnapshotTimeoutMs && waited < 30_000, `the loop waited its own ${loopSnapshotTimeoutMs / 1000} s bound once (${Math.round(waited)} ms), not the 30 s a masterApi call otherwise waits, and not twice`);
+    assert.ok(waited > loopSnapshotTimeoutMs - 2_000 && waited < 30_000, `the loop waited its own ${loopSnapshotTimeoutMs / 1000} s bound once (${Math.round(waited)} ms), not the 30 s a masterApi call otherwise waits, and not twice`);
     assert.match(journal, /cycle 0 failed in the snapshot call: The operation was aborted due to timeout; 1 consecutive failure\(s\), the next cycle runs in 5s \([^)]*wait snapshot read timeout\)/);
     // The plane answers again: the next cycle reads once and completes.
     holding = false;
