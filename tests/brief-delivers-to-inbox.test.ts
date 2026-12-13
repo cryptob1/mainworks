@@ -2,7 +2,7 @@ import { loopEffects } from './helpers/loop-fixture.js';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -354,4 +354,34 @@ test('unit:tests/brief-delivers-to-inbox.test.ts — an unresolved target root, 
   assert.equal((await inboxFiles(refusedRoot)).length, 1, 'only B receives the exact bytes before B refuses the message');
   assert.deepEqual(await inboxFiles(alpha.root), [], 'the source checkout still receives no file');
   assert.equal(alphaStub.posts.length, 0, 'no failure falls back to A\'s control plane');
+
+  // 4. B's install record is unreadable (or has no URL): never fall back to A's MAINWORKS_URL.
+  const noUrlRoot = await temporaryDirectory('beta-no-url-repo', scratch);
+  await gitRepo({ root: noUrlRoot, files: { 'README.md': 'Beta no url.\n' } });
+  const noUrl = await newInstall(configHome, 'owner-beta-no-url', 'owner/beta-no-url');
+  await writeFile(join(noUrl.dir, 'install.json'), '{not-json\n');
+  await recordComposeRoot(noUrl.dir, noUrlRoot);
+  const noUrlRun = await runCli(['brief', 'docs/plan.md', '--install', 'owner-beta-no-url'], { cwd: alpha.root, env });
+  assert.notEqual(noUrlRun.status, 0, 'an unreadable or URL-less B record is refused');
+  assert.match(noUrlRun.stderr, /No control plane URL.*owner-beta-no-url/i, noUrlRun.stderr);
+  assert.deepEqual(await inboxFiles(noUrlRoot), [], 'B receives no file when its control plane URL is missing');
+  assert.deepEqual(await inboxFiles(alpha.root), [], 'A receives no file when B has no URL');
+  assert.equal(alphaStub.posts.length, 0, 'unreadable B record never falls back to A\'s control plane');
+
+  // 5. B has a recorded URL but no readable operator token: never fall back to A's MAINWORKS_TOKEN or MAINWORKS_TOKEN_FILE.
+  const noTokenRoot = await temporaryDirectory('beta-no-token-repo', scratch);
+  await gitRepo({ root: noTokenRoot, files: { 'README.md': 'Beta no token.\n' } });
+  const noToken = await newInstall(configHome, 'owner-beta-no-token', 'owner/beta-no-token');
+  await noToken.writeRecord(unusedStub.url);
+  await recordComposeRoot(noToken.dir, noTokenRoot);
+  const noTokenOperator = noToken.principals.find(p => p.role === 'admin' && p.sessionKind === 'human')!;
+  await rm(tokenFile(noToken.dir, noTokenOperator.id));
+  const envWithTokenFile = { ...env, MAINWORKS_TOKEN_FILE: tokenFile(alphaInstall.dir, alphaOperator.id) };
+  const noTokenRun = await runCli(['brief', 'docs/plan.md', '--install', 'owner-beta-no-token'], { cwd: alpha.root, env: envWithTokenFile });
+  assert.notEqual(noTokenRun.status, 0, 'a missing B operator token is refused');
+  assert.match(noTokenRun.stderr, /No operator credential.*owner-beta-no-token/i, noTokenRun.stderr);
+  assert.deepEqual(await inboxFiles(noTokenRoot), [], 'B receives no file when its operator token is missing');
+  assert.deepEqual(await inboxFiles(alpha.root), [], 'A receives no file when B has no operator token');
+  assert.equal(unusedStub.posts.length, 0, 'B\'s control plane receives no message with A\'s token');
+  assert.equal(alphaStub.posts.length, 0, 'missing B token never falls back to A\'s control plane');
 });

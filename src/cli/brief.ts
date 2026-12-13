@@ -86,24 +86,33 @@ export async function deliverBrief(file: string, options: { install?: string; cw
   const record = await readInstallRecord(directory).catch(() => null);
   const connection = !options.install ? await loadConnection(cwd).catch(() => null) : null;
   const installName = basename(directory);
-  // --install names the installation whose Lead must receive the brief, so its recorded connection
-  // and credential win over the calling session's (A's) MAINWORKS_URL and MAINWORKS_TOKEN.
+  // --install names the installation whose Lead must receive the brief, so only its recorded
+  // connection and credential may be used — never fall back to the calling session's env.
   const url = options.install
-    ? record?.url || setting('URL') || null
+    ? record?.url?.trim() || null
     : setting('URL') || record?.url || masterUrl || connection?.url || null;
-  if (!url) throw new Error(`No control plane URL found for ${installName}; set MAINWORKS_URL or run from the install's checkout`);
+  if (!url) {
+    throw new Error(options.install
+      ? `No control plane URL recorded for install ${installName} in ${join(directory, 'install.json')}`
+      : `No control plane URL found for ${installName}; set MAINWORKS_URL or run from the install's checkout`);
+  }
 
   const recordedToken = async () => {
     const admins = record?.principals.filter(principal => principal.role === 'admin') ?? [];
     const operator = admins.find(principal => principal.sessionKind === 'human')?.id ?? admins[0]?.id ?? `${installName}-operator`;
     return readToken(directory, operator).catch(() => null);
   };
-  let token: string | null = options.install ? await recordedToken() : null;
-  if (!token && setting('TOKEN')) token = setting('TOKEN')!.trim() || null;
-  if (!token && setting('TOKEN_FILE')) token = await readCredentialFile(setting('TOKEN_FILE')!);
-  if (!token && !options.install) token = await recordedToken();
-  if (!token && masterCredential) token = await readCredentialFile(masterCredential).catch(() => null);
-  if (!token) throw new Error(`No operator credential found in ${join(directory, 'tokens')}; set MAINWORKS_TOKEN or run mainworks install`);
+  let token: string | null = options.install ? await recordedToken() : setting('TOKEN')?.trim() || null;
+  if (!options.install) {
+    if (!token && setting('TOKEN_FILE')) token = await readCredentialFile(setting('TOKEN_FILE')!);
+    if (!token) token = await recordedToken();
+    if (!token && masterCredential) token = await readCredentialFile(masterCredential).catch(() => null);
+  }
+  if (!token) {
+    throw new Error(options.install
+      ? `No operator credential found for install ${installName} in ${join(directory, 'tokens')}; run mainworks install`
+      : `No operator credential found in ${join(directory, 'tokens')}; set MAINWORKS_TOKEN or run mainworks install`);
+  }
 
   // The Lead's harness allows Read of the repository's master inbox and denies the install
   // directory, so a brief saved beside the install was a file the Lead could never open (GY-5809).
