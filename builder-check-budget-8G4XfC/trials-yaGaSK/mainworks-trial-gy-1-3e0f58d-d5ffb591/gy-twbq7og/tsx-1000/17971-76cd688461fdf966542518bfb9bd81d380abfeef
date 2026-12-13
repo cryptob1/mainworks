@@ -1,0 +1,1 @@
+{"code":"const PRODUCT_NAME=\"Mainworks\";const COMMAND_NAME=PRODUCT_NAME.toLowerCase();export{COMMAND_NAME,PRODUCT_NAME};\n","warnings":[],"map":{"version":3,"mappings":"AACO,MAAM,aAAe,YAErB,MAAM,aAAe,aAAa,YAAY","names":[],"ignoreList":[],"sources":["/home/vish/code/graphyard/.mainworks/worktrees/GY-5882-3/src/model/product.ts"],"sourcesContent":[null]}}

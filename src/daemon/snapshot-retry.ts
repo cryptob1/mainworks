@@ -4,8 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 /** The pause before the one retry of a failed snapshot read: a second or so, jittered so loops never retry in step. */
 export const snapshotRetryDelayMs = (random: () => number = Math.random) => Math.round(500 + random() * 1000);
 
-/** What a failed snapshot step was waiting on, as far as its error says; null when it names no wait. */
-export type SnapshotWait = 'snapshot read timeout' | 'database statement timeout' | 'control plane connection' | 'database lock';
+/** What a failed snapshot read was waiting on, as far as its error says. */
+type SnapshotWait = 'snapshot read timeout' | 'database statement timeout' | 'control plane connection' | 'database lock';
 
 /**
  * GY-5882: which wait a failed read ended in. The loop's read is bounded by its own AbortSignal and

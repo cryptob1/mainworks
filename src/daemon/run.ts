@@ -323,7 +323,7 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
             unit: supervisorUnit, revision: state.release?.commit ?? null, stillRunning });
           const where = cycleFailureWhere(failure);
           failed.push({ cycle: failure.cycle, call: failure.call, reason: failure.reason, delayMs: failure.delayMs });
-          log(`[mainworks-master] cycle ${failure.cycle} failed in ${describeFailingCall(failure)}: ${failure.reason}${where ? ` (${where})` : ''}; ${state.failures.consecutive} consecutive failure(s), the next cycle runs in ${Math.round(failure.delayMs / 1000)}s`);
+          log(`[mainworks-master] cycle ${failure.cycle} failed in ${describeFailingCall(failure)}: ${failure.reason}; ${state.failures.consecutive} consecutive failure(s), the next cycle runs in ${Math.round(failure.delayMs / 1000)}s${where ? ` (${where})` : ''}`);
           wait = failure.delayMs;
           await noteControlPlane(state, { ...failure, answered: typeof (error as { status?: unknown })?.status === 'number' }, now(), effects.composeServer, log);
           if (state.controlPlane) await effects.persist(state).catch(() => {});

@@ -132,7 +132,7 @@ test(`integration:${label} — a read that runs out its bound is one bounded fai
     assert.deepEqual(beats, ['ready', 'alive'], 'a settled failure is the loop alive and backing off: the watchdog is told, not left to restart it');
     assert.deepEqual(state.failures.last, { cycle: 0, at: state.failures.last!.at, phase: 'cycle', call: 'snapshot', reason: 'The operation was aborted due to timeout', delayMs: 20_000, nextAt: state.failures.last!.nextAt,
       unit: 'mainworks-master-cortex.service', revision: loaded.commit, wait: 'snapshot read timeout' });
-    assert.ok(lines.includes('[mainworks-master] cycle 0 failed in the snapshot call: The operation was aborted due to timeout (unit mainworks-master-cortex.service, revision aaaaaaaaaaaa, wait snapshot read timeout); 1 consecutive failure(s), the next cycle runs in 20s'), lines.join('\n'));
+    assert.ok(lines.includes('[mainworks-master] cycle 0 failed in the snapshot call: The operation was aborted due to timeout; 1 consecutive failure(s), the next cycle runs in 20s (unit mainworks-master-cortex.service, revision aaaaaaaaaaaa, wait snapshot read timeout)'), lines.join('\n'));
     assert.equal(cycleFailureIncident({ ...state.failures, consecutive: 3 }),
       'The loop has failed 3 cycles in a row: The operation was aborted due to timeout (unit mainworks-master-cortex.service, revision aaaaaaaaaaaa, wait snapshot read timeout, phase snapshot)');
   } finally { t.mock.timers.reset(); }
@@ -166,7 +166,7 @@ test(`integration:${label} — a snapshot step that outlives its bound skips the
     assert.equal(reads, 1, 'no second read starts while the first is still running');
     assert.match(state.failures.last!.reason, /still running since .*; skipping it until it settles/, 'the next cycle was skipped, as the install\'s journal showed');
     assert.deepEqual(beats, ['ready', 'ready'], 'neither failure is progress: the supervisor\'s watchdog restarts such a loop within its window');
-    assert.ok(lines.some(line => /^\[mainworks-master\] cycle 1 failed in the cycle itself: The loop's snapshot step is still running since [^;]+; skipping it until it settles \(unit mainworks-master-hwd\.service, revision aaaaaaaaaaaa, wait snapshot step still running\); 2 consecutive failure\(s\), the next cycle runs in 40s$/.test(line)), lines.join('\n'));
+    assert.ok(lines.some(line => /^\[mainworks-master\] cycle 1 failed in the cycle itself: The loop's snapshot step is still running since [^;]+; skipping it until it settles; 2 consecutive failure\(s\), the next cycle runs in 40s \(unit mainworks-master-hwd\.service, revision aaaaaaaaaaaa, wait snapshot step still running\)$/.test(line)), lines.join('\n'));
     t.mock.timers.tick(10_000);
     await settle();
     assert.equal(stepStillRunning(state), false, 'the read settles, and the step is no longer running');
@@ -319,7 +319,7 @@ test(`integration:${label} — the real master run waits one 20 s read on a plan
     assert.equal(abandoned.length, 1, 'which the loop gave up on itself');
     const waited = abandoned[0]! - reads[0]!;
     assert.ok(waited >= loopSnapshotTimeoutMs && waited < 30_000, `the loop waited its own ${loopSnapshotTimeoutMs / 1000} s bound once (${Math.round(waited)} ms), not the 30 s a masterApi call otherwise waits, and not twice`);
-    assert.match(journal, /cycle 0 failed in the snapshot call: The operation was aborted due to timeout \([^)]*wait snapshot read timeout\); 1 consecutive failure\(s\), the next cycle runs in 5s/);
+    assert.match(journal, /cycle 0 failed in the snapshot call: The operation was aborted due to timeout; 1 consecutive failure\(s\), the next cycle runs in 5s \([^)]*wait snapshot read timeout\)/);
     // The plane answers again: the next cycle reads once and completes.
     holding = false;
     await until(/cycle 1 complete with 0 open and 0 action\(s\); recovered after 1 failed cycle\(s\)/);
