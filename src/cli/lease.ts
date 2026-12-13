@@ -142,9 +142,14 @@ export const leaseCommands = defineCommands([
   {
     name: 'unclaim',
     scope: 'work',
-    help: ['  unclaim GY-N EPOCH [REASON]   Release current lease, recording REASON as why the attempt ended'],
+    help: ['  unclaim GY-N EPOCH [REASON]   Release current lease, recording REASON as why the attempt ended',
+           '  unclaim GY-N EPOCH --not-started REASON',
+           '                                The same, for an attempt whose session found no machine with room: it counts as no attempt'],
     // GY-5028: an unclaim always records why the attempt ended, a default when no reason is given.
-    run: async (context, work) => context.print(await workMutation(context, work)('release', { epoch: Number(context.args[0]), cause: context.args.slice(1).join(' ').trim() || unclaimedWithoutReason })),
+    run: async (context, work) => {
+      const notStarted = context.args[1] === '--not-started', rest = notStarted ? context.args.slice(2) : context.args.slice(1);
+      context.print(await workMutation(context, work)('release', { epoch: Number(context.args[0]), ...(notStarted ? { notStarted: true as const } : {}), cause: rest.join(' ').trim() || unclaimedWithoutReason }));
+    },
   },
   {
     name: 'register',

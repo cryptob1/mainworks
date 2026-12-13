@@ -25,6 +25,8 @@ export interface PipelineTimeline {
   reworkRounds: number;
   /** Hand-offs to a master or operator: blocked reports, and requirements revisions of an item under way. */
   interventions: { blocked: number; requirements: number };
+  /** GY-5833: claims released as not started (no machine had room): their epochs were spent but they count as no attempt. */
+  notStarted?: number;
   /** GY-2963: the merge trial's current step and elapsed time, attached when the item's head is read in flight; never stored. */
   merge?: PipelineMerge | null;
 }
@@ -81,6 +83,13 @@ export function endAttempt(work: Work, epoch: number, end: NonNullable<PipelineA
   attempt.endedAt = new Date(Math.max(Date.parse(attempt.claimedAt), Number.isFinite(ended) ? ended : Date.parse(attempt.claimedAt))).toISOString();
   attempt.end = end;
   if (cause) attempt.cause = cause;
+}
+/** GY-5833: the open attempt of `epoch` never started, so it leaves the timeline and counts as no attempt; its claim and release stay in the event ledger. */
+export function dropAttempt(work: Work, epoch: number) {
+  const attempts = pipelineTimeline(work).attempts, open = attempts.findIndex(entry => entry.epoch === epoch && entry.endedAt === null);
+  if (open < 0) return;
+  attempts.splice(open, 1);
+  work.pipeline!.notStarted = (work.pipeline!.notStarted ?? 0) + 1;
 }
 /**
  * A lapsed lease ends its attempt at the lease's own deadline: the worker was entitled to run

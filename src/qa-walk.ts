@@ -5,10 +5,10 @@
 // that item with this deploy's sha.
 import type { Work } from './model/work.js';
 import { fileLoopFault } from './daemon/control-plane.js';
-import { defectGroups, parseQaJudgeAnswer, qaDefectItem, qaJudgePrompt, qaRepeatNote, type QaDefect } from './model/qa-walk.js';
+import { defectGroups, pagePaths, parseQaJudgeAnswer, qaDefectItem, qaJudgePrompt, qaRepeatNote, type QaDefect } from './model/qa-walk.js';
 
-/** `items`: the deployed items whose criteria the walk checks; `work`: the board, read for the open item of each key. */
-export interface QaWalkInput { sha: string; pages: string[]; items: Pick<Work, 'key' | 'title' | 'criteria'>[]; work: Work[] }
+/** `items`: the deployed items whose criteria the walk checks; `work`: the board, read for the open item of each key; `url`: a project's served app, walked instead of the dashboard (GY-5787). */
+export interface QaWalkInput { sha: string; pages: string[]; url?: string | null; items: Pick<Work, 'key' | 'title' | 'criteria'>[]; work: Work[] }
 export interface QaCapture { shots: { name: string; path: string }[]; defects: QaDefect[]; refused: string[] }
 export interface QaWalkPorts {
   url: string;
@@ -24,10 +24,10 @@ export async function runQaWalk(input: QaWalkInput, ports: QaWalkPorts) {
   const captured = await ports.capture(input.pages);
   if (!captured.shots.length) throw new Error('no page of the live dashboard was captured');
   const judged = input.items.length ? parseQaJudgeAnswer(await ports.judge(qaJudgePrompt({ url: ports.url, sha: input.sha, items: input.items, shots: captured.shots, defects: captured.defects })), captured.shots.map(shot => shot.name)) : [];
-  const groups = defectGroups([...captured.defects, ...judged]), filed: string[] = [], noted: string[] = [];
+  const groups = defectGroups([...captured.defects, ...judged]), paths = pagePaths(input.pages), filed: string[] = [], noted: string[] = [];
   for (const defects of groups) {
-    const item = qaDefectItem(defects, input.sha, ports.url);
-    const result = await fileLoopFault({ work: input.work, now: ports.now(), note: ports.note, createWork: ports.createWork }, item, qaRepeatNote(defects, input.sha), `${item.faultKey}:${input.sha}`, true);
+    const item = qaDefectItem(defects, input.sha, ports.url, paths);
+    const result = await fileLoopFault({ work: input.work, now: ports.now(), note: ports.note, createWork: ports.createWork }, item, qaRepeatNote(defects, input.sha, paths), `${item.faultKey}:${input.sha}`, true);
     if (result.action === 'noted') noted.push(result.item);
     if (result.action === 'filed' && result.item) filed.push(result.item);
   }

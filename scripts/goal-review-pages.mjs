@@ -10,6 +10,8 @@
 //
 //   node scripts/goal-review-pages.mjs --url URL --token-file FILE (--goal NAME | --explore) --pages goals,map [--viewports 1280x800,390x844] --out DIR
 //
+// GY-5787: a page given as route=path (a project's featureMap url) opens at URL + path, without the dashboard's sign-in.
+//
 // Prints one JSON object: {"shots": ["goal-review-goals-1280.png", …], "notes": {"goal-review-map-390.png": "scrolls 40 px sideways"}, "refused": ["POST /api/…"], "defects": [{route, symptom, detail, screenshot}]}
 //
 // GY-5651: the loading line a page is read on is scripts/qa-explore.mjs's: a line of the page's own, never a sentence
@@ -40,18 +42,19 @@ const shots = [], notes = {}, refused = [], defects = [];
 const browser = await launchBrowser();
 try {
   for (const viewport of viewports) {
-    for (const page of pages) {
+    for (const entry of pages) {
+      const [page, path] = entry.split(/=(.*)/s), address = path ? `${url}${path}` : `${url}/#${page}`;
       const context = await browser.newContext({ viewport });
       // Read-only: the walk reads the live dashboard and never changes it.
       await readOnly(context, refused);
       const tab = await context.newPage();
-      await tab.addInitScript(value => { localStorage.setItem('mainworks.theme', 'daylight'); localStorage.setItem('mainworks-token', value); }, token);
-      await tab.goto(`${url}/#${page}`);
+      if (!path) await tab.addInitScript(value => { localStorage.setItem('mainworks.theme', 'daylight'); localStorage.setItem('mainworks-token', value); }, token);
+      await tab.goto(address);
       // The QA walk waits once per page; a page already seen stuck is not waited on again at the next width.
       const stuck = defects.some(seen => seen.route === page && seen.symptom === 'stuck_loading');
       await (explore ? settle(tab, stuck ? 2_000 : 15_000, 1) : settle(tab));
       const name = `goal-review-${page}-${viewport.width}.png`;
-      if (explore) await explorePage(tab, { url, page, width: viewport.width, name, defects, refused });
+      if (explore) await explorePage(tab, { url, page, address: path ? address : undefined, width: viewport.width, name, defects, refused });
       if (page === 'goals' && goal) {
         await expandLists(tab);
         await tab.locator(`[data-goal="${goal.replace(/["\\]/g, '\\$&')}"]`).first().click({ timeout: 20_000 }).catch(() => {});

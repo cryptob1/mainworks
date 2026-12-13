@@ -670,7 +670,9 @@ process.exit(result.status ?? 1);
         allWork: items,
         observedAt: new Date().toISOString(),
         verificationMaps: async () => [],
-        startupMs: 3_000,
+        // Each session starts the real CLI through tsx, which takes seconds on a loaded trial machine; a no-room exit seen after
+        // the start watch is settled as launched, so the watch must outlast that start for the waiting states to be read.
+        startupMs: 15_000,
         prepare: async () => {
           if (rank >= 3) await new Promise(resolve => setTimeout(resolve, 600));
           return { epoch: 1, path: repo.root, branch: `mainworks/${item.key.toLowerCase()}-1`, base };
