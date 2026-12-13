@@ -16,7 +16,7 @@ import { cachedCasePasses, cachedPasses, caseResultKeysFromGit, recordCaseResult
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, takeHostLaneSlot, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, readyHost, computeLaneHosts, trialShardHosts, type HostReading, type PlacedHost } from './remote-shards.js';
+import { HostBusyError, HostDroppedError, HostGoneError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, readyHost, computeLaneHosts, trialShardHosts, type HostReading, type PlacedHost } from './remote-shards.js';
 import { TrialRepositoryImageError } from './repository-trial-image.js';
 import { startCheckServices } from '../compose-preview.js';
 import { containerWaitSteps, gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
@@ -325,7 +325,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           if (!hostable.length && !laned.length) return await finish(await here(runProofs));
           const [remote, local] = await Promise.all([
             !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
-              .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
+              .catch(error => { if (error instanceof HostGoneError) throw error; log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
             here(stay),
           ]);
           // Local-only cases stay off the lanes; smoke runs after them, so one served head at a time.
