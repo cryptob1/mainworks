@@ -265,7 +265,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       const after = !rest.length ? [] : home ? [shard(home.name, rest, await runHere(rest, sweep.host))]
         : await Promise.all(lanesOf(rest).map(async group => shard('local', group, await runHere(group))));
       const all = [...ran, ...after];
-      if (unstarted.length) all.push({ host: 'none', cases: unstarted.length, ...neverRanRun(unstarted, 'the sweep reached its deadline before any slot started its part') });
+      if (unstarted.length) all.push({ ...shard('none', unstarted, neverRanRun(unstarted, 'the sweep reached its deadline before any slot started its part')), ms: 0 });
       return { failed: [...new Set(all.flatMap(entry => entry.failed))], passed: all.flatMap(entry => entry.passed ?? []), outputs: Object.assign({}, ...all.map(entry => entry.outputs)),
         loads: Object.assign({}, ...all.map(entry => entry.loads ?? {})), details: joinDetails(all), shards: all.filter(entry => entry.cases).map(({ host, cases, ms }) => ({ host, cases, ms })) };
     }
