@@ -8,6 +8,7 @@ import { gateRecordPath, readGateRecord } from '../src/batch-gate.js';
 import { guideText } from '../src/guide.js';
 import { isReleaseRepository, mainworksRepository, mainworksUpstreamUrl, mainworksVerifiedRef, publishedVersion } from '../src/release.js';
 import { gateFixture, runGit } from './helpers/publish-tag-fixture.js';
+import { gitRepo } from './helpers/git-repo.js';
 
 // GY-5888: a verified Mainworks release reaches its advertised ref, refs/mainworks/verified, from whichever
 // official repository name the coordinator record carries, and a publication its records believe complete is
@@ -55,7 +56,7 @@ test(`${proof} — the batch gate publishes refs/mainworks/verified through the 
     assert.equal(record(f).published, commit);
     assert.equal(await f.reads.remoteVerifiedRef!(), commit, `${repository}: the remote reads back the verified SHA`);
     assert.ok(!pushes(f).some(call => call.args.some(arg => arg.includes(formerRef))), `${repository}: the original ref is never pushed`);
-      assert.equal(holds(f.origin, formerRef), false, `${repository}: the remote holds no original ref`);
+    assert.equal(holds(f.origin, formerRef), false, `${repository}: the remote holds no original ref`);
   }
   for (const repository of [`fork/${legacyName}`, 'fork/mainworks', `${mainworksRepository}-copy`, 'owner/other']) {
     const f = await gateFixture(repository, undefined, { verifiedRef: true });
@@ -87,7 +88,6 @@ test(`${proof} — a record that believes it published and a release tag recorde
   assert.equal(remoteRef(f), tip, 'the missing ref is caught up to the verified commit');
   assert.equal(runGit(f.origin, ['ls-remote', f.origin, mainworksVerifiedRef]), `${tip}\t${mainworksVerifiedRef}`, 'the exact-ref readback resolves the verified SHA');
   assert.equal(readbacks(f).length, 1, 'the remote is read back once');
-  assert.equal(await f.reads.remoteVerifiedRef!(), tip);
   assert.deepEqual(refPushes(f).map(call => call.args.at(-1)), [`${tip}:${mainworksVerifiedRef}`], 'the verified commit, pushed once');
   assert.equal(record(f).published, tip);
   assert.equal(pushes(f).length, 2, 'the tag is not pushed again');
@@ -95,47 +95,56 @@ test(`${proof} — a record that believes it published and a release tag recorde
 
   // Repeating the cycle pushes nothing; a restarted loop reads the ref back once more and still pushes nothing.
   for (let cycle = 0; cycle < 3; cycle++) await settled(f);
-  assert.equal(readbacks(f).length, 2, 'no further readback for the same verified commit');
+  assert.equal(readbacks(f).length, 1, 'repeated cycles read nothing more back for the same verified commit');
   f.restart();
   await settled(f); await settled(f);
-  assert.equal(readbacks(f).length, 3, 'a restarted loop reads the ref back once more');
+  assert.equal(readbacks(f).length, 2, 'a restarted loop reads the ref back once more');
   assert.equal(refPushes(f).length, 1, 'and pushes nothing: the remote already holds the verified commit');
-  assert.equal(await f.reads.remoteVerifiedRef!(), tip);
+  assert.equal(runGit(f.origin, ['ls-remote', f.origin, mainworksVerifiedRef]), `${tip}\t${mainworksVerifiedRef}`);
   assert.equal(holds(f.origin, formerRef), false, 'the original ref is never advanced');
   assert.ok(!pushes(f).some(call => call.args.some(arg => arg.includes(formerRef))));
 });
 
-test(`${proof} — a remote that refuses the verified ref is reported with its own words and retried each cycle, and the commit is recorded published only once the remote takes it`, { timeout: 180_000 }, async () => {
+test(`${proof} — a remote that cannot be read or refuses the verified ref is reported with its own words and retried each cycle, and the commit is recorded published only once the remote takes it`, { timeout: 180_000 }, async () => {
   const f = await gateFixture(formerRepository, undefined, { verifiedRef: true });
   await settled(f); await settled(f);
   const tip = await f.merge(); await settled(f); await settled(f);
   assert.equal(remoteRef(f), tip);
-  // The remote loses the ref, then cannot take it back: its ref directory refuses the write.
+  const key = 'batch-gate:verified-ref', line = () => f.cycle().state.actions[key];
   runGit(f.origin, ['update-ref', '-d', mainworksVerifiedRef]);
+  const before = refPushes(f).length;
+
+  // The remote cannot be read: the loop says so and pushes nothing.
+  f.restart();
+  const read = f.reads.remoteVerifiedRef!;
+  f.reads.remoteVerifiedRef = async () => { runGit(f.coordinator, ['ls-remote', join(f.origin, '..', 'nowhere.git'), mainworksVerifiedRef]); return null; };
+  await settled(f);
+  assert.equal(line()?.state, 'failed');
+  assert.match(line()!.detail, new RegExp(`^Could not publish the verified commit ${tip.slice(0, 12)} at ${mainworksVerifiedRef}: the remote could not be read: `));
+  assert.equal(refPushes(f).length, before, 'nothing is pushed to a remote that could not be read');
+  assert.equal(record(f).published, tip, 'and the record is left as it was');
+  f.reads.remoteVerifiedRef = read;
+
+  // The remote reads back but cannot take the write: its ref directory refuses it, and each cycle retries.
   const refs = join(f.origin, 'refs', 'mainworks');
   await chmod(refs, 0o555);
-  f.restart();
-  const before = refPushes(f).length;
   try {
     await settled(f);
-    const refused = f.cycle().state.actions['batch-gate:verified-ref'];
-    assert.equal(refused?.state, 'failed');
-    assert.match(refused!.detail, new RegExp(`^Could not publish the verified commit ${tip.slice(0, 12)} at ${mainworksVerifiedRef}`));
-    assert.match(refused!.detail, /Permission denied.*failed to update ref/s, "the failure carries the remote's own words");
+    assert.equal(line()?.state, 'failed');
+    assert.match(line()!.detail, new RegExp(`^Could not publish the verified commit ${tip.slice(0, 12)} at ${mainworksVerifiedRef}`));
+    assert.match(line()!.detail, /Permission denied.*failed to update ref/s, "the failure carries the remote's own words");
     assert.equal(remoteRef(f), null, 'the refused push moved nothing');
     await settled(f);
     assert.equal(refPushes(f).length, before + 2, 'a refused push is retried on the next cycle');
-    assert.equal(f.cycle().state.actions['batch-gate:verified-ref'].state, 'failed', 'and keeps being reported while it is refused');
+    assert.equal(line().state, 'failed', 'and keeps being reported while it is refused');
     assert.equal(remoteRef(f), null);
   } finally { await chmod(refs, 0o755); }
   // The remote takes it again: the retry publishes the verified commit and answers the failure.
   await settled(f);
-  assert.equal(remoteRef(f), tip);
   assert.equal(runGit(f.origin, ['ls-remote', f.origin, mainworksVerifiedRef]), `${tip}\t${mainworksVerifiedRef}`);
   assert.equal(refPushes(f).length, before + 3);
-  const answered = f.cycle().state.actions['batch-gate:verified-ref'];
-  assert.equal(answered.state, 'done');
-  assert.match(answered.detail, new RegExp(`^Published the verified commit ${tip.slice(0, 12)} at ${mainworksVerifiedRef}`));
+  assert.equal(line().state, 'done');
+  assert.match(line()!.detail, new RegExp(`^Published the verified commit ${tip.slice(0, 12)} at ${mainworksVerifiedRef}`));
   assert.equal(record(f).published, tip);
   assert.ok(!record(f).notes?.some(note => note.startsWith('verified-ref: ')), 'no verified-ref note remains');
   await settled(f);
@@ -173,15 +182,23 @@ test(`${proof} — only the record's verified commit is ever published: never ma
   assert.equal(remoteRef(f), null, 'no verified commit, no publication');
   assert.equal(record(f).verified, null);
 
-  // A remote already holding a newer commit is never moved backward.
+  // A remote already holding a newer commit is never moved backward; a ref that merely shares the name is not read as it.
   runGit(f.origin, ['update-ref', mainworksVerifiedRef, unverified]);
+  runGit(f.origin, ['update-ref', `${mainworksVerifiedRef}-copy`, served]);
   await writeFile(gateRecordPath(f.coordinator), JSON.stringify({ ...record(f), verified: first, published: first }));
   f.restart(); await settled(f);
   assert.equal(remoteRef(f), unverified, 'the newer ref stays');
   assert.equal(refPushes(f).length, published, 'nothing is forced over it');
   assert.match(f.cycle().state.actions['batch-gate:verified-ref']!.detail, new RegExp(`already holds ${unverified.slice(0, 12)}`));
   assert.equal(await f.reads.remoteVerifiedRef!(), unverified);
+  // Nor is a commit this checkout cannot place: an unrelated history at the ref is left where it is.
+  const stray = await gitRepo({ label: 'stray', files: { 'unrelated.txt': 'unrelated\n' } });
+  runGit(stray.root, ['push', '-q', '--force', f.origin, `HEAD:${mainworksVerifiedRef}`]);
+  f.restart(); await settled(f);
+  assert.equal(await f.reads.remoteVerifiedRef!(), runGit(stray.root, ['rev-parse', 'HEAD']), 'the stray ref stays');
+  assert.equal(refPushes(f).length, published, 'and nothing is forced over it');
 });
+
 test(`${proof} — the guides name the exact-ref readback command, which resolves the verified SHA on the real remote, and the transition off the original ref`, { timeout: 180_000 }, async () => {
   const command = /git ls-remote (\S+) (refs\/mainworks\/verified)/g;
   for (const topic of ['publishing', 'upgrade']) {
