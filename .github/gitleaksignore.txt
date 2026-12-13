@@ -20,6 +20,7 @@ d7ebe4ca959b3d1f3c4f43b10029c62cafa22774:tests/pi-payload-validation-detail.test
 86635a15c296a5b1a4ae4b00dae3b8dff6d1add8:tests/owner-said-relay-every-lead.test.ts:generic-api-key:105
 # GY-4290: a fake OpenSSH private-key armor in the install-move-keeps-build-machines test fixture (replaced with a non-PEM fixture).
 e7005bef687d0c520bf3cd3c4d5034290b65149d:tests/install-move-keeps-build-machines.test.ts:private-key:278
-# GY-5806: a fake api_key written to a stand-in claude's stderr by the onboarding Builder test fixture, to prove masking (the line moved from 56 to 57 in the follow-up commit; both commits are already in main's history).
+# GY-5806: a fake api_key written to a stand-in claude's stderr by the onboarding Builder test fixture, to prove masking.
+# The follow-up commit moved the line from 56 to 57; both commits are already in main's history, so only their fingerprints clear them.
 0073308a20eb8193c2315fda08f40c787ac1fc4c:tests/onboarding-first-merge-pinned.test.ts:generic-api-key:57
 2efa4345270bb54084158e5e521b193ba53fd8eb:tests/onboarding-first-merge-pinned.test.ts:generic-api-key:56
