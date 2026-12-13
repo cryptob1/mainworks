@@ -4,6 +4,7 @@ import fs, { readFileSync, type PathLike } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import * as waits from './helpers/until.js';
 
@@ -49,6 +50,20 @@ test(`${proof} — a mirrored file the mirror takes between a look and its read 
   } finally { mirror.restore(); }
 });
 
+test(`${proof} — a mirrored file that still reads differently from the host's is not here yet, and the wait ends on the host's text once they read the same`, async () => {
+  const directory = await temporaryDirectory('e2e-accounts-pinned'), worktree = join(directory, 'GY-1-1'), checkout = join(directory, 'checkout');
+  await mkdir(worktree); await mkdir(checkout);
+  const progress = `${Date.now()}\n`;
+  await writeFile(join(checkout, 'progress.txt'), progress);
+  await writeFile(join(worktree, 'progress.txt'), 'earlier work\n');
+  let settled = false;
+  const waiting = waits.untilMirrors(join(worktree, 'progress.txt'), join(checkout, 'progress.txt'), 'the session\'s work is mirrored here', 5_000, 20).then(text => { settled = true; return text; });
+  await sleep(50);
+  assert.equal(settled, false, 'a mirrored file that reads differently from the host\'s does not end the wait');
+  await writeFile(join(worktree, 'progress.txt'), progress);
+  assert.equal(await waiting, progress);
+});
+
 test(`${proof} — a file another process has created and not yet written is not here yet, and untilWritten still ends with its text`, async () => {
   const directory = await temporaryDirectory('e2e-accounts-pinned'), ranHere = join(directory, '.ran-here');
   await writeFile(ranHere, '');
@@ -64,4 +79,11 @@ test(`${proof} — the session test waits for the mirrored work and the local at
   assert.match(source, /untilMirrors\(join\(worktree, 'progress\.txt'\), join\(checkout, 'progress\.txt'\), 'the session\\'s work is mirrored here', 30_000, 25\)/);
   assert.match(source, /released\.length > 0 \|\| await readWhenPresent\(here\), 'the attempt goes on here or is released', 60_000, 25\)/);
   assert.doesNotMatch(source, /existsSync\(join\(worktree, 'progress\.txt'\)\)/, 'no look precedes the read of the mirrored file');
+  assert.doesNotMatch(source, /existsSync\(here\)/, 'no look precedes the read of the local attempt\'s record');
+});
+
+test(`${proof} — readWhenPresent treats only a missing file as not yet present, and rethrows other read failures`, async () => {
+  const directory = await temporaryDirectory('e2e-accounts-pinned');
+  assert.equal(await waits.readWhenPresent(join(directory, 'missing.txt')), undefined);
+  await assert.rejects(() => waits.readWhenPresent(directory), (error: NodeJS.ErrnoException) => error.code === 'EISDIR');
 });
