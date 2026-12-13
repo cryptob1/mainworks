@@ -206,8 +206,11 @@ test(`${proof} — the guides name the exact-ref readback command, which resolve
     assert.ok(matches.length >= 1, `guide ${topic} names the readback command`);
     for (const [, url, ref] of matches) assert.deepEqual([url, ref], [mainworksUpstreamUrl, mainworksVerifiedRef], `guide ${topic}: the command reads exactly the verified ref on the canonical upstream`);
   }
+  // The transition off the original ref is documented without spelling the former name where a person reads it.
   const publishing = guideText('publishing');
-  for (const text of [`refs/${legacyName}/verified`, 'no longer moved', 'No watcher', 'A current watcher', 'A watcher on a stale source', 'checkedAt',
+  assert.ok(!publishing.includes(legacyName), 'guide publishing says Mainworks');
+  assert.match(publishing, /git ls-remote https:\/\/github\.com\/cryptob1\/mainworks 'refs\/\*\/verified'/);
+  for (const text of ['refs/<former-name>/verified', 'no longer moved', 'No watcher', 'A current watcher', 'A watcher on a stale source', 'checkedAt',
     'mainworks db status', 'mainworks db backup FILE', 'mainworks db verify FILE', 'restore', 'starting the old binaries on the newer database', 'Migrate each stale watcher separately'])
     assert.ok(publishing.includes(text), `guide publishing carries ${text}`);
   assert.match(guideText('upgrade'), /never main's unverified tip/);
