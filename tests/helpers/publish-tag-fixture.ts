@@ -44,7 +44,7 @@ export async function gateFixture(repository = mainworksRepository, pushReleaseT
       assert.equal(command, 'git', 'the host may run only git, never npm or docker');
       // The loop's own child runner words a failure with git's stderr; so does this one.
       try { return execFileSync(command, args, { encoding: 'utf8', env: options?.env ?? gitIdentity, stdio: ['ignore', 'pipe', 'pipe'] }); }
-      catch (error) { const failed = error as { message: string; stderr?: string }; throw new Error(`${failed.message}${failed.stderr ? `\n${failed.stderr}` : ''}`); }
+      catch (error) { const failed = error as { message: string; stdout?: string; stderr?: string; status?: number | null }; throw Object.assign(new Error(`${failed.message}${failed.stderr ? `\n${failed.stderr}` : ''}`), { stdout: failed.stdout, stderr: failed.stderr, status: failed.status }); }
     }, { base, record: async () => undefined, environment: gitIdentity });
   const reads: MergeWriterReads = {
     baseBranch: 'main', now: Date.now,

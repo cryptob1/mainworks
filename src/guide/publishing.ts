@@ -10,7 +10,7 @@ One-time owner setup:
 
 ## The verified ref
 
-Every commit the batch gate verifies is published as \`refs/mainworks/verified\` on Mainworks's canonical upstream, from an install whose coordinator or deployment record names the official repository as \`cryptob1/mainworks\` or by its original name; a fork publishes neither the ref nor a tag. Read the exact commit back with:
+Every commit the batch gate verifies is published as \`refs/mainworks/verified\` on Mainworks's canonical upstream, from an install whose coordinator record names the official repository as \`cryptob1/mainworks\` or by its original name; a fork publishes neither the ref nor a tag. Read the exact commit back with:
 
     git ls-remote https://github.com/cryptob1/mainworks refs/mainworks/verified
 
@@ -27,4 +27,4 @@ Find them per host and per install:
 - A current watcher: a \`mainworks-deploy.service\` whose \`.mainworks/control-plane.json\` shows a fresh \`checkedAt\`. It adopts the verified commit on its next pass by itself.
 - A watcher on a stale source: a \`<former-name>-deploy.service\`, or a control-plane record under the former name's state directory, whose \`checkedAt\` keeps moving while \`verified\` never leaves the original ref's commit. It polls the original ref and never sees a newer release.
 
-Migrate each stale watcher separately, and only after that install passes its own compatibility check: \`mainworks db status\` for its schema; \`mainworks db backup FILE\`, \`mainworks db verify FILE\` and a restore of that file on a scratch database; and the rollback decided first — a release from before the rename cannot reopen the newer schema, so rolling back is restoring the backup with the leases and pending work of the moment it was taken, never starting the old binaries on the newer database. Then run \`mainworks upgrade\` on that install: from there its watch reads \`refs/mainworks/verified\`.`;
+Migrate each stale watcher separately, and only after that install passes its own compatibility check: \`mainworks db status\` for its schema; \`mainworks db backup FILE\`, \`mainworks db verify FILE\` and a restore of that file on a scratch database; and the rollback decided first — a release from before the rename cannot reopen the newer schema (\`mainworks db status\` names it; 68 at this release is closed to the 65 and 67 releases before it), so rolling back is restoring the backup with the leases and pending work of the moment it was taken, never starting the old binaries on the newer database. Then run \`mainworks upgrade\` on that install: from there its watch reads \`refs/mainworks/verified\`.`;
