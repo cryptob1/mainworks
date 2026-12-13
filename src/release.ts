@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { setting } from './setting.js';
 import { stateDirectory } from './install/layout.js';
 
@@ -28,6 +29,15 @@ export const mainworksRepository = imageRepository.slice(imageRepository.indexOf
 export const mainworksUpstreamUrl = `https://github.com/${mainworksRepository}`;
 /** GY-3199: the ref Mainworks's own batch gate moves to its latest verified commit, which every install's watch reads. */
 export const mainworksVerifiedRef = 'refs/mainworks/verified';
+/**
+ * Whether `repository` is Mainworks's own: the official repository under its current or its original
+ * name (GY-5888). Existing self-installs can retain the original GitHub slug in either record, so
+ * each publication — the verified ref and the release tag — accepts both, and a fork neither.
+ */
+export const isReleaseRepository = (repository?: string | null) => {
+  const slug = repository?.toLowerCase();
+  return slug === mainworksRepository || slug === `cryptob1/${legacyName}`;
+};
 /**
  * GY-3214: the images Mainworks's batch gate publishes for each commit it verifies, which an
  * install pulls instead of building. MAINWORKS_IMAGE_REGISTRY names another registry (a mirror).
