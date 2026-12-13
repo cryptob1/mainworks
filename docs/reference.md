@@ -69,6 +69,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 - A login the provider refreshed comes back here.
 - The remote session's commits and changed files show up in the worktree here as it works.
 - Its `mainworks` commands run here, so `complete` submits the commit it made.
+- A resumed builder also gets the commit its brief names as the stopped attempt's saved work, under `refs/mainworks/source/COMMIT`. Its checkout stays on the branch it was given; it brings that work in with `git cherry-pick` or `git merge`. Work that was thrown away is not handed over. If the saved commit is missing here, the builder does not start and the dispatch reports why.
 - A host that drops ends its session, and the item goes back to the queue.
 - `mainworks master status` lists each session's host under `remoteSessions`.
 - `host sessions` refuses a host whose helper is older than this release; run `mainworks host add you@HOST` again first.
