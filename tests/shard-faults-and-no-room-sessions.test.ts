@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun } from '../src/child-runner.js';
@@ -38,6 +38,9 @@ import { dashboardWork } from '../src/store/dashboard-snapshot.js';
 import { coordinationWork } from '../src/server/work-view.js';
 import { liveSessions } from '../src/model/registry-sessions.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
+import { Engine } from '../src/engine.js';
+import { flowNumbers } from '../src/flow-numbers.js';
+import { readFlow } from '../src/server/flow.js';
 
 // GY-5833: a build machine's Builder sessions are paused only when a session's own launch on it fails. A test shard
 // that goes silent or whose connection closes says nothing about whether a session can run there. And an attempt that
@@ -594,4 +597,254 @@ test(`${proof} — GY-5875: through the Lead loop and lead status, the helper's 
   assert.deepEqual(await hosts.sessionsSince('omarchypc', before), ['run-session'], 'the machine took the session this time');
   assert.equal((await workers.stored(work.id)).epoch, 2, 'the epoch that never started is not reused');
   assert.equal(await sessionCooldown(hosts.target('omarchypc'), hosts.file), null, 'the machine was never paused');
+});
+
+// ---- GY-5869: authoritative notStarted release governs flow, launch health and stall alarms ----------------------------------
+
+test('e2e:no-room-is-not-an-attempt — AC-1: a real no-room exit and authoritative notStarted release are excluded from flow attempts, endings, launch-failure accounting and P0 stall alarms while history stays inspectable', { timeout: 180_000 }, async t => {
+  t.after(await machineAlone());
+  await hosts.mode('omarchypc', 'no-slot');
+  const work = await workers.readyItem('GY-55869');
+  const admin = { id: 'fixture-admin', role: 'admin' as const };
+  assert.equal((await workers.api(admin, 'POST', `work/${work.key}/priority`, { priority: 0, reason: 'P0 fixture' })).status, 200);
+
+  // Epoch 1: early no-room exit — watch releases notStarted BEFORE onRun registers the session handle.
+  const earlyError = await placed(async () => workers.dispatch(await workers.stored(work.id), 30_000, { remoteHost: undefined })).then(() => null, (error: unknown) => error);
+  assert.ok(earlyError instanceof Error && loadRefusal(earlyError) !== null, `early no-room dispatch must wait for room: ${String(earlyError)}`);
+  let item = await workers.stored(work.id);
+  const firstSession = item.sessions!.find(entry => entry.id.endsWith(':1'))!;
+  assert.ok(firstSession, 'onRun recorded epoch 1 session after release');
+  // Coordinator updating the session handle with raw exit-76 wording preserves the authoritative notStarted mark.
+  assert.equal((await workers.api(coordinator, 'POST', `work/${work.key}/session`, {
+    id: firstSession.id, kind: firstSession.kind, runtime: firstSession.runtime, host: firstSession.host, subject: firstSession.subject,
+    state: 'finished', outcome: 'exited (code 76)',
+  })).status, 200);
+  // Client-supplied notStarted on the session endpoint is refused by the strict schema.
+  assert.equal((await workers.api(coordinator, 'POST', `work/${work.key}/session`, {
+    id: firstSession.id, kind: firstSession.kind, runtime: firstSession.runtime, host: firstSession.host, subject: firstSession.subject,
+    state: 'finished', notStarted: true,
+  })).status, 400);
+  // Read right after epoch 1 (while epoch 1 is still the item's newest epoch): no lease loss and no early-exit action.
+  const config = await loadMasterConfig(workers.root), state = loopState(config);
+  const effects = loopEffects({ sessionScreen: async () => null, persist: async () => {} });
+  item = await workers.stored(work.id);
+  const epoch1Session = item.sessions!.find(entry => entry.id.endsWith(':1'))!;
+  assert.equal(await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, item, {
+    ...epoch1Session, state: 'finished', startedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+  }), null, 'current-epoch released notStarted session raises no lease loss even with raw code-76 outcome and no run log');
+
+  // Epoch 2: late no-room exit — onRun registers the session BEFORE watch releases notStarted.
+  const launched = await placed(async () => workers.dispatch(await workers.stored(work.id), 0, { remoteHost: undefined }));
+  assert.equal(launched.epoch, 2, 'epoch advances monotonically');
+  item = await workers.stored(work.id);
+  for (let tries = 0; tries < 2000 && item.lease; tries++) { await new Promise(resolve => setTimeout(resolve, 25)); item = await workers.stored(work.id); }
+  assert.equal(item.lease, null, 'supervisor released epoch 2');
+  const secondSession = item.sessions!.find(entry => entry.id.endsWith(':2'))!;
+  assert.ok(secondSession, 'epoch 2 session is on the item');
+  // Liveness-sweep closure wording carries no raw code-76 or load-wait phrase.
+  const sweepOutcome = `the claude runtime on ${workers.hostId} no longer reports session: attempt 2 of ${work.key} ended (released, blocked, parked or lapsed) and ${work.key} holds no lease, so the session is over`;
+  assert.equal((await workers.api(coordinator, 'POST', `work/${work.key}/session`, {
+    id: secondSession.id, kind: secondSession.kind, runtime: secondSession.runtime, host: secondSession.host, subject: secondSession.subject,
+    state: 'finished', outcome: sweepOutcome,
+  })).status, 200);
+  item = await workers.stored(work.id);
+  const epoch2Coordinated = (await workers.store.coordinationSnapshot()).work.find(entry => entry.id === item.id)!;
+  const epoch2Session = epoch2Coordinated.sessions!.find(entry => entry.id.endsWith(':2'))!;
+  assert.equal(await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, epoch2Coordinated, {
+    ...epoch2Session, state: 'finished', startedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+  }), null, 'current-epoch liveness-sweep closure of notStarted session raises no lease loss in coordination view');
+
+  // Epoch 3: third no-room exit to exercise the P0 >= 3 attempt stall threshold.
+  await placed(async () => workers.dispatch(await workers.stored(work.id), 30_000, { remoteHost: undefined })).then(() => assert.fail('no Builder may start'), () => {});
+  item = await workers.stored(work.id);
+  assert.equal(item.epoch, 3, 'three epochs were spent');
+  assert.deepEqual(attemptsOf(item), [], 'none of the three no-room releases counts as an attempt');
+  assert.equal(item.pipeline?.notStarted, 3, 'pipeline records all three notStarted releases');
+
+  // Claim and release history remain inspectable in Postgres.
+  const history = (await workers.store.pool.query(
+    "SELECT kind, payload->'details'->>'notStarted' AS not_started, payload->'details'->>'cause' AS cause FROM events WHERE work_id=$1 AND kind IN ('claim', 'release') ORDER BY seq",
+    [work.id],
+  )).rows;
+  assert.deepEqual(history.map(row => row.kind), ['claim', 'release', 'claim', 'release', 'claim', 'release']);
+  for (const row of history.filter(entry => entry.kind === 'release')) {
+    assert.equal(row.not_started, 'true', 'each release event retains its authoritative notStarted mark');
+    assert.match(row.cause ?? '', /no free session slot/);
+  }
+
+  // Launch-failure accounting ignores released notStarted sessions across full and coordination views even without run logs or raw no-room text.
+  const coordinated = (await workers.store.coordinationSnapshot()).work.find(entry => entry.id === item.id)!;
+  const view = coordinationWork(item, { evidence: 0, dispatchHistory: 0, queueHistory: 0, actionHistory: 0, sessions: 0 });
+  for (const shape of [item, coordinated, view]) {
+    for (const session of shape.sessions ?? []) {
+      const stale = { ...session, state: 'finished' as const, startedAt: new Date(Date.now() - 10 * 60_000).toISOString() };
+      for (let read = 0; read < 2; read++) {
+        assert.equal(await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, shape, stale), null, `no launch failure or lease loss for ${session.id}`);
+      }
+    }
+  }
+  assert.deepEqual([Object.keys(state.actions), Object.keys(state.failureRuns), Object.keys(state.launchBackoff), Object.keys(state.launchCooldowns)], [[], [], [], []], 'no launch failure, backoff, cooldown or failure run is recorded');
+
+  // Flow totals from real Postgres work_index exclude all three no-room releases and stay identical across repeated reads.
+  const now = Date.now();
+  for (let read = 0; read < 2; read++) {
+    const flow = await readFlow(workers.store.pool, [item], now);
+    assert.deepEqual(flow.items[0]!.attempts, [], 'indexed flow excludes dropped no-room attempts');
+    assert.equal(flow['24h'].attempts, 0);
+    assert.equal(flow['24h'].attemptsPerHour, 0);
+    assert.deepEqual(flow['24h'].endings ?? [], []);
+  }
+
+  // Flow numbers directly exclude any attempt carrying the notStarted mark from attempts, endings, first-pass yield and merge cohorts.
+  const direct = flowNumbers([
+    {
+      key: item.key, title: item.title, stage: 'build', stageEnteredAt: new Date(now - 120_000).toISOString(), mergedAt: null,
+      attempts: [
+        { claimedAt: new Date(now - 60_000).toISOString(), endedAt: new Date(now - 55_000).toISOString(), end: 'released', cause: 'Watch supervisor ended attempt 1: no free session slot. The attempt did not start', notStarted: true },
+      ],
+      events: [],
+    },
+    {
+      key: 'GY-55870', title: 'Merged after no-room wait', stage: 'done', stageEnteredAt: new Date(now - 10_000).toISOString(), mergedAt: new Date(now - 10_000).toISOString(),
+      attempts: [
+        { claimedAt: new Date(now - 50_000).toISOString(), endedAt: new Date(now - 45_000).toISOString(), end: 'released', cause: 'Watch supervisor ended attempt 1: no free session slot. The attempt did not start', notStarted: true },
+        { claimedAt: new Date(now - 40_000).toISOString(), endedAt: new Date(now - 20_000).toISOString(), end: 'submitted' },
+      ],
+      events: [],
+    },
+  ], 24, now);
+  assert.equal(direct.attempts, 1, 'notStarted attempts excluded from flowNumbers attempts');
+  assert.equal(direct.firstPassYield, 1, 'notStarted release does not reduce first-pass yield');
+  assert.equal(direct.unchangedBaseFailures?.unaffected.attempts, 1, 'notStarted release excluded from merge cohort attempts');
+  assert.deepEqual(direct.endings ?? [], [], 'notStarted attempt excluded from flowNumbers endings');
+
+  // Attempt-based P0 stall alarm stays silent across every item shape.
+  const readings = (open: Work) => ({ now, open: [open], ready: [open], freeSlots: 0, state: { actions: {}, lock: null } });
+  for (const shape of [item, dashboardWork(item), coordinated, view]) {
+    assert.equal(stallAlarm(readings(shape)), null, 'no P0 stall alarm for notStarted releases');
+  }
+});
+
+test('e2e:no-room-is-not-an-attempt — AC-2: a started worker failure exiting 76 or printing no-room text still counts and is diagnosed; principal, stale-epoch, lease-expiry and idempotency checks hold', { timeout: 120_000 }, async () => {
+  const renew = async () => ({ lease: { epoch: 1, expiresAt: new Date(Date.now() + 120_000).toISOString() }, updatedAt: new Date().toISOString() });
+
+  // Supervisor inverse checks: raw code 76, noRoomEnding on another exit code, missing log, or bare noRoomEnding never mark notStarted.
+  const observed: { cause: string; notStarted?: boolean }[] = [];
+  for (const [line, code, withLog] of [
+    ['exited with code 76: waits for machine load headroom', noRoomExit, true],
+    [`gy-compute@omarchypc has no free session slot${noRoomEnding}`, 1, true],
+    ['plain exit 76 without run log', noRoomExit, false],
+    [noRoomEnding, noRoomExit, true],
+  ] as const) {
+    const log = withLog ? join(await temporaryDirectory('gy-5869-watch'), 'log.jsonl') : undefined;
+    assert.equal(await supervise(process.execPath, ['-e', `console.error(${JSON.stringify(line)}); process.exit(${code})`], 1, renew as any, {
+      ...(log ? { log } : {}),
+      session: { surrender: async (cause, notStarted) => { observed.push(notStarted ? { cause, notStarted } : { cause }); } },
+    }), code);
+  }
+  assert.equal(observed.length, 4);
+  for (const entry of observed) assert.equal(entry.notStarted, undefined, `must not release as notStarted: ${JSON.stringify(entry)}`);
+  assert.match(observed[0]!.cause, /exited \(code 76\)/);
+  assert.match(observed[1]!.cause, /exited \(code 1\)/);
+  assert.match(observed[2]!.cause, /exited \(code 76\)/);
+  assert.match(observed[3]!.cause, /exited \(code 76\)/);
+
+  // Full end-to-end started worker failure exiting 76 on a P0 item.
+  const work = await workers.readyItem('GY-65869');
+  const admin = { id: 'fixture-admin', role: 'admin' as const };
+  const worker = { id: 'worker-a', role: 'worker' as const };
+  const reader = { id: 'reader', role: 'reader' as const };
+  assert.equal((await workers.api(admin, 'POST', `work/${work.key}/priority`, { priority: 0, reason: 'P0 fixture' })).status, 200);
+  const post = (command: string, body: unknown) => workers.api(worker, 'POST', `work/${work.key}/${command}`, body);
+
+  assert.equal((await post('claim', {})).status, 200);
+  const claimed = await workers.stored(work.id);
+  const epoch = claimed.epoch;
+  assert.equal((await post('session', {
+    id: `worker-a:${epoch}`, principal: worker.id, epoch, kind: 'implementation', runtime: 'claude',
+    host: workers.hostId, subject: 'Started worker exiting 76', state: 'running',
+  })).status, 200);
+  const log = join(await temporaryDirectory('gy-5869-started'), 'log.jsonl');
+  const misleadingText = `exited with code ${noRoomExit}: ${loadWaitPhrase}`;
+  // Principal check: neither a reader nor the coordinator owns worker-a's lease and cannot release it with notStarted.
+  const readerRefusal = await workers.api(reader, 'POST', `work/${work.key}/release`, { epoch, notStarted: true, cause: 'unauthorized' });
+  assert.equal(readerRefusal.status, 409, `reader release must be refused: ${JSON.stringify(readerRefusal)}`);
+  const coordRefusal = await workers.api(coordinator, 'POST', `work/${work.key}/release`, { epoch, notStarted: true, cause: 'unauthorized' });
+  assert.equal(coordRefusal.status, 409, `non-owner coordinator release must be refused: ${JSON.stringify(coordRefusal)}`);
+  let surrendered: { cause: string; notStarted?: boolean } | null = null;
+  assert.equal(await supervise(process.execPath, ['-e', `console.error(${JSON.stringify(misleadingText)}); process.exit(${noRoomExit})`], epoch,
+    async () => ({ lease: claimed.lease, updatedAt: new Date().toISOString() }) as any,
+    { log, session: { surrender: async (cause, notStarted) => {
+      surrendered = { cause, notStarted };
+      const body = { epoch, cause: `Watch supervisor ended attempt ${epoch}: ${cause}`, ...(notStarted ? { notStarted: true } : {}) };
+      assert.equal((await post('release', body)).status, 200);
+    } } }), noRoomExit);
+  assert.ok(surrendered, 'supervisor surrendered the assignment');
+  assert.equal((surrendered as { cause: string; notStarted?: boolean }).notStarted, false, 'started worker exiting 76 must not set notStarted');
+
+  const item = await workers.stored(work.id);
+  assert.equal(item.pipeline?.attempts.length, 1, 'started worker failure stays in pipeline.attempts');
+  assert.equal(item.pipeline?.notStarted ?? 0, 0, 'notStarted count stays 0');
+  assert.match(item.pipeline!.attempts[0]!.cause ?? '', /exited \(code 76\)/);
+  assert.equal(item.sessions![0]!.notStarted, undefined, 'started session carries no notStarted mark');
+
+  // workerLaunchHealth still diagnoses the started failure even when outcome and screen hold noRoomEnding, loadWaitPhrase and code 76.
+  const config = await loadMasterConfig(workers.root), state = loopState(config);
+  const effects = loopEffects({ sessionScreen: async () => `echoed ${noRoomEnding}\n${misleadingText}`, persist: async () => {} });
+  for (let read = 0; read < 2; read++) {
+    const failure = await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, item, {
+      ...item.sessions![0]!, state: 'finished', outcome: misleadingText,
+    });
+    assert.match(failure ?? '', /worker exited unsuccessfully \(code 76\)/, 'started failure with raw code 76 and no-room text is still diagnosed');
+    assert.equal(state.actions[earlyExitKey(item)]?.attempts, 1, 'repeated reads do not inflate early-exit failure count');
+    assert.equal(state.launchBackoff[`claude:${item.id}`]?.failures, 1, 'repeated reads do not inflate launch backoff');
+    const flow = await readFlow(workers.store.pool, [item], Date.now());
+    assert.equal(flow['24h'].attempts, 1, 'started failure counts in flow attempts');
+    assert.equal(flow['24h'].endings?.[0]?.count, 1, 'started failure appears in flow endings');
+    assert.match(flow['24h'].endings?.[0]?.reason ?? '', /exited \(code 76\)/);
+  }
+
+  // Monotonic epoch + stale epoch cannot erase an earlier started attempt.
+  assert.equal((await post('claim', {})).status, 200);
+  assert.equal((await workers.stored(work.id)).epoch, epoch + 1);
+  assert.notEqual((await post('release', { epoch, notStarted: true })).status, 200, 'stale epoch cannot erase a started attempt');
+  assert.equal((await workers.stored(work.id)).pipeline?.attempts.length, 2);
+  assert.equal((await post('release', { epoch: epoch + 1, cause: 'Watch supervisor ended attempt 2: the agent process exited (code 76) while its lease was live' })).status, 200);
+  // A third started failure exiting 76 on this P0 item trips the P0 loop stall alarm.
+  assert.equal((await post('claim', {})).status, 200);
+  assert.equal((await post('release', { epoch: epoch + 2, cause: 'Watch supervisor ended attempt 3: the agent process exited (code 76) while its lease was live' })).status, 200);
+  const looped = await workers.stored(work.id);
+  const loopedCoordinated = (await workers.store.coordinationSnapshot()).work.find(entry => entry.id === looped.id)!;
+  assert.match(stallAlarm({ now: Date.now(), open: [loopedCoordinated], ready: [loopedCoordinated], freeSlots: 0, state: { actions: {}, lock: null } }) ?? '', /looping P0 repair/);
+
+  // Real short-lived lease expiry: notStarted release after expiry is refused and epoch advances monotonically on reclaim.
+  const expiring = await workers.readyItem('GY-75869');
+  const shortLease = new Engine(workers.store, 0.01);
+  await shortLease.execute(worker, 'claim', expiring.id, {}, randomUUID());
+  const deadline = (await workers.stored(expiring.id)).lease!.expiresAt;
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, Date.parse(deadline) - Date.now()) + 20));
+  assert.notEqual((await workers.api(worker, 'POST', `work/${expiring.key}/release`, { epoch: 1, notStarted: true })).status, 200, 'expired lease refuses notStarted release');
+  assert.equal((await workers.api(worker, 'POST', `work/${expiring.key}/claim`, {})).status, 200);
+  const reclaimed = await workers.stored(expiring.id);
+  assert.equal(reclaimed.epoch, 2);
+  assert.equal(reclaimed.pipeline?.attempts[0]?.end, 'expired');
+  assert.equal(reclaimed.pipeline?.notStarted ?? 0, 0);
+  assert.equal((await workers.api(worker, 'POST', `work/${expiring.key}/release`, { epoch: 2, cause: 'fixture finished' })).status, 200);
+
+  // Idempotent replay of the same notStarted release does not double-count, and a fresh duplicate release is refused.
+  const replayWork = await workers.readyItem('GY-85869');
+  assert.equal((await workers.api(worker, 'POST', `work/${replayWork.key}/claim`, {})).status, 200);
+  const replayKey = randomUUID();
+  const workerToken = `${worker.id}-token-${'x'.repeat(32)}`;
+  const sendRelease = (idempotencyKey: string) => fetch(`${workers.url}/api/work/${replayWork.key}/release`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${workerToken}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ epoch: 1, notStarted: true, cause: 'Watch supervisor ended attempt 1: host full. The attempt did not start' }),
+  });
+  assert.equal((await sendRelease(replayKey)).status, 200);
+  assert.equal((await sendRelease(replayKey)).status, 200, 'replaying the same idempotency key succeeds idempotently');
+  assert.equal((await sendRelease(randomUUID())).status, 409, 'a fresh duplicate release after lease release is refused');
+  const afterReplay = await workers.stored(replayWork.id);
+  assert.equal(afterReplay.pipeline?.notStarted, 1, 'replayed notStarted release counts once');
+  assert.deepEqual(attemptsOf(afterReplay), [], 'dropped attempt stays absent');
 });

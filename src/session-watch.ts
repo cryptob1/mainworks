@@ -365,15 +365,19 @@ export async function supervise(command: string, args: string[], epoch: number, 
               await new Promise(done => { exited.once('close', done); setTimeout(done, 1000).unref(); });
               restarting = false;
             }
+            // GY-5833, GY-5869: only a session that exited noRoomExit with host session's own noRoomEnding line never started; raw exit 76 alone never erases a started attempt.
+            const room = code === noRoomExit && options.log && !stopping
+              ? noRoomReason(stderrSince(options.log, logStart).trimEnd().split('\n').at(-1) ?? '') || null
+              : null;
             // GY-5760: the live check below stops a run whose resume found no conversation; it starts fresh here too.
-            if (fresh && options.log && !stopping && (replacing || code && unresumable(stderrSince(options.log, logStart)))) {
+            if (!room && fresh && options.log && !stopping && (replacing || code && unresumable(stderrSince(options.log, logStart)))) {
               const [next, ...rest] = fresh; fresh = null; replacing = restarting = false;
               appendRunLogLine(options.log, 'stderr', 'mainworks: the earlier conversation could not be resumed; starting a fresh session with the usual prompt');
               launch(next!, rest);
               return;
             }
-            const spent = code && options.log && !stopping && limitNotice(options.log);
-            const why = code && options.log && !stopping && !spent ? exitCause(options.log, logStart) : null;
+            const spent = !room && code && options.log && !stopping && limitNotice(options.log);
+            const why = !room && code && options.log && !stopping && !spent ? exitCause(options.log, logStart) : null;
             // GY-5232: a sign-in that expired mid-run (Claude's borrowed OAuth token) is started once more under the same
             // lease; the start borrows the login afresh, with the refresh the lease holder handed back, and the work goes on.
             // One refused within its first seconds is a launch failure that dispatch moves to another account (GY-5072).
@@ -393,8 +397,6 @@ export async function supervise(command: string, args: string[], epoch: number, 
             }
             // GY-5232: the ending names what the run printed last as its cause, so the flow's endings split by cause.
             const cause = [outside, why?.line].filter(Boolean).join(': ');
-            // GY-5833: a session that found no machine with room ends with noRoomExit before anything started, and its last line says why; the lease goes back as no attempt.
-            const room = code === noRoomExit ? (options.log ? noRoomReason(stderrSince(options.log, logStart).trimEnd().split('\n').at(-1) ?? '') : null) ?? 'no machine had room for the session' : null;
             endAttempt(room ? `${room}. The attempt did not start` : spent ? quotaExhaustedEnding : `the agent process exited (${signal ?? `code ${code}`}) while its lease was live${cause ? `: ${cause}` : ''}`, code ?? 1, room !== null);
           });
         };

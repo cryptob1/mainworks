@@ -6,8 +6,6 @@ import { resumeExitWindowMs } from '../master/session-resume.js';
 import { launchStartMs } from '../master/launch.js';
 import type { HeadlessWorkerExit } from '../master/dispatch.js';
 import { redactString } from '../redaction.js';
-import { noRoomEnding, noRoomExit } from '../model/capacity.js';
-import { loadWaitPhrase } from '../remote-session.js';
 import type { Cycle } from './cycle.js';
 import { record } from './effects.js';
 import { brokenAfterLaunchFailures, clearLaunchFailures, quickExitEnding, quickExitMs, recordLaunchCooldown, recordLaunchFailure } from './sessions.js';
@@ -25,6 +23,9 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   if (session.kind !== 'implementation') return null;
   const { config, effects, state, clock } = cycle;
   const epoch = session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
+  // GY-5869: only the lease holder's authoritative notStarted release excludes a session; raw exit text or code 76 never erases a started failure.
+  if (item.sessions?.some(entry => entry.id === session.id && entry.notStarted)
+    || [item.lastAssignment, item.previousAssignment].some(entry => entry?.notStarted && entry.epoch === epoch && entry.owner === session.principal)) return null;
   const profile = config.workers.find(profile => profile.principal === session.principal);
   const latest = (item as Work & CoordinationRounds).attemptEnd;
   const end = latest?.epoch === epoch ? latest : item.pipeline?.attempts.find(attempt => attempt.epoch === epoch);
@@ -53,9 +54,6 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
     return null;
   }
   const screen = await Promise.resolve().then(() => effects.sessionScreen?.(session)).catch(() => null) ?? '';
-  // GY-5833: a session that found no machine with room started nothing, and its release counts as no attempt: it is no launch failure of its account and no lease loss.
-  const outcome = session.outcome ?? '';
-  if (screen.includes(noRoomEnding) || outcome.includes(loadWaitPhrase) || new RegExp(`exited with code ${noRoomExit}\\b`).test(outcome)) return null;
   const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
   // A clean exit is read from its last lines only: a sign-out it printed while working stays in its tail.
   const cleanExit = exit?.[2] === '0';

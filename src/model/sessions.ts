@@ -53,9 +53,17 @@ export interface SessionHandle {
   subject: string;
   startedAt: string; updatedAt: string; endedAt: string | null;
   state: SessionState; outcome: string | null;
+  /** GY-5869: set only by the lease holder's authoritative notStarted release, never by session input. */
+  notStarted?: true;
   /** The one session state every reader shares (GY-172, session-state.ts): what the loop last observed of it, when, and how many consecutive reports missed it. */
   observed?: ObservedSessionState | null; observedAt?: string | null; missedReports?: number;
   /** The launch attempt holding this handle (`registeredLaunch`): only it may close or re-coordinate it. */ launch?: string | null;
+}
+declare module './work.js' {
+  interface AssignmentIdentity {
+    /** GY-5869: set only by the lease holder's authoritative notStarted release. */
+    notStarted?: true;
+  }
 }
 export type SessionHandleInput = z.infer<typeof sessionHandleSchema>;
 /** The fields only the loop's session report writes; the control plane refuses them from anybody else (`engine.ts`, `command === 'session'`). */
@@ -123,13 +131,25 @@ export function recordSession(work: Work, input: SessionHandleInput, principal: 
   const at = now.toISOString();
   const existing = work.sessions.find(handle => handle.id === input.id);
   const reopened = existing?.state === 'finished' && input.state === 'running', runtimeFacts = reopened ? undefined : existing;
+  const owner = (reopened ? input.principal : undefined) ?? existing?.principal ?? input.principal ?? principal;
+  const epoch = input.epoch ?? existing?.epoch ?? null;
+  const handleEpoch = epoch ?? Number(/:(\d+)$/.exec(input.id)?.[1]);
+  const existingEpoch = existing ? existing.epoch ?? Number(/:(\d+)$/.exec(existing.id)?.[1]) : null;
+  // GY-5869: preserve the authoritative notStarted release mark across late registrations and session updates.
+  const notStarted = Boolean(
+    (existing?.notStarted && (input.epoch == null || input.epoch === existingEpoch))
+    || (input.kind === 'implementation' && [work.lastAssignment, work.previousAssignment].some(
+      entry => entry?.notStarted && entry.owner === owner && entry.epoch === handleEpoch,
+    )),
+  );
   const handle: SessionHandle = {
     // The owner is fixed at the first record and never moves: a launcher names the session it
     // started, and an ordinary update cannot hand the handle to somebody else.
     // A handle recorded running again after it ended is a fresh session under the same id — a
     // launch retried on another profile for one request — and belongs to whoever runs that one.
-    id: input.id, kind: input.kind, principal: (reopened ? input.principal : undefined) ?? existing?.principal ?? input.principal ?? principal,
-    epoch: input.epoch ?? existing?.epoch ?? null,
+    id: input.id, kind: input.kind, principal: owner,
+    epoch,
+    ...(notStarted ? { notStarted: true as const } : {}),
     runtime: input.runtime, host: input.host,
     // The coordinates a launcher registered are kept when a later write omits them: the session
     // itself fills in the tab and transcript only it knows, and must not blank the name and head
