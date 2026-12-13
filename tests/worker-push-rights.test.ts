@@ -15,6 +15,9 @@ import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { sessionHarnessPlan, workerHarnessPlan } from '../src/master/harness.js';
 import { parseLocalScopeDiff } from '../src/sync.js';
 import type { Observation, Principal, Work } from '../src/model.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { workerVerificationPump } from '../src/daemon/worker-verification.js';
+import { apiOk } from './helpers/api.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-3037: the fixtures here file items, and every item owes an e2e proof; they declare the serve one needs.
@@ -91,9 +94,10 @@ test('unit:worker-may-force-with-lease-its-own-branch — the worker restores it
 // ---- A contaminated branch, restored end to end by the attempt a rework dispatches ------------
 const operator: Principal = { id: 'push-rights-operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'push-rights-worker', role: 'worker', sessionKind: 'ai' };
-const credentials = [operator, worker].map(principal => ({ ...principal, token: `push-rights-${principal.id}-${'x'.repeat(32)}` }));
+const host: Principal = { id: 'push-rights-host', role: 'coordinator' };
+const credentials = [operator, worker, host].map(principal => ({ ...principal, token: `push-rights-${principal.id}-${'x'.repeat(32)}` }));
 let store: Store, engine: Engine, url: string, scratch: string;
-useTestStore('worker-push-rights', { repository: 'owner/push-rights', principals: [operator, worker], credentials }, async ctx => {
+useTestStore('worker-push-rights', { repository: 'owner/push-rights', principals: [operator, worker, host], credentials, builderCheck: 'required' }, async ctx => {
   scratch = await temporaryDirectory('push-rights');
   ({ store, engine, url } = ctx);
 });
@@ -187,8 +191,84 @@ test('integration:authorized-rework-is-executable — a rework over an ejected, 
   const outputs: string[] = [];
   for (const step of steps) {
     assert.equal(harnessDecision(harness, step).decision, 'allow', `${step} is permitted to the worker session`);
-    const { stdout } = await run(step);
-    outputs.push(stdout);
+    if (!/ complete /.test(step)) {
+      const { stdout } = await run(step);
+      outputs.push(stdout);
+      continue;
+    }
+    // This fixture owns its host loop. The CLI still requests its required trial; only the
+    // build-machine verdict is supplied by the test, through the real queue and pump.
+    const head = git(attempt, 'rev-parse', 'HEAD');
+    const before = (await store.list()).find(item => item.id === work.id)!;
+    const untouched = async () => {
+      const current = (await store.list()).find(item => item.id === work.id)!;
+      assert.deepEqual(current.submission, before.submission, 'no verdict may submit the rework');
+      assert.deepEqual(current.lease, before.lease, 'no verdict may end the worker lease');
+      assert.equal(current.passedTrialCheck, undefined, 'only the requested passing verdict may record a pass');
+    };
+    const checked: string[] = [];
+    let passed = false;
+    const pump = workerVerificationPump(attempt, () => host.id,
+      (path, body) => apiOk(url, tokenOf(host), path, { body }), () => scratch,
+      undefined, undefined, async request => {
+        assert.equal(request.head, head);
+        assert.equal(request.work.key, work.key);
+        checked.push(request.head);
+        return { head: request.head, host: host.id, passed, failures: passed ? [] : ['fixture trial failed'], output: '' };
+      });
+    // First leave the actual final-head request unserved, reproducing the original wait.
+    // Then return a failure and retry with a pass: neither absence nor failure can submit.
+    for (passed of [false, true]) {
+      const controller = new AbortController();
+      let settled = false;
+      const completing = exec(process.execPath, [launcher, 'complete', work.key, '2', '--head'],
+        { cwd: attempt, env, encoding: 'utf8', timeout: 60_000, signal: controller.signal })
+        .then(result => ({ ok: true as const, ...result }), error => ({ ok: false as const, stdout: String(error.stdout), stderr: String(error.stderr) }))
+        .finally(() => { settled = true; });
+      const deadline = Date.now() + 30_000;
+      try {
+        let queued;
+        do {
+          const { rows } = await store.pool.query('SELECT job, executor FROM worker_checks WHERE work_id = $1 AND ended_at IS NULL', [work.id]);
+          queued = rows[0];
+          if (queued) break;
+          assert.equal(settled, false, JSON.stringify(await Promise.race([completing, Promise.resolve(null)])));
+          assert.ok(Date.now() < deadline, 'complete must request its final-head trial');
+          await delay(25);
+        } while (!queued);
+        assert.deepEqual(queued.job.input, { mode: 'trial', head, epoch: 2 });
+        assert.equal(queued.job.work.id, work.id);
+        assert.equal(queued.job.work.lease?.owner, worker.id);
+        assert.equal(queued.job.work.lease?.epoch, 2);
+        assert.equal(queued.executor, null, 'the request is unserved until this fixture pumps');
+        await delay(100);
+        assert.equal(settled, false, 'complete waits without a verdict');
+        await untouched();
+        while (!settled) {
+          assert.ok(Date.now() < deadline, 'the fixture pump must settle complete');
+          await pump();
+          await delay(25);
+        }
+        const result = await completing;
+        assert.match(result.stderr, /no passing trial check/);
+        if (!passed) {
+          assert.equal(result.ok, false);
+          assert.match(result.stderr, /complete refused: the trial check failed/);
+          await untouched();
+        } else {
+          assert.equal(result.ok, true, result.stderr);
+          outputs.push(result.stdout);
+        }
+      } finally {
+        controller.abort();
+        await completing;
+      }
+    }
+    assert.deepEqual(checked, [head, head], 'both verdicts belong only to the requested synced head');
+    const current = (await store.list()).find(item => item.id === work.id)!;
+    assert.equal(current.passedTrialCheck?.head, head);
+    assert.equal(current.candidate?.author, worker.id);
+    assert.equal(current.lastAssignment?.owner, worker.id);
   }
   const synced = JSON.parse(outputs[steps.findIndex(step => / sync /.test(step))]);
   assert.equal(synced.ok, true, JSON.stringify(synced.refused));
