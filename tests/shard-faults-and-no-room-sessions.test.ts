@@ -459,6 +459,42 @@ test(`${proof} — AC-2: a rework's continue launch that finds no room on its bu
   });
 });
 
+test(`${proof} — GY-5875: a rework's continue launch that a full machine's helper refused, with room on the Lead machine, is retried fresh as any continue launch that failed here is, and pauses nothing`, { timeout: 120_000 }, async t => {
+  t.after(() => { clearRuns(); });
+  const yard = await builderFixture('gy-5875-continue');
+  const clusterHome = await temporaryDirectory('cluster'), hostsFile = join(clusterHome, 'hosts.json');
+  await writeFile(hostsFile, JSON.stringify([{ target: 'gy-compute@host-a', sessions: 2, addedAt: '2026-12-01T00:00:00.000Z' }]));
+  const readyProbe = async () => `shim ${hostShimDigest}\nverbs ${hostShimVerbs.join(' ')}\nuser 1001 gy-compute\ncores 8\nload 0\ncpu 100 0 100 800 0 0 0 0 0 0\nruns 0`;
+  const path = join(yard.root, 'worktree');
+  await mkdir(path);
+  // A continued session sent to the machine is refused for a full slot and starts here, where its run fails at once, saying what reads like a launch fault.
+  const resumed: string[][] = [];
+  const headless: HeadlessExec = async (command, args, options) => {
+    if (!args.includes('--resume')) return yard.exec(command, args, options);
+    resumed.push(args);
+    for (const line of ['mainworks-host-shim: no session slot is free on this host', 'gy-compute@host-a has no free session slot. Starting this attempt on this machine.', 'docker: Error response from daemon: the lead host container did not start']) {
+      await appendFile(join(options.run, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), stream: 'stderr', text: line })}\n`);
+    }
+    throw Object.assign(new Error('exited with code 1'), { exitCode: 1 });
+  };
+  let claims = 0;
+  const item = workFixture({ id: 'work-1', key: 'GY-1', title: 'Widgets', priority: 1, lane: 'low', pipeline: { reworkRounds: 0, attempts: [] },
+    criteria: [{ id: 'AC-1', text: 'Two widgets', proofs: [proof] }], createdAt: '', updatedAt: '', stageEnteredAt: '' } as never) as any;
+  await withEnv({ MAINWORKS_CLUSTER_HOME: clusterHome }, async () => {
+    const dispatch = (work: any) => dispatchWork(yard.root, work, yard.profile, { allWork: [work], prepare: async () => ({ epoch: ++claims, path, base: 'c'.repeat(40) }),
+      release: async () => {}, headless, probe: yard.probe(), startupMs: 2_000, remoteHost: kind => remoteSessionHost(kind, () => [], readyProbe, hostsFile) });
+    await dispatch(item);
+    const runs = yard.runs.length;
+    const sentBack = { ...item, epoch: claims, stage: 'build', reworkRequested: true, submission: { epoch: claims, head: 'a'.repeat(40) }, candidate: { sha: 'a'.repeat(40), branch: 'mainworks/gy-1-1' },
+      pipeline: { reworkRounds: 1, attempts: [], submittedAt: new Date(Date.now() - 60_000).toISOString() }, lastRework: { reason: 'Fix the widgets.', binding: null, at: new Date().toISOString() } };
+    const error = await dispatch(sentBack).then(() => null, (failure: unknown) => failure);
+    assert.equal(await sessionCooldown('gy-compute@host-a', hostsFile), null, 'the machine whose slots are full is not paused');
+    assert.equal(resumed.length, 1, 'the continue launch was tried on the machine once');
+    assert.equal(yard.runs.length, runs + 1, 'one fresh launch followed it, as after any continue launch that failed here');
+    assert.equal(error, null, `the fresh launch took the item: ${String(error)}`);
+  });
+});
+
 // ---- GY-5875: a machine whose helper refuses the session for a full slot is capacity, never a fault ------------------------
 
 const coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
