@@ -2,15 +2,16 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun } from '../src/child-runner.js';
 import { hostBench, sessionCooldown, type HostRecord } from '../src/hosts.js';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { noRoomEnding, noRoomExit, noRoomReason } from '../src/model/capacity.js';
 import { remoteShardSession } from '../src/merge-writer/remote-shards.js';
-import { loadRefusal, loadWaitPhrase, remoteFallbackExit, remoteSessionHost, runRemoteSession } from '../src/remote-session.js';
-import { assertDispatchable, dispatchWork } from '../src/master/dispatch.js';
+import { loadRefusal, loadWaitDetailOf, loadWaitPhrase, remoteFallbackExit, remoteSessionHost, runRemoteSession } from '../src/remote-session.js';
+import { assertDispatchable, dispatchWork, HeadlessWorkerExit, remoteLaunchFaultOf } from '../src/master/dispatch.js';
+import { readAccountStartFailures } from '../src/master/launch-faults.js';
 import { dispatchedFile } from '../src/master/dispatch-reservation.js';
 import { workerRunsDirectory, type HeadlessExec } from '../src/headless-session.js';
 import { loadMasterConfig } from '../src/master/config.js';
@@ -19,7 +20,7 @@ import { supervise } from '../src/session-watch.js';
 import { earlyExitKey } from '../src/daemon/repeated-failure.js';
 import { latestLoadWait } from '../src/daemon/cycle-dispatch.js';
 import { runCycle, type Cycle } from '../src/daemon/cycle.js';
-import { emptyDaemonState } from '../src/daemon/state.js';
+import { emptyDaemonState, writeDaemonState } from '../src/daemon/state.js';
 import type { Work } from '../src/model.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
@@ -35,6 +36,8 @@ import { workFixture } from './helpers/work-fixture.js';
 import { stallAlarm } from '../src/daemon/stall-alarm.js';
 import { dashboardWork } from '../src/store/dashboard-snapshot.js';
 import { coordinationWork } from '../src/server/work-view.js';
+import { liveSessions } from '../src/model/registry-sessions.js';
+import { masterStatusReport } from '../src/cli/master-status.js';
 
 // GY-5833: a build machine's Builder sessions are paused only when a session's own launch on it fails. A test shard
 // that goes silent or whose connection closes says nothing about whether a session can run there. And an attempt that
@@ -203,6 +206,10 @@ async function sessionTest() {
     assert.ok(run.local && run.printed.includes('Sessions paused on gy-compute@omarchypc: helper Docker launch failed. Starting this attempt on this machine.'), run.printed);
     const pause = await sessionCooldown(target, file);
     assert.match(pause?.reason ?? '', /helper Docker launch failed/);
+    // GY-5875: only the helper's own no-slot refusal is capacity; a fault is hidden by no other text that mentions a slot, nor by a line that merely carries the refusal after other words.
+    assert.equal(remoteLaunchFaultOf(run.printed)?.step, 'container-boot', 'a container that fails to start is still a fault of the machine');
+    assert.equal(remoteLaunchFaultOf(`${run.printed}\nno free slot in the session pool`)?.step, 'container-boot');
+    assert.equal(remoteLaunchFaultOf(`mainworks relay: mainworks-host-shim: no session slot is free on this host\n${run.printed}`)?.step, 'container-boot');
     await hosts.mode('omarchypc', 'ok');
     // The pause stands: the next Builder attempt sent there is not started while the Lead machine is full, and says why.
     const paused = await attempt(false);
@@ -218,6 +225,9 @@ async function sessionTest() {
     const run = await attempt(true);
     assert.ok(run.local, run.printed);
     assert.match((await sessionCooldown(target, file))?.reason ?? '', /closed during image transfer/, run.printed);
+    // GY-5875: a failed transfer of the image the session needs is still a fault of the machine.
+    assert.equal(remoteLaunchFaultOf(run.printed)?.step, 'transfer');
+    assert.equal(remoteLaunchFaultOf('ssh: connect to host gy-compute@omarchypc port 22: Connection refused')?.step, 'ssh');
   });
 
 }
@@ -447,4 +457,141 @@ test(`${proof} — AC-2: a rework's continue launch that finds no room on its bu
     assert.match(loadRefusal(error) ?? '', /^gy-compute@host-a has no free session slot$/, String(error));
     assert.deepEqual(released, [{ epoch: 2, notStarted: true }], 'the claim goes back as no attempt');
   });
+});
+
+test(`${proof} — GY-5875: a rework's continue launch that a full machine's helper refused, with room on the Lead machine, is retried fresh as any continue launch that failed here is, and pauses nothing`, { timeout: 120_000 }, async t => {
+  t.after(() => { clearRuns(); });
+  const yard = await builderFixture('gy-5875-continue');
+  const clusterHome = await temporaryDirectory('cluster'), hostsFile = join(clusterHome, 'hosts.json');
+  await writeFile(hostsFile, JSON.stringify([{ target: 'gy-compute@host-a', sessions: 2, addedAt: '2026-12-01T00:00:00.000Z' }]));
+  const readyProbe = async () => `shim ${hostShimDigest}\nverbs ${hostShimVerbs.join(' ')}\nuser 1001 gy-compute\ncores 8\nload 0\ncpu 100 0 100 800 0 0 0 0 0 0\nruns 0`;
+  const path = join(yard.root, 'worktree');
+  await mkdir(path);
+  // A continued session sent to the machine is refused for a full slot and starts here, where its run fails at once, saying what reads like a launch fault.
+  const resumed: string[][] = [];
+  const headless: HeadlessExec = async (command, args, options) => {
+    if (!args.includes('--resume')) return yard.exec(command, args, options);
+    resumed.push(args);
+    for (const line of ['mainworks-host-shim: no session slot is free on this host', 'gy-compute@host-a has no free session slot. Starting this attempt on this machine.', 'docker: Error response from daemon: the lead host container did not start']) {
+      await appendFile(join(options.run, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), stream: 'stderr', text: line })}\n`);
+    }
+    throw Object.assign(new Error('exited with code 1'), { exitCode: 1 });
+  };
+  let claims = 0;
+  const item = workFixture({ id: 'work-1', key: 'GY-1', title: 'Widgets', priority: 1, lane: 'low', pipeline: { reworkRounds: 0, attempts: [] },
+    criteria: [{ id: 'AC-1', text: 'Two widgets', proofs: [proof] }], createdAt: '', updatedAt: '', stageEnteredAt: '' } as never) as any;
+  await withEnv({ MAINWORKS_CLUSTER_HOME: clusterHome }, async () => {
+    const dispatch = (work: any) => dispatchWork(yard.root, work, yard.profile, { allWork: [work], prepare: async () => ({ epoch: ++claims, path, base: 'c'.repeat(40) }),
+      release: async () => {}, headless, probe: yard.probe(), startupMs: 2_000, remoteHost: kind => remoteSessionHost(kind, () => [], readyProbe, hostsFile) });
+    await dispatch(item);
+    const runs = yard.runs.length;
+    const sentBack = { ...item, epoch: claims, stage: 'build', reworkRequested: true, submission: { epoch: claims, head: 'a'.repeat(40) }, candidate: { sha: 'a'.repeat(40), branch: 'mainworks/gy-1-1' },
+      pipeline: { reworkRounds: 1, attempts: [], submittedAt: new Date(Date.now() - 60_000).toISOString() }, lastRework: { reason: 'Fix the widgets.', binding: null, at: new Date().toISOString() } };
+    const error = await dispatch(sentBack).then(() => null, (failure: unknown) => failure);
+    assert.equal(await sessionCooldown('gy-compute@host-a', hostsFile), null, 'the machine whose slots are full is not paused');
+    assert.equal(resumed.length, 1, 'the continue launch was tried on the machine once');
+    assert.equal(yard.runs.length, runs + 1, 'one fresh launch followed it, as after any continue launch that failed here');
+    assert.equal(error, null, `the fresh launch took the item: ${String(error)}`);
+  });
+});
+
+// ---- GY-5875: a machine whose helper refuses the session for a full slot is capacity, never a fault ------------------------
+
+const coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
+/** The Lead machine's cap for builders, as this fixture's master.json states it; what comes back puts the saved file back. */
+async function leadCap(limit: number) {
+  const file = join(workers.root, '.mainworks', 'master.json'), saved = JSON.parse(await readFile(file, 'utf8'));
+  await writeFile(file, JSON.stringify({ ...saved, run: { ...saved.run, leadSessions: limit } }), { mode: 0o600 });
+  return () => writeFile(file, JSON.stringify(saved), { mode: 0o600 });
+}
+/** The records that keep an account off a machine, as a failed launch there writes one (a passing check writes its own record for a shorter while). */
+async function accountsHeldOff() {
+  const names = (await readdir(machine)).filter(name => name.startsWith('account-readiness-'));
+  return (await Promise.all(names.map(name => readFile(join(machine, name), 'utf8').then(JSON.parse)))).filter((record: { ok: boolean }) => !record.ok);
+}
+/** omarchypc as the one machine a launch may go to: no pause, no bench and no account held off it, and msi away. */
+async function machineAlone() {
+  await hosts.clear();
+  for (const name of (await readdir(machine)).filter(name => name.startsWith('account-readiness-'))) await rm(join(machine, name), { force: true });
+  await hosts.flag('msi', 'probe-down', true);
+  return () => hosts.flag('msi', 'probe-down', false);
+}
+/** The registry sessions of the worker role still open: a launch's reservation, given back once its run is settled. */
+const openWorkerSessions = async () => liveSessions(await workers.registry.document(coordinator)).filter(session => session.role === 'worker');
+/** What the runs of one item printed, the real `host session` and `watch` lines included. */
+async function printedRuns(key: string) {
+  const directory = workerRunsDirectory(workers.root);
+  const logs = await Promise.all((await readdir(directory)).map(async run => {
+    const record = join(directory, run, 'session.json'), log = join(directory, run, 'log.jsonl');
+    if (!existsSync(record) || !existsSync(log) || JSON.parse(await readFile(record, 'utf8')).work !== key) return '';
+    return (await readFile(log, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line).text as string).join('\n');
+  }));
+  return logs.filter(Boolean);
+}
+const coordinatorRead = async (path: string) => { const { status, body } = await workers.api(coordinator, 'GET', path); assert.equal(status, 200, `GET ${path}: ${JSON.stringify(body)}`); return body; };
+const leadStatus = () => placed(async () => masterStatusReport(workers.root, await loadMasterConfig(workers.root), coordinatorRead));
+
+test(`${proof} — GY-5875: with room on the Lead machine, the attempt a full machine's helper refused starts here, and its own failure there pauses nothing on that machine, on both launch paths`, { timeout: 180_000 }, async t => {
+  const restoreCap = await leadCap(2), restoreMsi = await machineAlone();
+  t.after(async () => { await restoreCap(); await restoreMsi(); await workers.configure([{ name: 'claude', kind: 'claude' }]); });
+  // The account's runtime on this machine fails at once, saying what reads like a launch fault.
+  await workers.configure([{ name: 'lead-fault', kind: 'claude', failure: "docker: Error response from daemon: this machine's container did not start" }]);
+  await hosts.mode('omarchypc', 'no-slot');
+  const config = await loadMasterConfig(workers.root);
+  const refused = 'mainworks-host-shim: no session slot is free on this host\ngy-compute@omarchypc has no free session slot. Starting this attempt on this machine.';
+  const settled = async () => { for (let tries = 0; tries < 2000 && (await openWorkerSessions()).length; tries++) await new Promise(resolve => setTimeout(resolve, 25)); assert.deepEqual(await openWorkerSessions(), [], 'the launch gave its reservation back'); };
+  const unfaulted = async (work: Work, printed: string) => {
+    assert.equal(await sessionCooldown(hosts.target('omarchypc'), hosts.file), null, 'the machine whose slots are full is not paused');
+    assert.deepEqual(await accountsHeldOff(), [], 'no account is held off the machine');
+    assert.deepEqual(await readAccountStartFailures(config), {}, 'no account failed to start');
+    assert.equal((await workers.stored(work.id)).epoch, 1, 'nothing was retried off the machine');
+    assert.ok(printed.includes(refused), `the helper refused the session and the attempt started here:\n${printed}`);
+  };
+
+  // Early: the run ends inside the dispatcher's start watch.
+  const early = await workers.readyItem('GY-15875');
+  const error = await placed(() => workers.dispatch(early, 30_000, { remoteHost: undefined, accounts: ['lead-fault'] })).then(() => null, (error: unknown) => error);
+  await settled();
+  await unfaulted(early, (await printedRuns(early.key)).join('\n'));
+  assert.ok(error instanceof HeadlessWorkerExit && loadRefusal(error) === null, `the failure is the attempt's own, on this machine: ${String(error)}`);
+  assert.equal((await workers.stored(early.id)).lease, null, 'the claim is released');
+
+  // Late: the launch outlives the start watch, and its run is settled once it has ended.
+  const late = await workers.readyItem('GY-25875');
+  assert.equal((await placed(() => workers.dispatch(late, 0, { remoteHost: undefined, accounts: ['lead-fault'] }))).epoch, 1, 'the launch was listed as live');
+  await settled();
+  await unfaulted(late, (await printedRuns(late.key)).join('\n'));
+  const item = await workers.stored(late.id);
+  assert.equal(item.lease, null, 'the supervisor released the claim');
+  assert.deepEqual(attemptsOf(item), [{ epoch: 1, end: 'released' }], 'the attempt that ran here counts as one');
+});
+
+test(`${proof} — GY-5875: through the Lead loop and lead status, the helper's no-slot refusal is a wait for room that names the machine and invents nothing, and the next pass launches there once it has a slot`, { timeout: 180_000 }, async t => {
+  t.after(await machineAlone());
+  await hosts.mode('omarchypc', 'no-slot');
+  const work = await workers.readyItem('GY-35875');
+  const master = await loadMasterConfig(workers.root), state = loopState(master);
+  const effects = loopEffects({
+    snapshot: async () => ({ work: [await workers.stored(work.id)], now: new Date().toISOString() }),
+    persist: async () => {},
+    dispatch: (item: Work) => placed(() => workers.dispatch(item, 30_000, { remoteHost: undefined })),
+  });
+  const pass = async () => { await placed(() => runCycle(master, state, effects, () => Date.now(), undefined, () => {})); await writeDaemonState(master, state); return leadStatus(); };
+  const status = await pass();
+  const wait = 'gy-compute@omarchypc has no free session slot';
+  assert.equal(state.actions[`dispatch:${work.id}:${work.epoch}`]?.state, 'waiting', 'the item waits for room');
+  assert.equal(loadWaitDetailOf(latestLoadWait(state.actions)!.detail), wait);
+  assert.deepEqual([Object.keys(state.launchBackoff), Object.keys(state.launchCooldowns), Object.keys(state.failureRuns)], [[], [], []], 'no account, runtime or item is charged');
+  assert.equal(await sessionCooldown(hosts.target('omarchypc'), hosts.file), null, 'a full machine is not paused');
+  assert.deepEqual(await accountsHeldOff(), [], 'no account is held off the machine');
+  assert.equal(status.attention.find(entry => entry.subject === 'Builders')?.text, `New Builders wait: ${wait}`, 'lead status names the machine and why, and nothing else');
+  assert.equal(status.builderSessions.hosts.find(host => host.host === hosts.target('omarchypc'))?.sessionCooldown, undefined, 'lead status lists the machine as open, not paused');
+  // Room returns: the next pass launches the attempt there as a normal launch.
+  await hosts.mode('omarchypc', 'ok');
+  const before = (await hosts.calls('omarchypc')).length;
+  await pass();
+  assert.match(state.actions[`dispatch:${work.id}:1`]?.detail ?? '', /^Dispatched GY-35875 to claude \(claude\)/, 'the item launched on the machine');
+  assert.deepEqual(await hosts.sessionsSince('omarchypc', before), ['run-session'], 'the machine took the session this time');
+  assert.equal((await workers.stored(work.id)).epoch, 2, 'the epoch that never started is not reused');
+  assert.equal(await sessionCooldown(hosts.target('omarchypc'), hosts.file), null, 'the machine was never paused');
 });
