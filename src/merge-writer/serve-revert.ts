@@ -86,7 +86,9 @@ export function serveLandings(commits: readonly ServeRangeCommit[], work: readon
  */
 export function selectServeCulprit(commits: readonly ServeRangeCommit[], work: readonly Work[], failingCase: string): { item: Work; mergeSha: string; before: string; subject: string } | null {
   const landings = serveLandings(commits, work);
-  const named = landings.find(({ item }) => item && e2eProofsOf(item).some(proof => proof.slice(4) === failingCase));
+  const named = landings.find(({ item }) => item && e2eProofsOf(item).some(proof => proof.slice(4) === failingCase))
+    ?? landings.find(({ item }) => item?.passedTrialCheck && (!item.candidate?.sha || item.passedTrialCheck.head === item.candidate.sha)
+      && (item.passedTrialCheck.deferred ?? []).some(proof => proof.slice(4) === failingCase));
   const landing = named ?? (landings.length && landings.every(entry => entry.item) ? landings[landings.length - 1]! : null);
   return landing?.item ? { item: landing.item, mergeSha: landing.sha, before: landing.before, subject: landing.subject } : null;
 }

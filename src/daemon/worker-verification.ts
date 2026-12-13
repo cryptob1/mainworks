@@ -32,7 +32,9 @@ const finishRetryMs = 5_000, finishTries = 120;
 
 /** Poll alongside the host loop; trials never hold up supervision or renewal. */
 export function workerVerificationPump(root: string, host: () => string,
-  mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial, trialCap?: () => number | null) {
+  mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial, trialCap?: () => number | null,
+  /** GY-5786: the budget in milliseconds of each Builder trial check, read from the live configuration as each starts. */
+  budgetMs?: () => number | undefined) {
   let started: Promise<unknown> | undefined;
   // GY-5835: takes run one at a time, so a job is always registered after every job requested before it.
   let taking: Promise<unknown> = Promise.resolve();
@@ -92,7 +94,7 @@ export function workerVerificationPump(root: string, host: () => string,
             const result = job.input.mode === 'check'
               ? await check({ root, base: base(), baseBranch, key: job.work.key, head: job.input.head, check: job.input.check!, onHost, signal: controller.signal })
               : job.input.mode === 'trial'
-                ? await trial({ root, base: base(), baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap, signal: controller.signal })
+                ? await trial({ root, base: base(), baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap, budgetMs: budgetMs?.(), signal: controller.signal })
                 : await verify(root, job.work, job.input, baseBranch, undefined, progress, { onHost });
             reply = { id: job.id, result };
           } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }

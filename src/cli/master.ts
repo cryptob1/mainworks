@@ -55,6 +55,8 @@ export const masterCommands = defineCommands([
       '                                schedules=paused [until=TIME] pauses the daily full run and the planner; schedules=on resumes them;',
       '                                gateSmoke=off|on leaves the shared smoke case out of the release check,',
       '                                or runs it again; the daily run covers smoke either way;',
+      '                                builderCheckBudgetMinutes=N bounds each Builder check trial (5 by default):',
+      '                                e2e cases it cannot start in N minutes are deferred to the merge trial;',
       '                                leadSandbox=off|on runs the Lead unconfined from its next launch (host shell only);',
       '                                trialCap=N launchHotCelsius=C hostHeavyJobs=N until=TIME (hostHeavyJobs=auto removes the limit file):',
       '                                temporary limits that revert on their own at TIME',

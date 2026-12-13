@@ -235,6 +235,8 @@ const gateSmokeChange = z.object({ enabled: z.boolean(), by: z.string().trim().m
 export const gateSmokeHistory = 20;
 /** GY-5165: whether the install's scheduled full run and planner are paused at `now`. */
 export const schedulesPaused = (run: { schedules?: { until?: string } }, now: number) => !!run.schedules && !(Date.parse(run.schedules.until ?? '') <= now);
+/** GY-5786: a Builder check's time budget in minutes when `lead config builderCheckBudgetMinutes` sets none, and the most it may be set to. */
+export const defaultBuilderCheckBudgetMinutes = 5, builderCheckBudgetLimitMinutes = 120;
 
 // Durable-loop settings. The daemon adds no credential of its own: a proof or smoke workflow is
 // requested from the provider, which holds the trusted producer secret, and a deployment probe only reads.
@@ -326,6 +328,8 @@ export const masterRunSchema = z.object({
   reactiveLimitPercent: z.number().int().min(0).max(100).optional(),
   // GY-5043: minimum waiting planner drafts plus ready items before the planner drafts again (default 4).
   plannerDraftBuffer: z.number().int().min(1).max(100).optional(),
+  // GY-5786: how long a Builder's `check trial` may spend from its start before it stops starting e2e cases. Each case left is deferred to the merge trial, which runs it for that head. `lead config builderCheckBudgetMinutes=N`; unset is the default.
+  builderCheckBudgetMinutes: z.number().int().min(1).max(builderCheckBudgetLimitMinutes).default(defaultBuilderCheckBudgetMinutes),
   runtimes: narrowRoleRuntimeSchema.optional(),
   pi: piRuntimeSchema.optional(),
   mergeWriter: mergeWriterSettingsSchema.optional(),

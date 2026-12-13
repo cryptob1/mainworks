@@ -10,7 +10,7 @@ import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { randomUUID } from 'node:crypto';
 import { loadCase, parseCase, type CaseFile } from '../e2e/case.js';
 import { projectCaseSuite } from '../release-project.js';
-import { commandStepFiles, defaultStepLanes, relayLane, summarizeStepEvidence, type CaseOutcome, type E2eReport } from '../e2e/runner.js';
+import { budgetSpent, commandStepFiles, defaultStepLanes, relayLane, summarizeStepEvidence, type CaseOutcome, type CommandCache, type E2eReport } from '../e2e/runner.js';
 import type { RunStepEvidence } from '../model/test-cases.js';
 import { confinedSession } from '../e2e/steps.js';
 import { composeProjectName } from '../compose-preview.js';
@@ -23,6 +23,8 @@ import { legacyPrefix } from '../../bin/legacy-names.mjs';
 
 /** GY-5301: the failing step of a case the run never started: another required case failed first, or the run's budget ran out (`cancelled`). */
 export const neverRanStep = (stoppedBy?: string | null) => stoppedBy ? `the run stopped at required case ${stoppedBy}` : 'the case never ran';
+/** GY-5786: a case the check's budget kept from starting; the merge trial of that head runs it. */
+export const deferredStep = 'deferred to merge trial';
 /** Whether a failing step says the case never started, so the case itself never failed. */
 export const neverRan = (step: string | null | undefined) => !!step && (step === 'the case never ran' || step.startsWith('the run stopped at required case '));
 
@@ -56,6 +58,10 @@ export interface TrialE2eCase {
   failedSteps?: { index: number; name: string; files: string[] }[];
   /** GY-5753: the commit whose passing run this case reused; absent when this trial ran the case itself. */
   reusedFrom?: string;
+  /** GY-5786: a Builder's budgeted check never started this case, so it failed nothing; the merge trial of the head runs it. */
+  deferred?: true;
+  /** GY-5786: in a Builder's budgeted check, a case that failed and then passed on its retry: set aside as flaky, never a failure. */
+  flaky?: true;
 }
 
 /** GY-3267: the most bytes of one kept screenshot (a small PNG) and the most cases whose screenshots one trial keeps. GY-4732: the most screenshots one recorded test run keeps. */
@@ -138,6 +144,10 @@ export async function runTrialE2eCases(input: {
   origins?: Record<string, string>;
   /** GY-4951: build machines whose lanes take independent command steps, relayed through DIRECTORY by the trial outside the container. */
   relay?: { directory: string; hosts: readonly { name: string; slots: number }[] };
+  /** GY-5786: a Builder's budgeted check: no case starts after this epoch time (each one left is deferred to the merge trial), and a case that passes on its retry is flaky, not failed. */
+  caseDeadline?: number;
+  /** GY-5786: shared across groups of one Builder check so identical independent command steps run once. */
+  commandCache?: CommandCache;
 }): Promise<TrialE2eCase[]> {
   const cases: TrialE2eCase[] = [];
   const pending: string[] = [];
@@ -216,7 +226,12 @@ export async function runTrialE2eCases(input: {
     groups.set(id!, group);
   }
   const deadline = input.endsAt ?? Date.now() + input.budgetMs;
-  for (const group of groups.values()) cases.push(...await (input.runGroup ?? runTrialE2eGroup)(group.target, group.proofs, { ...input, budgetMs: Math.max(1_000, deadline - Date.now()) }, group.origin));
+  const commandCache = input.commandCache ?? (input.caseDeadline !== undefined ? new Map() as CommandCache : undefined);
+  for (const group of groups.values()) {
+    // GY-5786: once the check's budget is spent, a group still owing cases is not even served: each of its cases is deferred to the merge trial.
+    if (input.caseDeadline !== undefined && Date.now() >= input.caseDeadline) { cases.push(...group.proofs.map((proof): TrialE2eCase => ({ proof, case: proof.slice(4), executed: 0, failed: 0, deferred: true, failingStep: deferredStep }))); continue; }
+    cases.push(...await (input.runGroup ?? runTrialE2eGroup)(group.target, group.proofs, { ...input, budgetMs: Math.max(1_000, deadline - Date.now()), ...(commandCache ? { commandCache } : {}) }, group.origin));
+  }
   return cases;
 }
 
@@ -265,6 +280,8 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         // GY-3246: the budget above bounds the run; a release run's shared wait budget would leave a case late in a
         // whole catalog (the batch gate's diagnostics) seconds to wait for what it waits a minute for alone.
         waitUntil: Infinity,
+        caseDeadline: input.caseDeadline,
+        commandCache: input.commandCache,
         onProgress: input.log,
         report: value => { report = value; },
       });
@@ -280,10 +297,20 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         const stepSummaries = outcome && outcome.verdict !== 'unrun' ? summarizeStepEvidence(outcome.attemptResults.at(-1)?.steps) : [];
         if (outcome?.attemptResults?.at(-1)?.hostFailure)
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: outcome.failingStep?.reason ?? 'the case could not start' });
+        else if (outcome?.stoppedBy === budgetSpent)
+          // GY-5786: the check's budget ran out before this case started. It failed nothing: the merge trial of this head runs it.
+          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 0, deferred: true, failingStep: deferredStep });
         else if (!outcome || outcome.verdict === 'unrun')
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, failingStep: neverRanStep(outcome?.stoppedBy) });
         else if (outcome.verdict === 'passed')
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, target: served.origin, durationMs: outcome.durationMs, ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
+        else if (outcome.verdict === 'flaky' && input.caseDeadline !== undefined) {
+          // GY-5786: inside a Builder's budgeted check a case that failed and passed on its retry is set aside on its own as flaky, and the check passes.
+          const step = outcome.failingStep, first = outcome.attemptResults.find(attempt => attempt.failingStep), output = step && first?.steps?.find(record => record.index === step.index)?.output;
+          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, flaky: true, target: served.origin, durationMs: outcome.durationMs,
+            failingStep: step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one',
+            ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
+        }
         else {
           const step = outcome.failingStep, attempt = outcome.attemptResults.findLast(entry => entry.failingStep);
           const outputOf = (index: number) => attempt?.steps?.find(record => record.index === index)?.output;
