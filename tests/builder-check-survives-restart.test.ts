@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseDropsOn, withDatabase } from './helpers/postgres.js';
+import { withDatabase } from './helpers/postgres.js';
+import { databaseDropsOn } from './helpers/database-drops.js';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import { listen } from './helpers/http-server.js';
