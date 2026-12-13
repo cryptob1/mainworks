@@ -16,7 +16,7 @@ import { withEnv } from './helpers/env.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { until } from './helpers/until.js';
+import { readWhenPresent, until, untilMirrors } from './helpers/until.js';
 import { git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-5225: the code-143 live-lease exits of GY-5194, GY-5223 and GY-5225 each ended on the build machine's helper line
@@ -71,13 +71,16 @@ test(`${proof} — a Builder session whose borrowed share is taken back goes on 
       { session: { surrender: async cause => { released.push(cause); } } });
     const runs = join(hosts.home('sharehost'), '.mainworks', 'runs');
     const checkout = await until(() => existsSync(runs) ? readdirSync(runs).map(name => join(runs, name, 'repo')).find(repo => existsSync(join(repo, '.waiting'))) : undefined, 'the session starts on the host', 60_000, 25);
-    await until(() => existsSync(join(worktree, 'progress.txt')) && readFileSync(join(worktree, 'progress.txt'), 'utf8') === readFileSync(join(checkout, 'progress.txt'), 'utf8'), 'the session\'s work is mirrored here', 30_000, 25);
+    // GY-5826: the mirror replaces a file it already mirrored (git clean, then read-tree) when the session's work changes again — its first
+    // sync can catch progress.txt before its writer finished — so the file can be gone between a look and the read after it.
+    await untilMirrors(join(worktree, 'progress.txt'), join(checkout, 'progress.txt'), 'the session\'s work is mirrored here', 30_000, 25);
     // The reclaim: another install's helper sends SIGTERM to the pid the borrowed slot records.
     const state = join(hosts.home('sharehost'), '.mainworks', 'shares-state');
     const slot = readdirSync(state).filter(name => name.startsWith('run-sessions-')).map(name => JSON.parse(readFileSync(join(state, name), 'utf8'))).find(entry => entry.borrowed === true);
     assert.ok(slot, 'the session holds a borrowed session share');
     process.kill(Number(slot.pid), 'SIGTERM');
-    await until(() => existsSync(here) || released.length > 0, 'the attempt goes on here or is released', 60_000, 25);
+    // The local attempt creates .ran-here before it writes it, so existence alone can read ''.
+    await until(async () => released.length > 0 || await readWhenPresent(here), 'the attempt goes on here or is released', 60_000, 25);
     assert.deepEqual(released, [], 'the lease is kept: the reclaimed share ends no attempt');
     assert.equal(readFileSync(here, 'utf8'), 'true', 'the attempt goes on here from the work the session mirrored');
     await writeFile(join(worktree, '.go'), '');
