@@ -7,6 +7,7 @@ import { attemptClaimedAt, attemptProgressFresh, attemptProgressWindowMs, noFile
 import { attemptCeilingMs, boundMinutes } from '../master/attempt-bound.js';
 import { liveSessions } from '../model/registry-sessions.js';
 import { exhaustionEvidence } from '../model/account-quota.js';
+import { quotaExhaustedEnding } from '../model/capacity.js';
 import type { FleetAccount } from '../model/registry.js';
 import { skipHostHelperUpdate } from '../hosts.js';
 import { hostShimDigest } from '../host-shim.js';
@@ -35,7 +36,8 @@ function unusableAccount(account: FleetAccount | undefined, startedAt: string, n
   const quota = account?.quota, readAt = Date.parse(quota?.since ?? quota?.observedAt ?? '');
   if (!account || !quota || !(readAt > Date.parse(startedAt))) return null;
   const why = quota.loggedIn === false ? 'is signed out' : quota.state === 'broken' ? 'is broken' : exhaustionEvidence(quota, now) ? 'is exhausted' : null;
-  return why && `its account ${account.name} ${why}${quota.reason ? ` (${quota.reason})` : ''}`;
+  // GY-5736: an exhausted account's stop names the quota ending, so the attempt counts toward no bound of the item.
+  return why && `${why === 'is exhausted' ? `${quotaExhaustedEnding}: ` : ''}its account ${account.name} ${why}${quota.reason ? ` (${quota.reason})` : ''}`;
 }
 const isControlPlaneUnreachable = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') return false;

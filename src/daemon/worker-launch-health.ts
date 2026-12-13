@@ -15,6 +15,7 @@ import { brokenAfterLaunchFailures, clearLaunchFailures, quickExitEnding, quickE
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
 import { detectLoggedOut, detectPaneLoggedOut, detectShellFailure } from '../master/runtime-prompt.js';
 import { extractRefusedLoginHome, isLoginUnavailableMessage } from '../login-home.js';
+import { quotaEnded } from '../model/capacity.js';
 export { earlyExitKey };
 /** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
 export const silentLaunchMs = 5 * 60_000;
@@ -36,6 +37,8 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   if (item.submission?.epoch === epoch) return epoch === item.epoch ? recovered() : null;
   // Dispatch already held this account and requeued the work. Its login refusal is not a strike.
   if (item.capacity?.exhaustions.some(entry => entry.role === 'worker' && entry.epoch === epoch && detectLoggedOut(entry.reason))) return epoch === item.epoch ? recovered() : null;
+  // GY-5736: an attempt its provider's usage limit ended is the account's, not a strike against the item.
+  if (quotaEnded(end?.cause)) return epoch === item.epoch ? recovered() : null;
   const previous = state.actions[key];
   if (previous?.epoch != null && previous.epoch >= epoch) return previous.epoch === epoch ? previous.detail : null;
   // GY-5069: a session the loop already closed on a launch failure of its account is judged; once its close action is pruned it is neither counted again nor charged.
