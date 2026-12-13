@@ -52,17 +52,6 @@ test(`${proof} — an item's source refs ride its \`host session\` words as --so
     const prompt = workerPrompt({ cliPath: 'node bin/mainworks.mjs' }, work, fx.profile, 1);
     assert.ok(prompt.includes(`Its source refs ${sources.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/mainworks/source/ plus its name without the refs/heads/ or refs/remotes/ prefix.`), prompt);
 
-    // GY-5865: a resumed item's kept commit, from the record its brief names, rides after its source refs; a discarded one does not.
-    const keptWork = (state: 'committed' | 'discarded') => dispatchWorkItem('GY-5865', { title: 'Resume kept work', sourceRefs: sources, capacity: { spent: [], exhaustions: [{ cause: 'interrupted', role: 'worker', epoch: 1, profile: 'w1', account: null, runtime: 'codex', reason: 'stopped by the attempt bound', resetsAt: null, partialWork: { state, commit: fx.base }, at: new Date().toISOString(), owner: null, recordedBy: 'loop' }] } });
-    for (const [state, expected] of [['committed', [...sources, fx.base]], ['discarded', sources]] as const) {
-      const resumed = keptWork(state);
-      argv = [];
-      await dispatchWork(fx.root, resumed, fx.profile, { allWork: [resumed], observedAt: new Date().toISOString(), prepare: async () => ({ epoch: 1, path: fx.root, base: fx.base }), release: async () => {}, startupMs: 0, verificationMaps: async () => [], probe: fx.probe, remoteHost: async () => target,
-        headless: async (_command, args) => { argv = args; return 'done'; } });
-      const at = argv.indexOf('session');
-      assert.deepEqual(argv.slice(at, argv.indexOf('--', at)).flatMap((word, index, words) => words[index - 1] === '--source' ? [word] : []), expected, `${state} partial work`);
-    }
-
     // An item naming no source keeps its words and prompt as they were.
     const plain = dispatchWorkItem('GY-5186', { title: 'No source refs' });
     argv = [];

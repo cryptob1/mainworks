@@ -18,6 +18,15 @@ function resolveAskHead(head: string): string {
   }
 }
 
+/**
+ * GY-5867: a diagnostic failure on main names, in its description, the full verified commit it failed on.
+ * Without a candidate, ask reads that commit rather than the workspace branch or the caller's HEAD.
+ */
+function diagnosticCommit(work: { title?: string; description?: string | null }): string | null {
+  if (!work.title?.startsWith('Diagnostic failure on main: ')) return null;
+  return /\bverified commit ([0-9a-f]{40})\b/.exec(work.description ?? '')?.[1] ?? null;
+}
+
 export const askCommands = defineCommands([{
   name: 'ask',
   scope: 'work',
@@ -25,7 +34,8 @@ export const askCommands = defineCommands([{
   async run({ args, api, print, individualHostId }, work) {
     const question = args.join(' ').trim();
     if (!question) throw new Error('Use ask GY-N QUESTION');
-    const head: string = work.candidate?.sha ?? work.workspaces?.at(-1)?.branch ?? 'HEAD';
+    // Precedence: the candidate, then a diagnostic failure's verified commit, then the workspace branch, then the caller's HEAD.
+    const head = resolveAskHead(work.candidate?.sha ?? diagnosticCommit(work) ?? work.workspaces?.at(-1)?.branch ?? 'HEAD');
     const explicitKind = setting('ASK_RUNTIME') ?? null;
     const bound = Number(setting('ASK_TIMEOUT_SECONDS') ?? 600);
     if (explicitKind && !(explicitKind in investigatorReadOnlyArgs)) {
@@ -35,7 +45,7 @@ export const askCommands = defineCommands([{
 
     const delegated = await api(`work/${encodeURIComponent(work.id)}/ask`, {
       question,
-      head: resolveAskHead(head),
+      head,
       host,
       ...(explicitKind ? { explicitKind } : {}),
       ...(Number.isFinite(bound) && bound > 0 ? { boundSeconds: Math.round(bound) } : {}),
