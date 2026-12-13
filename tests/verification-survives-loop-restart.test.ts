@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { withDatabase } from './helpers/postgres.js';
+import { databaseDropsOn } from './helpers/database-drops.js';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import { workerVerificationPump } from '../src/daemon/worker-verification.js';
@@ -189,4 +190,43 @@ test('e2e:verification-survives-loop-restart — a Builder trial check running w
   assert.equal(status.passedTrialCheck?.head, f.head);
   assert.equal(status.builderChecks.length, 1);
   assert.equal(status.builderChecks[0].outcome, 'pass'); assert.equal(status.builderChecks[0].host, 'build-1');
+});
+
+test('e2e:verification-survives-loop-restart — GY-5840: a take that loses its database hands the loop nothing, and the loop\'s next take runs the waiting Builder check once, then complete submits', { timeout: 180_000 }, async t => {
+  const f = await fixture(t);
+  let runs = 0;
+  // The machine runs the head's real test itself and writes its record from what ran; only the container an install runs it in is absent here.
+  const loop = workerVerificationPump(f.root, () => 'test', f.api, () => f.root, undefined, undefined, async ({ root, head, onHost }) => {
+    runs++;
+    onHost?.('build-1');
+    const pass = spawnSync(process.execPath, ['--test', 'tests/required.test.ts'], { cwd: root, encoding: 'utf8' }).status === 0;
+    return { head, host: 'build-1', passed: pass, failures: pass ? [] : ['tests/required.test.ts'], output: pass ? 'passed' : 'failed' };
+  });
+  await loop(); // The loop's first cycle restarts and takes nothing.
+  const waiting = f.api(`work/${f.work.id}/worker-verification`, { head: f.head, epoch: 1, mode: 'trial' }, f.worker.token);
+  await until(async () => (await f.pending()).length === 1, 'request queued', 2_000, 10);
+  // The database drops while the loop takes the request, as a lost connection does.
+  await databaseDropsOn(f.store, /^UPDATE worker_checks SET executor/);
+  await assert.rejects(loop(), /500/, 'the take fails');
+  assert.deepEqual((await f.pending()).map((entry: any) => [entry.state, entry.executor]), [['queued', null]], 'the loop received nothing and the request is back in the queue');
+  assert.deepEqual((await f.store.pool.query('SELECT executor, started_at FROM worker_checks')).rows, [{ executor: null, started_at: null }], 'and its record says the same');
+  await loop(); // The next cycle takes it.
+  const value = await waiting;
+  assert.equal(runs, 1, 'the verification ran once');
+  assert.equal(f.git('rev-parse', 'HEAD'), f.head);
+  assert.equal(value.head, f.head);
+  assert.equal(value.passed, true);
+  assert.deepEqual(await f.pending(), []);
+  const recorded = (await f.store.list()).find(work => work.id === f.work.id)!;
+  assert.equal(recorded.passedTrialCheck?.head, f.head, 'the verdict reached the item');
+  assert.equal((await f.store.events(f.work.id)).filter(event => event.kind === 'work.trial-check-passed').length, 1);
+  // complete submits the verified head through the unchanged gates.
+  const context = { args: ['1', '--head', f.head], repositoryRoot: () => f.root,
+    api: (path: string, body?: unknown) => f.api(path, body, f.worker.token), print: () => {} } as unknown as CliContext;
+  await completeCommand.run(context, recorded);
+  const submitted = (await f.store.list()).find(work => work.id === f.work.id)!;
+  assert.equal(submitted.candidate?.sha, f.head); assert.equal(submitted.submission?.epoch, 1);
+  assert.equal(submitted.lease, null); assert.equal(submitted.pipeline?.attempts.length, 1);
+  assert.equal(submitted.gates.find(gate => gate.name === 'review')?.passed, false);
+  assert.notEqual(submitted.stage, 'done');
 });

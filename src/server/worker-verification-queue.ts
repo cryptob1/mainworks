@@ -1,6 +1,8 @@
 // Request/reply transport to the equipped host loop. GY-5811: each request is a worker_checks row, so a
 // control-plane restart adopts the queued and running ones and a loop restart queues its running ones again,
 // in their place; the waiting worker's resent request joins its check and receives its real verdict.
+// GY-5840: the queue in memory and the records agree at every step: a take that fails hands out nothing and
+// returns every claim it made, and a newer head replaces what the queue holds now, not what it held before Git answered.
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { demand, type Principal, type Work } from '../model.js';
@@ -63,6 +65,12 @@ function queue(services: Services) {
   return adopted;
 }
 const record = (services: Services, sql: string, values: unknown[]) => services.engine.store.pool.query(sql, values);
+/** GY-5811, GY-5840: back in the queue, in its place; a caller waiting on the check waits for its next start. */
+const requeue = (pending: Pending) => {
+  const { requeue: settled } = pending.run;
+  Object.assign(pending, { executor: undefined, runHost: undefined, lines: [], run: runState() });
+  settled();
+};
 const endSuperseded = (services: Services, id: string, error: string) =>
   record(services, `UPDATE worker_checks SET ended_at = now(), job = jsonb_build_object('input', job->'input'), outcome = 'error', error = $2 WHERE id = $1 AND ended_at IS NULL`, [id, error]);
 const outcomeOf = (result: Result) => ('passed' in result ? result.passed : result.record.ran.length > 0 && result.record.ran.every(run => run.result === 'pass')) ? 'pass' : 'fail';
@@ -78,17 +86,26 @@ export async function dispatchWorkerVerification<R extends Result = WorkerVerifi
   const pending = await queue(services);
   // GY-5835: a newer head under the same item and lease epoch ends every older head still queued or running; the loop stops a running one on its next take.
   // Only a head the control plane's checkout shows descending from each of them replaces them; any other (older, unrelated or unreadable) is refused and ends nothing.
-  const older = [...pending].filter(([, other]) => !other.ended && other.job.work.id === job.work.id && other.job.input.epoch === job.input.epoch && other.job.input.head !== job.input.head);
-  if (older.length && services.engine.gitRunner === undefined) services.engine.gitRunner = gitRunnerFor(checkoutRoot());
-  for (const [, other] of older) {
-    const descends = await services.engine.gitRunner?.(['merge-base', '--is-ancestor', other.job.input.head, job.input.head]).then(run => run.status === 0, () => false);
-    if (!descends) throw new Refusal(`Head ${job.input.head.slice(0, 12)} is not a commit on top of ${other.job.input.head}, which this lease is already checking: check that head or one built on it`, 409);
-  }
-  for (const [id, other] of older) {
-    const error = `Verification superseded by ${job.input.head}`;
-    pending.delete(id);
-    other.reject(new Refusal(error, 409));
-    if (other.persisting) other.superseded = error; else await endSuperseded(services, id, error);
+  const otherHeads = () => [...pending.values()].filter(other => !other.ended && other.job.work.id === job.work.id && other.job.input.epoch === job.input.epoch && other.job.input.head !== job.input.head);
+  // GY-5840: each comparison and write below waits, so two requests for newer heads can each compare against the same check.
+  // A round counts only if the queue of this lease stood still while it waited; the new check joins or queues in the same step as its last comparison.
+  for (;;) {
+    const older = otherHeads();
+    if (!older.length) break;
+    if (services.engine.gitRunner === undefined) services.engine.gitRunner = gitRunnerFor(checkoutRoot());
+    const descends: boolean[] = [];
+    for (const other of older) descends.push(await services.engine.gitRunner!(['merge-base', '--is-ancestor', other.job.input.head, job.input.head]).then(run => run.status === 0, () => false));
+    const current = otherHeads();
+    if (current.length !== older.length || current.some(other => !older.includes(other))) continue;
+    const refused = older.filter((_, index) => !descends[index]);
+    if (refused.length) throw new Refusal(`Head ${job.input.head.slice(0, 12)} is not a commit on top of ${refused[0]!.job.input.head}, which this lease is already checking: check that head or one built on it`, 409);
+    for (const other of older) {
+      const error = `Verification superseded by ${job.input.head}`;
+      // GY-5840: the record ends before the check leaves the queue, so a restart never adopts an obsolete head; one still being written ends once its record exists.
+      if (other.persisting) other.superseded = error; else await endSuperseded(services, other.job.id, error);
+      pending.delete(other.job.id);
+      other.reject(new Refusal(error, 409));
+    }
   }
   const identity = identityOf(job);
   let entry = [...pending.values()].find(candidate => candidate.identity === identity);
@@ -132,10 +149,9 @@ export async function restartWorkerVerifications(services: Services, actor: Prin
   let requeued = 0;
   for (const [id, pending] of await queue(services)) {
     if (pending.ended || pending.job.host !== host || pending.executor !== actor.id) continue;
-    const { requeue } = pending.run;
-    Object.assign(pending, { executor: undefined, runHost: undefined, lines: [], run: runState() });
-    requeue();
+    // GY-5840: the record is released first, so a restart that fails leaves the check owned as it was and the loop's next restart releases it.
     await record(services, `UPDATE worker_checks SET executor = NULL, started_at = NULL, host = $2 WHERE id = $1`, [id, pending.job.host]);
+    requeue(pending);
     requeued++;
   }
   return { requeued };
@@ -156,15 +172,24 @@ export async function pendingWorkerVerifications(services: Services, actor: Prin
 export async function takeWorkerVerifications(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator runs worker verification', 403);
   const { host } = z.object({ host: z.string().min(1) }).strict().parse(body);
-  const jobs: WorkerVerificationJob[] = [];
-  for (const pending of (await queue(services)).values()) {
-    if (pending.ended || pending.persisting || pending.job.host !== host || pending.executor) continue;
-    pending.executor = actor.id;
-    // GY-5794: a Builder trial check starts when its build machine does (its host report); every other run starts here.
-    const starts = pending.job.input.mode !== 'trial';
-    if (starts) pending.run.start();
-    await record(services, `UPDATE worker_checks SET executor = $2, started_at = CASE WHEN $3 THEN now() END WHERE id = $1`, [pending.job.id, actor.id, starts]);
-    jobs.push(pending.job);
+  const jobs: WorkerVerificationJob[] = [], claims: Pending[] = [];
+  try {
+    for (const pending of (await queue(services)).values()) {
+      if (pending.ended || pending.persisting || pending.job.host !== host || pending.executor) continue;
+      // GY-5794: a Builder trial check starts when its build machine does (its host report); every other run starts here.
+      const starts = pending.job.input.mode !== 'trial';
+      pending.executor = actor.id;
+      claims.push(pending);
+      await record(services, `UPDATE worker_checks SET executor = $2, started_at = CASE WHEN $3 THEN now() END WHERE id = $1`, [pending.job.id, actor.id, starts]);
+      if (starts) pending.run.start();
+      jobs.push(pending.job);
+    }
+  } catch (error) {
+    // GY-5840: the loop received no jobs, so nothing this take claimed is owned. The records it had already claimed are released
+    // as far as the database allows, then every claimed check is back in the queue, in its place; the next take that succeeds claims again whatever record stayed claimed.
+    await Promise.all(claims.map(pending => record(services, `UPDATE worker_checks SET executor = NULL, started_at = NULL WHERE id = $1 AND executor = $2 AND ended_at IS NULL`, [pending.job.id, actor.id]).catch(() => undefined)));
+    for (const pending of claims) requeue(pending);
+    throw error;
   }
   return jobs;
 }
