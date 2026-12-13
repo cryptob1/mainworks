@@ -14,8 +14,9 @@ import * as waits from './helpers/until.js';
 // again (src/remote-session.ts, mirror). The read threw ENOENT, the session outlived the test, and the file ran to its 300 s bound.
 // The re-run passed.
 // Seam: the one interleaving at the file a wait reads — there for the look, gone for the read after it, back for the next —
-// through fs.promises.readFile, against the real wait helpers, with no host and no lengthened bound. On the base tip the look
-// finds the file and the read throws the observed ENOENT.
+// through fs.promises.readFile, against the real wait helpers, with no host and no lengthened bound. On the base tip every case
+// fails: untilMirrors and readWhenPresent are not there, untilWritten's look-then-read throws the observed ENOENT, and the session
+// test still looks before it reads.
 
 const proof = 'unit:e2e-accounts-pinned';
 
