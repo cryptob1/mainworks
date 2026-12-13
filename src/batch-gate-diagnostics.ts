@@ -4,7 +4,7 @@ import { cpus, hostname, loadavg } from 'node:os';
 import type { FlakeBurstMachine } from './model/flake-burst.js';
 import { machineName } from './model/machine-load.js';
 import { trialAssertionBound } from './model/merge-ledger.js';
-import { neverRan } from './merge-writer/e2e-trial.js';
+import { neverRan, neverRanStep } from './merge-writer/e2e-trial.js';
 import { cancelledStep } from './e2e/runner.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
@@ -175,8 +175,15 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   record.catalogMs = checks.length ? Math.max(catalogMs, elapsed) : catalogMs;
   record.diagnosticsAt = at;
   // GY-5731: the run's record says which checks passed on their re-run at main's tip, so nothing was filed for them.
+  // GY-5870: it also names each check the run left without a verdict, once, with the part's context; the checks of one cause share a line.
+  const causes = new Map<string, string[]>();
+  for (const check of unrun) {
+    const detail = found[check] ?? '', cause = detail === neverRanStep() ? 'never ran' : detail.startsWith(`${neverRanStep()}: `) ? `never ran: ${detail.slice(neverRanStep().length + 2)}` : `inconclusive: ${detail}`;
+    causes.set(cause, [...causes.get(cause) ?? [], check]);
+  }
+  const neverRanLine = [...causes].map(([cause, hit]) => `${hit.join(', ')} ${cause}`).join('; ');
   record.diagnosticsRun = { at, outcome: failed.length ? 'failed' : 'passed', reason: failed.length ? `${failed.length} failing: ${failed.join(', ')}`.slice(0, 500) : null, ...(shards?.length ? { shards } : {}),
-    ...(cleared.length ? { passedOnRerun: `${cleared.join(', ')} passed on re-run at ${newest}`.slice(-500) } : {}) };
+    ...(neverRanLine ? { neverRan: neverRanLine } : {}), ...(cleared.length ? { passedOnRerun: `${cleared.join(', ')} passed on re-run at ${newest}`.slice(-500) } : {}) };
   if (previewCases.length) record.previewCases = Object.fromEntries(previewCases.map(run => [run.case, run]));
   if (onboarding) record.onboarding = onboarding;
   return failed;
