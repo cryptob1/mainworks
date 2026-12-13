@@ -728,26 +728,29 @@ test('e2e:no-room-is-not-an-attempt — AC-1: a real no-room exit and authoritat
 test('e2e:no-room-is-not-an-attempt — AC-2: a started worker failure exiting 76 or printing no-room text still counts and is diagnosed; principal, stale-epoch, lease-expiry and idempotency checks hold', { timeout: 120_000 }, async () => {
   const renew = async () => ({ lease: { epoch: 1, expiresAt: new Date(Date.now() + 120_000).toISOString() }, updatedAt: new Date().toISOString() });
 
-  // Supervisor inverse checks: raw code 76, noRoomEnding on another exit code, missing log, or bare noRoomEnding never mark notStarted.
+  // Supervisor inverse checks: raw code 76, noRoomEnding on another exit code, missing log, silent exit 76 (no log file created), or bare noRoomEnding never mark notStarted.
   const observed: { cause: string; notStarted?: boolean }[] = [];
   for (const [line, code, withLog] of [
     ['exited with code 76: waits for machine load headroom', noRoomExit, true],
     [`gy-compute@omarchypc has no free session slot${noRoomEnding}`, 1, true],
     ['plain exit 76 without run log', noRoomExit, false],
+    [null, noRoomExit, true],
     [noRoomEnding, noRoomExit, true],
   ] as const) {
     const log = withLog ? join(await temporaryDirectory('gy-5869-watch'), 'log.jsonl') : undefined;
-    assert.equal(await supervise(process.execPath, ['-e', `console.error(${JSON.stringify(line)}); process.exit(${code})`], 1, renew as any, {
+    const script = line === null ? `process.exit(${code})` : `console.error(${JSON.stringify(line)}); process.exit(${code})`;
+    assert.equal(await supervise(process.execPath, ['-e', script], 1, renew as any, {
       ...(log ? { log } : {}),
       session: { surrender: async (cause, notStarted) => { observed.push(notStarted ? { cause, notStarted } : { cause }); } },
     }), code);
   }
-  assert.equal(observed.length, 4);
+  assert.equal(observed.length, 5);
   for (const entry of observed) assert.equal(entry.notStarted, undefined, `must not release as notStarted: ${JSON.stringify(entry)}`);
   assert.match(observed[0]!.cause, /exited \(code 76\)/);
   assert.match(observed[1]!.cause, /exited \(code 1\)/);
   assert.match(observed[2]!.cause, /exited \(code 76\)/);
   assert.match(observed[3]!.cause, /exited \(code 76\)/);
+  assert.match(observed[4]!.cause, /exited \(code 76\)/);
 
   // Full end-to-end started worker failure exiting 76 on a P0 item.
   const work = await workers.readyItem('GY-65869');
@@ -788,16 +791,21 @@ test('e2e:no-room-is-not-an-attempt — AC-2: a started worker failure exiting 7
   assert.match(item.pipeline!.attempts[0]!.cause ?? '', /exited \(code 76\)/);
   assert.equal(item.sessions![0]!.notStarted, undefined, 'started session carries no notStarted mark');
 
-  // workerLaunchHealth still diagnoses the started failure even when outcome and screen hold noRoomEnding, loadWaitPhrase and code 76.
+  // workerLaunchHealth still diagnoses the started failure across full and coordination views even when outcome and screen hold noRoomEnding, loadWaitPhrase and code 76.
   const config = await loadMasterConfig(workers.root), state = loopState(config);
   const effects = loopEffects({ sessionScreen: async () => `echoed ${noRoomEnding}\n${misleadingText}`, persist: async () => {} });
+  const itemCoordinated = (await workers.store.coordinationSnapshot()).work.find(entry => entry.id === item.id)!;
+  for (const shape of [item, itemCoordinated]) {
+    for (let read = 0; read < 2; read++) {
+      const failure = await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, shape, {
+        ...shape.sessions![0]!, state: 'finished', outcome: misleadingText,
+      });
+      assert.match(failure ?? '', /worker exited unsuccessfully \(code 76\)/, 'started failure with raw code 76 and no-room text is still diagnosed');
+      assert.equal(state.actions[earlyExitKey(item)]?.attempts, 1, 'repeated reads do not inflate early-exit failure count');
+      assert.equal(state.launchBackoff[`claude:${item.id}`]?.failures, 1, 'repeated reads do not inflate launch backoff');
+    }
+  }
   for (let read = 0; read < 2; read++) {
-    const failure = await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, item, {
-      ...item.sessions![0]!, state: 'finished', outcome: misleadingText,
-    });
-    assert.match(failure ?? '', /worker exited unsuccessfully \(code 76\)/, 'started failure with raw code 76 and no-room text is still diagnosed');
-    assert.equal(state.actions[earlyExitKey(item)]?.attempts, 1, 'repeated reads do not inflate early-exit failure count');
-    assert.equal(state.launchBackoff[`claude:${item.id}`]?.failures, 1, 'repeated reads do not inflate launch backoff');
     const flow = await readFlow(workers.store.pool, [item], Date.now());
     assert.equal(flow['24h'].attempts, 1, 'started failure counts in flow attempts');
     assert.equal(flow['24h'].endings?.[0]?.count, 1, 'started failure appears in flow endings');

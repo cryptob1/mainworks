@@ -517,9 +517,13 @@ const logSince = (log: string, from: number) => {
   try { const buffer = Buffer.alloc(Math.max(0, fstatSync(fd).size - from)); return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, from)).toString('utf8'); }
   finally { closeSync(fd); }
 };
-const stderrSince = (log: string, from: number) => logSince(log, from).split('\n').flatMap(line => {
-  try { const entry = JSON.parse(line); return entry.stream === 'stderr' ? [String(entry.text)] : []; } catch { return []; }
-}).join('\n');
+const stderrSince = (log: string, from: number) => {
+  try {
+    return logSince(log, from).split('\n').flatMap(line => {
+      try { const entry = JSON.parse(line); return entry.stream === 'stderr' ? [String(entry.text)] : []; } catch { return []; }
+    }).join('\n');
+  } catch { return ''; }
+};
 const appendRunLogLine = (file: string, stream: 'stdout' | 'stderr', text: string) => { try { appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), stream, text: maskSecrets(text) })}\n`, { mode: 0o600 }); } catch { /* a full disk never stops the agent */ } };
 
 /** Appends each line STREAM prints to FILE as `{at, stream, text}`, credentials masked. */
