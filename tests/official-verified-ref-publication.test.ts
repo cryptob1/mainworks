@@ -16,7 +16,7 @@ import { gitRepo } from './helpers/git-repo.js';
 // through the merge writer's own publication and readback ports.
 
 const proof = 'e2e:official-verified-ref-publication';
-const formerRepository = `cryptob1/${legacyName}`, formerRef = `refs/${legacyName}/verified`;
+const formerRepository = `cryptob1/${legacyName}`, formerMixed = `Cryptob1/${legacyName[0]!.toUpperCase()}${legacyName.slice(1)}`, formerRef = `refs/${legacyName}/verified`;
 type Fixture = Awaited<ReturnType<typeof gateFixture>>;
 
 /** One cycle to the end of every flight it starts, the verified-ref push included. */
@@ -38,9 +38,9 @@ const readbacks = (f: Fixture) => f.calls.filter(call => call.args.includes('ls-
 const tagOf = (f: Fixture, commit: string) => `v${publishedVersion(commit, new Date(Number(runGit(f.coordinator, ['show', '-s', '--format=%ct', commit])) * 1000))}`;
 
 test(`${proof} — the batch gate publishes refs/mainworks/verified through the merge writer for either official repository name, and never for a fork or another repository`, { timeout: 180_000 }, async () => {
-  assert.deepEqual([mainworksRepository, formerRepository, 'Cryptob1/Mainworks', `fork/${legacyName}`, 'fork/mainworks', `${mainworksRepository}-copy`, 'owner/other'].map(isReleaseRepository),
-    [true, true, true, false, false, false, false]);
-  for (const repository of [mainworksRepository, formerRepository, 'Cryptob1/Mainworks']) {
+  assert.deepEqual([mainworksRepository, formerRepository, 'Cryptob1/Mainworks', formerMixed, `fork/${legacyName}`, 'fork/mainworks', `${mainworksRepository}-copy`, 'owner/other'].map(isReleaseRepository),
+    [true, true, true, true, false, false, false, false]);
+  for (const repository of [mainworksRepository, formerRepository, 'Cryptob1/Mainworks', formerMixed]) {
     const f = await gateFixture(repository, undefined, { verifiedRef: true });
     await settled(f); await settled(f);
     const served = record(f).verified!;
@@ -64,6 +64,42 @@ test(`${proof} — the batch gate publishes refs/mainworks/verified through the 
     assert.equal(remoteRef(f), null, `${repository}: nothing is published at the verified ref`);
     assert.equal(readbacks(f).length, 0, `${repository}: nothing is read back`);
     assert.ok(!pushes(f).some(call => call.args.at(-1)!.endsWith(`:${mainworksVerifiedRef}`)), `${repository}: no push names the official ref`);
+  }
+
+  // GY-5888: a fork or unrelated repository with delivery.integrationBranch still fast-forwards main
+  // without ever reading or writing refs/mainworks/verified, even if its remote already holds that ref.
+  for (const repository of ['fork/mainworks', `fork/${legacyName}`, 'owner/other']) {
+    const f = await gateFixture(repository, undefined, { verifiedRef: true, integrationBranch: 'integration' });
+    await settled(f); await settled(f);
+    const first = await f.merge();
+    // Seed a stray refs/mainworks/verified on the fork remote (an unrelated commit, then equal to tip).
+    const stray = await gitRepo({ label: 'fork-stray', files: { 'stray.txt': 'stray\n' } });
+    const straySha = runGit(stray.root, ['rev-parse', 'HEAD']);
+    runGit(stray.root, ['push', '-q', '--force', f.origin, `HEAD:${mainworksVerifiedRef}`]);
+    await settled(f); await settled(f);
+    assert.equal(record(f).verified, first);
+    assert.equal(runGit(f.origin, ['rev-parse', 'refs/heads/main']), first, `${repository}: integrationBranch fast-forwards main`);
+    assert.equal(readbacks(f).length, 0, `${repository}: non-release repository never runs ls-remote on refs/mainworks/verified`);
+    assert.equal(refPushes(f).length, 0, `${repository}: non-release repository never pushes refs/mainworks/verified`);
+    assert.equal(remoteRef(f), straySha, `${repository}: fork's own refs/mainworks/verified is untouched`);
+
+    // Catch-up path in batchGateStep (record.published !== record.verified) with fork's refs/mainworks/verified
+    // at an unrelated commit (past) or equal to tip must still fast-forward main and still never call ls-remote.
+    const second = await f.merge();
+    await settled(f); await settled(f);
+    assert.equal(runGit(f.origin, ['rev-parse', 'refs/heads/main']), second);
+    for (const forkRef of [straySha, second]) {
+      runGit(f.origin, ['update-ref', 'refs/heads/main', first]);
+      runGit(f.origin, ['update-ref', mainworksVerifiedRef, forkRef]);
+      await writeFile(gateRecordPath(f.coordinator), JSON.stringify({ ...record(f), verified: second, published: first }));
+      f.restart();
+      await settled(f); await settled(f);
+      assert.equal(runGit(f.origin, ['rev-parse', 'refs/heads/main']), second, `${repository}: catch-up fast-forwards main regardless of fork refs/mainworks/verified`);
+      assert.equal(record(f).published, second);
+      assert.equal(remoteRef(f), forkRef, `${repository}: fork refs/mainworks/verified stays untouched on catch-up`);
+      assert.equal(readbacks(f).length, 0, `${repository}: catch-up still runs zero ls-remote calls on refs/mainworks/verified`);
+      assert.equal(refPushes(f).length, 0, `${repository}: catch-up still pushes zero refs/mainworks/verified`);
+    }
   }
 });
 
@@ -166,6 +202,7 @@ test(`${proof} — only the record's verified commit is ever published: never ma
   // The gate cannot run: main's next tip stays unverified while the ref is missing.
   const unverified = await f.merge();
   assert.notEqual(unverified, first);
+  const passTrial = f.reads.trial;
   f.reads.trial = async () => { throw new Error('the trial host is unreachable'); };
   runGit(f.origin, ['update-ref', '-d', mainworksVerifiedRef]);
   f.restart(); await settled(f);
@@ -191,12 +228,84 @@ test(`${proof} — only the record's verified commit is ever published: never ma
   assert.equal(refPushes(f).length, published, 'nothing is forced over it');
   assert.match(f.cycle().state.actions['batch-gate:verified-ref']!.detail, new RegExp(`already holds ${unverified.slice(0, 12)}`));
   assert.equal(await f.reads.remoteVerifiedRef!(), unverified);
-  // Nor is a commit this checkout cannot place: an unrelated history at the ref is left where it is.
+
+  // Even when record.published !== record.verified (e.g. a non-fast-forward gate publish left a verified-ref note
+  // and did not advance published), cycle 1 reconciles and subsequent cycles must NOT retry publish or flip to failed.
+  await writeFile(gateRecordPath(f.coordinator), JSON.stringify({ ...record(f), verified: first, published: served, notes: ['verified-ref: rejected non-fast-forward'] }));
+  f.restart();
+  const readbacksBeforeUnpublishedPast = readbacks(f).length;
+  await settled(f);
+  assert.equal(remoteRef(f), unverified, 'newer ref stays on cycle 1 when published !== verified');
+  assert.equal(refPushes(f).length, published, 'no push attempted on cycle 1');
+  assert.equal(readbacks(f).length, readbacksBeforeUnpublishedPast + 1, 'remote read back once on cycle 1');
+  assert.equal(f.cycle().state.actions['batch-gate:verified-ref']?.state, 'done');
+  assert.match(f.cycle().state.actions['batch-gate:verified-ref']!.detail, new RegExp(`already holds ${unverified.slice(0, 12)}`));
+  assert.equal(record(f).published, served, 'published is not falsely marked as the unpushed commit');
+  assert.ok(!record(f).notes?.some(note => note.startsWith('verified-ref: ')), 'stale verified-ref note is cleared');
+  for (let cycle = 0; cycle < 3; cycle++) await settled(f);
+  assert.equal(refPushes(f).length, published, 'subsequent cycles do not retry pushing behind a newer remote ref');
+  assert.equal(readbacks(f).length, readbacksBeforeUnpublishedPast + 1, 'subsequent cycles do not repeat ls-remote');
+  assert.equal(f.cycle().state.actions['batch-gate:verified-ref']?.state, 'done', 'done note is never overwritten by a failed retry');
+  assert.match(f.cycle().state.actions['batch-gate:verified-ref']!.detail, new RegExp(`already holds ${unverified.slice(0, 12)}`));
+  assert.equal(remoteRef(f), unverified);
+
+  // Nor is a commit this checkout cannot place: an unrelated history at the ref is left where it is across repeated cycles even when published !== verified.
   const stray = await gitRepo({ label: 'stray', files: { 'unrelated.txt': 'unrelated\n' } });
+  const straySha = runGit(stray.root, ['rev-parse', 'HEAD']);
   runGit(stray.root, ['push', '-q', '--force', f.origin, `HEAD:${mainworksVerifiedRef}`]);
-  f.restart(); await settled(f);
-  assert.equal(await f.reads.remoteVerifiedRef!(), runGit(stray.root, ['rev-parse', 'HEAD']), 'the stray ref stays');
+  await writeFile(gateRecordPath(f.coordinator), JSON.stringify({ ...record(f), verified: first, published: undefined }));
+  f.restart();
+  const readbacksBeforeStray = readbacks(f).length;
+  await settled(f);
+  assert.equal(await f.reads.remoteVerifiedRef!(), straySha, 'the stray ref stays');
   assert.equal(refPushes(f).length, published, 'and nothing is forced over it');
+  assert.equal(f.cycle().state.actions['batch-gate:verified-ref']?.state, 'done');
+  for (let cycle = 0; cycle < 3; cycle++) await settled(f);
+  assert.equal(refPushes(f).length, published, 'subsequent cycles do not retry pushing over a stray ref');
+  assert.equal(readbacks(f).length, readbacksBeforeStray + 2, 'only cycle 1 readback plus the explicit remoteVerifiedRef assertion above');
+  assert.equal(f.cycle().state.actions['batch-gate:verified-ref']?.state, 'done');
+  assert.equal(record(f).published, undefined, 'published stays unset while stray ref stands');
+
+  // End-to-end runGate path without hand-editing main-gate.json: remote already holds a descendant of the
+  // commit runGate verifies, so runGate's own push fails non-fast-forward (leaving published !== verified and a
+  // verified-ref note); the next cycle reconciles it once and subsequent cycles/restarts never retry or fail.
+  const live = await gateFixture(formerRepository, undefined, { verifiedRef: true });
+  await settled(live); await settled(live);
+  const liveServed = record(live).verified!;
+  const liveNext = await live.merge();
+  const ahead = runGit(live.origin, ['commit-tree', `${liveNext}^{tree}`, '-p', liveNext, '-m', 'ahead']);
+  runGit(live.origin, ['update-ref', mainworksVerifiedRef, ahead]);
+  await settled(live);
+  assert.equal(record(live).verified, liveNext);
+  assert.equal(record(live).published, liveServed, 'runGate left published at the prior commit after non-fast-forward refusal');
+  assert.ok(record(live).notes?.some(note => note.startsWith('verified-ref: ')), 'runGate recorded the verified-ref note');
+  assert.equal(remoteRef(live), ahead, 'non-fast-forward push left remote ahead untouched');
+  const livePushesAfterGate = refPushes(live).length, liveReadsAfterGate = readbacks(live).length;
+  await settled(live);
+  assert.equal(refPushes(live).length, livePushesAfterGate, 'reconciliation cycle does not push behind ahead');
+  assert.equal(readbacks(live).length, liveReadsAfterGate + 1, 'reconciliation reads remote once');
+  assert.equal(live.cycle().state.actions['batch-gate:verified-ref']?.state, 'done');
+  assert.match(live.cycle().state.actions['batch-gate:verified-ref']!.detail, new RegExp(`already holds ${ahead.slice(0, 12)}`));
+  assert.ok(!record(live).notes?.some(note => note.startsWith('verified-ref: ')), 'verified-ref note cleared once reconciled');
+  assert.equal(record(live).published, liveServed, 'published remains truthful');
+  for (let cycle = 0; cycle < 3; cycle++) await settled(live);
+  assert.equal(refPushes(live).length, livePushesAfterGate, 'repeated cycles after runGate refusal never retry pushing');
+  assert.equal(readbacks(live).length, liveReadsAfterGate + 1, 'repeated cycles do not re-read remote');
+  assert.equal(live.cycle().state.actions['batch-gate:verified-ref']?.state, 'done');
+  live.restart();
+  await settled(live); await settled(live);
+  assert.equal(refPushes(live).length, livePushesAfterGate, 'restarted loop reads once and still never pushes behind ahead');
+  assert.equal(readbacks(live).length, liveReadsAfterGate + 2, 'restarted loop reads remote exactly once');
+  assert.equal(live.cycle().state.actions['batch-gate:verified-ref']?.state, 'done');
+
+  // Once the gate later verifies a commit that succeeds the remote ref, publication resumes cleanly.
+  runGit(f.origin, ['update-ref', mainworksVerifiedRef, unverified]);
+  const next = await f.merge();
+  f.reads.trial = passTrial;
+  await settled(f); await settled(f);
+  assert.equal(record(f).verified, next);
+  assert.equal(remoteRef(f), next, 'a newer verified commit that succeeds the remote ref publishes cleanly');
+  assert.equal(record(f).published, next);
 });
 
 test(`${proof} — the guides name the exact-ref readback command, which resolves the verified SHA on the real remote, and the transition off the original ref`, { timeout: 180_000 }, async () => {

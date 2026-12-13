@@ -2,7 +2,7 @@
 import { schedulesPaused } from '../master/profiles.js';
 import type { Work } from '../model.js';
 import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateOutcomeReason, gateRecordPath, mergeFilings, mergeFixedOnMain, mergeFlakes, readGateRecord, runDiagnostics, runGate, writeGateRecord, type GateRecord } from '../batch-gate.js';
-import { isReleaseRepository } from '../release.js';
+import { isReleaseRepository, mainworksVerifiedRef } from '../release.js';
 import { releaseNotesPath, releaseNote, appendReleaseNote } from '../release-notes.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
 import { branchDeployLine, deployLines, readBranchDeploys, readBranchDeployTargets } from '../deploy-commands.js';
@@ -307,22 +307,28 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       return next;
     });
   };
-  const readBackOwed = !!reads.pushVerified && !!reads.remoteVerifiedRef && verifiedRefRead.get(cycle.state) !== record.verified;
-  if (record.verified && record.published === record.verified && record.notes?.some(line => line.startsWith('verified-ref: '))) {
+  const publishesVerifiedRef = isReleaseRepository(gate.repository) && !!reads.pushVerified;
+  const readBackOwed = !!record.verified && publishesVerifiedRef && !!reads.remoteVerifiedRef && verifiedRefRead.get(cycle.state) !== record.verified;
+  const publishOwed = !!record.verified && (publishesVerifiedRef && reads.remoteVerifiedRef
+    ? readBackOwed
+    : !!ports.publish && record.published !== record.verified);
+  if (record.verified && record.published === record.verified && !publishOwed && record.notes?.some(line => line.startsWith('verified-ref: '))) {
     await clearVerifiedNote(record);
-  } else if (ports.publish && record.verified && (record.published !== record.verified || readBackOwed) && !verifiedPushes.has(cycle.state)) {
-    const base = record, tip = record.verified, publish = ports.publish, key = 'batch-gate:verified-ref';
+  } else if (ports.publish && record.verified && publishOwed && !verifiedPushes.has(cycle.state)) {
+    const base = record, tip = record.verified, key = 'batch-gate:verified-ref';
+    const target = publishesVerifiedRef ? ` at ${mainworksVerifiedRef}` : '';
     const flight = settleFlight(async () => {
       const remote = readBackOwed ? await reads.remoteVerifiedRef!().catch(error => { throw new Error(`the remote could not be read: ${message(error)}`); }) : null;
       // The remote holds a commit the verified one does not succeed (one past it, or one this checkout cannot place): it is left where it is.
       const past = remote !== null && remote !== tip && !(await git(['merge-base', '--is-ancestor', remote, tip]).then(() => true, () => false));
-      if (!past && remote !== tip) await publish(tip);
-      if (!past) base.published = tip;
+      if (reads.fastForwardBase && base.published !== tip) await reads.fastForwardBase(tip);
+      if (publishesVerifiedRef && !past && remote !== tip) await reads.pushVerified!(tip);
+      if (!past && base.verified === tip) base.published = tip;
       if (past || cycle.state.actions[key]?.state === 'failed')
-        note(key, 'done', past ? `refs/mainworks/verified already holds ${remote.slice(0, 12)}, which the verified ${tip.slice(0, 12)} does not succeed: left where it is` : `Published the verified commit ${tip.slice(0, 12)} at refs/mainworks/verified`);
-      verifiedRefRead.set(cycle.state, tip);
+        note(key, 'done', past ? `${mainworksVerifiedRef} already holds ${remote.slice(0, 12)}, which the verified ${tip.slice(0, 12)} does not succeed: left where it is` : `Published the verified commit ${tip.slice(0, 12)}${target}`);
+      if (readBackOwed) verifiedRefRead.set(cycle.state, tip);
       await clearVerifiedNote(base, past ? undefined : tip);
-    }, error => note(key, 'failed', `Could not publish the verified commit ${tip.slice(0, 12)} at refs/mainworks/verified: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
+    }, error => note(key, 'failed', `Could not publish the verified commit ${tip.slice(0, 12)}${target}: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
     verifiedPushes.set(cycle.state, flight);
     let timer: NodeJS.Timeout | undefined;
     try { await Promise.race([flight, new Promise<void>(resolve => { timer = setTimeout(resolve, verifiedPushWaitMs); timer.unref?.(); })]); }
