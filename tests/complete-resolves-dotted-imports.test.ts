@@ -22,7 +22,7 @@ test('integration:complete-resolves-dotted-imports — complete accepts ../modul
 
   {
     const { context, calls } = stubContext(root, validHead);
-    await completeCommand.run(context, work as never);
+    await completeCommand.run(context, { ...work, passedTrialCheck: { head: validHead, host: 'fixture', at: new Date().toISOString() } } as never);
     assert.deepEqual(calls, [{ path: 'work/id-1/submit', body: { epoch: 1, head: validHead } }]);
   }
 

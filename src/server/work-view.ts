@@ -49,14 +49,15 @@ export const coordinationRecordLimit = 3, coordinationSessionLimit = 5;
 export const coordinationViewHeader = 'X-Mainworks-View';
 /**
  * A control-plane read by path, as the master's `masterApi` takes one (credential, timeout, then headers) and a test's
- * stand-in answers by the path alone: a reader of settled deliveries names `bounded` in that header (GY-5616).
+ * stand-in answers by the path alone: a reader of settled deliveries names `bounded` in that header (GY-5616), except
+ * master status, which names it in its path (`work-snapshot?view=bounded`, GY-5720), so its stand-in answers every view of the snapshot.
  */
 export type PlaneRead = (path: string, ...options: any[]) => Promise<any>;
 /** The read of every delivery's summary (GY-422): the snapshot with no view asked for holds the open items only. */
 export const settledDeliveries = { [coordinationViewHeader]: 'bounded' };
 
 /** What the coordination view keeps of an open item's dropped pipeline timeline: the rework-round count (GY-1389) and the last attempt's end (GY-2956). */
-export type CoordinationRounds = { reworkRounds?: number; attemptCount?: number; attemptCauses?: (string | null)[]; attemptEnd?: { epoch: number | null; end: string | null; endedAt?: string | null; cause?: string } };
+export type CoordinationRounds = { reworkRounds?: number; attemptCount?: number; notStarted?: number; attemptCauses?: (string | null)[]; attemptEnd?: { epoch: number | null; end: string | null; endedAt?: string | null; cause?: string } };
 
 export interface CoordinationOmissions { evidence: number; dispatchHistory: number; queueHistory: number; actionHistory: number; sessions: number }
 
@@ -113,6 +114,8 @@ export function coordinationWork(work: Work, omitted: CoordinationOmissions): Wo
   return {
     ...decisions, evidence, observation,
     ...(!settled && pipeline && typeof pipeline === 'object' && 'reworkRounds' in pipeline ? { reworkRounds: pipeline.reworkRounds } : {}),
+    // GY-5833: epochs spent on claims that never started, which the stall alarm takes off the epoch.
+    ...(!settled && pipeline && typeof pipeline === 'object' && pipeline.notStarted ? { notStarted: pipeline.notStarted } : {}),
     // The attempts already made (GY-1746): worker dispatch counts every ended epoch, not only rework rounds.
     ...(!settled && pipeline && typeof pipeline === 'object' && Array.isArray((pipeline as any).attempts) ? { attemptCount: (pipeline as any).attempts.length, attemptCauses: attempts.map(attempt => attempt && typeof attempt === 'object' ? attempt.cause ?? null : null) } : {}),
     ...(lastAttempt ? { attemptEnd: { epoch: lastAttempt.epoch ?? null, end: lastAttempt.end ?? null, ...(lastAttempt.endedAt ? { endedAt: lastAttempt.endedAt } : {}), ...(lastAttempt.cause ? { cause: lastAttempt.cause } : {}) } } : {}),

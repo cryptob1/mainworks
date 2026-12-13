@@ -2,7 +2,7 @@ import { record } from '../../store/mutations.js';
 import { wakeJob } from '../../store.js';
 import { activeLease } from '../../model.js';
 import { submittedBranchMoved } from '../../model/assignment.js';
-import { endAttempt, stopLaunchRefusals } from '../../pipeline-speed.js';
+import { dropAttempt, endAttempt, stopLaunchRefusals } from '../../pipeline-speed.js';
 import type { Ctx } from './types.js';
 import { endedBySubmission } from '../leases.js';
 
@@ -19,7 +19,9 @@ export async function run(c: Ctx) {
   if (data.failure?.message.startsWith(submittedBranchMoved) && work.submission) await wakeJob(db, work.id, true);
   // GY-3905: a release always ends the attempt; its epoch is never reused, so a late command under it is refused.
   // GY-5028: the ending always names a cause: the failure, else the stated cause, else releasedWithoutCause.
-  endAttempt(work, data.epoch, 'released', now, data.failure?.message ?? data.cause ?? releasedWithoutCause);
+  // GY-5833: an attempt whose session found no machine with room never started: it leaves the timeline as no attempt, its claim and this release staying in the ledger.
+  if (data.notStarted) dropAttempt(work, data.epoch);
+  else endAttempt(work, data.epoch, 'released', now, data.failure?.message ?? data.cause ?? releasedWithoutCause);
   work.lease = null;
   stopLaunchRefusals(work, now);
 }

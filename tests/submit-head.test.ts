@@ -255,7 +255,7 @@ test('unit:complete-head-cli — complete GY-N EPOCH --head [SHA] sends {epoch, 
   const context = { args: ['1', '--head'], api: async (path: string, body: unknown) => {
     if (path !== 'status') calls.push({ path, body }); return { key: 'GY-1', submission: { epoch: 1, pr: 5 } };
   }, print: (value: unknown) => printed.push(value), repositoryRoot: () => worktree } as unknown as CliContext;
-  await completeCommand.run(context, { id: 'id-1', key: 'GY-1' } as any);
+  await completeCommand.run(context, { id: 'id-1', key: 'GY-1', passedTrialCheck: { head } } as any);
   assert.deepEqual(calls, [{ path: 'work/id-1/submit', body: { epoch: 1, head } }]);
   assert.equal(printed[0].submission.pr, 5); assert.equal(printed[0].selfVerification.state, 'not-run', 'complete submits without running optional verification');
 });

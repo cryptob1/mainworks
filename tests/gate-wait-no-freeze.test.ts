@@ -76,7 +76,7 @@ test('e2e:gate-wait-no-freeze — with the gate waiting for a slot a ready item 
   assert.deepEqual(yard.dispatched, ['GY-1']);
 
   const api = async (path: string) => {
-    if (path === 'work-snapshot') return { work: yard.work, now: iso(start) };
+    if (path.startsWith('work-snapshot')) return { work: yard.work, now: iso(start) };
     throw Object.assign(new Error('not served'), { status: 404 });
   };
   const run = async (command: string, args: string[]) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`;

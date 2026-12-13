@@ -11,6 +11,8 @@ import { boundedLaunch, launchBoundMs } from '../master/launch-bound.js';
 import { capacityRefusal } from '../fleet.js';
 import { WorkerSandboxError } from '../worker-sandbox.js';
 import { ServeTurnTakenError } from '../review-serve.js';
+import { loadRefusal, loadWaitPhrase } from '../remote-session.js';
+import { leadLaunchHold } from '../headless-session.js';
 import { answeredByPendingReview, LauncherUnavailableError, UnknownReviewerProfileError, unpostedVerdict } from '../reviewer.js';
 import { launchRefusalProbeDue, owedPostMergeReviews, postMergeRefusalProbeMs } from '../model/post-merge-review.js';
 import { answeredByPendingSession, independentProducerProfiles, sessionRetry } from '../producer.js';
@@ -300,8 +302,9 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
     wait(kind, item, request, `${last}; attempt ${retry.attempts + 1} of ${retry.limit} at ${retry.nextAt}`);
     return false;
   };
-  const session = (kind: 'review' | 'producer', item: Work, request: DispatchRequest, records: DispatchedSession[]) =>
-    launchDue(kind, item, request, records) && (held ? (wait(kind, item, request, held), false) : true);
+  // GY-5749: the lead host's load hold reaches reviews through its cap (reserveLeadSession); producers still wait on it here.
+  const session = (kind: 'review' | 'producer', item: Work, request: DispatchRequest, records: DispatchedSession[], hold = held ?? (kind === 'producer' ? leadLaunchHold() ?? undefined : undefined)) =>
+    launchDue(kind, item, request, records) && (hold ? (wait(kind, item, request, hold), false) : true);
   // GY-3642: launches on one profile run side by side up to its concurrency; the rest wait for a
   // running one to end. Each session's Herdr name is derived from its own request, so two launches
   // never take the same name; the registry chooses and reserves the slot inside the launcher.
@@ -381,7 +384,9 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
       }
     } catch (error) {
       const answered = answeredByPendingReview(error, request);
-      if (product && error instanceof ServeTurnTakenError) { delete cursor.failures[request.id]; wait('review', item, request, `the product review of ${item.key} takes its turn: ${message(error)}`); }
+      const lead = loadRefusal(error);
+      if (lead) { delete cursor.failures[request.id]; wait('review', item, request, `the ${product ? 'product ' : ''}review of ${item.key} ${loadWaitPhrase}: ${lead}`); }
+      else if (product && error instanceof ServeTurnTakenError) { delete cursor.failures[request.id]; wait('review', item, request, `the product review of ${item.key} takes its turn: ${message(error)}`); }
       else if (answered?.answered && !postMerge) {
         wakeSettlement(item, answered.answered.at);
         wait('review', item, request, product

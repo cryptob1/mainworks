@@ -66,7 +66,7 @@ for (const proof of ['integration:drop-worker-host-verification', 'e2e:drop-work
     const context = { args: ['1', '--head', head], repositoryRoot: () => worktree, print: () => {},
       api: (path: string, body: unknown, id: string) => { if (path !== 'status') requests.push(path); return api(path, body, worker.token, id); },
     } as unknown as CliContext;
-    await completeCommand.run(context, work);
+    await completeCommand.run(context, { ...work, passedTrialCheck: { head, host: 'test', at: new Date().toISOString() } });
     assert.deepEqual(requests, [`work/${work.id}/submit`], 'complete sends only the head; no host verification request');
     const submitted = (await store.workDocument(work.id))!;
     assert.equal(submitted.stage, 'review');

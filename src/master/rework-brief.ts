@@ -43,7 +43,7 @@ function attemptLedger(work: BriefWork, rework: AppliedRework): string {
 /** GY-5106: the agent a rework brief is from — the station that refused the attempt, or the Lead for a rework it applied itself (no binding). */
 export function reworkSender(work: Pick<BriefWork, 'lastRework'>): string {
   if (!work.lastRework?.binding) return 'Lead';
-  return { review: 'reviewer', 'product review': 'product reviewer', 'merge trial': 'merge writer', acceptance: 'control plane', 'base moved': 'merge writer' }[reworkStation(work.lastRework)];
+  return { review: 'reviewer', 'product review': 'product reviewer', 'merge trial': 'merge writer', acceptance: 'control plane', 'base moved': 'merge writer', 'builder check': 'control plane' }[reworkStation(work.lastRework)];
 }
 
 export function reworkBriefSection(work: BriefWork, rework: AppliedRework | null | undefined, repository?: string | null): string {
@@ -54,6 +54,9 @@ export function reworkBriefSection(work: BriefWork, rework: AppliedRework | null
     + 'Follow this guidance on the assigned branch; when it asks only to verify preserved work, a new source commit is not required. Submit the resulting head with complete --head. ';
   const head = work.candidate?.sha ? ` at head ${work.candidate.sha.slice(0, 12)}` : '';
   const ledger = attemptLedger(work, rework);
+  const builderCheck = reworkStation({ binding: work.lastRework?.binding ?? null, reason: rework.reason }) === 'builder check';
   return `This attempt is a rework round of change #${work.submission.pr}${head}.\n${ledger}The rework applied at ${rework.at} sent it back for this reason, which is this round's brief from ${sender}: ${reason} `
-    + 'Answer every point it names with a new commit on the assigned branch, submitted with complete --head; resubmitting the same head answers nothing, because what sent it back still stands on it. ';
+    + (builderCheck
+      ? 'Run check trial on this head; if it passes, submit the same head with complete --head, and if it fails, fix what it names on a new head and run check trial on that head before submitting. '
+      : 'Answer every point it names with a new commit on the assigned branch, submitted with complete --head; resubmitting the same head answers nothing, because what sent it back still stands on it. ');
 }

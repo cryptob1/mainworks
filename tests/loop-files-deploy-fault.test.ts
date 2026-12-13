@@ -81,7 +81,7 @@ test('e2e:loop-files-deploy-fault — every fault kind the loop files is built b
   };
   const file = upstreamFiler({ url, credentialFile });
   for (const [kind, item] of Object.entries(kinds)) {
-    assert.deepEqual(item.criteria.at(-1)!.proofs.at(-1), 'e2e:create-work-item', `${kind} is built by faultItem`);
+    assert.deepEqual(item.criteria.at(-1)!.proofs.at(-1), 'e2e:work-item-intake', `${kind} is built by faultItem`);
     const created = await file(item, `${kind}:${randomUUID()}`).catch((error: Error) => error);
     assert.ok(!(created instanceof Error), `${kind} is accepted: ${created instanceof Error ? created.message : ''}`);
     assert.match(String(created.key), /^GY-\d+$/);

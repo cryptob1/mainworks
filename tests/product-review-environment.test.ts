@@ -94,7 +94,9 @@ test('e2e:product-review-environment — the product-review session receives MAI
 });
 
 test('e2e:product-review-environment — a preflight that finds the browser tool missing starts no reviewer and records could not run naming it', async () => {
-  const work = await fx.insert('GY-9503', fx.commits.headA);
+  const work = fx.item('GY-9503', fx.commits.headA);
+  work.observation!.reviews = [{ id: 1, reviewer: 'code-reviewer', state: 'APPROVED', sha: fx.commits.headA, submittedAt: now() }];
+  await fx.insert(work);
   const fake = runtime(approve(fx.commits.headA));
   await assert.rejects(launchReview(fx.root, work, 'product-claude', [], now(), { run: runGitOrNode, headless: fake.exec, product: true, browserTool: () => null }),
     /could not run: no browser tool on the session's PATH \(agent-browser\)/);
@@ -113,7 +115,9 @@ test('e2e:product-review-environment — a preflight that finds the browser tool
 });
 
 test('e2e:product-review-environment — a reviewer that reports it could not reach the app records could not run, stays in review, and another eligible reviewer is tried', async () => {
-  const work = await fx.insert('GY-9504', fx.commits.headA);
+  const work = fx.item('GY-9504', fx.commits.headA);
+  work.observation!.reviews = [{ id: 1, reviewer: 'code-reviewer', state: 'APPROVED', sha: fx.commits.headA, submittedAt: now() }];
+  await fx.insert(work);
   const fake = runtime(`{"verdict": "COULD_NOT_RUN", "body": "${couldNotRun}", "findings": []}`);
   const launched = await launchReview(fx.root, work, 'product-claude', [], now(), { run: runGitOrNode, headless: fake.exec, product: true, requestId: 'product-request-1' });
   const record = await settledRecord(launched.review);

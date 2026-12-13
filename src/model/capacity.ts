@@ -197,6 +197,11 @@ export const blockedAttemptMarker = 'blocked on epoch ';
 export const attemptEndCauses = ['quota', 'interrupted'] as const;
 /** GY-5019: the ending an attempt records when its provider's limit ended it, whether the loop (capacity.exhausted) or its watch supervisor ended the lease (GY-5065). */
 export const quotaExhaustedEnding = 'the worker ran out of quota';
+/** GY-5833: the exit `mainworks host session` ends with when no machine has room for the attempt: nothing started. */
+export const noRoomExit = 76;
+/** GY-5833: how that session's last line ends; what precedes it on the line is why the machine it was sent to could not take it. */
+export const noRoomEnding = '. The lead host is full, so this attempt waits for room on a compute host.';
+export const noRoomReason = (line: string): string | null => line.endsWith(noRoomEnding) ? line.slice(0, -noRoomEnding.length) : null;
 export type ExhaustionReport = z.infer<typeof exhaustionReportSchema>;
 export type CapacityAccount = z.infer<typeof capacityAccountSchema>;
 

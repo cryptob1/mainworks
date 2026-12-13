@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "a product review serves a web/ head on the install's own repository and a snapshot of its database, its screenshots show that data, and the instructions refuse a page that looks poor (GY-5103)",
-  "run": "test ! -e tests/review-serves-real-data.test.ts || node --import tsx tests/helpers/run-tests.ts tests/review-serves-real-data.test.ts",
-  "timeoutSeconds": 600
-}

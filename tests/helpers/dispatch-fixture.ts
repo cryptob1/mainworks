@@ -6,6 +6,7 @@ import { setupMaster } from '../../src/master/config.js';
 import { masterConfigSchema, type MasterConfig, type WorkerProfile } from '../../src/master/profiles.js';
 import { herdrSubcommand, isHerdrCommand, type HerdrAgent } from '../../src/master/herdr.js';
 import { masterStatusReport } from '../../src/cli/master-status.js';
+import { reserveLeadSession } from '../../src/headless-session.js';
 import { daemonStatePath, emptyDaemonState, type DaemonState } from '../../src/daemon/state.js';
 import type { DaemonEffects } from '../../src/daemon/effects.js';
 import type { MergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
@@ -120,7 +121,7 @@ export function cpuDispatchHarness(options: { label: string; proof: string; e2eP
       const seen = { dispatched: [] as string[], merges: 0, closed: [] as string[], ticks: [] as (string | undefined)[] };
       const ports = mergePortsFixture({ fetch: async () => tip,
         push: async () => { seen.merges += 1; return 'pushed'; } });
-      return { seen, daemon: daemonEffectsFixture({ snapshot: coordinationSnapshot, agents: () => herdr.agents, herdr: () => ({ agents: herdr.agents, available: true }), credentials: async () => ({ w1: { available: true, reason: null } }), closeSession: pane => { seen.closed.push(pane); }, dispatch: async item => { seen.dispatched.push(item.key); return { pane: 'pane-gy1', epoch: 1 }; }, cpuPressure: reading, dispatchTick: async (_snapshot, held) => { seen.ticks.push(held); }, mergeWriter: (options.mergeWriterExtra ? { ...ports, ...options.mergeWriterExtra } : ports) as MergeWriterReads }) };
+      return { seen, daemon: daemonEffectsFixture({ snapshot: coordinationSnapshot, agents: () => herdr.agents, herdr: () => ({ agents: herdr.agents, available: true }), credentials: async () => ({ w1: { available: true, reason: null } }), closeSession: pane => { seen.closed.push(pane); }, dispatch: async item => { /* no compute host here: every Builder is the lead host's, under its hold (GY-5749) */ reserveLeadSession('/nonexistent-lead-root', Infinity)(); seen.dispatched.push(item.key); return { pane: 'pane-gy1', epoch: 1 }; }, cpuPressure: reading, dispatchTick: async (_snapshot, held) => { seen.ticks.push(held); }, mergeWriter: (options.mergeWriterExtra ? { ...ports, ...options.mergeWriterExtra } : ports) as MergeWriterReads }) };
     },
     async status(config: MasterConfig, state: DaemonState) {
       await writeFile(daemonStatePath(config), JSON.stringify(state));
