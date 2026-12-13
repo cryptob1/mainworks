@@ -25,7 +25,11 @@ export const caseOutputs = (entries: readonly TrialE2eCase[]): Record<string, st
  * GY-5870: `cases` as never ran, each once: a part no slot started by the sweep's deadline, or one whose whole run ended with no verdict for any of
  * them. The inconclusive path (GY-5808, GY-5853) files nothing for such a case and the rerun or a later sweep runs it; `why` keeps its part's context.
  */
-export const neverRanRun = (cases: readonly string[], why: string): CatalogRun => ({ failed: [...cases], details: Object.fromEntries(cases.map(proof => [proof, `${neverRanStep()}: ${why}`])), outputs: {} });
+export const neverRanRun = (cases: readonly string[], why: string): CatalogRun => ({ failed: [...cases], details: Object.fromEntries(cases.map(proof => [proof, `${neverRanStep()}: ${why.slice(0, contextBound)}`])), outputs: {} });
+/** The most of a part's context a never-ran entry keeps: the timeout's own words come first, the files still running last. */
+const contextBound = 300;
+/** GY-5870: whether a catalog run ended at its own deadline, so none of its cases got a verdict; such a timeout is the host's, not a failing case. */
+const timedOut = (error: unknown) => (error as { timedOut?: unknown }).timedOut === true;
 
 /**
  * GY-4732: persist completed batch-gate E2E case runs — the target and time they ran, their step evidence and PNG screenshots; best-effort, it never blocks gating.
@@ -210,7 +214,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
           if (signal?.aborted || sweep.stop?.aborted) { parts.unshift(group!); return false; }
           if (error instanceof HostDroppedError) { dropped.add(host.name); left.push(...group!); return false; }
           // GY-5870: a part whose run timed out gave none of its cases a verdict: each is named as never ran, the timeout staying with the part's host.
-          if ((error as { timedOut?: unknown }).timedOut === true) { ran.push(shard(host.name, group!, neverRanRun(group!, `part ${part} on ${host.name}: ${message(error)}`))); return true; }
+          if (timedOut(error)) { ran.push(shard(host.name, group!, neverRanRun(group!, `part ${part} on ${host.name}: ${message(error)}`))); return true; }
           ran.push(shard(host.name, group!, failure(`part ${part} on ${host.name}: ${message(error)}`)));
           return true;
         }
@@ -282,6 +286,8 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
           // result, here as on this machine; the daily served run proves it.
           return await remoteRun(host, index + 1, group);
         } catch (error) {
+          // GY-5870: a shard whose run timed out gave none of its cases a verdict: each is named as never ran, the timeout staying with its shard's host.
+          if (timedOut(error)) return shard(host.name, group, neverRanRun(group, `shard ${index + 1} on ${host.name}: ${message(error)}`));
           if (!(error instanceof HostDroppedError)) return shard(host.name, group, failure(`shard ${index + 1} on ${host.name}: ${message(error)}`));
           dropped.add(host.name);
           // GY-5140: a module the shard cannot resolve is its own failure, not a host fault: the filed failure names it.

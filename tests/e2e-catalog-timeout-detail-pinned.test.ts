@@ -12,11 +12,12 @@ import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-w
 // "shard 1 on gy-compute@…: sh -c printf '%s' '{"files":[…hundreds…]}'" — a remote shard that hit
 // its deadline rethrew ChildProcessError with the whole request on the message, so the 4000-char
 // diagnostic detail never reached "did not finish within …ms". executeRemote now throws
-// remoteRunTimeoutError (bound + stderr tail); the catalog caller still prefixes shard and host.
+// remoteRunTimeoutError (bound + stderr tail); the catalog caller still prefixes shard and host
+// (GY-5870: on each of the shard's cases, named as never ran, never a failing e2e-catalog case).
 
 const reading = (name: string): HostReading => ({ name, cores: 8, busy: 0, steal: 0, celsius: 40, limit: 90, away: false });
 
-test('unit:e2e-catalog-pinned — a remote catalog shard that hits its deadline files a short timeout detail, not the printf request', async () => {
+test('unit:e2e-catalog-pinned — a remote catalog shard that hits its deadline names a short timeout detail for each of its cases, not the printf request', async () => {
   const files = Array.from({ length: 120 }, (_, index) => `e2e/cases/${['complete-slow-control-plane', 'worker-verify-not-queued', 'pipeline-gate-restart', 'claude-limit-list'][index % 4]}-${String(index).padStart(3, '0')}.json`);
   const request = JSON.stringify({
     files,
@@ -67,9 +68,11 @@ test('unit:e2e-catalog-pinned — a remote catalog shard that hits its deadline 
     },
   });
   const result = await batchGatePorts({ ...reads, git: reads.git! }, []).diagnose('b'.repeat(40));
-  assert.deepEqual(result.failed, ['e2e-catalog']);
-  const detail = result.details?.['e2e-catalog'] ?? '';
-  assert.match(detail, /^shard 1 on gy-compute@box: remote shard timed out after 2700000 ms: cases still running at the deadline$/);
-  assert.doesNotMatch(detail, /printf '%s'/);
-  assert.ok(detail.length < trialAssertionBound, `filed detail stays inside the diagnostic bound (${detail.length} chars)`);
+  // GY-5870: a shard that timed out gave none of its cases a verdict, so each is named as never ran with the short timeout as its shard's context,
+  // never as a failing e2e-catalog case.
+  assert.deepEqual([...result.failed].sort(), ids.map(id => `e2e:${id}`).sort(), 'each of the shard\'s cases once, and no e2e-catalog');
+  const details = [...new Set(Object.values(result.details ?? {}))];
+  assert.deepEqual(details, ['the case never ran: shard 1 on gy-compute@box: remote shard timed out after 2700000 ms: cases still running at the deadline']);
+  assert.doesNotMatch(details[0]!, /printf '%s'/);
+  assert.ok(details[0]!.length < trialAssertionBound, `the detail stays inside the diagnostic bound (${details[0]!.length} chars)`);
 });
