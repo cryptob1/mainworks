@@ -39,8 +39,8 @@ export interface FlowItem {
   /** GY-5596: a reactive item's source; absent reads as 'other'. */
   source?: ReactiveSource;
   chainStartedAt?: string | null;
-  /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt; GY-5287: `ending` the attempt bound's, which the supervisor's signal precedes. */
-  attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string; ending?: string }[];
+  /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt; GY-5287: `ending` the attempt bound's, which the supervisor's signal precedes; GY-5869: `notStarted` marks an authoritative no-room release. */
+  attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string; ending?: string; notStarted?: boolean }[];
   events: FlowEvent[];
 }
 /** GY-4069: `lastFailedAt` is kept for the planner prompt, which prints it as an age. */
@@ -229,19 +229,26 @@ function visits(item: FlowItem, now: number): Visit[] {
 
 /** GY-5019: the cause the watch supervisor recorded on an attempt, without its attempt number, so the same cause on other attempts groups together. */
 export const supervisorCause = (cause: string) => cause.replace(/^Watch supervisor ended attempt \d+: /, '');
-/** GY-5019: why an attempt was released or lapsed; GY-5287: the bound that stopped it ahead of the signal its supervisor received. */
-const endingReason = (attempt: FlowItem['attempts'][number]) => attempt.ending ?? (attempt.cause ? supervisorCause(attempt.cause) : null)
-  ?? (attempt.end === 'expired' ? 'the lease lapsed' : 'released with no recorded reason');
+/** GY-5869: only attempts that actually started count in flow numbers; authoritative notStarted releases are dropped in release.ts and skipped here, while raw exit text or code 76 never erases a started attempt. */
+const startedAttempts = (item: FlowItem) => item.attempts.filter(attempt => !attempt.notStarted);
+/** GY-5019: why an attempt was released or lapsed; GY-5287: the bound that stopped it ahead of the signal its supervisor received; GY-5869: null for a release marked notStarted. */
+const endingReason = (attempt: FlowItem['attempts'][number]): string | null => attempt.notStarted ? null
+  : attempt.ending ?? (attempt.cause ? supervisorCause(attempt.cause) : null)
+    ?? (attempt.end === 'expired' ? 'the lease lapsed' : 'released with no recorded reason');
 
 /** How each attempt ended, and when: reworked (with the cause), abandoned (with its reason), merged, or not yet. */
 function attemptOutcomes(item: FlowItem) {
   const reworks = item.events.filter(event => event.kind === 'rework');
   const merged = ms(item.mergedAt);
-  return item.attempts.flatMap((attempt, index): { at: number; merged: boolean; key: string; ending?: string }[] => {
-    const from = ms(attempt.claimedAt), to = index + 1 < item.attempts.length ? ms(item.attempts[index + 1].claimedAt) : Infinity;
+  const attempts = startedAttempts(item);
+  return attempts.flatMap((attempt, index): { at: number; merged: boolean; key: string; ending?: string }[] => {
+    const from = ms(attempt.claimedAt), to = index + 1 < attempts.length ? ms(attempts[index + 1].claimedAt) : Infinity;
     const rework = reworks.find(event => ms(event.at) >= from && ms(event.at) < to);
     if (rework) return [{ at: ms(rework.at), merged: false, key: item.key }];
-    if (attempt.end === 'released' || attempt.end === 'expired') return [{ at: ms(attempt.endedAt), merged: false, key: item.key, ending: endingReason(attempt) }];
+    if (attempt.end === 'released' || attempt.end === 'expired') {
+      const ending = endingReason(attempt);
+      return ending === null ? [] : [{ at: ms(attempt.endedAt), merged: false, key: item.key, ending }];
+    }
     if (to === Infinity && merged >= from) return [{ at: merged, merged: true, key: item.key }];
     return [];
   });
@@ -260,7 +267,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const goalChainLeadMinutes = spread(goalMerged.flatMap(item => Number.isFinite(ms(item.chainStartedAt)) ? [Math.max(0, ms(item.mergedAt) - ms(item.chainStartedAt))] : []))?.median ?? null;
   const cohort = (affected: boolean): MergeCohort => {
     const members = merged.filter(item => item.events.some(event => event.unchangedBaseFailure && ms(event.at) <= ms(item.mergedAt)) === affected);
-    const attempts = members.reduce((sum, item) => sum + item.attempts.filter(attempt => ms(attempt.claimedAt) <= ms(item.mergedAt)).length, 0);
+    const attempts = members.reduce((sum, item) => sum + startedAttempts(item).filter(attempt => ms(attempt.claimedAt) <= ms(item.mergedAt)).length, 0);
     return { items: members.length, attempts, attemptsPerMerge: members.length ? attempts / members.length : null };
   };
   const unchangedBaseFailures = { affected: cohort(true), unaffected: cohort(false) };
@@ -345,7 +352,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const worst = {
     mergeToLive: slowest.slice(0, 3).map(entry => entry.key),
     reverts: [...new Set(items.filter(item => item.events.some(event => event.kind === 'merge.serve-revert' && event.reverted && inWindow(ms(event.at)))).map(item => item.key))].slice(0, 3),
-    reactive: [...reactiveMerged].sort((a, b) => b.attempts.length - a.attempts.length || ms(b.mergedAt) - ms(a.mergedAt)).slice(0, 3).map(item => item.key),
+    reactive: [...reactiveMerged].sort((a, b) => startedAttempts(b).length - startedAttempts(a).length || ms(b.mergedAt) - ms(a.mergedAt)).slice(0, 3).map(item => item.key),
   };
   const ratio = (part: number, whole: number) => whole ? part / whole : null;
   return {
