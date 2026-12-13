@@ -5,11 +5,10 @@
 // configuration declares at the served commit; one that declares none is not walked, and says why.
 import type { Cycle } from './cycle.js';
 import { storeAction } from './state.js';
-import { legacyName } from '../../bin/legacy-names.mjs';
 import { changedRoutes, featurePages, qaPagesMissing, qaWalkIntervalMs, qaWalkMissingKey, walkPages } from '../model/qa-walk.js';
 import '../model-boundary/repository-policy.js';
 import { configFile, readConfigWithName } from '../model/repository-policy.js';
-import { mainworksRepository } from '../scenarios.js';
+import { isReleaseRepository } from '../release.js';
 
 let running = false;
 
@@ -29,7 +28,7 @@ export async function qaWalkStep(cycle: Pick<Cycle, 'config' | 'state' | 'effect
   const record = await reads.serveRecord?.().catch(() => null) as { commit: string; url?: string | null } | null | undefined;
   const served = record?.commit ?? (await Promise.resolve(effects.servingCommit?.()).catch(() => null)) ?? null;
   const slug = config.repository.toLowerCase();
-  const dashboard = slug === mainworksRepository || slug === `cryptob1/${legacyName}`;
+  const dashboard = isReleaseRepository(slug);
   // A checkout that has not fetched the deploy reads it again next cycle; a commit with no declaration declares no url.
   const fetched = !dashboard && served && served !== cursor.served && await git(['rev-parse', '--verify', '--quiet', `${served}^{commit}`]).then(() => true, () => false);
   let currentPages: string[] | null = null;

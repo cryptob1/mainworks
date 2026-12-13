@@ -2,8 +2,7 @@
 import { schedulesPaused } from '../master/profiles.js';
 import type { Work } from '../model.js';
 import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateOutcomeReason, gateRecordPath, mergeFilings, mergeFixedOnMain, mergeFlakes, readGateRecord, runDiagnostics, runGate, writeGateRecord, type GateRecord } from '../batch-gate.js';
-import { legacyName } from '../../bin/legacy-names.mjs';
-import { mainworksRepository } from '../scenarios.js';
+import { isReleaseRepository, mainworksVerifiedRef } from '../release.js';
 import { releaseNotesPath, releaseNote, appendReleaseNote } from '../release-notes.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
 import { branchDeployLine, deployLines, readBranchDeploys, readBranchDeployTargets } from '../deploy-commands.js';
@@ -29,12 +28,6 @@ import { runFiles } from '../runner/pi.js';
 import { batchGatePorts } from './batch-gate-ports.js';
 
 export { batchGatePorts };
-
-// Existing self-installs can retain the original GitHub slug in either record.
-function isReleaseRepository(repository?: string | null) {
-  const slug = repository?.toLowerCase();
-  return slug === mainworksRepository || slug === `cryptob1/${legacyName}`;
-}
 
 /** Diagnostics job identity; keep the historic digest for runs without e2e cases, and separate reruns from first runs (GY-5101). */
 const trialInput = (proofs: readonly string[], files: readonly string[], e2e: readonly string[], rerun = false) =>
@@ -118,7 +111,7 @@ async function settleFlight(job: () => Promise<void>, failed: (error: unknown) =
 
 /** GY-5448: the diagnostics in flight, by the verified commit they run on; a newer verified commit stops a sweep. */
 const diagnosing = new WeakMap<object, { commit: string | null; stop: AbortController }>();
-const stopped = new WeakSet<object>(), gateRuns = new WeakMap<object, AbortController>(), verifiedPushes = new WeakMap<object, Promise<void>>(), tagPushes = new WeakMap<object, Promise<void>>(), deploys = new WeakMap<object, Promise<void>>(), branchDeployFlights = new WeakMap<object, Set<string>>();
+const stopped = new WeakSet<object>(), gateRuns = new WeakMap<object, AbortController>(), verifiedPushes = new WeakMap<object, Promise<void>>(), verifiedRefRead = new WeakMap<object, string>(), tagPushes = new WeakMap<object, Promise<void>>(), deploys = new WeakMap<object, Promise<void>>(), branchDeployFlights = new WeakMap<object, Set<string>>();
 
 /** GY-5368: deploy each branch in delivery.deploy.branches whose origin tip moved past its last recorded deploy, one run per branch at a time. */
 export function deployAdvancedBranches(state: object, root: string, git: (args: string[]) => Promise<string>, deployBranch: NonNullable<NonNullable<MergeWriterReads['gate']>['deployBranch']>, note: (key: string, state: 'done' | 'failed', detail: string) => void) {
@@ -302,7 +295,10 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
   // Only this gate's heavy-slot/container-start waits extend its deadline (GY-3444, GY-3474).
   ports.waiting = () => heavyWait || (!!gated.inFlight && trialStartWaiting('gate', gate.slots, trialStartOwner(gate.root, gated.inFlight.tip)));
   const note = (key: string, state: 'done' | 'failed', detail: string) => standingLine(cycle, key, 'merge', state, detail.slice(0, 1900));
-  // Catch up an unpublished verified ref before adopting the gate record; slow pushes finish beside the cycle (GY-3199, GY-4802).
+  // The verified ref (GY-3199, GY-4802, GY-5888): the remote's refs/mainworks/verified is brought to the gate's verified commit on every cycle
+  // the record says it is unpublished, and read back from the remote once per verified commit: a record that believes it published, or a
+  // release tag recorded complete, never strands a missing ref. A remote already holding a newer commit is never moved backward, main's tip
+  // is never a substitute, and a slow remote finishes beside the cycle.
   const clearVerifiedNote = (base: GateRecord, publishedCommit?: string) => {
     clearGateNote(base, 'verified-ref');
     return updateRecord(base, latest => {
@@ -311,15 +307,28 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       return next;
     });
   };
-  if (record.verified && record.published === record.verified && record.notes?.some(line => line.startsWith('verified-ref: '))) {
+  const publishesVerifiedRef = isReleaseRepository(gate.repository) && !!reads.pushVerified;
+  const readBackOwed = !!record.verified && publishesVerifiedRef && !!reads.remoteVerifiedRef && verifiedRefRead.get(cycle.state) !== record.verified;
+  const publishOwed = !!record.verified && (publishesVerifiedRef && reads.remoteVerifiedRef
+    ? readBackOwed
+    : !!ports.publish && record.published !== record.verified);
+  if (record.verified && record.published === record.verified && !publishOwed && record.notes?.some(line => line.startsWith('verified-ref: '))) {
     await clearVerifiedNote(record);
-  } else if (ports.publish && record.verified && record.published !== record.verified && !verifiedPushes.has(cycle.state)) {
-    const base = record, tip = record.verified, publish = ports.publish;
+  } else if (ports.publish && record.verified && publishOwed && !verifiedPushes.has(cycle.state)) {
+    const base = record, tip = record.verified, key = 'batch-gate:verified-ref';
+    const target = publishesVerifiedRef ? ` at ${mainworksVerifiedRef}` : '';
     const flight = settleFlight(async () => {
-      await publish(tip);
-      base.published = tip;
-      await clearVerifiedNote(base, tip);
-    }, error => note('batch-gate:verified-ref', 'failed', `Could not publish the verified commit ${tip.slice(0, 12)} at refs/mainworks/verified: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
+      const remote = readBackOwed ? await reads.remoteVerifiedRef!().catch(error => { throw new Error(`the remote could not be read: ${message(error)}`); }) : null;
+      // The remote holds a commit the verified one does not succeed (one past it, or one this checkout cannot place): it is left where it is.
+      const past = remote !== null && remote !== tip && !(await git(['merge-base', '--is-ancestor', remote, tip]).then(() => true, () => false));
+      if (reads.fastForwardBase && base.published !== tip) await reads.fastForwardBase(tip);
+      if (publishesVerifiedRef && !past && remote !== tip) await reads.pushVerified!(tip);
+      if (!past && base.verified === tip) base.published = tip;
+      if (past || cycle.state.actions[key]?.state === 'failed')
+        note(key, 'done', past ? `${mainworksVerifiedRef} already holds ${remote.slice(0, 12)}, which the verified ${tip.slice(0, 12)} does not succeed: left where it is` : `Published the verified commit ${tip.slice(0, 12)}${target}`);
+      if (readBackOwed) verifiedRefRead.set(cycle.state, tip);
+      await clearVerifiedNote(base, past ? undefined : tip);
+    }, error => note(key, 'failed', `Could not publish the verified commit ${tip.slice(0, 12)}${target}: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
     verifiedPushes.set(cycle.state, flight);
     let timer: NodeJS.Timeout | undefined;
     try { await Promise.race([flight, new Promise<void>(resolve => { timer = setTimeout(resolve, verifiedPushWaitMs); timer.unref?.(); })]); }
