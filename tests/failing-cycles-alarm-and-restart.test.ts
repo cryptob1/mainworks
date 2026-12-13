@@ -130,18 +130,20 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
     return snap;
   };
 
+  // GY-5882: an unsupervised loop, so its incident line names no unit whatever cgroup this test runs in.
   const startedAt = Date.now();
-  const firstRun = await runDaemon(config, state, failingEffects, daemonOptionsFixture({ intervalMs, identity: { pid: process.pid, host: 'test-host' }, signals: ['SIGUSR2'], process: host, environment }));
+  const firstRun = await runDaemon(config, state, failingEffects, daemonOptionsFixture({ intervalMs, identity: { pid: process.pid, host: 'test-host' }, signals: ['SIGUSR2'], process: host, environment, supervisorUnit: null }));
   if (watchdogTimer) clearTimeout(watchdogTimer);
   const elapsedMs = Date.now() - startedAt;
 
-  // 1. GY-5882: a failed cycle is real progress, so it feeds the watchdog and no restart is owed.
+  // 1. GY-5882: a failed cycle that settled is real progress, so it feeds the watchdog and no restart is owed.
   assert.ok(firstRun.failed.length >= 3, `at least 3 cycles failed (got ${firstRun.failed.length})`);
   assert.ok(beats.filter(b => b === 'alive').length >= 3, 'each failed cycle told the watchdog the loop is alive');
   assert.equal(supervisorRestarts, 0, 'a slow or failing snapshot no longer causes a watchdog restart storm');
   assert.ok(elapsedMs < watchdogWindowMs * 3, `the failures ran under their own backoff before the third incident stopped the run (${elapsedMs}ms)`);
 
-  // 1b. A cycle that genuinely stops still sends no keep-alive and is restarted within the window.
+  // 1b. A cycle that genuinely stops still sends no keep-alive and is restarted within the window: the
+  // supervisor ends the loop, and the run in part 3 below is the restarted loop, on the same cursor.
   let hungRestart = 0;
   const hungHost = new EventEmitter() as unknown as NodeJS.Process;
   let hungTimer: NodeJS.Timeout | undefined;

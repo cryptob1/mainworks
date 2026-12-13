@@ -1,6 +1,7 @@
 // Concern: loop liveness — cycle-failure backoff and the supervisor's watchdog.
 import { boundDaemonState, type CycleFailures, type DaemonState, initialPidNamespace, liveProcess, message, pidNamespace } from './state.js';
 import type { DaemonEffects } from './effects.js';
+import { snapshotWaitSource } from './snapshot-retry.js';
 
 // ---- The loop's own liveness ---------------------------------------------------------------
 type LoopState = 'running' | 'stalled' | 'absent';
@@ -82,20 +83,6 @@ export const cycleFailureCeiling = (watchdogWindowMs: number | null) => watchdog
 export const describeFailingCall = (failure: Pick<NonNullable<CycleFailures['last']>, 'phase' | 'call'>) =>
   failure.phase === 'reload' ? 'the configuration reload' : failure.call ? `the ${failure.call} call` : 'the cycle itself';
 
-/**
- * GY-5882: which wait a failed snapshot ended in. The loop's read is bounded by its own
- * AbortSignal, and the store bounds every statement, so a failure names the wait rather than only
- * the runtime's words: the next diagnosis can tell a slow read from a database lock or a dead plane.
- */
-export function snapshotWaitSource(error: unknown): string {
-  const name = (error as { name?: unknown } | null)?.name, code = (error as { code?: unknown } | null)?.code;
-  const text = message(error);
-  if (name === 'TimeoutError' || name === 'AbortError' || /aborted due to timeout|timed out/i.test(text)) return 'snapshot read timeout';
-  if (code === '57014' || /statement timeout|canceling statement/i.test(text)) return 'database statement timeout';
-  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|fetch failed|socket hang up/i.test(text)) return 'control plane connection';
-  if (/deadlock|lock timeout|lock not available/i.test(text)) return 'database lock';
-  return 'snapshot read';
-}
 /** The failed-cycle wait the loop is in, if any: the last failure with its retry still ahead (allowing one interval of slack). */
 function backingOff(failures: CycleFailures | undefined, now: number) {
   const last = failures?.last;
@@ -109,23 +96,35 @@ export const cycleFailureIncidentThreshold = 3;
 export function cycleFailureIncident(failures: Pick<CycleFailures, 'consecutive' | 'last'> | null | undefined): string | null {
   if (!failures || failures.consecutive < cycleFailureIncidentThreshold || !failures.last) return null;
   const firstLine = failures.last.reason.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? 'unknown error';
-  // GY-5882: name the exact unit, loaded revision and wait the last failure belongs to, when recorded.
-  const where = [failures.last.unit ? `unit ${failures.last.unit}` : null, failures.last.revision ? `revision ${failures.last.revision.slice(0, 12)}` : null, failures.last.wait ? `wait ${failures.last.wait}` : null].filter(Boolean);
-  return `The loop has failed ${failures.consecutive} cycles in a row: ${firstLine}${where.length ? ` (${where.join(', ')})` : ''}`;
+  // GY-5882: with the unit, revision and wait it belongs to, the phase it failed in among them.
+  const where = cycleFailureWhere(failures.last);
+  return `The loop has failed ${failures.consecutive} cycles in a row: ${firstLine}${where ? ` (${where}, phase ${failures.last.call ?? (failures.last.phase === 'reload' ? 'reload' : 'cycle')})` : ''}`;
 }
+
+/**
+ * GY-5882: where a failure belongs — the supervisor unit (HWD and Cortex are two units on one
+ * host), the loaded revision and the wait it ended in, each only when the record holds it. The
+ * journal line and the incident share these words, so a watchdog event in the journal is read
+ * against the same unit and revision `master status` and Home name.
+ */
+export const cycleFailureWhere = (failure: Pick<NonNullable<CycleFailures['last']>, 'unit' | 'revision' | 'wait'>): string =>
+  [failure.unit ? `unit ${failure.unit}` : null, failure.revision ? `revision ${failure.revision.slice(0, 12)}` : null, failure.wait ? `wait ${failure.wait}` : null].filter(Boolean).join(', ');
 
 /**
  * Records a rejection that escaped the cycle (or the configuration reload before it) as a failed
  * cycle: the counter advances, the failure and its cause are kept on the cursor, and the delay
  * before the next cycle is chosen from the consecutive count. The loop itself keeps cycling.
  */
-export async function noteCycleFailure(state: DaemonState, error: unknown, phase: 'cycle' | 'reload', options: { now: number; intervalMs: number; ceilingMs?: number; persist: DaemonEffects['persist']; unit?: string | null; revision?: string | null; wait?: string | null }) {
+export async function noteCycleFailure(state: DaemonState, error: unknown, phase: 'cycle' | 'reload', options: { now: number; intervalMs: number; ceilingMs?: number; persist: DaemonEffects['persist']; unit?: string | null; revision?: string | null; stillRunning?: boolean }) {
   const call = phase === 'reload' ? 'reload' : failingCall(error);
+  // GY-5882: the snapshot step's own wait: the read's bound ran out, the plane or the database refused, or a part of
+  // the step with no bound of its own has not settled. Only a failure of the read names a wait; nothing else guesses one.
+  const wait = phase !== 'cycle' ? null : options.stillRunning ? 'snapshot step still running' : call === 'snapshot' ? snapshotWaitSource(error) : null;
   const consecutive = state.failures.consecutive + 1;
   const delayMs = cycleFailureDelay(consecutive, cycleFailureStart(options.intervalMs), options.ceilingMs);
   const at = new Date(options.now).toISOString();
   const last = { cycle: state.cycle, at, phase, call, reason: message(error).slice(0, 1000), delayMs, nextAt: new Date(options.now + delayMs).toISOString(),
-    unit: options.unit ?? null, revision: options.revision ?? null, wait: phase === 'cycle' && call === 'snapshot' ? options.wait ?? null : null };
+    unit: options.unit ?? null, revision: options.revision ?? null, wait };
   state.failures = { ...state.failures, consecutive, total: state.failures.total + 1, last };
   // The cycle ended, failed, and the loop is alive: the counter and the heartbeat both say so.
   state.cycle += 1;

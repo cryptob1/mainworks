@@ -33,16 +33,18 @@ import { heavyJobBudget, heavyJobsDirectory, hostsWithSlots, joinHostHeavyBudget
 import { lastHostFallbacks } from '../../merge-writer/trial-run.js';
 import { recordLoopOwner } from '../../check-in-author.js';
 import { runSlackBridge, syncSlackSetup } from '../../master/slack.js';
-import { ensureLoginHomeService } from '../../install/loop-unit.js';
+import { alignLoopUnit, detectLoopSupervisorUnit, ensureLoginHomeService } from '../../install/loop-unit.js';
 import { deployLines, promoteApproved } from '../../deploy-commands.js';
 import { leadFlowRead } from '../../daemon/outcome-alarm.js';
 
 /**
- * GY-5882: the loop's coordination read gets one 20 s attempt. It used to inherit masterApi's 30 s
- * bound and then retry the timeout, so a slow snapshot held the cycle for 60 s; the generated unit's
- * 180 s watchdog then restarted a loop that was only waiting. A timeout now fails the cycle once,
- * the loop reports that failure as progress and backs off, and a genuinely stopped cycle still
- * sends no keep-alive to the watchdog.
+ * GY-5882: the loop's own bound on one coordination read: 20 s, a third of the snapshot step's 60 s,
+ * so the owner read and the rest of the step fit beside it. The read used to inherit masterApi's 30 s
+ * and be retried on timeout, so a slow snapshot held the cycle for 60 s and was still running when
+ * the next cycle was skipped; with no completed cycle the unit's watchdog then restarted a loop that
+ * was only waiting. A timeout is now one failed cycle, recorded with its unit, revision and wait
+ * source, that the loop backs off from and reports as progress; only a cycle that stops settling is
+ * left to the watchdog.
  */
 export const loopSnapshotTimeoutMs = 20_000;
 
@@ -69,6 +71,11 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     joinHostHeavyBudget(master.repository);
     // GY-5056: ensure the local login-home lease service is installed and running on upgrade/start.
     if (!values.once) await ensureLoginHomeService({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: master.run.intervalSeconds }).catch(() => {});
+    // GY-5882: a loop running under its own unit brings that unit and the deploy unit beside it up to date at
+    // every start, the way `master init` and `master recover` write them. An install that upgraded past their core
+    // bound gets it without a command: the restart after this one starts under `LimitCORE=0`.
+    if (!values.once && detectLoopSupervisorUnit()) await alignLoopUnit({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: master.run.intervalSeconds })
+      .catch(error => console.error(`[mainworks-master] its own unit was not brought up to date: ${error instanceof Error ? error.message : String(error)}`));
     const state = await readDaemonState(root, master);
     // The deploy unit pins new tips while this loop still runs from its own pin; it keeps the one recorded here.
     try { recordRunningPin(installDirectory(installIdFor(master.repository))); } catch { /* no install directory: no pin to keep */ }
