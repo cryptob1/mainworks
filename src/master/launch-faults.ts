@@ -51,10 +51,14 @@ export class RemoteLaunchFaultError extends Error {
     super(`remote Builder launch on ${host} failed during ${stepLabel}: ${cooldownReason}`);
   }
 }
+/** GY-5875: the host helper's own refusal of a session when every slot on the host is taken (run-session, exit 75): capacity. The session then ends as no room, or starts on the lead host; neither is a fault of the host. */
+const noSessionSlotLine = 'mainworks-host-shim: no session slot is free on this host';
 /** GY-5076: classify pre-start remote transport, transfer or container-boot failures; post-start agent failures return null. */
 export function classifyRemoteLaunchFault(output: string): RemoteLaunchFault | null {
   if (!output.trim()) return null;
   if (runtimeSessionId(output) || output.includes('\u001emainworks-started')) return null;
+  // GY-5875: the helper refused the session because the host's slots are taken: capacity, which the session reports as a wait for room or a start on the lead host, never a fault of the host.
+  if (output.split('\n').some(line => line.trim().startsWith(noSessionSlotLine))) return null;
   const cleaned = output
     .split('\n')
     // GY-5513: a commit bundle the Lead could not make is the Lead's step, not the host's.

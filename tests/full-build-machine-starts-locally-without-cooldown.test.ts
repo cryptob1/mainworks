@@ -7,7 +7,9 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { sessionCooldown } from '../src/hosts.js';
-import { runRemoteSession } from '../src/remote-session.js';
+import { classifyRemoteLaunchFault } from '../src/master/launch-faults.js';
+import { noRoomReason } from '../src/model/capacity.js';
+import { remoteFallbackExit, runRemoteSession } from '../src/remote-session.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
@@ -48,6 +50,25 @@ test(`${proof} — a full build machine refuses the session at once and the atte
   assert.ok(Date.now() - began < 45_000, 'it did not wait for the startup timeout');
   assert.match(printed, /no session slot is free on this host/);
   assert.match(printed, /gy-compute@full has no free session slot\. Starting this attempt on this machine\./);
+  assert.equal(await sessionCooldown(target, hostsFile), null, 'a full host is not paused');
+  // GY-5875: the real helper's refusal is capacity: never a launch fault of the host, whatever the attempt that started here went on to print.
+  assert.equal(classifyRemoteLaunchFault(printed), null);
+  assert.equal(classifyRemoteLaunchFault(`${printed}docker: Error response from daemon: this machine's container did not start\n`), null, "GY-5875: the helper's own refusal is not read as a fault of the host");
+});
+
+test(`${proof} — GY-5875: with the Lead machine full too, the real helper's refusal ends the attempt as a wait for room that names the host and pauses nothing`, { timeout: 120_000 }, async () => {
+  const { root } = await shardRepository('full-build-machine-wait-repo', []);
+  let printed = '';
+  const sink = { write(text: string) { printed += text; return true; } } as NodeJS.WritableStream;
+  const hostsFile = join(hosts.root, 'hosts.json');
+  await writeFile(hostsFile, JSON.stringify([{ target, sessions: 2, addedAt: new Date().toISOString() }]));
+  const code = await withEnv({ PATH: `${hosts.bin}:${process.env.PATH}` }, () => runRemoteSession({ target, worktree: root, homes: [], cli: join(hosts.root, 'cli.mjs'), image, hostsFile, leadRoom: () => false,
+    argv: [process.execPath, '-e', 'process.exit(3)'], env: {}, startupTimeoutMs: 60_000, output: sink, errors: sink }));
+  assert.equal(code, remoteFallbackExit, printed);
+  const reason = noRoomReason(printed.trimEnd().split('\n').at(-1) ?? '');
+  assert.equal(reason, 'gy-compute@full has no free session slot', printed);
+  assert.doesNotMatch(reason!, /sessions \d+ of \d+/, 'the helper gives no count, and none is made up');
+  assert.equal(classifyRemoteLaunchFault(printed), null);
   assert.equal(await sessionCooldown(target, hostsFile), null, 'a full host is not paused');
 });
 
