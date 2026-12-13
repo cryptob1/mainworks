@@ -6,7 +6,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import type { Engine } from '../src/engine.js';
+import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import type { Principal } from '../src/model.js';
 import { ensureTokens, installDirectory, plannedPrincipals, prepareInstallDirectory, tokenFile, Vault, writeInstallRecord } from '../src/install/secrets.js';
@@ -30,6 +30,59 @@ const closers: (() => Promise<void>)[] = [];
 after(async () => { for (const close of closers.reverse()) await close(); });
 let engine: Engine;
 useTestStore('brief_delivers_to_inbox', { repository: 'owner/factory' }, ctx => { engine = ctx.engine; });
+
+/** A brief's environment: nothing from this session chooses the install or the control plane. */
+const briefEnv = (configHome: string, home: string): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS_|HERDR_)/.test(name))),
+  HOME: home, XDG_CONFIG_HOME: join(home, '.config'), MAINWORKS_CONFIG_HOME: configHome,
+});
+
+/** The files in a repository's master inbox, or none when it was never written. */
+const inboxFiles = (root: string) => readdir(join(root, '.mainworks', 'master-inbox')).catch(() => [] as string[]);
+
+type StubPost = { method: string | undefined; url: string | undefined; body: string };
+/** A control plane that records what reaches it and answers what the test needs. */
+async function stubControlPlane(respond: (post: StubPost) => { status: number; body: unknown }) {
+  const posts: StubPost[] = [];
+  const bound = await listen((request, response) => {
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', chunk => { body += chunk; });
+    request.on('end', () => {
+      const post = { method: request.method, url: request.url, body };
+      posts.push(post);
+      const answer = respond(post);
+      response.writeHead(answer.status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(answer.body));
+    });
+  });
+  closers.push(bound.close);
+  return { url: bound.url, posts };
+}
+
+/** An isolated install under CONFIG_HOME: its directory, principals, tokens and a writer for its record. */
+async function newInstall(configHome: string, installId: string, repository: string) {
+  const dir = installDirectory(installId, configHome);
+  await prepareInstallDirectory(dir, null);
+  const principals = plannedPrincipals(installId, { workers: 1 });
+  const vault = new Vault();
+  const tokens = await ensureTokens(dir, principals, vault);
+  const writeRecord = (url: string) => writeInstallRecord(dir, {
+    version: 1, installId, repository, provider: 'local', selfContained: true,
+    migratedFrom: null, baseBranch: 'main', reviewPolicy: 'agent', domain: null, service: null,
+    url, deployment: null,
+    principals: principals.map(p => ({ id: p.id, role: p.role, ...(p.sessionKind ? { sessionKind: p.sessionKind } : {}), fingerprint: 'a'.repeat(12) })),
+    github: null, noGithubApp: true, merger: 'control-plane', reviewers: [], profiles: [],
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  }, vault);
+  return { dir, principals, tokens, writeRecord };
+}
+
+/** Record ROOT as the install's checkout the way an installed compose provider does: its /repo mount names it. */
+async function recordComposeRoot(dir: string, root: string) {
+  await mkdir(join(dir, 'compose'), { recursive: true });
+  await writeFile(join(dir, 'compose', 'compose.yaml'), `services:\n  server:\n    volumes:\n      - "${root}:/repo"\n`);
+}
 
 test('unit:tests/brief-delivers-to-inbox.test.ts — mainworks brief saves into the repository\'s .mainworks/master-inbox, names that path to the Lead, writes nothing under the install directory, and still refuses over 1 MB', async () => {
   const scratch = await temporaryDirectory('brief-master-inbox');
@@ -152,4 +205,153 @@ test('unit:tests/brief-delivers-to-inbox.test.ts — mainworks brief saves into 
   assert.ok(secondResult.path.startsWith(`${masterInbox}/`));
   assert.equal(await readFile(secondResult.path, 'utf8'), 'Followup brief.\n');
   assert.deepEqual(await installTree(), installBefore, 'the default path writes nothing under the install directory');
+});
+
+test('unit:tests/brief-delivers-to-inbox.test.ts — brief --install B from repository A saves and delivers only to B, including a source file relative to A and an invocation from an A worktree', async () => {
+  const scratch = await temporaryDirectory('brief-cross-install');
+  const configHome = await temporaryDirectory('config', scratch);
+  const home = await temporaryDirectory('home', scratch);
+
+  // Repository A: the owner's checkout and a linked worktree of it, with the source files in both.
+  const alpha = await gitRepo({
+    root: await temporaryDirectory('alpha-repo', scratch),
+    files: { 'README.md': 'Alpha fixture.\n', 'docs/plan.md': '# Alpha plan\nDeliver this to beta.\n', 'docs/from-worktree.md': '# From an A worktree\nExact bytes.\n' },
+  });
+  alpha.git('remote', 'add', 'origin', 'https://github.com/owner/alpha.git');
+  const alphaWorktree = join(scratch, 'alpha-worktree');
+  alpha.git('worktree', 'add', '-q', '-b', 'brief-from-worktree', alphaWorktree);
+
+  // A's install names a control plane that must receive nothing.
+  const alphaStub = await stubControlPlane(() => ({ status: 200, body: { id: 'alpha' } }));
+  const alphaInstall = await newInstall(configHome, 'owner-alpha', 'owner/alpha');
+  await alphaInstall.writeRecord(alphaStub.url);
+  const alphaOperator = alphaInstall.principals.find(p => p.role === 'admin' && p.sessionKind === 'human')!;
+
+  // Installation B: its own repository root, install record, tokens and real control plane.
+  const beta = await gitRepo({ root: await temporaryDirectory('beta-repo', scratch), files: { 'README.md': 'Beta fixture.\n' } });
+  beta.git('remote', 'add', 'origin', 'https://github.com/owner/beta.git');
+  const betaId = 'owner-beta';
+  const betaInstall = await newInstall(configHome, betaId, 'owner/beta');
+  const betaCoordinator = betaInstall.principals.find(p => p.role === 'coordinator')!;
+  const betaServerPrincipals: (Principal & { token: string })[] = betaInstall.principals.map(p => ({ id: p.id, role: p.role, ...(p.sessionKind ? { sessionKind: p.sessionKind } : {}), token: betaInstall.tokens.get(p.id)! }));
+  const betaPlane = await listen(server(new Engine(engine.store, 120, 'owner/beta'), betaServerPrincipals));
+  closers.push(() => betaPlane.close());
+  await betaInstall.writeRecord(betaPlane.url);
+  // B's checkout is recorded by its compose mount, which is where `mainworks paths --install B` finds it.
+  await recordComposeRoot(betaInstall.dir, beta.root);
+  await setupMaster(beta.root, {
+    url: betaPlane.url, token: betaInstall.tokens.get(betaCoordinator.id)!, cliPath: cli,
+    credentialDirectory: betaInstall.dir,
+    run: { worktreeRoot: await temporaryDirectory('beta-worktrees', scratch) },
+  });
+  const betaConfig = await loadMasterConfig(beta.root);
+
+  const betaApi = (path: string) => apiOk(betaPlane.url, betaInstall.tokens.get(betaCoordinator.id)!, path);
+  const messagesBefore = (await betaApi('master/messages')).messages.length;
+  const betaInbox = join(beta.root, '.mainworks', 'master-inbox');
+  const alphaInbox = join(alpha.root, '.mainworks', 'master-inbox');
+  // A's session carries its own plane URL and credential; --install B must still reach B.
+  const env = { ...briefEnv(configHome, home), MAINWORKS_URL: alphaStub.url, MAINWORKS_TOKEN: alphaInstall.tokens.get(alphaOperator.id)! };
+
+  // The source is relative to A's checkout; B receives its exact bytes.
+  const plan = await readFile(join(alpha.root, 'docs', 'plan.md'));
+  const fromCheckout = await runCli(['brief', 'docs/plan.md', '--install', betaId], { cwd: alpha.root, env });
+  assert.equal(fromCheckout.status, 0, fromCheckout.stderr || fromCheckout.stdout);
+  const first = JSON.parse(fromCheckout.stdout);
+  assert.equal(first.install, betaId);
+  assert.ok(first.path.startsWith(`${betaInbox}/`), `the brief lands in B's inbox, not A's: ${fromCheckout.stdout}`);
+
+  // Invoked from A's linked worktree with a source relative to that worktree, B still receives it.
+  const fromWorktreeBytes = await readFile(join(alphaWorktree, 'docs', 'from-worktree.md'));
+  const fromWorktree = await runCli(['brief', 'docs/from-worktree.md', '--install', betaId], { cwd: alphaWorktree, env });
+  assert.equal(fromWorktree.status, 0, fromWorktree.stderr || fromWorktree.stdout);
+  const second = JSON.parse(fromWorktree.stdout);
+  assert.ok(second.path.startsWith(`${betaInbox}/`), `the worktree invocation lands in B's inbox: ${fromWorktree.stdout}`);
+
+  const saved = await readdir(betaInbox);
+  assert.equal(saved.length, 2, 'B receives exactly the two briefs');
+  const savedBytes = await Promise.all(saved.map(name => readFile(join(betaInbox, name))));
+  assert.ok(savedBytes.some(bytes => bytes.equals(plan)), 'A relative source file reaches B byte for byte');
+  assert.ok(savedBytes.some(bytes => bytes.equals(fromWorktreeBytes)), 'the worktree source file reaches B byte for byte');
+
+  // Nothing — file or message — is written to A, from its checkout or its worktree.
+  assert.deepEqual(await inboxFiles(alpha.root), [], 'A main checkout receives no brief file');
+  assert.deepEqual(await inboxFiles(alphaWorktree), [], 'A worktree receives no brief file');
+  assert.equal(alphaStub.posts.length, 0, 'A control plane receives no brief message');
+
+  const messagesAfter = (await betaApi('master/messages')).messages;
+  const delivered = messagesAfter.filter((message: any) => message.text.includes(first.path) || message.text.includes(second.path));
+  assert.equal(delivered.length, 2, 'B records both delivered paths');
+  assert.ok(delivered.every((message: any) => message.text.includes(betaInbox)), 'every message names B\'s inbox');
+  assert.ok(!messagesAfter.some((message: any) => message.text.includes(alphaInbox)), 'no message names A\'s inbox');
+  assert.ok(messagesAfter.length >= messagesBefore + 2);
+
+  // B's own Lead reads both messages; the wake carries both delivered paths and neither A path.
+  const inputs: string[] = [];
+  const effects = loopEffects({ herdr: undefined,
+    snapshot: async () => ({ work: [], now: new Date().toISOString() }),
+    agents: () => [{ name: betaConfig.masterAgentName, pane_id: 'beta:master', agent: 'claude', agent_status: 'idle' }],
+    masterMessages: async () => (await betaApi('master/messages')).messages,
+    masterSession: {
+      wake: async (_pane, text) => { inputs.push(text); },
+      launch: async () => { throw new Error('the Lead session is live'); },
+    },
+  });
+  const state = emptyDaemonState(betaConfig);
+  for (let cycle = 0; cycle < 3; cycle++) await runCycle(betaConfig, state, effects);
+  const leadText = inputs.filter(text => text.includes(first.path) || text.includes(second.path)).join('\n');
+  assert.ok(leadText.includes(first.path), `B's Lead is told the first delivered path: ${JSON.stringify(inputs)}`);
+  assert.ok(leadText.includes(second.path), `B's Lead is told the worktree brief's path: ${JSON.stringify(inputs)}`);
+  assert.ok(!leadText.includes(alphaInbox), 'B\'s Lead is never told an A path');
+});
+
+test('unit:tests/brief-delivers-to-inbox.test.ts — an unresolved target root, an inaccessible target inbox and a refused target delivery each fail precisely without falling back to A', async () => {
+  const scratch = await temporaryDirectory('brief-cross-install-failures');
+  const configHome = await temporaryDirectory('config', scratch);
+  const home = await temporaryDirectory('home', scratch);
+  const alpha = await gitRepo({ root: await temporaryDirectory('alpha-repo', scratch), files: { 'README.md': 'Alpha.\n', 'docs/plan.md': 'Only B may receive this.\n' } });
+  alpha.git('remote', 'add', 'origin', 'https://github.com/owner/alpha.git');
+  const alphaStub = await stubControlPlane(() => ({ status: 200, body: { id: 'alpha' } }));
+  const alphaInstall = await newInstall(configHome, 'owner-alpha', 'owner/alpha');
+  await alphaInstall.writeRecord(alphaStub.url);
+  const alphaOperator = alphaInstall.principals.find(p => p.role === 'admin' && p.sessionKind === 'human')!;
+  const env = { ...briefEnv(configHome, home), MAINWORKS_URL: alphaStub.url, MAINWORKS_TOKEN: alphaInstall.tokens.get(alphaOperator.id)! };
+
+  // 1. B has no recorded repository root: no loop unit, no compose mount, no checkout.
+  const unusedStub = await stubControlPlane(() => ({ status: 200, body: { id: 'unused' } }));
+  const missing = await newInstall(configHome, 'owner-beta-missing', 'owner/beta-missing');
+  await missing.writeRecord(unusedStub.url);
+  const unresolved = await runCli(['brief', 'docs/plan.md', '--install', 'owner-beta-missing'], { cwd: alpha.root, env });
+  assert.notEqual(unresolved.status, 0, 'an unresolved target root is refused');
+  assert.match(unresolved.stderr, /repository root for install owner-beta-missing/i, unresolved.stderr);
+  assert.equal(unusedStub.posts.length, 0, 'an unresolved target receives no delivery');
+  assert.deepEqual(await inboxFiles(alpha.root), [], 'the source checkout receives no file');
+
+  // 2. B's recorded root is real, but its .mainworks path is a file, so the inbox cannot be created.
+  const lockedRoot = await temporaryDirectory('beta-locked-repo', scratch);
+  await gitRepo({ root: lockedRoot, files: { 'README.md': 'Beta locked.\n' } });
+  const locked = await newInstall(configHome, 'owner-beta-locked', 'owner/beta-locked');
+  await locked.writeRecord(unusedStub.url);
+  await recordComposeRoot(locked.dir, lockedRoot);
+  await writeFile(join(lockedRoot, '.mainworks'), 'not a directory\n');
+  const inaccessible = await runCli(['brief', 'docs/plan.md', '--install', 'owner-beta-locked'], { cwd: alpha.root, env });
+  assert.notEqual(inaccessible.status, 0, 'an inaccessible target inbox is refused');
+  assert.match(inaccessible.stderr, /Cannot save the brief to the master inbox in .*beta-locked-repo/i, inaccessible.stderr);
+  assert.equal(unusedStub.posts.length, 0, 'an inaccessible inbox sends no message');
+  assert.deepEqual(await inboxFiles(alpha.root), [], 'the source checkout receives no file for an inaccessible target');
+
+  // 3. B's root and inbox are writable, but B's control plane refuses the message: the failure names B.
+  const refusedRoot = await temporaryDirectory('beta-refused-repo', scratch);
+  await gitRepo({ root: refusedRoot, files: { 'README.md': 'Beta refused.\n' } });
+  const refusing = await stubControlPlane(() => ({ status: 403, body: { error: 'The target Lead refused this brief' } }));
+  const refused = await newInstall(configHome, 'owner-beta-refused', 'owner/beta-refused');
+  await refused.writeRecord(refusing.url);
+  await recordComposeRoot(refused.dir, refusedRoot);
+  const refusedRun = await runCli(['brief', 'docs/plan.md', '--install', 'owner-beta-refused'], { cwd: alpha.root, env });
+  assert.notEqual(refusedRun.status, 0, 'a refused target delivery is a failure');
+  assert.match(refusedRun.stderr, /owner-beta-refused.*The target Lead refused this brief/i, refusedRun.stderr);
+  assert.equal(refusing.posts.length, 1, 'the one delivery attempt goes to B');
+  assert.equal((await inboxFiles(refusedRoot)).length, 1, 'only B receives the exact bytes before B refuses the message');
+  assert.deepEqual(await inboxFiles(alpha.root), [], 'the source checkout still receives no file');
+  assert.equal(alphaStub.posts.length, 0, 'no failure falls back to A\'s control plane');
 });
