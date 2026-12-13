@@ -1,6 +1,7 @@
 import type { Work } from './model.js';
 import { currentMergeStep, type CurrentMergeStep } from './model/merge-ledger.js';
 import { startupFailureBlocker } from './model/plain-status.js';
+import { quotaEnded } from './model/capacity.js';
 
 /**
  * An item's timeline: its attempts, submissions, rework rounds and hand-offs, kept on the work
@@ -109,7 +110,7 @@ export function endLapsedAttempt(work: Work, lease: { epoch: number; expiresAt: 
  * blocks the item on it verbatim: dispatch stops and the blocker wakes the Lead once.
  */
 function launchRefusal(work: Work): string | null {
-  const last = pipelineTimeline(work).attempts.slice(-3), cause = last[2]?.cause;
+  const last = pipelineTimeline(work).attempts.filter(attempt => !quotaEnded(attempt.cause)).slice(-3), cause = last[2]?.cause;
   const started = (epoch: number) => (work.sessions ?? []).some(session => session.kind === 'implementation' && (session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1])) === epoch);
   return last.length === 3 && cause && last.every(attempt => attempt.end === 'released' && attempt.cause === cause && !started(attempt.epoch)) ? cause : null;
 }
