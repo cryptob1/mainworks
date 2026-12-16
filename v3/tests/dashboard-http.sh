@@ -21,6 +21,8 @@ status=200 scripts/dashboard-producer a b c http://fixture
 test -s "$MW_EVIDENCE"
 bwrap() { return "$sandbox"; }
 export -f bwrap
+# The trial mounts a fresh /run without a login session.
+mkdir -p -m 700 "/run/user/$(id -u)"
 export MW_ENVIRONMENT=candidate MW_SCENARIO_TREE=/fixture
 for sandbox in 1 42; do
     status=0
