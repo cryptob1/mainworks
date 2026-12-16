@@ -66,7 +66,13 @@ func exercise(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	if mode != "small" {
-		must("git", "clone", "-q", "--no-hardlinks", root, tree)
+		// Archive only the committed module, whether it is the repository root or v3/.
+		archive := filepath.Join(d, "engine.tar")
+		must("git", "-C", root, "archive", "-o", archive, "HEAD", ".")
+		if err = os.Mkdir(tree, 0700); err != nil {
+			t.Fatal(err)
+		}
+		must("tar", "-xf", archive, "-C", tree)
 	} else {
 		if err = os.MkdirAll(filepath.Join(tree, "cmd/mw"), 0700); err != nil {
 			t.Fatal(err)
@@ -78,9 +84,9 @@ func exercise(t *testing.T, mode string) {
 		}
 		write(filepath.Join(tree, "cmd/mw/version.go"), string(source))
 		write(filepath.Join(tree, "cmd/mw/main.go"), "package main\nimport \"os\"\nfunc main(){_ = writeVersion(os.Stdout,os.Args[2:])}\n")
-		must("git", "init", "-q", tree)
-		must("git", "-C", tree, "add", ".")
 	}
+	must("git", "init", "-q", tree)
+	must("git", "-C", tree, "add", "-f", ".")
 	t.Chdir(tree)
 	next := func() string {
 		t.Helper()
