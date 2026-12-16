@@ -86,3 +86,41 @@ The installation lock serializes local operations. The journal records the highe
 Rollback changes neither Git main nor release tags nor historical ledger events. Preserve the journal with the binaries, reconcile the active version against the ledger and ship corrections forward. Verify the restored service and data before resuming the writer. Retain the previous binary and journal until reconciliation completes. This trial does not establish production cutover readiness.
 
 The first deployment uses the immutable tag `mw-ID`. When RepairLive routes a failed release back to the Builder, each subsequent deployment uses `mw-ID-repair-N`. Retrying the same deployment reuses its own tag. Previous tags stay intact.
+
+## Restart a Linux dashboard with the release
+
+An operator can use `scripts/dashboard-service` as the `mw-release` probe
+for a dedicated systemd user unit. It manages only the dashboard. Keep the
+Coordinator separate and use the [handoff procedure](cutover.md) for writer
+changes. Upgrading a dashboard never switches database ownership.
+
+1. Install the probe outside the checkout with Python 3. Run the release
+   adapter as the user who owns the service. Configure a dedicated loopback
+   port and a direct service process. For example, the service section
+   might use
+
+   ```ini
+   [Service]
+   EnvironmentFile=/srv/mainworks/dashboard.env
+   ExecStart=/srv/mainworks/release/current serve -port 18754
+   ```
+
+   Set MW_DATABASE_URL and MW_PROJECT in the private environment file.
+   Use the same release root for deploy, live and rollback. Reload the user
+   manager after installing the unit.
+2. Pass the absolute path of an executable wrapper as `-probe`. Pin the unit
+   and port in the wrapper.
+
+   ```sh
+   #!/bin/sh
+   exec /srv/mainworks/bin/dashboard-service mainworks-dashboard.service 18754
+   ```
+
+3. Rehearse on a disposable unit with its own database and port. Deploy A,
+   deploy B, then roll back to A. Confirm the uncached `/api/version`
+   response follows each switch. A repeat live probe should keep the same
+   process ID. A rejected first activation must leave the port closed.
+
+The probe checks the service executable and the revision returned by HTTP.
+Use a separate protected ScenarioProducer for required application checks.
+Keep the existing deployment and live gates enabled.

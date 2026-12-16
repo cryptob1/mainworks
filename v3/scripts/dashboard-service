@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""mw-release probe for a dedicated systemd user service running current serve."""
+from http.client import HTTPConnection, HTTPException
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import time
+
+unit, port = sys.argv[1:]
+port = int(port)
+active = Path(os.environ["MW_ACTIVE_BINARY"])
+os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
+
+
+def service(*args):
+    return subprocess.check_output(["systemctl", "--user", *args, unit], text=True).strip()
+
+
+if os.environ.get("MW_DEACTIVATE") == "1":
+    service("stop")
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            sys.exit("Rejected dashboard is still listening")
+    except ConnectionRefusedError:
+        sys.exit(0)
+
+target = os.readlink(active)
+if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", target):
+    sys.exit("Expected a revision link")
+
+
+def running():
+    pid = service("show", "--property=MainPID", "--value")
+    try:
+        return pid != "0" and active.samefile(f"/proc/{pid}/exe")
+    except FileNotFoundError:
+        return False
+
+
+if not running():
+    service("restart")
+
+deadline = time.monotonic() + 10
+while True:
+    connection = HTTPConnection("127.0.0.1", port, timeout=1)
+    try:
+        connection.request("GET", "/api/version")
+        response = connection.getresponse()
+        if response.status != 200 or response.getheader("Cache-Control") != "no-store":
+            sys.exit("Expected an uncached dashboard version")
+        actual = json.loads(response.read(4096))["revision"]
+        if actual != target or not running():
+            sys.exit("Dashboard service does not match the active release")
+        Path(os.environ["MW_OBSERVED_REVISION"]).write_text(actual + "\n")
+        break
+    except (OSError, HTTPException):
+        if time.monotonic() >= deadline:
+            raise
+        time.sleep(.1)
+    finally:
+        connection.close()
