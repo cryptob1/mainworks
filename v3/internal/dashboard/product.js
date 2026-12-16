@@ -1,0 +1,586 @@
+// Work numbers are explicit project links. The ledger's feature number
+// identifies a Mainworks design decision, not a product capability.
+function projectReport(root,work,shipped,within){
+ const config=JSON.parse($('project-map').textContent)
+ const features=config.FeatureMap||[],nodes=config.ProductArchitecture||[]
+ const items=new Map((work||[]).map(w=>[w.id,w]))
+ const record=w=>link('#'+w.id+' · '+w.title,'/factory?work='+w.id+'#detail')
+ const openIDs=new Set(Array.from(document.querySelectorAll('#report details[open]'),d=>d.id))
+ function details(id,title){
+  const box=el('details')
+  box.id=id
+  box.open=openIDs.has(id)
+  box.append(el('summary',title))
+  return box
+ }
+ function related(entry,id){
+  const ids=[...new Set(entry.WorkIDs)]
+  if(!ids.length)return el('p','No linked work','meta')
+  if(!work)return el('p',$('warning').hidden?'Reading linked work…':'Linked work unavailable','meta link-status')
+  const verified=ids.filter(n=>items.get(n)?.stage==='live').length
+  const unknown=ids.filter(n=>!items.has(n)).length
+  const summary=verified+' / '+ids.length+' linked changes verified'
+  const box=details(id,summary+(unknown?' · '+unknown+' unavailable':''))
+  if(page==='product/architecture')ids.sort((a,b)=>(Date.parse(items.get(b)?.updated_at)||0)-(Date.parse(items.get(a)?.updated_at)||0))
+  for(const n of ids){
+   const w=items.get(n),row=el('div',null,'row entry')
+   if(w&&page==='product/architecture'&&w.updated_at)row.append(el('time',new Date(w.updated_at).toLocaleDateString(),'meta'))
+   if(w)row.append(record(w),el('small',w.stage==='live'?'Verified':stageLabel(w.stage)))
+   else row.append(el('span','#'+n+' unavailable','meta'))
+   box.append(row)
+  }
+  return box
+ }
+ function resource(title,value){
+  if(!value)return null
+  try{
+   const url=new URL(value,location.origin)
+   if(!['https:','http:'].includes(url.protocol)||url.username||url.password)return null
+   const a=link(title+' ↗',url.href)
+   a.target='_blank'
+   a.rel='noopener noreferrer'
+   return a
+  }catch{return null}
+ }
+ if(page==='product'){
+  if(features.length){
+   const grid=el('div',null,'capabilities')
+   features.forEach((f,i)=>{
+    const card=el('article'),head=el('div',null,'route')
+    card.id='feature-'+i
+    head.append(el('h2',f.Name))
+    head.append(el('code',f.URL||'No route configured'))
+    card.append(head)
+    const links=[resource('Open feature',f.DemoURL),resource('View screenshot',f.ScreenshotURL)].filter(Boolean)
+    if(links.length){
+     const bar=el('div',null,'row')
+     bar.append(...links)
+     card.append(bar)
+    }
+    card.append(related(f,'changes-'+i))
+    if(f.Traps?.length){
+     const notes=details('notes-'+i,'Testing notes')
+     for(const text of f.Traps)notes.append(el('p',text))
+     card.append(notes)
+    }
+    grid.append(card)
+   })
+   root.append(grid)
+  }else root.append(el('p','No project feature map configured.'))
+  if(!work)return
+  const recent=panel('Recently verified changes','Release history','/releases')
+  const passed=work.filter(w=>w.stage==='live').sort((a,b)=>b.live-a.live)
+  for(const w of passed.slice(0,5)){
+   const row=el('div',null,'row entry')
+   row.append(record(w),el('span',time(w.live),'meta'))
+   recent.append(row)
+  }
+  if(!passed.length)recent.append(el('p','No live checks recorded yet.'))
+  root.append(recent)
+  return
+ }
+ if(page==='product/architecture'){
+  if(!nodes.length){
+   root.append(el('p','No component map configured for this project.'))
+   return
+  }
+  const selected=nodes.find(n=>'#component-'+encodeURIComponent(n.Name)===location.hash)||nodes[0]
+  const linked=n=>[...new Set(n.WorkIDs)].map(id=>items.get(id)).filter(Boolean)
+  const component=n=>{
+   const a=link(n.Name,'#component-'+encodeURIComponent(n.Name))
+   const changes=linked(n)
+   const attention=changes.filter(w=>w.stage==='rework'||w.wait==='parked'||w.wait==='held').length
+   const assigned=changes.filter(w=>w.wait==='assigned').length
+   if(attention)a.append(el('span',' · '+attention+' need attention','warn'))
+   if(assigned)a.append(el('span',' · '+assigned+' assigned'))
+   return a
+  }
+  const choices=el('div',null,'components')
+  choices.id='component-list'
+  for(const n of nodes){
+   const a=component(n)
+   if(n===selected)a.setAttribute('aria-current','true')
+   choices.append(a)
+  }
+  const diagram=el('div',null,'connections')
+  function column(title,list,unknown=[]){
+   const box=el('div')
+   box.id=title==='Used by'?'parents':'dependencies'
+   box.append(el('small',title))
+   if(!list.length&&!unknown.length)box.append(el('p','None mapped','meta'))
+   for(const n of list)box.append(component(n))
+   for(const name of unknown)box.append(el('div',name+' · Unmapped','warn'))
+   return box
+  }
+  const center=el('div',null,'component')
+  const heading=el('h2',selected.Name)
+  heading.id='selected-component'
+  heading.tabIndex=-1
+  center.append(heading,el('p',selected.Description))
+  const missing=(selected.DependsOn||[]).filter(name=>!nodes.some(n=>n.Name===name))
+  diagram.append(column('Used by',nodes.filter(n=>n.DependsOn?.includes(selected.Name))),
+   el('span','→'),center,el('span','→'),column('Depends on',nodes.filter(n=>selected.DependsOn?.includes(n.Name)),missing))
+  const box=panel('Project dependencies')
+  box.append(choices,diagram)
+  // Walk toward callers. A component may be reachable through multiple paths.
+  const seen=new Set([selected.Name])
+  let layer=[selected],distance=0
+  while(layer.length){
+   const names=new Set(layer.map(n=>n.Name))
+   layer=nodes.filter(n=>!seen.has(n.Name)&&n.DependsOn?.some(name=>names.has(name)))
+   for(const n of layer)seen.add(n.Name)
+   if(++distance>1&&layer.length){
+    const row=el('div',null,'components indirect')
+    row.append(el('small','Indirect callers · '+distance+' hops'))
+    for(const n of layer)row.append(component(n))
+    box.append(row)
+   }
+  }
+  const changes=linked(selected)
+  if(work&&changes.length){
+   const active=changes.filter(w=>!['live','archived'].includes(w.stage))
+   const verified=changes.filter(w=>w.stage==='live')
+   const checks=new Set(changes.flatMap(w=>w.proofs||[]))
+   const signals=el('div',null,'map-signals')
+   for(const [label,value] of [['Unfinished',active.length],['Passed live check',verified.length],['Required checks',checks.size||'None listed']]){
+    const cell=el('div')
+    cell.append(el('small',label),el('strong',value))
+    signals.append(cell)
+   }
+   box.append(signals)
+   if(checks.size){
+    const proofList=details('checks-'+nodes.indexOf(selected),'Required checks across linked work')
+    for(const key of checks)proofList.append(el('div',config.ProofNames?.[key]||key,'entry'))
+    box.append(proofList)
+   }
+   for(const w of active){
+    const row=el('div',null,'row entry')
+    row.append(record(w),el('span',stageLabel(w.stage),w.stage==='rework'?'warn':'meta'))
+    box.append(row)
+   }
+  }
+  box.append(related(selected,'component-work-'+nodes.indexOf(selected)))
+  root.append(box)
+  return
+ }
+ const current=panel('Failed or interrupted · Now')
+ const checks=panel('Validation history · '+period)
+ let failed=0,verified=0,passed=0,interrupted=0
+ const outcomes={passed:'Passed',failed:'Failed',retry:'Interrupted',recovered:'Interrupted · Reassigned'}
+ const check=e=>['Validator','Test Runner'].includes(e.actor)&&Object.hasOwn(outcomes,e.action)
+ for(const w of [...work].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at))){
+  const last=w.history.at(-1)
+  const expired=['Validator','Test Runner'].includes(w.owner)&&Date.parse(w.expires)<=Date.now()
+  if(expired&&!['live','archived','held'].includes(w.stage)){
+   const row=el('div',null,'row entry')
+   row.append(record(w),el('span',w.note||'Assignment expired. Awaiting recovery.','warn'))
+   current.append(row)
+  }else if(last&&check(last)&&last.stage===w.stage&&!w.owner&&['failed','retry'].includes(last.action)
+     &&!['live','archived','held'].includes(w.stage)){
+   const row=el('div',null,'row entry')
+   row.append(record(w),el('span',recordedRole(last)+' · '+outcomes[last.action]+' · '+time(last.ms),'warn'))
+   current.append(row)
+  }
+  const history=w.history.filter(e=>within(e.ms)&&check(e))
+  if(!history.length)continue
+  const failures=history.filter(e=>e.action==='failed').length
+  const box=details('checks-'+w.id,'#'+w.id+' · '+w.title+' · '+quantity(history.length,'attempt'))
+  if(failures)box.firstChild.append(el('span',' · '+failures+' failed'+(w.stage==='live'?' · Now live':''),'warn'))
+  if(w.proofs?.length)box.append(el('p','Required observations · '+w.proofs.join(' · ')))
+  for(const e of history.reverse()){
+   const row=el('div',null,'row entry')
+   const live=e.environment==='live'||e.stage==='released'||e.stage==='live'
+   const kind=e.actor==='Test Runner'?'Automated tests':live?'Live validation':'Candidate validation'
+   if(e.action==='failed')failed++
+   else if(e.action!=='passed')interrupted++
+   else if(e.actor==='Test Runner')passed++
+   else if(!live)verified++
+   row.append(el('span',kind),el('span',time(e.ms),'meta'),el('small',outcomes[e.action],e.action==='passed'?'':'warn'))
+   if(e.summary)row.append(el('span',e.summary))
+   qaEvidence(row,e)
+   if(e.screenshot)row.append(link('View screenshot ↗',e.screenshot))
+   box.append(row)
+  }
+  box.append(record(w))
+  checks.append(box)
+ }
+ root.append(stats(['Automated runs passed',passed],['Pre-merge validations passed',verified],['Live checks passed',shipped.length],['Failed attempts',failed,interrupted+' interrupted separately']))
+ if(current.children.length>1)root.append(current)
+ if(checks.children.length===1)checks.append(el('p','No test or validation attempts recorded in this window.'))
+ root.append(checks,el('p','Code coverage and per-step recordings are unavailable in this ledger.','meta'))
+}
+function showMap(){
+ if(snapshot)report(...snapshot)
+ else{
+  const root=document.createDocumentFragment()
+  projectReport(root,null)
+  $('report').replaceChildren(root)
+ }
+}
+window.addEventListener('hashchange',()=>{
+ if(page==='product/architecture'){
+  showMap()
+  $('selected-component')?.focus()
+ }
+})
+
+// These controls stay mounted while the ledger refreshes.
+let paginateChecks,showCases=()=>{},importedMatches=[],checkOffset=0,linkedCheck='',checking=false
+function revealCheck(){
+ if(!linkedCheck)return
+ const item=$(linkedCheck)
+ if(!item)return
+ linkedCheck=''
+ item.open=true
+ item.querySelector('summary').focus({preventScroll:true})
+ item.scrollIntoView({block:'start'})
+}
+
+function productHelp(){
+ const topics={
+  product:[
+   ['Feature links','Open feature launches the configured demo in another tab. View screenshot opens a saved image that may differ from the current build.'],
+   ['Verified changes','Expand a card to see linked work. The fraction counts changes that passed a live check out of all linked IDs, including unavailable ones. It measures delivery, not test coverage.']
+  ],
+  'product/architecture':[
+   ['Follow a dependency','Select a component. Arrows point from a caller to what it uses. Follow a name on either side to explore the next connection.'],
+   ['Change impact','Used by shows direct callers. Indirect callers use this component through other components. Inspect both when changing a shared interface.'],
+   ['Linked work','Counts reflect linked items available in this project. Assigned means a worker holds the item. Rework and held items need attention. Required checks count distinct names, not code coverage.'],
+   ['Map scope','The project lists direct dependencies. Unmapped means a referenced component has no entry. None mapped means no links were supplied in that direction.']
+  ],
+  'product/quality':[
+   ['How attempts count','The window below applies to attempts and history. Automated runs count entire test jobs. A retry can add another result for the same change.'],
+   ['Pre-merge vs live','Mainworks runs QA checks before merge and on the live app. Projects can add AI review of screenshots at both stages. Expand a change for the timeline.'],
+   ['Failures & interruptions','A failed attempt remains in history even after a fix. Interruptions have no test verdict. Current issues stay visible across time windows.']
+  ],
+  releases:[
+   ['Which version is running?','The dashboard reports its own build. The project revision is the last one that passed live validation. The project may have changed since then.'],
+   ['Release timeline','Merging updates main. Publication installs the revision. A live check tests that installation. The time window filters history only.']
+  ]
+ }
+ const bar=el('div',null,'explain')
+ for(const [label,text] of topics[page]){
+  const item=el('span',label)
+  item.append(help(label,text))
+  bar.append(item)
+ }
+ $('period').before(bar)
+ if(page!=='product/quality')return
+ const catalog=panel('Test cases')
+ catalog.id='catalog'
+ catalog.querySelector('h2').append(help('About project checks','Search named requirements, browser suites and imported test cases. Case results are from the dated snapshot. Only a current validation can confirm a release.'))
+ const current=el('table')
+ current.setAttribute('aria-label','Current checks')
+ current.id='current-cases'
+ const archive=el('div','Loading test cases…')
+ const container=el('div')
+ container.id='case-list'
+ container.append(archive)
+ const controls=el('div',null,'row')
+ controls.id='case-controls'
+ controls.classList.add('table-filters')
+ const query=el('input')
+ query.type='search'
+ query.placeholder='Search by name, ID or category'
+ query.setAttribute('aria-label','Search tests and checks')
+ controls.append(query)
+ controls.oninput=()=>filterChecks()
+ const empty=el('div','No matching current checks.','meta')
+ empty.id='no-checks'
+ empty.hidden=true
+ const pages=el('div')
+ paginateChecks=tablePager(pages,start=>{
+  checkOffset=start
+  filterChecks(current,false)
+ })
+ const counts=el('div',null,'meta')
+ counts.id='match-counts'
+ catalog.firstChild.append(counts)
+ catalog.append(controls,pages,empty,current,container)
+ const views=el('nav')
+ views.id='quality-views'
+ views.setAttribute('aria-label','Quality views')
+ const tests=link('Test cases','#cases'),historyLink=link('Validation history','#history')
+ const checks=link('Current checks','#current')
+ views.append(tests,checks,historyLink)
+ bar.before(views,catalog)
+ function selectView(){
+  linkedCheck=/^#checks-\d+$/.test(location.hash)?location.hash.slice(1):''
+  const changed=checking!==(location.hash==='#current')
+  checking=location.hash==='#current'
+  if(changed){
+   query.value=''
+   query.placeholder=checking?'Search observations and suites':'Search by name, ID or category'
+   catalog.querySelector('h2').firstChild.textContent=checking?'Current checks':'Test cases'
+   controls.oninput()
+  }
+  const anchor=['#period','#report'].includes(location.hash)
+  const history=anchor||location.hash==='#history'||!!linkedCheck
+  catalog.hidden=history
+  bar.hidden=$('period').hidden=$('report').hidden=!history
+  revealCheck()
+  if(anchor)$(location.hash.slice(1)).scrollIntoView()
+  if(location.hash==='#archive')$('archive')?.scrollIntoView()
+
+  for(const view of [tests,checks,historyLink]){
+   if(view===(history?historyLink:checking?checks:tests))view.setAttribute('aria-current','page')
+   else view.removeAttribute('aria-current')
+  }
+ }
+ window.addEventListener('hashchange',selectView)
+ selectView()
+ loadArchive(archive)
+}
+
+function filterChecks(rows=$('current-cases'),reset=true){
+ if(reset)checkOffset=0
+ const controls=$('case-controls'),term=controls.querySelector('input').value.trim().toLowerCase()
+ for(const select of controls.querySelectorAll('select'))select.hidden=checking
+ const current=$('current-cases')
+ const boxes=[...rows.querySelectorAll('details')]
+ const matches=[]
+ for(const box of boxes){
+  box.hidden=!!term&&!box.dataset.search.includes(term)
+  if(box.dataset.key==='suites'){
+   const names=[]
+   for(const item of box.querySelectorAll('[data-suite]')){
+    item.hidden=!!term&&!'browser suites'.includes(term)&&!item.textContent.toLowerCase().includes(term)
+    if(!item.hidden)names.push(item.dataset.suite)
+   }
+   box.hidden=!names.length
+   box.querySelector('summary').textContent=term?'Configured suites · '+names.join(', ')+' · Whole job · '+box.dataset.verdict:box.dataset.label
+  }
+  if(!box.hidden)matches.push(box)
+ }
+ const results=checking?matches:importedMatches
+ const {items:visible,offset}=paginateChecks(results,checkOffset)
+ checkOffset=offset
+ const counts=$('match-counts')
+ counts.hidden=checking
+ for(const box of boxes)box.closest('tr').hidden=!visible.includes(box)
+ for(const section of rows.querySelectorAll('tbody'))section.hidden=!section.querySelector('tr:not([hidden]) details')
+ current.hidden=!checking||!matches.length
+ $('no-checks').hidden=!checking||!!matches.length
+ $('case-list').hidden=checking
+ if(!checking)showCases(visible,rows!==current)
+}
+
+function refreshCases(work,events){
+ const {ProofNames={},BrowserSuites=[]}=JSON.parse($('project-map').textContent)
+ const current=$('current-cases')
+ const previous=new Map([...current.querySelectorAll('details')].map(d=>[d.dataset.key,{open:d.open,scrollTop:d.scrollTop}]))
+ const focused=document.activeElement.closest('#current-cases details')?.dataset.key
+ const eventID=document.activeElement.dataset.event
+ const oldLink=focused&&eventID&&document.activeElement.getBoundingClientRect()
+ const bounds=oldLink&&document.activeElement.closest('details').getBoundingClientRect()
+ const visible=oldLink&&oldLink.bottom>Math.max(0,bounds.top)&&oldLink.top<Math.min(innerHeight,bounds.bottom)
+ const next=document.createDocumentFragment()
+ function group(key,label){
+  const box=el('details')
+  box.dataset.key=key
+  box.open=!!previous.get(key)?.open
+  box.dataset.search=(key==='suites'?['Browser suites',...BrowserSuites.map(s=>s.Name+' '+s.Description)].join(' '):key.slice(6)+' '+label).toLowerCase()
+  box.append(el('summary',label))
+  next.lastChild.insertRow().insertCell().append(box)
+  return box
+ }
+ const names=new Set(work.flatMap(w=>w.proofs||[]))
+ function section(title){
+  const body=el('tbody'),heading=el('th')
+  heading.scope='rowgroup'
+  heading.append(el('h3',title))
+  body.insertRow().append(heading)
+  next.append(body)
+ }
+ const workById=new Map(work.map(w=>[w.id,w]))
+ const latestChecks=new Map()
+ for(const e of events){
+  const id=e.work_id
+  if(e.action==='base-moved'||(e.action==='passed'&&['queued','review'].includes(e.stage)))latestChecks.delete(id)
+  if(e.actor!=='Validator')continue
+  if(!latestChecks.has(id))latestChecks.set(id,{})
+  const live=e.environment==='live'||['released','live'].includes(e.stage)
+  latestChecks.get(id)[live?'live':'candidate']=e
+ }
+ const currentPasses=events.filter(e=>{
+  if(latestChecks.get(e.work_id)?.[e.evidence?.environment]!==e)return false
+  if(e.actor!=='Validator'||e.action!=='passed'||!e.evidence?.passed)return false
+  const w=workById.get(e.work_id)
+  if(!w?.candidate||w.candidate!==e.evidence.revision)return false
+  return e.evidence.environment==='candidate'||(e.evidence.environment==='live'&&['merged','released','live'].includes(w.stage))
+ })
+ if(names.size)section('QA observations')
+ for(const name of names){
+  const receipts=currentPasses.filter(e=>workById.get(e.work_id).proofs?.includes(name)&&Object.hasOwn(e.evidence.passed,name)).reverse()
+  const label=Object.hasOwn(ProofNames||{},name)?ProofNames[name]:name
+  const box=group('proof-'+name,label+' · '+(receipts.length?quantity(receipts.length,'recorded result'):'No recorded pass'))
+  box.append(el('p','Requirement · '+name,'meta'))
+  let missingCount=0
+  for(const w of work){
+   if(!w.proofs?.includes(name))continue
+   const environments=['merged','released','live'].includes(w.stage)?['candidate','live']:['candidate']
+   for(const env of environments){
+    if(w.candidate&&receipts.some(e=>e.work_id===w.id&&e.evidence.revision===w.candidate&&e.evidence.environment===env))continue
+    const row=el('div',null,'entry')
+    const due=w.candidate&&(env==='live'?['released','live']:['validation','approved','merged','released','live']).includes(w.stage)
+    const status=due?'No individual result':env==='live'?'Awaiting deployment':'Stage '+stageLabel(w.stage)+' · No current validation'
+    const missing=link('#'+w.id+' · '+status+' · '+env+(w.candidate?' · '+w.candidate.slice(0,9):''),'/factory?work='+w.id+'#detail')
+    missing.dataset.event='missing-'+w.id+'-'+env
+    row.append(missing)
+    box.append(row)
+    if(due)missingCount++
+   }
+  }
+  if(missingCount)box.firstChild.append(el('span',' · '+missingCount+' without results','meta'))
+  for(const e of receipts){
+   const row=el('div',null,'entry')
+   row.append(link('#'+e.work_id+' · '+(e.evidence.environment==='live'?'Live':'Candidate')+' passed','/factory?work='+e.work_id+'#detail'),
+    el('p',e.evidence.passed[name]||'Observation not shared'),el('div',time(e.at)+' · '+e.evidence.revision.slice(0,9),'meta'))
+   row.firstChild.dataset.event=e.id
+   box.append(row)
+  }
+ }
+ if(BrowserSuites?.length){
+  section('Automated jobs')
+  const attempts=events.filter(e=>['Test Runner','Verifier'].includes(e.actor))
+  const job=attempts.findLast(e=>['passed','failed'].includes(e.action))
+  const latest=attempts.at(-1)
+  const suites=group('suites','Browser suites · '+BrowserSuites.length+' · '+(job?'Last completed verdict · '+job.action:'No automated verdict recorded'))
+  suites.dataset.label=suites.firstChild.textContent
+  suites.dataset.verdict=job?job.action:'No automated verdict recorded'
+  suites.append(el('p','This configuration lists expected suites. The job verdict covers the whole run and cannot confirm which suites ran.','meta'))
+  if(latest&&latest!==job){
+   const state=({assigned:'Assigned',retry:'Interrupted',recovered:'Reassigned'})[latest.action]||latest.action
+   const recent=link('#'+latest.work_id+' · Latest test event · '+state+' · '+time(latest.at),'/factory?work='+latest.work_id+'#detail')
+   recent.dataset.event='event-'+latest.id
+   suites.append(el('div'))
+   suites.lastChild.append(recent)
+  }
+  if(job){
+   const ref=link('#'+job.work_id+' · Automated job '+job.action+' · '+time(job.at),'/factory?work='+job.work_id+'#detail')
+   ref.dataset.event='event-'+job.id
+   suites.append(ref)
+  }
+  for(const suite of BrowserSuites){
+   const item=el('div',suite.Name+' · '+suite.Description,'entry')
+   item.dataset.suite=suite.Name
+   suites.append(item)
+  }
+ }
+ filterChecks(next,false)
+ if([...next.children].every((n,i)=>n.isEqualNode(current.children[i]||null))&&next.childElementCount===current.childElementCount)return
+ current.replaceChildren(next)
+ for(const box of current.querySelectorAll('details')){
+  const old=previous.get(box.dataset.key)
+  if(old?.open)box.scrollTop=old.scrollTop
+  if(box.dataset.key!==focused||box.closest('[hidden]'))continue
+  const target=eventID&&Array.from(box.querySelectorAll('a')).find(a=>a.dataset.event===eventID)
+  const trigger=target||box.firstChild
+  if(visible&&target)box.scrollTop+=target.getBoundingClientRect().top-oldLink.top
+  trigger.focus({preventScroll:true})
+  if(visible)trigger.scrollIntoView({block:'nearest'})
+  return
+ }
+ if(focused)$('case-controls').querySelector('input').focus({preventScroll:true})
+}
+
+async function loadArchive(host){
+ try{
+  const response=await fetch('/api/case-archive',{signal:AbortSignal.timeout(8000)})
+  if(!response.ok)throw Error()
+  const {TakenAt,Window,Cases}=await response.json()
+  if(!Cases?.length){
+   host.textContent=TakenAt?'V2 snapshot · '+time(TakenAt)+' · No cases recorded':'No imported cases.'
+   return
+  }
+  const box=el('section')
+  box.id='archive'
+  $('match-counts').textContent='Historical results · '+time(TakenAt)
+  const controls=$('case-controls')
+  function select(label,options){
+   const input=el('select')
+   input.setAttribute('aria-label',label)
+   for(const option of options)input.add(new Option(option))
+   controls.append(input)
+   return input
+  }
+  const query=controls.querySelector('input')
+  const scope=select('Case type',Cases.some(c=>c.Target)?['E2E','All cases']:['All cases','E2E'])
+  const filter=select('Case result',['All results','Passed','Failing','Flaky','Never run','Required'])
+  const list=el('div',null,'results')
+  const empty=el('p','No cases match these filters.','meta')
+  box.append(list,empty)
+  const table=el('table')
+  // Phone layouts use grid for the rows. Keep their table roles explicit.
+  table.role='table'
+  table.setAttribute('aria-label','Imported test cases')
+  const headings=table.createTHead().insertRow()
+  table.tHead.role='rowgroup'
+  headings.role='row'
+  for(const label of ['Case','Last result','Target or category','Runs']){
+   const cell=el('th',label)
+   cell.role='columnheader'
+   cell.scope='col'
+   headings.append(cell)
+  }
+  list.append(table)
+  let previousRows
+  showCases=(rows,refresh)=>{
+   empty.hidden=!!importedMatches.length
+   list.hidden=!rows.length
+   if(previousRows&&rows.length===previousRows.length&&rows.every((c,i)=>c===previousRows[i]))return
+   previousRows=rows
+   const scroll=refresh?list.scrollTop:0
+   const focused=table.contains(document.activeElement)?document.activeElement.dataset.caseId:null
+   const expanded=new Set(refresh?[...table.querySelectorAll('[aria-expanded=true]')].map(b=>b.dataset.caseId):[])
+   let restore=query
+   table.replaceChildren(headings.parentNode)
+   let shown=0
+   for(const c of rows){
+    const state=({pass:'Passed',fail:'Failed',skipped:'Skipped'})[c.Result]||(c.Runs?'No verdict':'Never run')
+    const group=table.createTBody(),line=group.insertRow()
+    group.role='rowgroup'
+    line.role='row'
+    const title=el('button',c.Title||c.ID)
+    const name=el('th')
+    name.scope='row'
+    name.append(title)
+    line.append(name,el('td',state+(c.Flaky?' · Flaky':'')+(c.Stale?' · Older revision':''),c.Result==='fail'?'warn':'meta'),
+      el('td',c.Target||c.Category||'—'),el('td',String(c.Runs)))
+    const detail=group.insertRow(),row=detail.insertCell()
+    for(const cell of line.cells)cell.role=cell===name?'rowheader':'cell'
+    detail.role='row'
+    row.role='cell'
+    row.colSpan=4
+    title.dataset.caseId=c.ID
+    if(c.ID===focused)restore=title
+    detail.hidden=!expanded.has(c.ID)
+    detail.id='case-detail-'+shown
+    title.setAttribute('aria-controls',detail.id)
+    title.setAttribute('aria-expanded',String(!detail.hidden))
+    title.onclick=()=>{
+     detail.hidden=!detail.hidden
+     title.setAttribute('aria-expanded',String(!detail.hidden))
+    }
+    row.append(el('p',[c.ID,c.Category,c.Target,c.Target?(c.Required?'Required':'Optional'):''].filter(Boolean).join(' · '),'meta'))
+    if(c.At)row.append(el('p',[time(c.At),c.Environment,c.SHA.slice(0,9)].filter(Boolean).join(' · ')))
+    row.append(el('p',quantity(c.Runs,'run')+(c.PassRate!=null?' · '+Math.round(c.PassRate*100)+'% passed among judged attempts in the last '+Window+' runs':'')))
+    if(c.LastFailure)row.append(el('p','Last failure · '+time(c.LastFailure),'warn'))
+    shown++
+   }
+   list.scrollTop=scroll
+   if(focused!=null)restore.focus({preventScroll:true})
+  }
+  function search(reset=true){
+   const term=query.value.toLowerCase().trim()
+   importedMatches=Cases.filter(c=>(scope.value!=='E2E'||c.Target)&&
+    [c.Title,c.ID,c.Category].some(s=>s.toLowerCase().includes(term))&&
+    ({Passed:c.Result==='pass',Failing:c.Result==='fail',Flaky:c.Flaky,'Never run':!c.Runs,Required:c.Required,'All results':true})[filter.value])
+   filterChecks($('current-cases'),reset)
+  }
+  controls.oninput=()=>search()
+  host.replaceWith(box)
+  search(false)
+  if(location.hash==='#archive')box.scrollIntoView()
+ }catch{host.textContent='Imported cases unavailable. Open Current checks for validation results.'}
+}

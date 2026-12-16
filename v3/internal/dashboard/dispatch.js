@@ -1,0 +1,78 @@
+const stageRole={held:'On hold',ready:'Builder',building:'Builder',queued:'Test Runner',verifying:'Test Runner',review:'Code Reviewer',validation:'QA checks',approved:'Merge writer',merged:'Deployer',released:'QA checks',rework:'Builder'}
+// The current configuration tells us who will check the next change.
+// Earlier Validator events may predate AI review.
+function setQA(enabled){
+ stageRole.validation=stageRole.released=enabled===true?'QA agent':enabled===false?'Automated checks':'QA checks'
+}
+const recordedRole=e=>e.actor==='Validator'?(e.qa_verdict?'QA agent':'QA checks'):e.actor
+const assignedRole=owner=>owner==='Validator'?stageRole.validation:owner
+function evidenceKey(box,id){
+ return (box.tagName==='LI'?'activity-':box.classList.contains('return-reason')?'reason-':'verdict-')+id
+}
+function qaEvidence(box,e){
+ const verdict={pass:'Passed',fail:'Failed',blocked:'Needs more evidence'}[e.qa_verdict]
+ if(verdict)box.append(el('b','QA agent · '+verdict))
+ if(e.qa_reason)box.append(el('p',e.qa_reason))
+ if(!e.qa_files?.length)return
+ const links=el('div',null,'row')
+ for(const name of e.qa_files){
+  if(!/^(?:[1-8]\.png|run\.webm)$/.test(name))continue
+  const a=el('a',name==='run.webm'?'Watch recording ↗':'Screenshot '+name[0]+' ↗')
+  a.href='/api/qa/'+e.id+'/'+name
+  a.target='_blank'
+  a.rel='noopener noreferrer'
+  a.dataset.focusKey=evidenceKey(box,e.id)+'-'+name
+  links.append(a)
+ }
+ box.append(links)
+}
+const stageLabel=s=>s==='verifying'?'Testing':s.charAt(0).toUpperCase()+s.slice(1)
+// Describe the recorded snapshot. The Coordinator alone assigns work.
+// An expired lease can be recovered even if the last recorded owner is gone.
+function describeDispatch(work,paused,now){
+ const byID=new Map(work.map(w=>[w.id,w]))
+ // Match the Coordinator's candidate and publication waits (ledger/dispatch.go).
+ const limits=w=>['failures','retries','recoveries'].filter(k=>w[k]>=3)
+ const release=w=>['approved','merged','released'].includes(w.stage)
+ const active=work.find(w=>release(w)&&Date.parse(w.expires)>now)
+ const publishing=work.find(w=>['merged','released'].includes(w.stage)&&!limits(w).length)
+ const candidate=work.find(w=>['verifying','review','validation','approved'].includes(w.stage)
+   &&!limits(w).length&&!(Date.parse(w.retry_at)>now))
+ for(const w of work){
+  w.needs??=[]
+  if(w.after&&!w.needs.includes(w.after))w.needs.push(w.after)
+  if(w.stage==='live')continue
+  if(w.stage==='archived'||w.stage==='held'){
+   w.wait=w.stage
+   w.note=w.stage==='held'?'Migration hold · Review required before assignment.':'Archived'
+   continue
+  }
+  const unmet=w.needs.filter(id=>byID.get(id)?.stage!=='live')
+  const reached=limits(w)
+  delete w.note
+  const blocker=release(w)&&(active||(w.stage==='approved'&&publishing))
+  const expired=w.owner&&Date.parse(w.expires)<=now
+  if(w.owner&&!expired){
+   w.wait='assigned'
+   w.note='Recorded owner · '+assignedRole(w.owner)
+   continue
+  }
+  // The first condition groups the row. Keep every reason visible together.
+  const reasons=[]
+  function wait(kind,text){
+   if(!reasons.length)w.wait=kind
+   reasons.push(text)
+  }
+  if(reached.length)wait('parked','Auto-parked · '+reached.map(k=>w[k]+' '+k).join(', ')+'. Review before a manual retry.')
+  if(w.waiting)wait('capacity',w.waiting)
+  if(expired)wait('expired',assignedRole(w.owner)+' assignment expired.')
+  if(unmet.length)wait('dependency','Waiting for live checks on #'+unmet.join(', #')+'.')
+  if(Date.parse(w.retry_at)>now)wait('retry','Automatic retry eligible after '+new Date(w.retry_at).toLocaleString()+'.')
+  if(w.stage==='queued'&&candidate)wait('candidate','Waiting for candidate #'+candidate.id+' to finish before testing.')
+  if(blocker)wait('release','Waiting for release #'+blocker.id+(expired?' before recovery.':' before proceeding.'))
+  if(paused)wait('paused','New assignments paused for this project.')
+  if(expired&&reasons.length===1)reasons.push('Awaiting recovery.')
+  if(!reasons.length)w.wait='available'
+  if(reasons.length)w.note=reasons.join(' ')
+ }
+}

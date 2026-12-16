@@ -1,0 +1,97 @@
+# Mainworks V3 · local pilot
+
+A Go Coordinator takes goals through implementation, tests, independent review, validation, merge, deployment and a live check. PostgreSQL owns assignments and history. A bare Git repository retains commits. Builders can work in parallel. One proposed merge at a time uses the integration lane. Run manual steps or a bounded loop on one trusted Linux control host. Test jobs can also run in Docker over SSH.
+
+Read [operations](docs/operations.md), [the contract](docs/contract.md), [20 decisions](internal/guide/SPEC.md), [V2 comparison](docs/parity.md), [V1 and V2 migration](docs/migration.md), [plan](PLAN.md) and [handover](HANDOVER.md).
+
+## Try the scripted invoice exercise
+
+Use Linux, Go 1.25+, recent Git with merge-tree, Python 3 and a dedicated empty PostgreSQL database. Point MW_DATABASE_URL at that database through a private environment file. The pilot initializes its own tables. Never use a V2 database. Set MW_TEST_DATABASE_URL separately for the disposable test database.
+
+```sh
+go build -o bin/mw ./cmd/mw
+mkdir -p .local
+export MW_PROJECT="$(python3 demo/setup.py .local/invoices)"
+id=$(bin/mw add -title 'Download my invoice' -criteria 'Alice gets invoice 123. Bob gets HTTP 403 and no bytes.' -feature 4)
+bin/mw run "$id"  # expected failure on Bob, no merge
+bin/mw state
+export MW_ACTIVITY_FILE="$PWD/.local/invoices/reviewed.json"
+bin/mw state | python3 demo/invoice-note.py "$id" > "$MW_ACTIVITY_FILE"
+bin/mw run "$id"  # scripted repair, merge, publish, live check
+bin/mw serve
+```
+
+Open http://127.0.0.1:18749/factory and select **Inspect work & replay**, then **Replay**. For another exercise choose a fresh directory. Use `mw step ID` to run one assignment. `mw run ID` stops on failure or after twelve steps. For automatic dispatch use `mw drain -workers 3` or `mw loop -workers 3`. Use `mw version` for the development version and `go version -m bin/mw` for build metadata.
+
+## Use another trusted project
+
+Set MW_PROJECT to an operator-owned JSON file. Use an absolute bare Repo path with refs/heads/main, Seconds from 1 to 3600 and six nonempty shell commands. See demo/setup.py for an example. Keep the file outside the implementation checkout. The resolved bare repository path binds one history. A changed command configuration is rejected while work is outstanding. A path to an external script does not pin its contents. Freeze the scripts and toolchain for a run.
+
+For a publication rehearsal, optionally set `Remote` to a second trusted bare repository’s canonical absolute path or a dedicated test repository in the form `git@github.com:owner/repo.git`. Start with matching main branches and keep both paths stable. Use one coordinator mirror (`Repo`) per target. Omitting `Remote` preserves local behavior and the original policy key. Changing the target changes the policy.
+
+After Deploy reports the expected revision, the coordinator creates the lightweight `mw-<work ID>` tag on the configured target and then records it in the mirror. Retries can reuse the exact tag. A rejected or conflicting tag keeps the work pending at the deployment stage. Grant the coordinator tag creation rights and protect release tags against updates and deletion by other writers.
+
+The runner refreshes the mirror by fast-forward only. Approval transfers the candidate history and atomically compares the target main with the tested base before advancing it. A retry accepts a later main only if it contains the candidate. Reconcile any rewind or divergence before continuing. Rollout intent stays in the mirror. Git push uses an explicit lease after confirming fast-forward ancestry. A server refusal with unchanged main stops publication. Tests exercise receive-hook rejection, stale approvals and lost acknowledgments with disposable repositories.
+
+For GitHub, the operator supplies an executable SSH wrapper beside the coordinator mirror at `<Repo>.ssh`. It must pin the host and use the project’s dedicated writer identity with no agent forwarding or interactive prompts. Keep it and its key inaccessible to workers. The pilot has exercised the SSH protocol through an offline test double. Hosted authorization, worker isolation and deployment still need a full rehearsal before production. See [activation and rollback](docs/rollout.md).
+
+| Command | Required behavior |
+|---|---|
+| Builder | Read MW_TITLE and MW_CRITERIA, check your changes and commit to the detached checkout. Inspect MW_REASON and the prior submission at $HOME/previous during rework. |
+| TestRunner | The Test Runner executes automated checks against the proposed merge. |
+| Review | Inspect the diff against MW_BASE and the requirements. |
+| Validate | Exercise real user behavior including expected failures. |
+| Deploy | Publish MW_REVISION idempotently. Use a revision-specific target and write its observed running revision to MW_OBSERVED_REVISION. |
+| Live | Probe that installed revision. Probe independently of the working copy and write the served revision to MW_OBSERVED_REVISION. |
+
+Commands receive a temporary HOME, a short PATH, MW_ID, MW_REVISION and the fields above. The Coordinator runs trusted commands under its OS user. A disposable checkout does **not** isolate hostile code. Keep agents sandboxed and credentials outside their reach. Never use a production repository, deployment token or shared account in this pilot. Work briefs are visible to dashboard readers. Raw output is limited to 64 KiB per step and visible in the CLI and private operator console. Keep secrets out of both. Read-only browsers revalidate their snapshots. Replay and performance load full event metadata on changes.
+
+## Test
+
+Run `go vet ./...` and `go test -race -count=1 ./...` with MW_TEST_DATABASE_URL set. Without it, PostgreSQL cases skip. Migration tests use Node. The runner test exercises real Git, an HTTP server and PostgreSQL. Its failures include provider unavailability, bad code, moved main, failed deployment and failed live validation.
+
+See the [measured hard-math run](docs/benchmark.md) and [reproduction guide](demo/math/README.md).
+
+## Reading the dashboard
+
+Open `/` for Overview. Pick 3h, 6h, 12h, 24h or 7d. The browser remembers the selection for Overview, Product and Performance. The default is 12 hours. The time range applies to outcomes. Current assignments and unresolved waits remain visible regardless of age.
+
+- **Overview** counts each delivery once, when its deployed check passes. Open a record for criteria, prerequisites, revisions and event history.
+- **Product** opens [Features](#mapping-a-project) at `/product`. Architecture explores project dependencies. Quality groups recorded test and validation attempts by work item. Releases shows the running Mainworks dashboard build separately from the last verified project revision. A historical pass cannot establish which revision is running in an external project. Expand a release for merge, publication and live-check times.
+- **Factory** opens a filtered work list when you select a dial. Select an item to share its URL, see candidate and live validation results, or follow its Goal link. Activity scrolls inside the card. See [reading goals and results](docs/operations.md#reading-goals-and-results) for observation sharing. Replay reconstructs past stages using current titles and hides current machine readings. The URL preserves the selected item and replay event. Return to now restores them. Freeze display stops refresh in this browser only.
+- **Lead** lists active and completed goals with expandable work lists. It separates assignments from automatic waits and items that need operator review. Private controls are only available on the operator listener. The pilot has no owner decision inbox.
+- **Performance** groups failed attempts by item. A later successful check can resolve several failures. The First pass count covers deliveries without interruptions.
+- **?** opens the Mainworks guide. Its 20 decisions and operating diagram describe the factory. Project routes and component relationships belong in Product.
+
+## Mapping a project
+
+Set `MW_FEATURE_MAP` to the path of a JSON file when starting the dashboard. A minimal example follows.
+
+```json
+{
+  "featureMap": [
+    {
+      "name": "Invoice downloads",
+      "url": "/invoices",
+      "workIDs": [42],
+      "traps": ["A different customer must be denied."],
+      "demoURL": "https://preview.example.org/invoices",
+      "screenshotURL": "https://preview.example.org/screens/invoices.png"
+    }
+  ],
+  "productArchitecture": [
+    {"name": "Checkout", "description": "Requests a receipt.", "dependsOn": ["Billing"]},
+    {"name": "Billing", "description": "Produces invoices.", "workIDs": [42]}
+  ]
+}
+```
+
+Use project work item numbers in `workIDs`. Each card shows how many of those changes passed live checks. That count says nothing about unlinked requirements. The feature number on a ticket refers to a Mainworks design decision. The dashboard never infers a product capability from it.
+
+Use unique component names and list direct dependencies by name. The arrows read from the consumer to the dependency. A referenced component without an entry appears as Unmapped. When no map exists, Features still lists recent verified changes. Architecture reports the missing map. Product reads the map at startup and refreshes linked work, checks and release history from the ledger. Refresh the source file and restart the dashboard when relationships or assets change. Only link assets intended for dashboard viewers. Relative links open on the dashboard host.
+
+Quality uses the selected window for test and validation attempts. Interrupted attempts are listed separately from failures. A work item can have multiple attempts. Latest failures remain visible across windows. Expand an item for the required observations and recorded results. Required observations alone do not establish coverage.
+
+## Factory floor
+
+Set MW_FLEET to a space-separated list of trusted SSH aliases and optionally local when starting mw serve. Open Factory → Machines at `/factory?tab=machines` on the dashboard. See the [Factory guide](docs/factory.md) for delivery stages and replay. Each refresh reads aggregate Linux counters over existing noninteractive SSH connections or local shell commands. A shared nine-second cache limits polling per process. Without MW_FLEET no machines are queried. Configure only on a private dashboard where viewers may see hostnames and aggregate usage. The read-only view cannot schedule jobs. See [compute options and trial design](docs/compute.md).

@@ -1,0 +1,586 @@
+// Package ledger owns the local pilot's transitions. Only the trusted Coordinator
+// calls it. Workers receive a checkout and a brief, never this database handle.
+package ledger
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Work struct {
+	LeadReviewed bool     `json:"lead_reviewed,omitempty"`
+	Machine      string   `json:"machine,omitempty"`
+	ResumedFrom  string   `json:"resumed_from,omitempty"`
+	SourceChecks []string `json:"source_checks,omitempty"`
+	Repairs      int      `json:"repairs,omitempty"`
+	Account      string   `json:"account,omitempty"`
+	Builders     []string `json:"builders,omitempty"`
+	Waiting      string   `json:"waiting,omitempty"`
+
+	Needs         []int64         `json:"needs,omitempty"`
+	Proofs        []string        `json:"proofs,omitempty"`
+	Expires       *time.Time      `json:"expires,omitempty"`
+	Legacy        json.RawMessage `json:"legacy,omitempty"`
+	Goal          string          `json:"goal,omitempty"`
+	After         int64           `json:"after,omitempty"`
+	Failures      int             `json:"failures,omitempty"`
+	Retries       int             `json:"retries,omitempty"`
+	Recoveries    int             `json:"recoveries,omitempty"`
+	RetryAt       *time.Time      `json:"retry_at,omitempty"`
+	ID            int64           `json:"id"`
+	Title         string          `json:"title"`
+	Criteria      string          `json:"criteria"`
+	Feature       int             `json:"feature"`
+	Priority      int             `json:"priority"`
+	Stage         string          `json:"stage"`
+	RehearsalBase string          `json:"rehearsal_base,omitempty"`
+	Base          string          `json:"base"`
+	Head          string          `json:"head"`
+	Candidate     string          `json:"candidate"`
+	Owner         string          `json:"owner"`
+	Epoch         int64           `json:"epoch"`
+	Updated       time.Time       `json:"updated_at"`
+	Reason        string          `json:"reason"`
+}
+
+type QARecord struct {
+	Files   []string `json:"qa_files,omitempty"`
+	Verdict string   `json:"qa_verdict,omitempty"`
+	Reason  string   `json:"qa_reason,omitempty"`
+}
+type Event struct {
+	QARecord
+	Summary     string    `json:"summary,omitempty"`
+	Screenshot  string    `json:"screenshot,omitempty"`
+	Observed    string    `json:"observed_revision,omitempty"`
+	Environment string    `json:"environment,omitempty"`
+	Revision    string    `json:"revision,omitempty"`
+	Evidence    *Evidence `json:"evidence,omitempty"`
+	ID          int64     `json:"id"`
+	WorkID      int64     `json:"work_id"`
+	At          time.Time `json:"at"`
+	Actor       string    `json:"actor"`
+	Action      string    `json:"action"`
+	Stage       string    `json:"stage"`
+	Detail      string    `json:"detail"`
+}
+type State struct {
+	QAEnabled bool    `json:"qa_enabled"`
+	Paused    bool    `json:"paused"`
+	Work      []Work  `json:"work"`
+	Events    []Event `json:"events"`
+}
+
+type Store struct {
+	ShareQA        bool
+	RequiredProofs []string
+	RepairLive     bool
+	repo           string
+	db             *pgxpool.Pool
+	project        string
+	policy         string
+}
+type Assignment struct {
+	previousFailures, previousRetries, previousRecoveries int
+	Work
+	LastLive       string
+	TestReport     string
+	PreviousReview string
+	principal      string
+	reservedStage  string
+	newBuilder     bool
+}
+type Evidence struct {
+	Revision    string            `json:"revision"`
+	Environment string            `json:"environment"`
+	Passed      map[string]string `json:"passed"`
+}
+
+func (w Work) CheckEvidence(e *Evidence) error {
+	if len(w.Proofs) == 0 || w.Stage != "validation" && w.Stage != "released" {
+		return nil
+	}
+	environment := "candidate"
+	if w.Stage == "released" {
+		environment = "live"
+	}
+	if e == nil || e.Revision != w.Candidate || e.Environment != environment {
+		return errors.New("missing evidence for the required revision and environment")
+	}
+	for _, name := range w.Proofs {
+		if strings.TrimSpace(e.Passed[name]) == "" {
+			return fmt.Errorf("missing observation for %q", name)
+		}
+	}
+	return nil
+}
+
+type Result struct {
+	QA          *QARecord `json:"qa,omitempty"`
+	QAPath      string    `json:"qa_path,omitempty"`
+	Observed    string    `json:"observed_revision,omitempty"`
+	Environment string    `json:"environment,omitempty"`
+	Evidence    *Evidence `json:"evidence,omitempty"`
+	Outcome     string
+	Detail      string
+	Base        string
+	Head        string
+	Candidate   string
+}
+
+var ErrBusy = errors.New("no available assignment")
+var ErrStale = errors.New("expired or superseded assignment")
+var ErrConflict = errors.New("conflicting verdict replay")
+
+const schema = `
+CREATE TABLE IF NOT EXISTS mw3_projects(repo text PRIMARY KEY, project text UNIQUE NOT NULL, policy text NOT NULL);
+CREATE TABLE IF NOT EXISTS mw3_changes(project text PRIMARY KEY, stamp text NOT NULL);
+CREATE TABLE IF NOT EXISTS mw3_control(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,project text NOT NULL,paused boolean NOT NULL,at timestamptz DEFAULT clock_timestamp(),actor text DEFAULT 'Lead');
+CREATE TABLE IF NOT EXISTS mw3_goals(project text, goal text, plan jsonb NOT NULL, ids bigint[] DEFAULT '{}', PRIMARY KEY(project,goal));
+CREATE TABLE IF NOT EXISTS mw3_work (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ project text NOT NULL, body jsonb NOT NULL, principal text, expires timestamptz
+);
+CREATE TABLE IF NOT EXISTS mw3_events (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, work_id bigint NOT NULL REFERENCES mw3_work,
+ at timestamptz NOT NULL, actor text NOT NULL, action text NOT NULL, stage text NOT NULL,
+ detail text NOT NULL, epoch bigint NOT NULL, principal text, result jsonb,
+ UNIQUE(work_id,epoch,action)
+);`
+
+func Open(ctx context.Context, url, project string) (*Store, error) {
+	if url == "" || project == "" {
+		return nil, errors.New("a dedicated V3 database and project are required")
+	}
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	// Concurrent first starts can race in the PostgreSQL type catalog even
+	// with CREATE TABLE IF NOT EXISTS. Serialize only schema setup.
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('mw3-schema'),1)"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, schema)
+		return err
+	})
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db, project: project}, nil
+}
+func (s *Store) Close() { s.db.Close() }
+
+// Write the dashboard stamp in the same transaction as the visible change.
+// Sequence IDs alone miss concurrent transactions that commit out of order.
+func (s *Store) changed(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "INSERT INTO mw3_changes VALUES($1,$2) ON CONFLICT(project) DO UPDATE SET stamp=excluded.stamp", s.project, rand.Text())
+	return err
+}
+
+func (s *Store) save(ctx context.Context, tx pgx.Tx, w Work, actor, action, detail, principal string, r *Result) error {
+	if _, err := tx.Exec(ctx, "UPDATE mw3_work SET body=$1 WHERE id=$2", w, w.ID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO mw3_events(work_id,at,actor,action,stage,detail,epoch,principal,result)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, w.ID, w.Updated, actor, action, w.Stage, detail, w.Epoch, principal, r)
+	if err != nil {
+		return err
+	}
+	return s.changed(ctx, tx)
+}
+func (s *Store) Create(ctx context.Context, title, criteria string, feature, priority int) (Work, error) {
+	var w Work
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var err error
+		w, err = s.insert(ctx, tx, Brief{Title: title, Criteria: criteria, Priority: priority, Feature: feature}, "", nil)
+		return err
+	})
+	return w, err
+}
+
+type step struct{ active, actor, next string }
+
+var steps = map[string]step{
+	"ready":      {"building", "Builder", "queued"},
+	"rework":     {"building", "Builder", "queued"},
+	"building":   {"building", "Builder", "queued"},
+	"queued":     {"verifying", "Test Runner", "review"},
+	"verifying":  {"verifying", "Test Runner", "review"},
+	"review":     {"review", "Code Reviewer", "validation"},
+	"validation": {"validation", "Validator", "approved"},
+	"approved":   {"approved", "Merge writer", "merged"},
+	"merged":     {"merged", "Deployer", "released"},
+	"released":   {"released", "Validator", "live"},
+}
+
+func ActiveStage(stage string) string { return steps[stage].active }
+
+func (s *Store) Claim(ctx context.Context, id int64, ttl time.Duration) (Assignment, error) {
+	return s.claim(ctx, id, ttl, "", nil)
+}
+func (s *Store) ClaimAutomatic(ctx context.Context, id int64, ttl time.Duration) (Assignment, error) {
+	return s.claim(ctx, id, ttl, automatic, nil)
+}
+
+// Select a slot outside the transaction, then compare the work under lock.
+func (s *Store) Preview(ctx context.Context, id int64) (Work, error) {
+	var w Work
+	err := s.db.QueryRow(ctx, "SELECT body FROM mw3_work WHERE project=$1 AND id=$2", s.project, id).Scan(&w)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrBusy
+	}
+	return w, err
+}
+func (s *Store) ClaimReserved(ctx context.Context, w Work, ttl time.Duration, auto bool) (Assignment, error) {
+	filter := ""
+	if auto {
+		filter = automatic
+	}
+	return s.claim(ctx, w.ID, ttl, filter, &w)
+}
+func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter string, selected *Work) (Assignment, error) {
+	if ttl <= 0 {
+		return Assignment{}, ErrBusy
+	}
+	var a Assignment
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := s.lockDispatch(ctx, tx); err != nil {
+			return err
+		}
+		if err := s.checkPolicy(ctx, tx); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `SELECT body`+eligible+filter+` AND id=$2 FOR UPDATE OF w SKIP LOCKED`, s.project, id).Scan(&a.Work)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBusy
+		}
+		if err != nil {
+			return err
+		}
+		step, ok := steps[a.Stage]
+		if !ok {
+			return ErrBusy
+		}
+		if selected != nil {
+			if selected.Epoch != a.Epoch || selected.Stage != a.Stage {
+				return ErrBusy
+			}
+			if selected.Waiting != "" {
+				if a.Waiting == selected.Waiting {
+					return ErrBusy
+				}
+				a.Waiting = selected.Waiting
+				a.Epoch++
+				if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&a.Updated); err != nil {
+					return err
+				}
+				return s.save(ctx, tx, a.Work, "Coordinator", "waiting", a.Waiting, "", nil)
+			}
+			a.previousFailures, a.previousRetries, a.previousRecoveries = a.Failures, a.Retries, a.Recoveries
+			a.reservedStage = a.Stage
+			a.Machine = selected.Machine
+			a.Account = selected.Account
+			if a.Account != "" {
+				if step.active == "review" && slices.Contains(a.Builders, a.Account) {
+					return ErrBusy
+				}
+				if step.active == "building" && !slices.Contains(a.Builders, a.Account) {
+					a.newBuilder = true
+					a.Builders = append(a.Builders, a.Account)
+				}
+			}
+		}
+		a.Waiting = ""
+		if selected == nil {
+			a.Machine = ""
+		}
+		if a.Stage == "merged" || a.Stage == "released" {
+			err = tx.QueryRow(ctx, `SELECT coalesce((SELECT body->>'candidate' FROM mw3_work WHERE project=$1 AND body->>'stage'='live' ORDER BY (body->>'updated_at')::timestamptz DESC LIMIT 1),'')`, s.project).Scan(&a.LastLive)
+			if err != nil {
+				return err
+			}
+		}
+		if a.Stage == "review" {
+			err = tx.QueryRow(ctx, `SELECT detail, COALESCE((
+               SELECT detail FROM mw3_events
+               WHERE work_id=$1 AND actor=$3 AND action='failed'
+               ORDER BY epoch DESC LIMIT 1
+           ), '') FROM mw3_events
+           WHERE work_id=$1 AND stage='review' AND action='passed' AND result->>'Candidate'=$2
+           ORDER BY epoch DESC LIMIT 1`, id, a.Candidate, step.actor).Scan(&a.TestReport, &a.PreviousReview)
+			if err != nil {
+				return fmt.Errorf("load candidate test report: %w", err)
+			}
+		}
+		parked := a.Parked()
+		action := "assigned"
+		if a.Owner != "" {
+			action = "recovered"
+			a.Recoveries++
+		}
+		// A manual claim of a parked item starts a fresh automatic budget.
+		// Never reset on intermediate passes between repeated review failures.
+		if filter == "" && parked {
+			a.Failures, a.Recoveries, a.Retries = 0, 0, 0
+		}
+		a.Epoch++
+		a.Owner, a.Stage = step.actor, step.active
+		a.principal = rand.Text()
+		err = tx.QueryRow(ctx, `UPDATE mw3_work SET principal=$2,expires=clock_timestamp()+$3::interval
+    WHERE id=$1 RETURNING clock_timestamp()`, id, a.principal, ttl).Scan(&a.Updated)
+		if err != nil {
+			return err
+		}
+		detail := fmt.Sprintf("Assignment %d", a.Epoch)
+		if a.Machine != "" {
+			detail += " · " + a.Machine
+		}
+		if a.Account != "" {
+			detail += " · Reserved alias " + a.Account
+		}
+		return s.save(ctx, tx, a.Work, a.Owner, action, detail, a.principal, nil)
+	})
+	if err == nil && a.Waiting != "" {
+		return Assignment{}, fmt.Errorf("%w: %s", ErrBusy, a.Waiting)
+	}
+	return a, err
+}
+
+// Finish binds a result to the assignment capability under a row lock.
+// Retry of an already committed result acknowledges it without another event.
+func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var w Work
+		var principal string
+		var expires *time.Time
+		err := tx.QueryRow(ctx, `SELECT body,coalesce(principal,''),expires FROM mw3_work WHERE id=$1 AND project=$2 FOR UPDATE`, a.ID, s.project).Scan(&w, &principal, &expires)
+		if err != nil {
+			return err
+		}
+		if a.principal == "" {
+			return ErrStale
+		}
+		if principal != a.principal || w.Epoch != a.Epoch || expires == nil {
+			var same bool
+			err := tx.QueryRow(ctx, `SELECT result=$4::jsonb FROM mw3_events WHERE work_id=$1 AND epoch=$2 AND principal=$3 AND result IS NOT NULL`, a.ID, a.Epoch, a.principal, r).Scan(&same)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrStale
+			}
+			if err != nil {
+				return err
+			}
+			if !same {
+				return ErrConflict
+			}
+			return nil
+		}
+		if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&w.Updated); err != nil {
+			return err
+		}
+		if !w.Updated.Before(*expires) {
+			return ErrStale
+		}
+		actor := w.Owner
+		step := steps[w.Stage]
+		if w.Owner != a.Owner || w.Stage != a.Stage || w.Head != a.Head || w.Base != a.Base || w.Candidate != a.Candidate {
+			return ErrStale
+		}
+		w.Owner, w.Reason, w.Account, w.Machine = "", r.Detail, "", ""
+		if r.Outcome != "waiting" {
+			w.record(r.Outcome)
+		}
+		switch r.Outcome {
+		case "waiting":
+			if a.Account == "" || a.reservedStage == "" || (w.Stage != "building" && w.Stage != "review") {
+				return ErrConflict
+			}
+			if a.newBuilder {
+				w.Builders = slices.DeleteFunc(w.Builders, func(alias string) bool { return alias == a.Account })
+			}
+			w.Stage, w.Waiting = a.reservedStage, "Waiting for account or workspace before launch"
+			w.Failures, w.Retries, w.Recoveries = a.previousFailures, a.previousRetries, a.previousRecoveries
+			w.Reason = a.Reason
+			r.Detail = "Reservation released before launch"
+		case "passed":
+			if err = w.CheckEvidence(r.Evidence); err != nil {
+				return err
+			}
+			if w.Stage == "building" {
+				if r.Head == "" || r.Base == "" {
+					return errors.New("missing submission")
+				}
+				w.Head, w.Base, w.Candidate = r.Head, r.Base, ""
+			}
+			if w.Stage == "verifying" {
+				if r.Candidate == "" || r.Base == "" {
+					return errors.New("missing candidate")
+				}
+				w.Candidate, w.Base = r.Candidate, r.Base
+			}
+			w.Stage = step.next
+			w.Reason = ""
+		case "retry":
+			switch w.Stage {
+			case "building":
+				w.Stage = "rework"
+			case "verifying":
+				w.Stage = "queued"
+			}
+		case "failed":
+			switch w.Stage {
+			case "building", "verifying", "review", "validation":
+				w.Stage = "rework"
+				w.Candidate = ""
+			case "released":
+				// Repair on current main with the same criteria, proofs and dependencies.
+				if s.RepairLive {
+					if w.RehearsalBase != "" {
+						w.RehearsalBase = w.Candidate
+					}
+					w.Repairs++
+					w.Stage = "rework"
+					w.Reason = "Live check failed for " + w.Candidate + ". Repair on current main.\n" + r.Detail
+				}
+			default:
+				return errors.New("invalid failure transition")
+			}
+		case "base-moved":
+			if w.Stage != "approved" {
+				return errors.New("unexpected base change")
+			}
+			w.Stage, w.Candidate = "queued", ""
+		default:
+			return errors.New("unknown outcome")
+		}
+		if _, err = tx.Exec(ctx, "UPDATE mw3_work SET principal=NULL,expires=NULL WHERE id=$1", w.ID); err != nil {
+			return err
+		}
+		return s.save(ctx, tx, w, actor, r.Outcome, r.Detail, a.principal, &r)
+	})
+}
+
+func (s *Store) State(ctx context.Context) (State, error) {
+	state, _, err := s.snapshot(ctx, false, false, "")
+	return state, err
+}
+
+// Dashboard omits raw runner logs. The CLI still exposes the full audit trail.
+func (s *Store) Dashboard(ctx context.Context, compact bool, known string, public ...string) (State, string, error) {
+	return s.snapshot(ctx, true, compact, known, public...)
+}
+
+func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string, public ...string) (State, string, error) {
+	var tag string
+	state := State{Work: []Work{}, Events: []Event{}}
+	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if shared {
+			var stamp string
+			if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT stamp FROM mw3_changes WHERE project=$1),'initial')", s.project).Scan(&stamp); err != nil {
+				return err
+			}
+			tag = fmt.Sprintf(`"summary-7-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
+			if known == tag {
+				return nil
+			}
+		}
+		if err := tx.QueryRow(ctx, pausedSQL, s.project).Scan(&state.Paused); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT CASE
+ WHEN $3 AND body->>'stage'='live' THEN jsonb_build_object('id',id,'goal',body->>'goal','stage','live','title',body->>'title','feature',body->'feature','updated_at',body->'updated_at')
+ WHEN $2 THEN body-'reason'-'builders'-'account'-'source_checks' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var w Work
+			if err := rows.Scan(&w, &w.Expires); err != nil {
+				return err
+			}
+			state.Work = append(state.Work, w)
+		}
+		if err = rows.Err(); err != nil {
+			return err
+		}
+		required := make(map[int64][]string)
+		for _, w := range state.Work {
+			if len(w.Proofs) > 0 {
+				required[w.ID] = w.Proofs
+			}
+		}
+		events := `SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 THEN '' ELSE detail END,
+ CASE WHEN e.actor='Validator' AND e.action='passed' AND e.stage IN ('approved','live') THEN e.result->'evidence' END,
+ coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb)
+ FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id WHERE w.project=$1 ORDER BY e.id`
+		if compact {
+			// The overview needs only the latest activity and the last verdict on each open item.
+			events = `WITH recent AS (
+ SELECT e.id FROM mw3_events e JOIN mw3_work w ON e.work_id=w.id
+ WHERE w.project=$1 ORDER BY e.id DESC LIMIT 8
+ ), wanted AS (
+ SELECT id FROM recent UNION
+ SELECT (SELECT id FROM mw3_events WHERE work_id=w.id ORDER BY epoch DESC,id DESC LIMIT 1)
+ FROM mw3_work w WHERE project=$1 AND body->>'stage'<>'live')
+ SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb
+ FROM wanted JOIN mw3_events e USING(id) ORDER BY e.id`
+		}
+		rows, err = tx.Query(ctx, events, s.project, shared)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e Event
+			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord); err != nil {
+				return err
+			}
+			if shared && !s.ShareQA {
+				e.QARecord = QARecord{}
+			}
+			// Expose only required checks, never arbitrary producer fields. Empty
+			// values mean the result passed but its observation is private.
+			if receipt := e.Evidence; receipt != nil {
+				passed := map[string]string{}
+				for _, name := range required[e.WorkID] {
+					if value := receipt.Passed[name]; strings.TrimSpace(value) != "" {
+						passed[name] = ""
+						if slices.Contains(public, fmt.Sprintf("%d:%s:%s", e.ID, receipt.Revision, url.QueryEscape(name))) {
+							passed[name] = value
+						}
+					}
+				}
+				if len(passed) == 0 {
+					e.Evidence = nil
+				} else {
+					receipt.Passed = passed
+				}
+			}
+			state.Events = append(state.Events, e)
+		}
+		return rows.Err()
+	})
+	return state, tag, err
+}
+
+// QAPath only resolves files attached to a completed attempt in this project.
+func (s *Store) QAPath(ctx context.Context, id int64, name string) (string, error) {
+	var dir string
+	err := s.db.QueryRow(ctx, `SELECT e.result->>'qa_path' FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+ WHERE w.project=$1 AND e.id=$2 AND (e.result->'qa'->'qa_files') ? $3`, s.project, id, name).Scan(&dir)
+	return dir, err
+}
