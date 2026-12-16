@@ -115,6 +115,29 @@ export async function hostAccountSessions(home: string): Promise<HostAccountSess
   return sessions;
 }
 
+/** Check local capacity without reaping another writer’s records or taking a session. */
+export async function localAccountSlots(home: string, limit: number, now: number) {
+  const directory = accountDirectory(home);
+  let names: string[];
+  try { names = readdirSync(directory); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return limit; throw error; }
+  if (names.includes('exhausted.json')) {
+    const hold = ownerOf<{ until: string }>(join(directory, 'exhausted.json'));
+    if (!hold || !(Date.parse(hold.until) <= now)) return 0;
+  }
+  for (const name of names) {
+    if (!name.startsWith('session-') || name.includes('.')) continue;
+    let fd: number;
+    try { fd = openSync(join(directory, name), 'r'); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; // ended since the listing
+      throw error;
+    }
+    try { if (!await lock(fd)) limit--; } finally { closeSync(fd); }
+  }
+  return Math.max(0, limit);
+}
+
 /** The last real request on this login, shared by all installs on the host. */
 export interface HostAccountCheck { key?: import('./model/registry.js').AccountKey | null; at: string; nextCheck: string; quota: import('./model/registry.js').QuotaObservation }
 /** The last provider usage read on this login and when it was taken, shared by all installs on the host (GY-3500). */
