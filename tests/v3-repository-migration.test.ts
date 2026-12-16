@@ -18,7 +18,8 @@ test('e2e:v3-repository-migration builds V3 and rehearses a legacy backup withou
     ...process.env, GOTOOLCHAIN: 'go1.27.5', GOCACHE: join(scratch, 'build'),
     ...(existsSync(proxy) ? { GOFLAGS: '-modcacherw', GOPROXY: 'file://' + proxy, GOMODCACHE: join(scratch, 'modules') } : {}),
   };
-  const go = (...args: string[]) => execFileSync('go', args, {
+  const tool = existsSync(proxy) ? '/usr/local/go/bin/go' : 'go';
+  const go = (...args: string[]) => execFileSync(tool, args, {
     cwd: 'v3', env, encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -26,7 +27,7 @@ test('e2e:v3-repository-migration builds V3 and rehearses a legacy backup withou
   try {
     version = go('env', 'GOVERSION').trim();
   } catch (cause) {
-    throw new Error('V3 requires Go 1.27.5. Build mainworks.trial.Dockerfile for the toolchain and offline modules.', { cause });
+    throw new Error(`V3 requires Go 1.27.5 and offline modules from the repository trial image. ${String(cause)}`, { cause });
   }
   assert.equal(version, 'go1.27.5');
   go('build', '-mod=readonly', '-o', cli, './cmd/mw');
