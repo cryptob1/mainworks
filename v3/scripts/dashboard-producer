@@ -40,6 +40,7 @@ if [[ $1 == --observe ]]; then
         --chdir /src --clearenv --setenv PATH /go/bin:/usr/bin:/bin --setenv HOME /tmp \
         --setenv GOMODCACHE /modules --setenv GOPROXY off --setenv GOTOOLCHAIN local \
         --setenv CGO_ENABLED 0 --setenv GOMAXPROCS 4 -- /bin/bash -ec '
+            if [[ -f v3/go.mod ]]; then cd v3; fi
             go build -mod=readonly -buildvcs=true -o /tmp/mw ./cmd/mw
             git init -q -b main --bare /tmp/empty.git
             /pg/bin/initdb -D /tmp/data -A trust --locale=C -E UTF8 >/dev/null

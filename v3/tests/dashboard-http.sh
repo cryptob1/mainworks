@@ -27,3 +27,29 @@ for sandbox in 1 42; do
     sandbox=$sandbox scripts/dashboard-producer a b c http://fixture || status=$?
     if [[ $sandbox == 1 ]]; then test "$status" = 75; else test "$status" = 1; fi
 done
+
+# Exercise the actual sandbox build command in each checkout layout. Stop
+# at the compiler so this test needs neither user namespaces nor a server.
+producer=$PWD/scripts/dashboard-producer
+bwrap() {
+    while [[ $1 != -- ]]; do shift; done
+    shift
+    "$@"
+}
+go() {
+    printf '%s %s\n' "$PWD" "$*" >&3
+    exit 75
+}
+curl() { return 1; }
+export -f bwrap go curl
+for layout in standalone combined; do
+    checkout=$HOME/$layout
+    module=$checkout
+    if [[ $layout == combined ]]; then module=$checkout/v3; fi
+    mkdir -p "$module"
+    touch "$module/go.mod"
+    status=0
+    (cd "$checkout" && "$producer" --observe "$MW_REVISION") 3>"$HOME/build" || status=$?
+    test "$status" = 75
+    test "$(cat "$HOME/build")" = "$module build -mod=readonly -buildvcs=true -o /tmp/mw ./cmd/mw"
+done
