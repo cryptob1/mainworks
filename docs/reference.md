@@ -174,9 +174,3 @@ The detail the [getting-started guide](setup.md) leaves out.
 - Building size classes come from module counts and are explained with module and line counts in panel data: `shed` (0–2), `house` (3–7), `hall` (8–19), `tower` (20+).
 - Removed and merged components become vacant lots at their former slot for 10 revisions (merged lots name the component they merged into) and their slot is not reused until the lot expires. `--tidy` clears vacant lots and compacts active placements.
 - Decorative roads, rail and river are generated solely from the repository seed and never from dependency edges; the legend data states this explicitly.
-
-### V3 math demo
-
-The demo setup copies `validate.mts` to the root of a pinned benchmark archive.
-Submission checks its relative imports there and requires those files in the
-submitted repository too. The V3 source tree stays identical to the original import.

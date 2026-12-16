@@ -77,11 +77,6 @@ RUN python3 -m venv /opt/mainworks-hard-math-oracle \
 ENV HARD_MATH_PYTHON=/opt/mainworks-hard-math-oracle/bin/python
 # Writable by the non-root trial user (node, uid 1000) for unprivileged warm-image builds (GY-3914).
 RUN mkdir -p /deps /warm && chown node:node /deps /warm
-# The V3 migration case builds the Go module inside the trial.
-COPY --from=golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f /usr/local/go /usr/local/go
-RUN ln -s /usr/local/go/bin/go /usr/local/bin/go
-COPY v3/go.mod v3/go.sum /opt/mw-v3/
-RUN cd /opt/mw-v3 && GOMODCACHE=/opt/mw-v3/modules go mod download
 # Last, so a new commit rebuilds no layer above: the commit a published trial image was built from.
 ARG MAINWORKS_BUILD_SHA=
 LABEL org.opencontainers.image.revision="${MAINWORKS_BUILD_SHA}"

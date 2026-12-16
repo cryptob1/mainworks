@@ -22,7 +22,13 @@ test('e2e:v3-repository-migration builds V3 and rehearses a legacy backup withou
     cwd: 'v3', env, encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  assert.equal(go('env', 'GOVERSION').trim(), 'go1.27.5');
+  let version: string;
+  try {
+    version = go('env', 'GOVERSION').trim();
+  } catch (cause) {
+    throw new Error('V3 requires Go 1.27.5. Build mainworks.trial.Dockerfile for the toolchain and offline modules.', { cause });
+  }
+  assert.equal(version, 'go1.27.5');
   go('build', '-mod=readonly', '-o', cli, './cmd/mw');
   go('test', '-mod=readonly', '-count=1', './...');
   const report = JSON.parse(execFileSync(cli, ['migrate', fixture, destination], { encoding: 'utf8' }));

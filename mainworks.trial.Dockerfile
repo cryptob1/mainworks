@@ -1,0 +1,10 @@
+ARG MAINWORKS_TRIAL_IMAGE=mainworks-trial:local
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS modules
+WORKDIR /src
+COPY v3/go.mod v3/go.sum ./
+RUN GOMODCACHE=/modules go mod download
+
+FROM ${MAINWORKS_TRIAL_IMAGE}
+COPY --from=modules /usr/local/go /usr/local/go
+COPY --from=modules /modules/cache/download /opt/mw-v3/modules/cache/download
+ENV PATH=/usr/local/go/bin:$PATH
