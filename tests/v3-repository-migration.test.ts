@@ -16,7 +16,7 @@ test('e2e:v3-repository-migration builds V3 and rehearses a legacy backup withou
   const proxy = '/opt/mw-v3/modules/cache/download';
   const env = {
     ...process.env, GOTOOLCHAIN: 'go1.27.5', GOCACHE: join(scratch, 'build'),
-    ...(existsSync(proxy) ? { GOPROXY: 'file://' + proxy, GOMODCACHE: join(scratch, 'modules') } : {}),
+    ...(existsSync(proxy) ? { GOFLAGS: '-modcacherw', GOPROXY: 'file://' + proxy, GOMODCACHE: join(scratch, 'modules') } : {}),
   };
   const go = (...args: string[]) => execFileSync('go', args, {
     cwd: 'v3', env, encoding: 'utf8',
