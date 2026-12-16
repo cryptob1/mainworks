@@ -9,5 +9,8 @@ COPY --from=modules /usr/local/go /usr/local/go
 COPY --from=modules /modules/cache/download /opt/mw-v3/modules/cache/download
 # Remote shards supply their own PATH including /usr/local/bin.
 USER root
+RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
 RUN ln -sf /usr/local/go/bin/go /usr/local/bin/go
 USER node
+RUN jq --version
+RUN echo '{"ok":true}' | jq -e .ok

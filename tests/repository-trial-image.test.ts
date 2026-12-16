@@ -378,3 +378,13 @@ test('e2e:gate-image-from-trialled-commit — a batch gate whose tip repairs a b
     assert.deepEqual(stub.lines(stub.gofakeLog), ['verify'], 'the tip\'s check ran in the tip\'s image');
   });
 });
+
+test('e2e:repository-trial-image — the dashboard trial image checks jq as node and retains pinned Go', () => {
+  const recipe = readFileSync(trialDockerfile, 'utf8');
+  assert.match(recipe, /^FROM golang:1\.27\.5-bookworm@sha256:[a-f0-9]{64} AS modules$/m);
+  assert.match(recipe, /^COPY --from=modules \/usr\/local\/go \/usr\/local\/go$/m);
+  const runtime = recipe.slice(recipe.lastIndexOf('\nFROM '));
+  assert.match(runtime, /^USER root\nRUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf \/var\/lib\/apt\/lists\/\*$/m);
+  assert.deepEqual(runtime.match(/^USER .+$/gm), ['USER root', 'USER node']);
+  assert.match(runtime, /^USER node\nRUN jq --version\nRUN echo '\{"ok":true\}' \| jq -e \.ok$/m);
+});

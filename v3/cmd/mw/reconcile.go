@@ -62,7 +62,7 @@ func reconcile(args []string) error {
 	ctx := context.Background()
 	var count [2]int
 	var hash [2]string
-	var pins, missing int
+	var pins, missing, expected, total int
 	for i, name := range []string{"MW_RESTORE_URL", "MW_DATABASE_URL"} {
 		db, err := pgx.Connect(ctx, os.Getenv(name))
 		if err != nil {
@@ -83,6 +83,17 @@ func reconcile(args []string) error {
  AND s.document->>'environment'=pin->>'environment'
  WHERE w.document->>'stage'<>'done'`).Scan(&pins, &missing)
 			}
+			// A join alone cannot distinguish an empty installation from a missing
+			// adoption or rows hidden by the stage and assignment filters.
+			e = tx.QueryRow(ctx, `SELECT (inventory->'rows'->>'work_items')::int,
+ (SELECT count(*) FROM mw3_work WHERE project='archive:'||$1)
+ FROM mw_archive.snapshots JOIN mw_archive.adoptions USING (digest)
+ WHERE digest=$1 AND inventory->>'digest'=$1
+ AND checksum='sha256:'||encode(sha256(convert_to(inventory::text,'UTF8')), 'hex')
+ AND json_array_length(inventory->'work')=(inventory->'rows'->>'work_items')::int`, args[0]).Scan(&expected, &total)
+			if e != nil {
+				return fmt.Errorf("cannot verify adopted inventory: %w", e)
+			}
 			count[i], hash[i], e = fingerprint(ctx, tx, adopted, args[0])
 			return e
 		})
@@ -90,7 +101,7 @@ func reconcile(args []string) error {
 			return err
 		}
 	}
-	if count[0] == 0 || count[0] != count[1] || hash[0] != hash[1] {
+	if expected != count[0] || total != expected || count[0] != count[1] || hash[0] != hash[1] {
 		return fmt.Errorf("work mismatch between restoration (%d) and adoption (%d)", count[0], count[1])
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"matched_items": count[0], "unfinished_scenario_pins": pins, "unmatched_pins": missing}); err != nil {

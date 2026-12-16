@@ -8,7 +8,7 @@
   "steps": [
     {
       "kind": "command",
-      "name": "real trials build the repository's image from the base tip once and run their checks in it",
+      "name": "verify the pinned Go and jq toolchain as node, then check real trials build the repository's image from the base tip once and run their checks in it",
       "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=e2e:repository-trial-image tests/repository-trial-image.test.ts",
       "timeoutSeconds": 600
     }
