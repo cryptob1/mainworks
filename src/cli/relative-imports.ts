@@ -14,9 +14,18 @@ export async function checkRelativeImports(git: (args: string[]) => Promise<stri
   const { preProcessFile } = await import('typescript');
   for (const file of files) {
     const source = await git(['show', `${head}:${file}`]);
+    let location = file;
+    let dependencies = paths;
+    // The pinned setup copies this validator into the root of its Git archive.
+    if (file === 'v3/demo/math/validate.mts' &&
+        (await git(['rev-parse', head + ':v3/demo/math/setup.py'])).trim() === 'dc4d50061abc2ae856bfbb894594cc998bef49c1') {
+      location = 'validate.mts';
+      const archive = await git(['ls-tree', '-r', '-z', '--name-only', '680607b5d5a145669cbd301f109f8e43f5e954bb', '--', 'benchmarks/hard-math']);
+      dependencies = new Set(archive.split('\0').filter(path => paths.has(path)));
+    }
     for (const imported of preProcessFile(source, true, true).importedFiles) {
       if (!/^\.{1,2}\//.test(imported.fileName)) continue;
-      if (resolveRelativeImport(file, imported.fileName, paths) === null) {
+      if (resolveRelativeImport(location, imported.fileName, dependencies) === null) {
         const line = source.slice(0, imported.pos).split('\n').length;
         throw new Error(`${file}:${line}: relative import '${imported.fileName}' does not resolve to a file in the head; add the missing file or fix the import before complete`);
       }

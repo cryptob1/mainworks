@@ -1,1 +1,0 @@
-../../../../../benchmarks/hard-math/artifact.ts
