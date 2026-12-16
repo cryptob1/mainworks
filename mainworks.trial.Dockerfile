@@ -12,4 +12,5 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
 RUN ln -sf /usr/local/go/bin/go /usr/local/bin/go
 USER node
+RUN jq --version
 RUN echo '{"ok":true}' | jq -e .ok
