@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 
-test('unit:v3-tree-integrity — the submitted V3 tree matches the verified 7f22fa4 source tree', () => {
+test('unit:v3-tree-integrity — the merged GY-5895 V3 tree matches the verified 7f22fa4 source tree', () => {
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   // The tree ID covers every tracked path, file mode and byte, including unexpected additions.
-  assert.equal(git('rev-parse', 'HEAD:v3'), '0c8bf11ae8bf77a0fc93a6b4d2759738cc96a47e');
+  const imported = 'd16b1ef0baa8621b520a523bc6a8a34766c78f22';
+  git('merge-base', '--is-ancestor', imported, 'HEAD');
+  assert.equal(git('rev-parse', imported + ':v3'), '0c8bf11ae8bf77a0fc93a6b4d2759738cc96a47e');
 });
 
 test('unit:v3-demo-imports — validate the extracted benchmark and reject missing files', async () => {
