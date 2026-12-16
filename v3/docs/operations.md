@@ -231,5 +231,5 @@ Keep the operator's private policy separate from the generated `Registry`. Copy 
 ```
 
 - Set `held` to e.g. `[{"role":"worker"}]` to pause a role. Include any `daily_cents`, `max_cents` and `remaining_credits` limits on each account as described above.
-- A worker uses its session cap or the worker concurrency when the cap is null. Reviewers share their role limit in policy order. A dual-role alias uses the smaller cap. Locked local sessions reduce capacity.
+- A worker uses its session cap or the worker concurrency when the cap is null. Reviewers share their role limit in policy order. Only reviewers with credit, healthy usage and free sessions consume that limit. A dual-role alias uses the smaller cap. Locked local sessions reduce capacity.
 - Entries expire after two minutes. The probe uses a usage reading less than three minutes old or reads Claude's usage endpoint. It never runs a model or refreshes a login. Missing usage, an active hold or a quota window at 95% or more prevents assignment for the affected role.

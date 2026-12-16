@@ -79,3 +79,57 @@ test('integration:v3-account-probe — an uncached observation uses only the pro
   assert.equal(result.a.state, 'available');
   assert.equal((await localRegistry(policy, async () => new Response('', { status: 429 }))).a.state, 'unavailable');
 });
+
+test('a reviewer without credit, provider usage or a free slot leaves capacity for the next reviewer', async t => {
+  const { a, home, root, policy, save } = await fixture(t);
+  const second = await temporaryDirectory('second', root);
+  recordHostAccountUsage(second, {
+    key: null, at: new Date().toISOString(), health: null,
+    quota: { loggedIn: true, state: 'available', resetsAt: null, reason: '', usage: [{ window: '5h', percent: 8, resetsAt: null }] },
+  });
+  policy.roles[0].concurrency = 0;
+  policy.roles[1].concurrency = 1;
+  policy.roles[1].accounts.push('b');
+  a.held = [];
+  a.maxSessions = 1;
+  policy.accounts.push({ ...a, name: 'b', home: second });
+  const selected = async () => Object.entries(await localRegistry(policy))
+    .filter(([, entry]) => entry.state === 'available' && entry.roles.includes('reviewer') && entry.slots > 0)
+    .map(([name]) => name);
+  assert.deepEqual(await selected(), ['a']);
+  a.remaining_credits = 0;
+  assert.deepEqual(await selected(), ['b']);
+  a.remaining_credits = 1;
+  a.daily_cents = 10;
+  assert.deepEqual(await selected(), ['b']);
+  a.daily_cents = 400;
+  save(10, Date.now() - 600_000);
+  assert.deepEqual(await selected(), ['b']);
+  save(100);
+  assert.deepEqual(await selected(), ['b']);
+  save(10);
+  const busy = await registerHostAccountSession('reviewing', home, { install: 'other', at: new Date().toISOString(), role: 'reviewer', account: 'a', work: null });
+  assert.ok(busy);
+  t.after(busy.clear);
+  assert.deepEqual(await selected(), ['b']);
+  busy.clear();
+  assert.deepEqual(await selected(), ['a']);
+});
+
+test('a session ending between listing and open does not interrupt the registry refresh', async t => {
+  const { home, dir, policy } = await fixture(t);
+  const sessions = new Map<string, () => void>();
+  for (const id of ['one', 'two']) {
+    const session = await registerHostAccountSession(id, home, { install: 'other', at: new Date().toISOString(), role: 'worker', account: 'a', work: null });
+    assert.ok(session);
+    sessions.set('session-' + id, session.clear);
+    t.after(session.clear);
+  }
+  const [, second] = readdirSync(dir).filter(name => sessions.has(name));
+  const pending = localRegistry(policy);
+  // The scan has listed both records and is awaiting the first lock.
+  sessions.get(second)!();
+  const registry = await pending;
+  assert.equal(registry.a.state, 'available');
+  assert.equal(registry.a.slots, 1);
+});

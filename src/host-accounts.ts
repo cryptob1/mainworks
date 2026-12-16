@@ -127,7 +127,12 @@ export async function localAccountSlots(home: string, limit: number, now: number
   }
   for (const name of names) {
     if (!name.startsWith('session-') || name.includes('.')) continue;
-    const fd = openSync(join(directory, name), 'r');
+    let fd: number;
+    try { fd = openSync(join(directory, name), 'r'); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; // ended since the listing
+      throw error;
+    }
     try { if (!await lock(fd)) limit--; } finally { closeSync(fd); }
   }
   return Math.max(0, limit);

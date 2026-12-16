@@ -39,36 +39,52 @@ async function health(account: Account, now: number, fetch: typeof globalThis.fe
 export async function localRegistry(raw: unknown, fetch = globalThis.fetch) {
   const { accounts, roles } = policy.parse(raw);
   const now = Date.now(), names = new Set<string>(), homes = new Set<string>();
-  const limits = new Map<string, Map<string, number>>();
   for (const account of accounts) {
     if (names.has(account.name)) throw new Error('Duplicate account');
     names.add(account.name);
-    limits.set(account.name, new Map());
     if (!account.enabled || !account.eligible || account.host !== hostname()) continue;
     const home = realpathSync(account.home);
     if (homes.has(home)) throw new Error('Duplicate account home');
     homes.add(home);
   }
-  // V3 locks slots by alias. Split a shared reviewer cap in fixed preference order so a
-  // busy reviewer cannot lend an already reserved slot to the next account.
-  for (const { role, accounts: order, concurrency } of roles) {
-    if (!concurrency || !['worker', 'reviewer'].includes(role)) continue;
-    let left = concurrency;
-    for (const name of order) {
-      const a = accounts.find(entry => entry.name === name);
-      if (!a?.enabled || !a.eligible || a.host !== hostname() ||
-        !a.roles.some(r => r.role === role) || a.held.some(r => r.role === role)) continue;
-      const cap = role === 'worker' ? a.maxSessions ?? concurrency : Math.min(a.maxSessions ?? 1, left);
-      if (cap > 0) limits.get(name)!.set(role, cap);
-      if (role === 'reviewer') left -= cap;
-    }
+  const worker = roles.find(r => r.role === 'worker');
+  const reviewer = roles.find(r => r.role === 'reviewer');
+  const rows = await Promise.all(accounts.map(async a => {
+    const capacity = (pool: typeof worker) => {
+      if (!pool?.concurrency || !a.enabled || !a.eligible || a.host !== hostname() ||
+        !pool.accounts.includes(a.name) || !a.roles.some(r => r.role === pool.role) ||
+        a.held.some(r => r.role === pool.role)) return 0;
+      return a.maxSessions ?? (pool.role === 'worker' ? pool.concurrency : 1);
+    };
+    const build = capacity(worker), review = capacity(reviewer);
+    const limit = Math.max(build, review);
+    const free = limit ? await localAccountSlots(a.home, limit, now) : 0;
+    const daily = a.daily_cents ?? 0, max = a.max_cents ?? 0;
+    const budget = (!daily && !max) || (max > 0 && daily >= max);
+    const state = free && budget && a.remaining_credits !== 0 ? await health(a, now, fetch) : 'unavailable';
+    return { a, build, review, free, state };
+  }));
+
+  // Spend shared reviewer capacity in policy order only after checking local availability.
+  const assigned = new Map<string, number>();
+  let left = reviewer?.concurrency ?? 0;
+  for (const name of reviewer?.accounts ?? []) {
+    if (!left) break;
+    const row = rows.find(entry => entry.a.name === name);
+    if (!row?.review || row.state !== 'available' || assigned.has(name)) continue;
+    const slots = Math.min(row.free, row.review, row.build || row.free, left);
+    assigned.set(name, slots);
+    left -= slots;
   }
-  return Object.fromEntries(await Promise.all(accounts.map(async a => {
-    const allowed = limits.get(a.name)!;
+  return Object.fromEntries(rows.map(({ a, build, free, state }) => {
     const { host, daily_cents, max_cents, remaining_credits } = a;
-    const slots = allowed.size ? await localAccountSlots(a.home, Math.min(...allowed.values()), now) : 0;
-    const state = slots && remaining_credits !== 0 ? await health(a, now, fetch) : 'unavailable';
-    return [a.name, { host, roles: [...allowed.keys()].sort(), slots, state, daily_cents, max_cents, remaining_credits,
-      valid_until: new Date(now + 120_000).toISOString() }];
-  })));
+    const review = assigned.get(a.name);
+    const roles: string[] = [];
+    if (review) roles.push('reviewer');
+    if (build) roles.push('worker');
+    // Both roles share one alias lock. A dual-role alias uses the smaller cap.
+    const slots = review ?? Math.min(build, free);
+    return [a.name, { host, roles, slots, state: !slots && state === 'available' ? 'unavailable' : state,
+      daily_cents, max_cents, remaining_credits, valid_until: new Date(now + 120_000).toISOString() }] as const;
+  }));
 }
