@@ -4,7 +4,7 @@ The optional `mw-release` command installs a Mainworks V3 **executable** on one 
 
 ## Run the isolated trial
 
-From a Git checkout containing the V3 engine, use Go 1.25+, Git, Python 3 and a populated Go module cache. The trial builds offline. It creates a local clone, three disposable commits and an installation under a temporary directory. It never connects to a database or updates the original checkout.
+Run from the directory containing the engine’s `go.mod` (`v3/` in the combined repository or the root of a standalone checkout). Use Go 1.25+, Git, tar, Python 3 and a populated Go module cache. The trial builds offline. It exports the committed module at `HEAD` into a temporary repository, creates three disposable commits and tests a temporary installation. It never connects to a database or updates the original checkout.
 
 ```sh
 MW_RELEASE_TRIAL=1 go test -count=1 -v -run '^TestEngineTrial$' ./cmd/mw-release
