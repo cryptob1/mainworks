@@ -197,8 +197,37 @@ Run `mw loop` on each trusted host. Use one PostgreSQL ledger and the same absol
 }
 ```
 
-The probe takes no arguments. A wrapper can call `scripts/mw-account-snapshot URL READER -` for V2 observations. Probe output must include any configured limits on every refresh. A zero `remaining_credits` excludes an account. For a paid account, set both `daily_cents` and `max_cents`. The Coordinator reserves the full maximum per launch against the alias's UTC daily budget, including interrupted attempts. The trusted provider wrapper must enforce `MW_MAX_CENTS`. Omitting both limits leaves the account uncapped. Never put credentials in the registry.
+The probe takes no arguments. A wrapper can call `scripts/mw-account-snapshot URL READER -` for V2 observations. After handoff, use the [local Claude probe](#local-claude-probe) on a single host. Probe output must include any configured limits on every refresh. A zero `remaining_credits` excludes an account. For a paid account, set both `daily_cents` and `max_cents`. The Coordinator reserves the full maximum per launch against the alias's UTC daily budget, including interrupted attempts. The trusted provider wrapper must enforce `MW_MAX_CENTS`. Omitting both limits leaves the account uncapped. Never put credentials in the registry.
 
 The Lead writes `retry` or `escalate` to stdout. A parked item can receive one extra attempt. A resource wait stays subject to availability. Inspect unresolved items with `mw attention`. The Lead cannot waive a check.
 
 The rollback adapter must switch only if the active release still matches `MW_FAILED_REVISION`. Restore `MW_REVISION`, verify service health and write the observed live commit to the path in `MW_OBSERVED_REVISION`. The Coordinator rejects a mismatched observation and records the failure in Activity. Handle partial deploys and deployment timeouts in the deploy adapter. Rehearse each service's adapter before enabling production writes.
+
+### Local Claude probe
+
+Drain legacy workers first. On a single host with local Claude subscriptions, set `AccountProbe` to a trusted executable like this. Install it outside candidate worktrees with the combined Mainworks checkout and its Node dependencies. Use the same host account directory as the former installation.
+
+```sh
+#!/bin/sh
+cd /opt/mainworks || exit 75
+exec node --import tsx scripts/v3-account-probe.ts /srv/mainworks/policy.json
+```
+
+Keep the operator's private policy separate from the generated `Registry`. Copy only approved local aliases and their actual limits, roles and holds. Set `host` to the machine's hostname. Update this file whenever the policy changes. The probe runs independently of the V2 server.
+
+```json
+{
+  "roles": [
+    {"role":"worker","accounts":["build"],"concurrency":2},
+    {"role":"reviewer","accounts":["check"],"concurrency":1}
+  ],
+  "accounts": [
+    {"name":"build","host":"factory","runtime":"claude","home":"/srv/logins/build","enabled":true,"eligible":true,"roles":[{"role":"worker"}],"held":[],"maxSessions":2},
+    {"name":"check","host":"factory","runtime":"claude","home":"/srv/logins/check","enabled":true,"eligible":true,"roles":[{"role":"reviewer"}],"held":[],"maxSessions":1}
+  ]
+}
+```
+
+- Set `held` to e.g. `[{"role":"worker"}]` to pause a role. Include any `daily_cents`, `max_cents` and `remaining_credits` limits on each account as described above.
+- A worker uses its session cap or the worker concurrency when the cap is null. Reviewers share their role limit in policy order. A dual-role alias uses the smaller cap. Locked local sessions reduce capacity.
+- Entries expire after two minutes. The probe uses a usage reading less than three minutes old or reads Claude's usage endpoint. It never runs a model or refreshes a login. Missing usage, an active hold or a quota window at 95% or more prevents assignment for the affected role.
