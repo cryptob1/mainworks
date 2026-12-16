@@ -41,13 +41,22 @@ test('integration:architecture-deploy-storage-mainworks — the control-plane se
   assert.ok(at(cli.deploy!.evidence).includes(`package.json:${lineOf('package.json', /"bin": \{/)}`));
 });
 
-test('integration:architecture-deploy-storage-mainworks — storage Postgres holds every table src/store/tables creates, and compose depends_on plus DATABASE_URL are one observed deploy edge server→db', async () => {
+test('integration:architecture-deploy-storage-mainworks — storage Postgres includes the control plane and V3 archive tables, and compose depends_on plus DATABASE_URL are one observed deploy edge server→db', async () => {
   const doc = await document();
   const postgres = named(doc, 'storage', 'Postgres');
   const created = new Set(gitOut('grep', '-hoE', 'CREATE TABLE (IF NOT EXISTS )?[a-z_]+', revision, '--', 'src/store/tables').split('\n').filter(Boolean).map(line => line.split(' ').at(-1)!));
   assert.ok(created.size >= 38, `src/store/tables creates ${created.size} tables`);
-  assert.deepEqual(postgres.tables!.map(table => table.name).sort(), [...created].sort());
-  assert.ok(postgres.tables!.every(table => table.evidence.every(entry => entry.path.startsWith('src/store/tables/'))));
+  const archive = 'v3/internal/migrate/archive.sql';
+  const archiveTables = ['chunks', 'snapshots'];
+  assert.deepEqual(postgres.tables!.map(table => table.name).sort(), [...created, ...archiveTables].sort());
+  for (const table of postgres.tables!) {
+    if (archiveTables.includes(table.name)) {
+      const line = lineOf(archive, new RegExp('CREATE TABLE IF NOT EXISTS mw_archive[.]' + table.name + ' '));
+      assert.deepEqual(at(table.evidence), [`${archive}:${line}`]);
+    } else {
+      assert.ok(table.evidence.length && table.evidence.every(entry => entry.path.startsWith('src/store/tables/')));
+    }
+  }
   assert.ok(at(postgres.deploy!.evidence).includes(`compose.yaml:${lineOf('compose.yaml', /^  db:/)}`), 'the compose db service is the storage');
 
   const server = named(doc, 'service', 'control-plane server');
