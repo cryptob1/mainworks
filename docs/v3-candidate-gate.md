@@ -9,7 +9,7 @@ last trusted release record. Never take it from the proposed change.
 
 ```sh
 if [ "$MW_ENVIRONMENT" = candidate ]; then
-    (cd /opt/mainworks && node --import tsx src/daemon/v3-candidate-gate.ts "$verified_sha") || exit $?
+    (cd /opt/mainworks && node --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
 fi
 exec /opt/mainworks-ops/observe
 ```

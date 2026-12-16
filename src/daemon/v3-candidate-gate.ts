@@ -3,7 +3,6 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { featureMapCaseId } from '../app-feature-check.js';
 import { gateChecks, gateLimitMs } from '../batch-gate.js';
 import { runMergeTrial, type MergeTrialInput } from '../merge-writer/executor.js';
@@ -33,10 +32,10 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
   const proofs: string[] = JSON.parse(MW_PROOFS ?? '');
   const bound = proofs.filter(p => p.startsWith('e2e:')).map(p => p.slice(4).replace(/@sha256:[0-9a-f]{64}$/, ''));
   const scratch = mkdtempSync(join(tmpdir(), 'mw-candidate-gate-'));
+  const root = join(scratch, 'repo');
   try {
-    // A checkout-free copy prevents tracked paths (including node_modules) becoming host mounts.
-    const root = join(scratch, 'repo');
-    execFileSync('git', ['clone', '--quiet', '--no-checkout', tree, root]);
+    // Share only the private scenario Git store. Tracked paths such as node_modules cannot become host mounts.
+    execFileSync('git', ['-C', tree, 'worktree', 'add', '--quiet', '--no-checkout', '--detach', root, 'HEAD']);
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
     if (git('rev-parse', 'HEAD') !== mergeSha) throw new Error('Candidate HEAD differs from MW_REVISION');
     git('merge-base', '--is-ancestor', baseTip, mergeSha);
@@ -77,11 +76,7 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
     console.log('Candidate gate passed', mergeSha, ...cases);
     return 0;
   } finally {
+    spawnSync('git', ['-C', tree, 'worktree', 'remove', '--force', root]);
     rmSync(scratch, { recursive: true, force: true });
   }
-}
-
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  candidateGate(process.argv[2], process.env).then(code => { process.exitCode = code; })
-    .catch(error => { console.error(error.message); process.exitCode = 75; });
 }

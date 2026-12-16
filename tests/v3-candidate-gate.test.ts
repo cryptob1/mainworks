@@ -61,7 +61,7 @@ test('unit:tests/v3-candidate-gate.test.ts — reject failed, missing and unexec
 
 test('integration:v3-candidate-gate — the installed command refuses cases needing secrets before launching a trial', async () => {
   const { env, base } = await fixture();
-  const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/daemon/v3-candidate-gate.ts', base], {
+  const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/v3-candidate-gate.ts', base], {
     env: { PATH: process.env.PATH, ...env, MW_PROOFS: '["e2e:protected"]' }, encoding: 'utf8',
   });
   assert.equal(result.status, 75, result.stderr);
