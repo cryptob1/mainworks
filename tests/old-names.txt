@@ -14,7 +14,7 @@ https://github\.com/cryptob1/graphyard
 \bgraphyard-backup-v1\b
 \bgraphyardVersion\b
 \bTestOriginalGraphyardBackup\b
-^// Synthetic work created through Engine\.execute and createBackup at Graphyard$
+// Synthetic work created through Engine\.execute and createBackup at Graphyard\b
 path v3/internal/migrate/testdata/schema1.json
 # Historical records from the 7f22fa4 import.
 path v3/HANDOVER.md
