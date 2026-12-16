@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFile, symlink, unlink, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { listen } from './helpers/http-server.js';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -11,14 +11,10 @@ test('unit:tests/v3-dashboard-service.test.ts — dashboard release, live, rollb
   const dir = await temporaryDirectory('dashboard-service');
   const a = 'a'.repeat(40), b = 'b'.repeat(40);
   let revision = a;
-  const server = createServer((req, res) => {
+  const { port, close } = await listen((req, res) => {
     res.writeHead(req.url === '/api/version' ? 200 : 404, { 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ revision }));
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => { if (server.listening) server.close(); });
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
+  }, t);
   const current = join(dir, 'current'), observed = join(dir, 'observed');
   for (const sha of [a, b]) await symlink(process.execPath, join(dir, sha));
   // The disposable HTTP server stands in for systemd's MainPID in a trial container.
@@ -32,7 +28,7 @@ case "$2" in
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
-  const run = (stop = false) => promisify(execFile)('v3/scripts/dashboard-service', ['test.service', String(address.port)], {
+  const run = (stop = false) => promisify(execFile)('v3/scripts/dashboard-service', ['test.service', String(port)], {
     env: { HOME: dir, PATH: dir + ':/usr/bin:/bin', MW_ACTIVE_BINARY: current,
       MW_OBSERVED_REVISION: observed, MW_DEACTIVATE: stop ? '1' : '0' },
   });
@@ -51,7 +47,7 @@ esac
     await unlink(current);
   }
   await assert.rejects(run(true), /still listening/);
-  await new Promise<void>(resolve => server.close(() => resolve()));
+  await close();
   await run(true);
   assert.equal(await readFile(join(dir, 'actions'), 'utf8'), 'restart\nrestart\nrestart\nstop\nstop\n');
 });
