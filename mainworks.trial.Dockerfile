@@ -7,4 +7,7 @@ RUN GOMODCACHE=/modules go mod download
 FROM ${MAINWORKS_TRIAL_IMAGE}
 COPY --from=modules /usr/local/go /usr/local/go
 COPY --from=modules /modules/cache/download /opt/mw-v3/modules/cache/download
-ENV PATH=/usr/local/go/bin:$PATH
+# Remote shards supply their own PATH including /usr/local/bin.
+USER root
+RUN ln -sf /usr/local/go/bin/go /usr/local/bin/go
+USER node

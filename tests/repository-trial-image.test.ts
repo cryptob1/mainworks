@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, rmSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
@@ -257,13 +257,14 @@ test('live:repository-trial-image — a real trial builds the image and runs the
 test('integration:trial-dockerfile-path — a head that first introduces mainworks.trial.Dockerfile builds it from the path inside the context worktree', { timeout: 60_000 }, async () => {
   const fixture = await repository({ 'README.md': 'no trial image yet\n', 'mainworks.json': policy() });
   const tip = head(fixture.root, 'adds the trial image', root => writeFileSync(join(root, trialDockerfile), baseDockerfile));
-  assert.equal(existsSync(trialDockerfile), false, 'the process working directory carries no Dockerfile');
+  const dockerCwd = await temporaryDirectory('trial-docker-cwd');
+  assert.equal(existsSync(join(dockerCwd, trialDockerfile)), false, 'the Docker working directory carries no Dockerfile');
   let file: string | null = null;
   const run: ChildRun = (command, args, options = {}) => {
     if (command === 'docker' && args[0] === 'image') throw Object.assign(new Error('no such image'), { status: 1, stdout: '', stderr: 'No such image' });
     if (command === 'docker') {
       file = args[args.indexOf('--file') + 1]!;
-      if (!existsSync(file)) throw Object.assign(new Error('build failed'), { status: 1, stdout: '', stderr: `failed to read dockerfile: open ${file}: no such file or directory` });
+      if (!existsSync(resolve(dockerCwd, file))) throw Object.assign(new Error('build failed'), { status: 1, stdout: '', stderr: `failed to read dockerfile: open ${file}: no such file or directory` });
       assert.equal(file, join(args.at(-1)!, trialDockerfile), 'the Dockerfile lies inside the build context');
       return '';
     }
