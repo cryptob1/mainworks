@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -11,9 +12,15 @@ test('e2e:v3-repository-migration builds V3 and rehearses a legacy backup withou
   const fixture = 'v3/internal/migrate/testdata/schema1.json';
   const original = await readFile(fixture);
   const destination = join(scratch, 'inventory');
+  // A network-isolated trial can resolve the pinned modules from its image.
+  const proxy = '/opt/mw-v3/modules/cache/download';
+  const env = {
+    ...process.env, GOTOOLCHAIN: 'go1.27.5', GOCACHE: join(scratch, 'build'),
+    ...(existsSync(proxy) ? { GOPROXY: 'file://' + proxy, GOMODCACHE: join(scratch, 'modules') } : {}),
+  };
   const go = (...args: string[]) => execFileSync('go', args, {
-    cwd: 'v3', env: { ...process.env, GOTOOLCHAIN: 'go1.27.5' }, encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
+    cwd: 'v3', env, encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   assert.equal(go('env', 'GOVERSION').trim(), 'go1.27.5');
   go('build', '-mod=readonly', '-o', cli, './cmd/mw');

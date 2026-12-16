@@ -7,7 +7,7 @@
   "tags": ["deployment", "regression"],
   "steps": [{
     "kind": "command",
-    "name": "Build with Go 1.27.5, run the module tests and verify a two-item Graphyard backup",
+    "name": "Build with Go 1.27.5, run the module tests and verify a two-item V1 backup",
     "run": "node --import tsx tests/helpers/run-tests.ts --file-timeout=590000 tests/v3-repository-migration.test.ts",
     "timeoutSeconds": 600
   }]
