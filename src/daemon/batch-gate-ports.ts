@@ -27,6 +27,11 @@ import { message, type DaemonState } from './state.js';
 import { setting } from '../setting.js';
 import { projectVariable, slotsDirectoryVariable, sweepExtraShouldYield, takeSweepSlot } from '../master/verification-slots.js';
 
+export async function releaseCore(read: (file: string) => Promise<string>): Promise<string[]> {
+  const config = JSON.parse(await readConfig(read));
+  return [...new Set<string>([...(config.e2e?.serve || config.featureMap ? [featureMapCaseId] : []), ...(config.gate?.core ?? [])])];
+}
+
 /** Run checks under the gate deadline, retaining failing case details and output (GY-3142, GY-3265). */
 async function trialFailures(reads: MergeWriterReads, commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, trusted: () => string | null = () => null, skipFaults = false, signal?: AbortSignal, onStep?: (step: string) => void, localOnly = false, rerun = false, machines?: () => readonly FlakeBurstMachine[], reason = rerun ? 'diagnostics rerun' : 'batch gate check', trialHost?: string): Promise<{ failed: string[]; passed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; step: Record<string, NonNullable<CheckFailure['step']>>; assertions: Record<string, string>; flaked: string[]; loads: Record<string, HostLoad>; steps: Record<string, NonNullable<CheckFailure['steps']>> }> {
   const cases = checks.filter(check => check.startsWith('e2e:'));
@@ -230,12 +235,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     git,
     item: key => work.find(entry => entry.key === key),
     catalog,
-    core: async commit => {
-      try {
-        const config = JSON.parse(await readConfig(file => git(['show', `${commit}:${file}`])));
-        return [...new Set([...(config.e2e?.serve || config.featureMap ? [featureMapCaseId] : []), ...(config.gate?.core ?? [])])];
-      } catch { return []; }
-    },
+    core: commit => releaseCore(file => git(['show', `${commit}:${file}`])).catch(() => []),
     seen,
     run: async (commit, checks, files, timeoutMs, signal, onStep, rerun, reason) => {
       const ran = await trialFailures(reads, commit, checks, files, timeoutMs, trusted, !!rerun, signal, onStep, false, !!rerun, machines, reason ?? (rerun ? 'diagnostics rerun' : 'batch gate check'));
