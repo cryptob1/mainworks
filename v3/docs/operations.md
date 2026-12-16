@@ -118,6 +118,8 @@ Aliases do not enforce a spending limit or supply a login. Do not enable unatten
 
 The optional Linux adapter in `scripts/dashboard-producer` implements one proof named `dashboard-http`. It checks that the version endpoint reports the assigned revision before and after the probe, the state endpoint returns the expected JSON structure, and the Factory endpoint serves the expected page title. All three endpoints must return HTTP 200. This proves basic service availability. Keep browser journeys, business requirements and pinned legacy tests as separate checks.
 
+Pass the full candidate checkout, including Git metadata, to the observer. It builds from `v3/` when `v3/go.mod` exists and from the repository root for standalone V3 checkouts. Both layouts must report the assigned commit.
+
 Install the script and a wrapper under a versioned operator-controlled path outside every checkout. The wrapper supplies the trusted Go installation, a dedicated offline module cache populated from reviewed dependencies, a PostgreSQL distribution with bin/initdb and bin/pg_ctl, and the fixed live address. For example, the wrapper could contain the following.
 
 ```sh
