@@ -40,23 +40,25 @@ func (notes Activity) Attach(events []ledger.Event) {
 			continue
 		}
 		e.Summary = note.Summary
-		// The candidate is only an expectation until the Live command
-		// confirms the served revision. Named evidence must also agree.
-		if e.Environment == "live" || e.Stage == "released" || e.Stage == "live" {
-			observed := e.Observed
-			// Older successful runs verified deployment before recording a named receipt.
-			if observed == "" && e.Evidence != nil {
-				observed = e.Evidence.Revision
-			}
-			if e.Actor != "Validator" || e.Action != "passed" || observed != e.Revision || (e.Evidence != nil && (e.Evidence.Environment != "live" || e.Evidence.Revision != e.Revision)) {
-				continue
-			}
-		}
-		if e.Revision != "" {
+		if e.Revision != "" && verifiedLive(*e) {
 			link := publicURL(note.Screenshot)
 			if strings.HasPrefix(link, "/") || strings.HasPrefix(link, "https://") || strings.HasPrefix(link, "http://") {
 				e.Screenshot = link
 			}
 		}
 	}
+}
+
+// The candidate is only an expectation until the Live command
+// confirms the served revision. Named evidence must also agree.
+func verifiedLive(e ledger.Event) bool {
+	if e.Environment != "live" && e.Stage != "released" && e.Stage != "live" {
+		return true
+	}
+	observed := e.Observed
+	// Older successful runs verified deployment before recording a named receipt.
+	if observed == "" && e.Evidence != nil {
+		observed = e.Evidence.Revision
+	}
+	return e.Actor == "Validator" && e.Action == "passed" && observed == e.Revision && (e.Evidence == nil || (e.Evidence.Environment == "live" && e.Evidence.Revision == e.Revision))
 }

@@ -198,6 +198,7 @@ function projectReport(root,work,shipped,within){
    row.append(el('span',kind),el('span',time(e.ms),'meta'),el('small',outcomes[e.action],e.action==='passed'?'':'warn'))
    if(e.summary)row.append(el('span',e.summary))
    qaEvidence(row,e)
+   if(e.screenshot?.startsWith('/screenshots/'))row.append(screenshotThumb(e.screenshot))
    if(e.screenshot)row.append(link('View screenshot ↗',e.screenshot))
    box.append(row)
   }
@@ -208,6 +209,17 @@ function projectReport(root,work,shipped,within){
  if(current.children.length>1)root.append(current)
  if(checks.children.length===1)checks.append(el('p','No test or validation attempts recorded in this window.'))
  root.append(checks,el('p','Code coverage and per-step recordings are unavailable in this ledger.','meta'))
+}
+function screenshotThumb(src){
+ const a=document.createElement('a'),img=document.createElement('img')
+ img.className='shot'
+ img.loading='lazy'
+ img.alt=''
+ img.src=a.href=src
+ a.tabIndex=-1
+ a.setAttribute('aria-hidden','true')
+ a.append(img)
+ return a
 }
 function showMap(){
  if(snapshot)report(...snapshot)

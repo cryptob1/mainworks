@@ -323,9 +323,22 @@ function explanation(e){
   const reason={'Builder':'The Builder did not produce an accepted change.','Test Runner':'The automated checks rejected the proposed merge.','Code Reviewer':'The Code Reviewer requested changes.','Validator':(e.environment==='live'||e.stage==='released'?'The live check':'Pre-merge validation')+' failed.'}
   return (reason[e.actor]||'The attempt failed.')+' Details are in the private log.'
 }
+function screenshotThumb(src){
+  const a=el('a'),img=el('img',null,'shot')
+  img.loading='lazy'
+  img.alt=''
+  img.src=a.href=src
+  a.target='_blank'
+  a.rel='noopener noreferrer'
+  a.tabIndex=-1
+  a.setAttribute('aria-hidden','true')
+  a.append(img)
+  return a
+}
 function evidenceLink(box,e){
   qaEvidence(box,e)
   if(e.screenshot){
+    if(e.screenshot.startsWith('/screenshots/'))box.append(screenshotThumb(e.screenshot))
     const a=el('a','View screenshot ↗')
     a.href=e.screenshot
     a.dataset.focusKey=evidenceKey(box,e.id)

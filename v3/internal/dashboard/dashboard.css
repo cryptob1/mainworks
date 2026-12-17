@@ -87,6 +87,7 @@ header nav{margin:auto}
 .map-signals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:12px;padding:16px 0;border-top:1px solid var(--line)}
 .map-signals strong{display:block;font:500 20px var(--mono);margin-top:4px}
 .map-signals small{color:var(--muted)}
+.shot{display:block;width:168px;max-width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top;border:1px solid var(--line);border-radius:6px;margin:8px 0 4px}
 .theme-toggle{display:grid;place-items:center;width:34px;height:34px;padding:0;border-radius:50%;border:1px solid #53727a;background:transparent;color:var(--a);font:17px/1 system-ui,sans-serif;letter-spacing:0;text-transform:none;cursor:pointer}
 .theme-toggle:hover{background:#193732}
 .theme-toggle:focus-visible{outline:2px solid var(--a);outline-offset:2px}

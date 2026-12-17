@@ -211,7 +211,17 @@ func run(args []string) error {
 		if stamp != "" {
 			public = append(public, stamp)
 		}
+		shots := dashboard.Screenshots("")
+		if args[0] == "serve" {
+			shots = dashboard.Screenshots(os.Getenv("MW_PUBLIC_SCREENSHOTS"))
+		}
 		m := http.NewServeMux()
+		if shots != "" {
+			m.HandleFunc("GET /screenshots/{name}", shots.Handler(func(ctx context.Context) ([]ledger.Event, error) {
+				st, _, err := s.Dashboard(ctx, false, "", public...)
+				return st.Events, err
+			}))
+		}
 		s.ShareQA = os.Getenv("MW_SHARE_QA") == "1"
 		if p.QAArchive != "" && (args[0] == "operator" || s.ShareQA) {
 			m.HandleFunc("GET /api/qa/{event}/{file}", qaFile(s, p.QAArchive))
@@ -239,7 +249,7 @@ func run(args []string) error {
 			} else {
 				known := r.Header.Get("If-None-Match")
 				var tag string
-				st, tag, err = s.Dashboard(r.Context(), r.URL.Query().Has("overview"), known, public...)
+				st, tag, err = s.Dashboard(r.Context(), r.URL.Query().Has("overview"), known, shots.Shared(public)...)
 				if err == nil {
 					w.Header().Set("Cache-Control", "private, no-cache")
 					w.Header().Set("ETag", tag)
@@ -257,6 +267,7 @@ func run(args []string) error {
 
 			st.QAEnabled = p.QAAgent != ""
 			notes.Attach(st.Events)
+			shots.Attach(st.Events)
 			json.NewEncoder(w).Encode(st)
 		})
 		if args[0] == "operator" {

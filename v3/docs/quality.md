@@ -56,3 +56,15 @@ The example assumes a reverse proxy serves `/evidence/` from a directory of appr
 Live screenshots require a passed Live check and a matching revision in the served revision receipt, even without named proofs. Failed or interrupted Live checks can still carry explanations. An expected revision alone cannot identify the deployment shown in a screenshot.
 
 Publish only reviewed images on a server accessible to the same audience. Use a unique URL for each run. Never use a feature preview or a later screenshot as proof of an earlier run. A missing summary falls back to the failed step and a pointer to the private log. The private operator can inspect the original command output with `mw state | jq '.events[] | select(.work_id == 7 and .action == "failed")'`. These display notes cannot change a verdict.
+
+### Publish screenshots from the dashboard itself
+
+Start `mw serve` with `MW_PUBLIC_SCREENSHOTS` set to a dedicated directory of reviewed images. Never point it at the QA archive. Name each PNG `EVENT-WORK-REVISION.png` with the event ID, work ID and full revision from private `mw state`. List the names of passed validations, including automated ones without an AI verdict:
+
+```sh
+mw state | jq -r '.events[] | select(.actor == "Validator" and .action == "passed" and .revision != "") | "\(.id)-\(.work_id)-\(.revision).png"'
+```
+
+Copy the reviewed image itself to that name, for example `cp shot.png "$MW_PUBLIC_SCREENSHOTS/46-7-REVISION.png"`. Do not use a symlink. The next refresh shows a thumbnail and **View screenshot** in Factory and Product → Quality. Select the thumbnail to open the full image. No restart is needed.
+
+The dashboard serves a file at `/screenshots/NAME` only when it names a recorded Validator pass of that exact revision and is a regular PNG file stored directly in that directory. A live pass also needs the same served revision. Symlinks, files that do not start with the PNG signature and any other name return 404, and the directory is never listed. A screenshot from MW_ACTIVITY_FILE takes precedence for the same event.
