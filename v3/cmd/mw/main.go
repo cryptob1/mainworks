@@ -238,6 +238,7 @@ func run(args []string) error {
 			return err
 		}
 		m.HandleFunc("GET /help", guide.Page)
+		m.HandleFunc("GET /help/deck/", guide.Deck)
 		m.HandleFunc("GET /map", guide.Page)
 		m.HandleFunc("GET /architecture", guide.Page)
 		m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {

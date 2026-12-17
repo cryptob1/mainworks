@@ -13,6 +13,8 @@ summary{cursor:pointer;color:var(--a)}
 .hero{padding:10px 0 8px}
 .guide{margin:18px 0 8px}.guide a{min-height:40px;display:grid;align-items:center}
 .guide a[aria-current]{border-bottom:2px solid var(--a)}
+.guide a.deck{display:flex;gap:6px;justify-content:center;position:relative}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .hero p{max-width:72ch;color:#d1e8e1;margin-top:8px}
 small{display:block;font:600 12px var(--mono);letter-spacing:.06em;text-transform:uppercase}
 .intro-tour h1{font-size:clamp(21px,2.25vw,31px);font-weight:500;color:#cedde4;letter-spacing:-.035em}
@@ -120,7 +122,7 @@ input,select,button{font:inherit;color:inherit;background:#13212a;border:1px sol
  <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 27V7l10 7V7l10 7V5h5v22Z" fill="none" stroke="#7af2d0" stroke-width="2"/><path d="M8 22h4m3 0h4m3 0h3" stroke="#ffab67" stroke-width="3"/></svg>Mainworks <small>V3</small></div>
 <nav aria-label="Main"><a href="/overview">Overview</a><a href="/product">Product</a><a href="/factory">Factory</a><a href="/lead">Lead</a><a href="/performance">Performance</a></nav>
 <span class="meta">Local pilot · Design guide</span><a class="help-link" href="/help" title="Mainworks guide" aria-label="Mainworks guide" {{if .Overview}}aria-current="page"{{end}}>?</a></header><main>
-<nav class="guide" aria-label="Guide"><a href="/help" {{if .Overview}}aria-current="page"{{end}}>Overview</a><a href="/map" {{if and (not .Arch) (not .Overview)}}aria-current="page"{{end}}>Design decisions</a><a href="/architecture" {{if .Arch}}aria-current="page"{{end}}>Mainworks architecture</a></nav>
+<nav class="guide" aria-label="Guide"><a href="/help" {{if .Overview}}aria-current="page"{{end}}>Overview</a>{{if .Deck}}<a class="deck" href="/help/deck/" target="_blank" rel="noopener">Slide deck<span class="sr"> (opens in a new tab)</span><span aria-hidden="true">↗</span></a>{{end}}<a href="/map" {{if and (not .Arch) (not .Overview)}}aria-current="page"{{end}}>Design decisions</a><a href="/architecture" {{if .Arch}}aria-current="page"{{end}}>Mainworks architecture</a></nav>
 {{if .Overview}}
 <section class="hero intro-tour">
 <small>Why a software factory?</small>

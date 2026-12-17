@@ -32,3 +32,15 @@ cp Mainworks.pptx web/
 ```
 
 Publish only the web directory using a server that supports byte ranges. The PowerPoint keeps slide layouts as images with the film embedded as a video object. To change slide content, edit index.html and export again.
+
+## Open from Help
+
+The Mainworks dashboard can serve the built deck itself. Keep the web directory outside the repository, because generated media must not be committed. Set `MW_HELP_DECK` to its absolute path before starting the dashboard:
+
+```sh
+MW_HELP_DECK="$PWD/web" mw serve
+```
+
+The Help, Design decisions and Architecture pages then show a Slide deck link beside Overview. It opens `/help/deck/` in a new tab on the same port. The dashboard serves only index.html, manual.jpg, poster.jpg, story.mp4, story.vtt, story.txt and Mainworks.pptx from that directory, with byte ranges for video seeking. It never lists the directory and refuses symlinks and any other file name.
+
+If `MW_HELP_DECK` is unset, relative, a symlink, or missing any of the seven files as regular files, the link is hidden and `/help/deck/` returns 404.

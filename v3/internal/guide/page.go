@@ -5,6 +5,8 @@ import (
 	"embed"
 	"html/template"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -28,7 +30,70 @@ func register() []feature {
 func Page(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	page.Execute(w, struct {
-		Arch, Overview bool
-		Rows           []feature
-	}{r.URL.Path == "/architecture", r.URL.Path == "/help", register()})
+		Arch, Overview, Deck bool
+		Rows                 []feature
+	}{r.URL.Path == "/architecture", r.URL.Path == "/help", deckDir() != "", register()})
+}
+
+// deckTypes lists the only files served from MW_HELP_DECK and their types.
+var deckTypes = map[string]string{
+	"index.html":     "text/html; charset=utf-8",
+	"manual.jpg":     "image/jpeg",
+	"poster.jpg":     "image/jpeg",
+	"story.mp4":      "video/mp4",
+	"story.vtt":      "text/vtt; charset=utf-8",
+	"story.txt":      "text/plain; charset=utf-8",
+	"Mainworks.pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+
+// deckDir returns the configured slide deck directory only when it is an
+// absolute, real directory holding every expected regular file.
+func deckDir() string {
+	dir := os.Getenv("MW_HELP_DECK")
+	if dir == "" || !filepath.IsAbs(dir) {
+		return ""
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	for name := range deckTypes {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return ""
+		}
+	}
+	return dir
+}
+
+// Deck serves the standalone presentation under /help/deck/. It never lists
+// directories and refuses symlinks, unknown names and incomplete decks.
+func Deck(w http.ResponseWriter, r *http.Request) {
+	name, ok := strings.CutPrefix(r.URL.Path, "/help/deck/")
+	if name == "" {
+		name = "index.html"
+	}
+	kind, known := deckTypes[name]
+	dir := deckDir()
+	if !ok || !known || dir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	path := filepath.Join(dir, name)
+	f, err := os.Open(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	link, linkErr := os.Lstat(path)
+	if err != nil || linkErr != nil || !info.Mode().IsRegular() || !os.SameFile(info, link) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	// ServeContent answers byte ranges so the film can seek.
+	http.ServeContent(w, r, name, info.ModTime(), f)
 }
