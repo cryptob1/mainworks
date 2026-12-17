@@ -290,6 +290,21 @@ const assert = require('node:assert/strict')
     await page.fill('#query','GY-45')
     await page.locator('.ticket').getByText(/Snapshot /).click()
     await page.getByText('GY-45 · Archived').waitFor()
+    const qaWork={id:21,title:'Browser QA work',stage:'approved',candidate:'abc',updated_at:new Date().toISOString()}
+    const qaEvent={id:77,work_id:21,actor:'Validator',action:'passed',stage:'validation',revision:'abc',at:new Date().toISOString(),
+      qa_verdict:'pass',qa_reason:'Layout looks right',qa_files:['1.png','run.webm'],
+      interactive_qa:{qa_verdict:'pass',qa_reason:'Menu opens',qa_files:['interactive-1.png','interactive-2.png','interactive-run.webm','interactive-run.webm','interactive-9.png','../run.webm',null]}}
+    const qaState=r=>r.fulfill({json:{work:[qaWork],events:[qaEvent]}})
+    await page.route('**/api/state',qaState)
+    await page.goto(new URL('/factory?work=21#detail',process.env.MW_URL).href)
+    const verdictBox=page.locator('#detail .verdict').first()
+    await verdictBox.getByText('Browser QA · Passed').waitFor()
+    await verdictBox.getByText('QA agent · Passed').waitFor()
+    assert.deepEqual(await verdictBox.locator('a').evaluateAll(ns=>ns.map(a=>a.getAttribute('href'))),
+      ['/api/qa/77/1.png','/api/qa/77/run.webm','/api/qa/77/interactive-1.png','/api/qa/77/interactive-2.png','/api/qa/77/interactive-run.webm'])
+    assert.equal(await verdictBox.getByText('Watch recording ↗').count(),2)
+    assert.equal(await page.locator('#detail li a[href="/api/qa/77/interactive-run.webm"]').count(),1)
+    await page.unroute('**/api/state',qaState)
     await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:5,title:'Blocker',stage:'verifying'},{id:6,title:'Waiting',stage:'queued'}],queue:[{work_id:6,reason:'lane',blocker:5,blocker_stage:'verifying'}],events:[]}}))
     await page.goto(new URL('/factory?work=6',process.env.MW_URL).href)
     await page.locator('#detail .prompt').getByText(/Waiting for #5 · Testing/).waitFor()

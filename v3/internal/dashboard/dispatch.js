@@ -9,22 +9,28 @@ const assignedRole=owner=>owner==='Validator'?stageRole.validation:owner
 function evidenceKey(box,id){
  return (box.tagName==='LI'?'activity-':box.classList.contains('return-reason')?'reason-':'verdict-')+id
 }
+// Visual review and interactive Browser QA share one renderer.
+// Browser QA media keep their archived interactive- names in the API path.
 function qaEvidence(box,e){
- const verdict={pass:'Passed',fail:'Failed',blocked:'Needs more evidence'}[e.qa_verdict]
- if(verdict)box.append(el('b','QA agent · '+verdict))
- if(e.qa_reason)box.append(el('p',e.qa_reason))
- if(!e.qa_files?.length)return
+ qaResult(box,e.id,'QA agent',e,'')
+ if(e.interactive_qa)qaResult(box,e.id,'Browser QA',e.interactive_qa,'interactive-')
+}
+function qaResult(box,id,title,r,prefix){
+ const verdict={pass:'Passed',fail:'Failed',blocked:'Needs more evidence'}[r.qa_verdict]
+ if(verdict)box.append(el('b',title+' · '+verdict))
+ if(r.qa_reason)box.append(el('p',r.qa_reason))
  const links=el('div',null,'row')
- for(const name of e.qa_files){
-  if(!/^(?:[1-8]\.png|run\.webm)$/.test(name))continue
-  const a=el('a',name==='run.webm'?'Watch recording ↗':'Screenshot '+name[0]+' ↗')
-  a.href='/api/qa/'+e.id+'/'+name
+ for(const name of new Set(r.qa_files||[])){
+  const base=typeof name==='string'&&name.startsWith(prefix)?name.slice(prefix.length):''
+  if(!/^(?:[1-8]\.png|run\.webm)$/.test(base))continue
+  const a=el('a',base==='run.webm'?'Watch recording ↗':'Screenshot '+base[0]+' ↗')
+  a.href='/api/qa/'+id+'/'+name
   a.target='_blank'
   a.rel='noopener noreferrer'
-  a.dataset.focusKey=evidenceKey(box,e.id)+'-'+name
+  a.dataset.focusKey=evidenceKey(box,id)+'-'+name
   links.append(a)
  }
- box.append(links)
+ if(links.childElementCount)box.append(links)
 }
 const stageLabel=s=>s==='verifying'?'Testing':s.charAt(0).toUpperCase()+s.slice(1)
 // Describe the recorded snapshot. The Coordinator alone assigns work.

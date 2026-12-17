@@ -85,7 +85,7 @@ To check the reusable wrapper, run `node v3/tests/qa-interactive-wrapper.cjs`. T
 
 ## Find the evidence
 
-Open **Factory → Work**, select an item and open its QA results or activity. Each attempt has its own screenshot links and, if recorded, a **Watch recording** link. The event keeps the verdict and the reason. The video includes the browser journey, not the time spent building or running unrelated tests.
+Open **Factory → Work**, select an item and open its QA results or activity. **Product → Quality** shows the same evidence under Validation history. Each attempt has its own screenshot links and, if recorded, a **Watch recording** link. Visual review appears as **QA agent** and interactive QA as **Browser QA**, each with its own verdict, reason and media. Browser QA links keep the archived `interactive-` file names and the event ID. Only `1.png` to `8.png` and `run.webm` are linked. The video includes the browser journey, not the time spent building or running unrelated tests.
 
 Configure the same private archive path on the runner and dashboard. Keep it stable across upgrades. The archive holds the media while the Ledger records its location. Back them up together. Removing a recording breaks its link. Mainworks does not expire it automatically.
 
