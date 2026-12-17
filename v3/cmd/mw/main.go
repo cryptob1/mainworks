@@ -137,35 +137,9 @@ func run(args []string) error {
 			}
 			return json.NewEncoder(os.Stdout).Encode(pending)
 		}
-		type status struct {
-			Roles  []string
-			Health *runner.Account
-			Active []int64
-		}
-		pool := map[string]*status{}
-		for role, names := range map[string][]string{"Builder": p.BuilderAccounts, "Code Reviewer": p.ReviewAccounts} {
-			for _, name := range names {
-				if pool[name] == nil {
-					pool[name] = &status{}
-				}
-				pool[name].Roles = append(pool[name].Roles, role)
-			}
-		}
-		if p.Registry != "" {
-			accounts, err := p.Accounts()
-			if err != nil {
-				return err
-			}
-			for name, a := range accounts {
-				if entry := pool[name]; entry != nil {
-					entry.Health = &a
-				}
-			}
-		}
-		for _, w := range work {
-			if entry := pool[w.Account]; entry != nil && w.Expires != nil && w.Expires.After(time.Now()) {
-				entry.Active = append(entry.Active, w.ID)
-			}
+		pool, err := p.AgentPool(work, time.Now())
+		if err != nil {
+			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(pool)
 	case "state":
@@ -259,6 +233,14 @@ func run(args []string) error {
 		}
 		// Public header label and configured pool sizes only. Aliases and registry data stay in mw agents.
 		dashboard.RegisterAgents(m, dashboard.Agents{Name: dashboard.ProjectLabel(os.Getenv("MW_PROJECT_NAME"), p.Repo), Builders: len(p.BuilderAccounts), Reviewers: len(p.ReviewAccounts), Registry: p.Registry != ""})
+		// Agents tab: the mw agents aggregation reduced to sanitized rows for configured aliases.
+		dashboard.RegisterAgentList(m, func(ctx context.Context) (dashboard.AgentSnapshot, error) {
+			work, err := s.FollowUp(ctx)
+			if err != nil {
+				return dashboard.AgentSnapshot{}, err
+			}
+			return agentSnapshot(p, work, time.Now()), nil
+		})
 		m.HandleFunc("GET /help", guide.Page)
 		m.HandleFunc("GET /help/deck/", guide.Deck)
 		m.HandleFunc("GET /map", guide.Page)

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProjectLabel(t *testing.T) {
@@ -67,14 +69,20 @@ func TestAgentsMarkup(t *testing.T) {
 	rec := httptest.NewRecorder()
 	m.ServeHTTP(rec, httptest.NewRequest("GET", "/agents.js", nil))
 	script := rec.Body.String()
-	for _, want := range []string{"/api/project", "showModal", "BuilderAccounts", "ReviewAccounts", "'Registry'", "mw agents", "mw attention", "/api/version", "engine-version", "updated_source", "'Updated '", "'Binary date '", "'Update unknown'", ".brand-line", ".brand-text"} {
+	for _, want := range []string{"/api/project", "/factory?tab=agents", "aria-current", "/api/version", "engine-version", "updated_source", "'Updated '", "'Binary date '", "'Update unknown'", ".brand-line", ".brand-text"} {
 		if rec.Code != http.StatusOK || !strings.Contains(script, want) {
 			t.Fatal("agents.js lacks", want)
 		}
 	}
-	for _, banned := range []string{"innerHTML", "POST", "method:", "localStorage"} {
+	for _, banned := range []string{"innerHTML", "POST", "method:", "localStorage", "showModal", "dialog", "/api/agents"} {
 		if strings.Contains(script, banned) {
 			t.Fatal("agents.js uses", banned)
+		}
+	}
+	// The header link and the Factory tab are the only Agents view.
+	for _, want := range []string{`<a id="agents-tab" href="/factory?tab=agents">Agents</a>`, "'/api/agents'", "<code>BuilderAccounts</code>", "<code>ReviewAccounts</code>", "<code>mw agents</code>", "<code>mw attention</code>"} {
+		if !bytes.Contains(factory, []byte(want)) {
+			t.Fatal("factory lacks", want)
 		}
 	}
 	guide, err := os.ReadFile("../guide/page.html")
@@ -92,5 +100,112 @@ func TestAgentsMarkup(t *testing.T) {
 	}
 	if bytes.Contains(archiveHTML, []byte("<small>V3</small>")) {
 		t.Fatal("archive keeps a static version tag")
+	}
+}
+
+// Exhausted, stale, missing, ineligible and busy records map to fixed words.
+// Private aliases become positional labels and unknown roles are dropped.
+func TestAgentRows(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	fresh, stale := now.Add(time.Hour), now.Add(-time.Minute)
+	health := func(state string, slots int, until time.Time) *AgentHealth {
+		return &AgentHealth{State: state, Slots: slots, ValidUntil: until}
+	}
+	drained := health("available", 2, fresh)
+	drained.Exhausted = true
+	refused := health("available", 2, fresh)
+	refused.Ineligible = true
+	snap := AgentSnapshot{Registry: true, HealthOK: true, Agents: []AgentInput{
+		{Alias: "blue", Roles: []string{"Builder"}, Health: health("exhausted", 1, fresh)},
+		{Alias: "teal", Roles: []string{"Code Reviewer"}, Health: drained},
+		{Alias: "green", Roles: []string{"Builder", "Code Reviewer"}, Health: health("available", 1, fresh), Active: []int64{9}},
+		{Alias: "gold", Roles: []string{"Code Reviewer"}, Health: health("available", 2, stale)},
+		{Alias: "ops@example.com", Roles: []string{"Builder", "Owner"}},
+		{Alias: "rose", Roles: []string{"Builder"}, Health: health("disabled", 1, fresh)},
+		{Alias: "mint", Roles: []string{"Builder"}, Health: health("available", 3, fresh), Active: []int64{12, 4}},
+		{Alias: "/srv/logins/build", Roles: []string{"Builder"}, Health: health("exhausted", 1, stale)},
+		{Alias: "3f9a1c22d4e5b6a7c8d9", Roles: []string{"Builder"}},
+		{Alias: "sky", Roles: []string{"Code Reviewer"}, Health: refused},
+	}}
+	rows := AgentRows(snap, now)
+	want := []string{"blue Exhausted", "teal Exhausted", "green Busy", "gold Unknown", "Agent 5 Unknown", "rose Unavailable", "mint Available", "Agent 8 Unknown", "Agent 9 Unknown", "sky Unavailable"}
+	if len(rows) != len(want) {
+		t.Fatal(rows)
+	}
+	for i, r := range rows {
+		if got := r.Alias + " " + r.Status; got != want[i] {
+			t.Errorf("row %d = %q, want %q", i, got, want[i])
+		}
+	}
+	if r := rows[3]; r.Reason != "Health record expired" || r.Slots != nil || r.ValidUntil == nil || !r.ValidUntil.Equal(stale) {
+		t.Fatal("stale health", r)
+	}
+	if r := rows[4]; r.Reason != "No health record" || !reflect.DeepEqual(r.Roles, []string{"Builder"}) || r.ValidUntil != nil {
+		t.Fatal("missing health", r)
+	}
+	if r := rows[6]; !reflect.DeepEqual(r.Active, []int64{4, 12}) || r.Occupied != 2 || r.Slots == nil || *r.Slots != 3 {
+		t.Fatal("occupied slots", r)
+	}
+	if r := rows[7]; r.Reason != "Health record expired" {
+		t.Fatal("stale exhaustion must read as unknown", r)
+	}
+	if r := rows[0]; r.Reason == "" || r.Slots == nil || *r.Slots != 1 || len(r.Active) != 0 {
+		t.Fatal("exhausted", r)
+	}
+	if r := rows[9]; r.Reason != "Not eligible for its role on this Coordinator" || r.Slots == nil || len(r.Active) != 0 {
+		t.Fatal("ineligible", r)
+	}
+	snap.HealthOK = false
+	for _, r := range AgentRows(snap, now) {
+		if r.Status != "Unknown" || r.Reason != "Health registry unreadable" {
+			t.Fatal("unreadable registry", r)
+		}
+	}
+	snap.Registry, snap.HealthOK = false, true
+	if r := AgentRows(snap, now)[0]; r.Status != "Unknown" || r.Reason != "No shared registry configured" {
+		t.Fatal("static pool", r)
+	}
+}
+
+// The endpoint publishes only the row fields and never caches.
+func TestAgentListAPI(t *testing.T) {
+	m := http.NewServeMux()
+	fail := false
+	RegisterAgentList(m, func(ctx context.Context) (AgentSnapshot, error) {
+		if fail {
+			return AgentSnapshot{}, context.DeadlineExceeded
+		}
+		return AgentSnapshot{Registry: true, HealthOK: true, Agents: []AgentInput{
+			{Alias: "ops@example.com", Roles: []string{"Builder"}, Health: &AgentHealth{State: "exhausted", Slots: 1, ValidUntil: time.Now().Add(time.Hour)}, Active: []int64{3}},
+		}}, nil
+	})
+	rec := httptest.NewRecorder()
+	m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/agents", nil))
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(rec.Body.String(), "example") {
+		t.Fatal(err, rec.Body.String())
+	}
+	if len(got) != 4 || got["registry"] != true || got["health_readable"] != true {
+		t.Fatal(got)
+	}
+	rows, _ := got["agents"].([]any)
+	if len(rows) != 1 {
+		t.Fatal(got)
+	}
+	row, _ := rows[0].(map[string]any)
+	allowed := map[string]bool{"alias": true, "roles": true, "status": true, "reason": true, "slots": true, "occupied": true, "active": true, "valid_until": true}
+	for key := range row {
+		if !allowed[key] {
+			t.Fatal("unexpected field", key)
+		}
+	}
+	if row["alias"] != "Agent 1" || row["status"] != "Exhausted" {
+		t.Fatal(row)
+	}
+	fail = true
+	rec = httptest.NewRecorder()
+	m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/agents", nil))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal(rec.Code)
 	}
 }

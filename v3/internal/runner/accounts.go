@@ -38,6 +38,62 @@ func (p Project) Accounts() (map[string]Account, error) {
 	return accounts, nil
 }
 
+// AgentStatus is one configured alias as mw agents reports it.
+type AgentStatus struct {
+	Roles  []string
+	Health *Account
+	Active []int64
+}
+
+// AgentAliases lists the configured aliases in pool order, Builders first.
+func (p Project) AgentAliases() []string {
+	var names []string
+	for _, name := range slices.Concat(p.BuilderAccounts, p.ReviewAccounts) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// AgentPool is the mw agents aggregation: configured roles, registry health
+// and unexpired assignments per alias. Registry entries for other aliases are
+// ignored. On a registry error the pool is still returned without health.
+func (p Project) AgentPool(work []ledger.Work, now time.Time) (map[string]*AgentStatus, error) {
+	pool := map[string]*AgentStatus{}
+	for _, group := range []struct {
+		role  string
+		names []string
+	}{{"Builder", p.BuilderAccounts}, {"Code Reviewer", p.ReviewAccounts}} {
+		for _, name := range group.names {
+			if pool[name] == nil {
+				pool[name] = &AgentStatus{}
+			}
+			if !slices.Contains(pool[name].Roles, group.role) {
+				pool[name].Roles = append(pool[name].Roles, group.role)
+			}
+		}
+	}
+	var err error
+	if p.Registry != "" {
+		var accounts map[string]Account
+		if accounts, err = p.Accounts(); err == nil {
+			for name, a := range accounts {
+				if entry := pool[name]; entry != nil {
+					health := a
+					entry.Health = &health
+				}
+			}
+		}
+	}
+	for _, w := range work {
+		if entry := pool[w.Account]; entry != nil && w.Expires != nil && w.Expires.After(now) {
+			entry.Active = append(entry.Active, w.ID)
+		}
+	}
+	return pool, err
+}
+
 type reservation struct {
 	*os.File
 	snapshot Account
@@ -130,6 +186,13 @@ func (p Project) stillEligible(name string, snapshot Account) bool {
 func (a Account) available() bool {
 	return a.State == "available" && a.Slots > 0 && time.Now().Before(a.ValidUntil) &&
 		(a.Remaining == nil || *a.Remaining > 0) && a.validBudget()
+}
+
+// Admits reports whether dispatch would consider this record for role
+// ("worker" or "reviewer") on host, apart from state, slots, expiry and
+// credit. The dashboard uses it to report Unavailable without details.
+func (a Account) Admits(role, host string) bool {
+	return slices.Contains(a.Roles, role) && a.Host != "" && a.Host == host && a.validBudget()
 }
 
 // Scan past the current limit because older reservations survive a reduction.

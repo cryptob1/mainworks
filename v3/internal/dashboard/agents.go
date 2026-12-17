@@ -1,16 +1,19 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Agents is the public summary behind the shared header. Counts describe the
-// project file, not availability. Aliases, registry paths and health records
-// stay with the private mw agents and mw attention commands.
+// project file, not availability. The Factory Agents tab reads /api/agents.
 type Agents struct {
 	Name      string `json:"name"`
 	Builders  int    `json:"builders"`
@@ -59,6 +62,134 @@ func RegisterAgents(m *http.ServeMux, a Agents) {
 	a.Builders, a.Reviewers = max(a.Builders, 0), max(a.Reviewers, 0)
 	body, _ := json.Marshal(a)
 	m.HandleFunc("GET /api/project", func(w http.ResponseWriter, r *http.Request) {
+		write(w, "application/json", body)
+	})
+}
+
+// AgentHealth is the part of a registry record the Agents tab may use. The
+// caller reduces any credit balance to Exhausted and the host, role and
+// budget checks of dispatch to Ineligible. Hosts, spending limits, balances,
+// registry paths and provider responses never reach this package.
+type AgentHealth struct {
+	State      string
+	Slots      int
+	Exhausted  bool
+	Ineligible bool
+	ValidUntil time.Time
+}
+
+// AgentInput is one configured alias from the mw agents aggregation.
+type AgentInput struct {
+	Alias  string
+	Roles  []string
+	Health *AgentHealth
+	Active []int64
+}
+
+// AgentSnapshot lists this project's configured aliases in pool order.
+type AgentSnapshot struct {
+	Agents   []AgentInput
+	Registry bool
+	HealthOK bool
+}
+
+// AgentRow is the public projection of one alias. Status is one of
+// Available, Busy, Exhausted, Unavailable or Unknown.
+type AgentRow struct {
+	Alias      string     `json:"alias"`
+	Roles      []string   `json:"roles"`
+	Status     string     `json:"status"`
+	Reason     string     `json:"reason"`
+	Slots      *int       `json:"slots,omitempty"`
+	Occupied   int        `json:"occupied"`
+	Active     []int64    `json:"active"`
+	ValidUntil *time.Time `json:"valid_until,omitempty"`
+}
+
+// Short plain aliases only. Emails, hosts, paths and tokens fail this test.
+var shortAlias = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,22}[A-Za-z0-9])?$`)
+
+func publicAlias(alias string, n int) string {
+	if shortAlias.MatchString(alias) && !opaqueLabel.MatchString(alias) {
+		return alias
+	}
+	return "Agent " + strconv.Itoa(n)
+}
+
+// AgentRows derives each status from fixed rules. A missing, expired or
+// unreadable health record is Unknown. Occupied slots and active work
+// count this project's unexpired assignments only.
+func AgentRows(snap AgentSnapshot, now time.Time) []AgentRow {
+	missing := "No health record"
+	switch {
+	case !snap.Registry:
+		missing = "No shared registry configured"
+	case !snap.HealthOK:
+		missing = "Health registry unreadable"
+	}
+	rows := make([]AgentRow, 0, len(snap.Agents))
+	for i, a := range snap.Agents {
+		active := append([]int64{}, a.Active...)
+		slices.Sort(active)
+		row := AgentRow{Alias: publicAlias(a.Alias, i+1), Roles: []string{}, Occupied: len(active), Active: active}
+		for _, role := range a.Roles {
+			if (role == "Builder" || role == "Code Reviewer") && !slices.Contains(row.Roles, role) {
+				row.Roles = append(row.Roles, role)
+			}
+		}
+		h := a.Health
+		if !snap.Registry || !snap.HealthOK {
+			h = nil
+		}
+		switch {
+		case h == nil:
+			row.Status, row.Reason = "Unknown", missing
+		case !now.Before(h.ValidUntil):
+			row.Status, row.Reason = "Unknown", "Health record expired"
+		case h.Exhausted || h.State == "exhausted":
+			row.Status, row.Reason = "Exhausted", "Credit used up. Waiting for a fresh observation."
+		case h.Ineligible:
+			row.Status, row.Reason = "Unavailable", "Not eligible for its role on this Coordinator"
+		case h.State != "available" || h.Slots <= 0:
+			row.Status, row.Reason = "Unavailable", "Not accepting new work"
+		case row.Occupied >= h.Slots:
+			row.Status, row.Reason = "Busy", "Every slot in use by this project"
+		default:
+			row.Status, row.Reason = "Available", "Healthy with a free slot"
+		}
+		if h != nil && !h.ValidUntil.IsZero() {
+			until := h.ValidUntil.UTC().Truncate(time.Second)
+			row.ValidUntil = &until
+		}
+		if row.Status != "Unknown" {
+			slots := h.Slots
+			row.Slots = &slots
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// RegisterAgentList serves the Factory Agents tab. read reuses the mw agents
+// aggregation. Only sanitized rows for configured aliases leave the process.
+func RegisterAgentList(m *http.ServeMux, read func(context.Context) (AgentSnapshot, error)) {
+	m.HandleFunc("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
+		snap, err := read(r.Context())
+		var body []byte
+		if err == nil {
+			now := time.Now()
+			body, err = json.Marshal(struct {
+				CheckedAt      time.Time  `json:"checked_at"`
+				Registry       bool       `json:"registry"`
+				HealthReadable bool       `json:"health_readable"`
+				Agents         []AgentRow `json:"agents"`
+			}{now.UTC().Truncate(time.Second), snap.Registry, snap.Registry && snap.HealthOK, AgentRows(snap, now)})
+		}
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "Agent status unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		write(w, "application/json", body)
 	})
 }
