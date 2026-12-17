@@ -74,5 +74,5 @@ const read=()=>Object.fromEntries([
    console.log('Performance metrics passed at',width)
   }
  }finally{await browser.close()}
-// The browser harness runs this file, so it also exercises the interactive QA driver.
-})().then(()=>require('./qa-interactive.cjs'))
+// The browser harness runs this file, so it also exercises the interactive QA driver and then its wrapper.
+})().then(()=>require('./qa-interactive.cjs')).then(()=>require('./qa-interactive-wrapper.cjs'))
