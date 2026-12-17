@@ -34,6 +34,9 @@ var dispatch []byte
 //go:embed theme.js
 var themeScript []byte
 
+//go:embed agents.js
+var agentsScript []byte
+
 func Register(m *http.ServeMux, features template.HTML) {
 	product := bytes.Replace(reports, []byte("<!--project-features-->"), []byte(features), 1)
 	for _, path := range []string{"/product", "/product/architecture", "/product/quality", "/releases"} {
@@ -53,6 +56,7 @@ func Register(m *http.ServeMux, features template.HTML) {
 		})
 	}
 	m.HandleFunc("GET /theme.js", func(w http.ResponseWriter, r *http.Request) { write(w, "text/javascript", themeScript) })
+	m.HandleFunc("GET /agents.js", func(w http.ResponseWriter, r *http.Request) { write(w, "text/javascript", agentsScript) })
 	m.HandleFunc("GET /dashboard.css", func(w http.ResponseWriter, r *http.Request) {
 		write(w, "text/css", styles)
 	})

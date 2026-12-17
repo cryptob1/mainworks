@@ -19,7 +19,24 @@ function contrasts(selectors){
   return [[s,(Math.max(a,b)+.05)/(Math.min(a,b)+.05)]]
  })
 }
-const checked=['h1','p','header nav a','header nav a[aria-current]','.meta','small','button','.badge','.theme-toggle','mw-help button','mw-help span:not([hidden])']
+const checked=['h1','p','header nav a','header nav a[aria-current]','.meta','small','button','.badge','.theme-toggle','mw-help button','mw-help span:not([hidden])','#project-name','.agents-link']
+// Agent setup is a read-only dialog with configured pool sizes only.
+async function agentSetup(page,label){
+ const open=page.getByRole('button',{name:'Agents',exact:true})
+ await open.click()
+ const setup=page.getByRole('dialog',{name:'Agent setup'})
+ await setup.locator('dl').waitFor()
+ const text=await setup.innerText()
+ for(const want of ['BuilderAccounts','ReviewAccounts','Registry','mw agents','mw attention'])assert(text.includes(want),label+' '+want)
+ assert.equal(await setup.locator('input,select,textarea,form,a[href]').count(),0,label+' read only')
+ assert.deepEqual(await setup.locator('button').allInnerTexts(),['Close'])
+ for(const [selector,ratio] of await page.evaluate(contrasts,['#agent-setup h2','#agent-setup p','#agent-setup dt','#agent-setup dd','#agent-setup code','#agent-setup button']))assert(ratio>=4.5,label+' '+selector+' contrast '+ratio.toFixed(2))
+ assert(await setup.evaluate(n=>{const r=n.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&n.scrollWidth<=n.clientWidth}),label+' fits')
+ await page.keyboard.press('Escape')
+ await setup.waitFor({state:'hidden'})
+ assert(await open.evaluate(n=>n===document.activeElement),label+' focus returns')
+ return text
+}
 // Status paragraphs (warnings, prompts, notes) keep their own colors in both themes.
 function tones(classes){
  const main=document.querySelector('main'),vars={warn:'--b',prompt:'--a',meta:'--muted',quiet:'--muted'}
@@ -60,6 +77,11 @@ function tones(classes){
     assert.equal(await page.evaluate(()=>themeAtBody),'light',path)
     assert.equal(await page.locator('header .theme-toggle').count(),1)
     assert.equal(await toggle.getAttribute('aria-pressed'),'true')
+    // Every route names the active project beside Mainworks and offers Agents.
+    const project=page.locator('header .brand #project-name')
+    await project.waitFor()
+    assert.match(await project.textContent(),/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u,path)
+    assert.equal(await page.getByRole('button',{name:'Agents',exact:true}).count(),1,path)
     const help=page.locator('mw-help button:visible').first()
     await help.waitFor()
     await help.focus()
@@ -68,6 +90,14 @@ function tones(classes){
     await page.keyboard.press('Escape')
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    }
+   // A fixed configuration shows counts. A label and pool sizes are all the page receives.
+   await page.route('**/api/project',r=>r.fulfill({json:{name:'Invoice Portal',builders:2,reviewers:1,registry:false}}))
+   await page.goto(url('lead'))
+   await page.locator('#project-name',{hasText:'Invoice Portal'}).waitFor()
+   const setup=await agentSetup(page,'light '+width)
+   for(const want of ['2 accounts configured','1 account configured','Not configured'])assert(setup.includes(want),want)
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'header fits at '+width)
+   await page.unroute('**/api/project')
    await page.route('**/api/state?overview',r=>r.fulfill({json:{work:[{stage:'queued',updated_at:new Date().toISOString()},{stage:'rework',updated_at:new Date().toISOString()}],paused:false}}))
    await page.goto(url('factory'))
    await page.locator('.station').first().waitFor()
@@ -85,6 +115,8 @@ function tones(classes){
    await toggle.waitFor()
    assert.equal(await page.evaluate(()=>themeAtBody),'dark')
    assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),'rgb(8, 14, 20)')
+   // The Agent setup view stays readable in the dark theme.
+   await agentSetup(page,'dark '+width)
    assert.deepEqual(errors,[])
    await context.close()
    // Blocked storage falls back to dark and still switches the open page.
