@@ -72,7 +72,7 @@ function drive(model, { video = false, stepMs } = {}) {
 }
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)))
 
-;(async () => {
+module.exports = (async () => {
   origin = await listen(preview)
   outside = await listen(tracker)
   try {

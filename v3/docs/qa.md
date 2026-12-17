@@ -81,6 +81,8 @@ The driver aborts browser requests to other origins, but the host network must e
 
 To check the driver, run `node v3/tests/qa-interactive.cjs`. It uses a local fixture and fake models, and it records a video. The offline browser harness runs this check after `v3/tests/metrics.cjs` with `CHROMIUM` set. That harness cannot nest user namespaces, so Chromium's own sandbox cannot start there. In that case the test confirms that the driver requests the sandbox. It then launches that browser without the sandbox and skips the video.
 
+To check the reusable wrapper, run `node v3/tests/qa-interactive-wrapper.cjs`. The offline browser harness runs it after the driver test. See [Use the reusable wrapper](#use-the-reusable-wrapper).
+
 ## Find the evidence
 
 Open **Factory → Work**, select an item and open its QA results or activity. Each attempt has its own screenshot links and, if recorded, a **Watch recording** link. The event keeps the verdict and the reason. The video includes the browser journey, not the time spent building or running unrelated tests.
@@ -116,19 +118,47 @@ Mainworks starts the wrapper directly, without a shell, with a fixed `PATH` and 
 - `MW_OBSERVED_REVISION` receives the revision the isolated preview reported.
 - `MW_QA_RESULT` receives `{"revision":"<MW_REVISION>","verdict":"pass|fail|blocked","reason":"..."}`. The reason is required and limited to 4 KiB.
 
-The wrapper starts the isolated candidate, runs `qa-interactive.cjs` against it with the approved model and dedicated account, and stops the preview. Keep the browser limited to the preview address and use synthetic records. Adapt this sketch to the installed preview launcher:
+The wrapper starts the isolated candidate, runs `qa-interactive.cjs` against it with the approved model and dedicated account, writes the result and always stops the preview. Mainworks ships [qa-interactive-wrapper.cjs](../scripts/qa-interactive-wrapper.cjs) for this. A custom wrapper must meet the same contract.
+
+### Use the reusable wrapper
+
+The wrapper starts the operator's preview launcher, runs the existing [qa-interactive.cjs](../scripts/qa-interactive.cjs) driver against the printed origin, writes `MW_QA_RESULT` and stops the preview on every exit path. It checks that the launcher, model and driver are absolute paths outside `MW_SCENARIO_TREE` and never runs a file from the candidate checkout itself. It forwards none of its own environment to the driver except `PLAYWRIGHT_BROWSERS_PATH` and `MW_QA_STEP_MS`, so credentials never reach the preview, browser or model. The Validator's checks are unchanged.
+
+Follow these steps on a new V3 installation. After an upgrade, repeat the first step and the test at the end.
+
+**Install the scripts.** Copy `qa-interactive.cjs` and `qa-interactive-wrapper.cjs` from the same release into `/opt/mainworks/qa`, beside `qa-dashboard.cjs` and Playwright, and make both executable. Install Playwright's Chromium and FFmpeg into `/opt/mainworks/qa/browsers`. Replace both scripts together when you upgrade.
+
+**Provide a trusted test environment.** Write a preview launcher outside the candidate repository, for example `/opt/mainworks/qa/start-preview`. It receives only `PATH`, a private `HOME`, `MW_SCENARIO_TREE` and `MW_REVISION`. It must:
+
+- start the checkout inside a sandbox, such as a container or network namespace, with synthetic records and no production, deployment or provider credentials;
+- serve `/api/version` with the candidate revision;
+- print the loopback origin, such as `http://127.0.0.1:18080`, as its first line within the start limit;
+- keep running until stopped and leave nothing behind when its process group receives SIGTERM.
+
+The wrapper accepts only `http` or `https` origins on `localhost`, `127.0.0.0/8` or `[::1]`. It starts the launcher in its own process group and sends SIGTERM, then SIGKILL after five seconds. A preview that exits during the run blocks a pass.
+
+**Choose a cheap vision model.** Write the model executable, for example `/opt/mainworks/qa/explore`, with the protocol in [Explore interactively](#explore-interactively). A low-cost model with image input is enough, because each step sends one screenshot and a short list of controls. Use a dedicated, approved account. The driver runs the model with only `PATH`, so the executable reads its provider key from a file only it can read. Only this executable may reach the provider.
+
+**Create the operator wrapper.** Mainworks runs `InteractiveQA` without arguments, so fix the configuration in a small script:
 
 ```sh
 #!/bin/sh
-set -e
 export PLAYWRIGHT_BROWSERS_PATH=/opt/mainworks/qa/browsers
-origin=$(/opt/mainworks/qa/start-preview "$MW_SCENARIO_TREE")
-trap '/opt/mainworks/qa/stop-preview' EXIT
-/opt/mainworks/qa/qa-interactive.cjs "$origin" /opt/mainworks/qa/explore > verdict.json || true
-node -e 'const v=JSON.parse(require("fs").readFileSync("verdict.json"));process.stdout.write(JSON.stringify({revision:process.argv[1],verdict:v.verdict,reason:v.reason}))' "$MW_REVISION" > "$MW_QA_RESULT"
+exec /opt/mainworks/qa/qa-interactive-wrapper.cjs --launcher /opt/mainworks/qa/start-preview \
+  --model /opt/mainworks/qa/explore --path /
 ```
 
-`start-preview` stands for the operator's own launcher. It serves the checkout in an isolated preview with synthetic records and prints its origin. `explore` is the approved model executable described in [Explore interactively](#explore-interactively). It keeps the provider credentials in its own wrapper.
+`--launcher` and `--model` are required. `--path` is the first page on the preview and defaults to `/`. `--start-seconds` limits how long the launcher may take to print its origin and defaults to 120. `--driver` replaces the driver beside the wrapper and is meant for tests. Set `PLAYWRIGHT_BROWSERS_PATH`, because the driver runs with a private `HOME`. Then set `InteractiveQA` to this script, with `InteractivePaths` and `QAArchive`, once current work finishes.
+
+**Evidence and verdicts.** The wrapper always sets `MW_QA_VIDEO=1`, so the driver saves numbered screenshots and `run.webm` in `MW_QA_DIR`. It writes `{"revision":"<MW_REVISION>","verdict":...,"reason":...}` to `MW_QA_RESULT` and prints the same line to the private log. A pass stands only with `1.png`, a valid video, the assigned revision in `MW_OBSERVED_REVISION` and a running preview. Otherwise it becomes blocked and names the missing evidence. A model error, timeout, driver failure, invalid origin or slow launcher is blocked too. On SIGTERM, SIGINT or SIGHUP the wrapper kills the preview, the driver and every process they started, and records a blocked verdict. SIGKILL cannot be intercepted, so before starting the preview the wrapper starts a small cleanup guard in its own process group, connected to the wrapper by a pipe. If the wrapper dies without finishing, for example when the Validator's time limit kills its process group, the pipe closes and the guard kills the preview and driver groups and every descendant, including Chromium and model calls in their own groups, then removes the scratch directory. The guard finds descendants through `/proc`.
+
+**Protect the media.** Create `QAArchive` with mode 0700 and configure the same path on the runner and the dashboard. The operator dashboard serves the files privately without caching. Set `MW_SHARE_QA=1` only if every viewer of the shared dashboard may see the screenshots and recordings.
+
+**Replay from Work.** Open **Factory → Work**, select the item and open its QA results. Each attempt links its screenshots and recording, stored as `interactive-1.png` onward and `interactive-run.webm`. The recording replays the browser journey from the first page to the verdict.
+
+**Handle human attention.** A blocked verdict, missing evidence or a wrapper failure stops the item with **Needs human attention**. Follow [Recover after human attention](#recover-after-human-attention). For example, a missing video usually means FFmpeg or `PLAYWRIGHT_BROWSERS_PATH` is wrong. Fix the installation, not the candidate, then run `mw qa-retry`.
+
+**Test the installation.** Run `node v3/tests/qa-interactive-wrapper.cjs`. Fixture launchers and drivers check a pass, missing video, a model error, a defect, a stale revision, a driver crash, a non-loopback origin, a silent launcher, a launcher in the checkout, a missing result path, a run interrupted with SIGTERM and a wrapper killed with SIGKILL. The test confirms that every preview and driver process stops, including a helper the driver started in its own process group, and that the scratch directory is removed. The offline browser harness runs this test after `v3/tests/qa-interactive.cjs`. With Playwright's Chromium installed and `CHROMIUM` unset, the test also runs the real driver against a fixture preview and checks the screenshots and video.
 
 ### Outcomes
 
