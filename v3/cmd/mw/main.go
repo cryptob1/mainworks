@@ -27,7 +27,7 @@ func main() {
 	}
 }
 func run(args []string) error {
-	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | pause | resume | drain | loop | step ID | run ID | agents | attention | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | version")
+	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | pause | resume | drain | loop | step ID | run ID | agents | attention | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | qa-setup | version")
 	if len(args) == 0 {
 		return usage
 	}
@@ -53,6 +53,12 @@ func run(args []string) error {
 		return archive(args[1:])
 	case "version":
 		return writeVersion(os.Stdout, args[1:])
+	case "qa-setup":
+		// Read-only readiness report. No database, wrapper or model is started.
+		if len(args) != 1 {
+			return usage
+		}
+		return qaSetup(os.Stdout, os.Getenv("MW_PROJECT"), os.Getenv("MW_SHARE_QA"))
 	case "migrate":
 		if len(args) != 3 {
 			return usage

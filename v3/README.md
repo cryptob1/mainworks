@@ -27,6 +27,8 @@ Open http://127.0.0.1:18749/factory and select **Inspect work & replay**, then *
 
 Set MW_PROJECT to an operator-owned JSON file. Use an absolute bare Repo path with refs/heads/main, Seconds from 1 to 3600 and six nonempty shell commands. See demo/setup.py for an example. Keep the file outside the implementation checkout. The resolved bare repository path binds one history. A changed command configuration is rejected while work is outstanding. A path to an external script does not pin its contents. Freeze the scripts and toolchain for a run.
 
+Run `bin/mw qa-setup` after installing or upgrading to check browser QA readiness for the project in MW_PROJECT. It is read-only. See [Check readiness](docs/qa.md#check-readiness).
+
 For a publication rehearsal, optionally set `Remote` to a second trusted bare repository’s canonical absolute path or a dedicated test repository in the form `git@github.com:owner/repo.git`. Start with matching main branches and keep both paths stable. Use one coordinator mirror (`Repo`) per target. Omitting `Remote` preserves local behavior and the original policy key. Changing the target changes the policy.
 
 After Deploy reports the expected revision, the coordinator creates the lightweight `mw-<work ID>` tag on the configured target and then records it in the mirror. Retries can reuse the exact tag. A rejected or conflicting tag keeps the work pending at the deployment stage. Grant the coordinator tag creation rights and protect release tags against updates and deletion by other writers.

@@ -125,6 +125,8 @@ The probe checks the service executable and the revision returned by HTTP.
 Use a separate protected ScenarioProducer for required application checks.
 Keep the existing deployment and live gates enabled.
 
+After installing a new engine, run the active release link by its path to check browser QA readiness, for example `/srv/mainworks/release/current qa-setup` (or `./current qa-setup` from the release root). Run it as the service user with the project's environment file loaded. It is read-only and changes no policy or sharing setting. See [Check readiness](qa.md#check-readiness).
+
 ## Upgrade a paused legacy installation
 
 A transfer directory with a regular `./mw` and `./dashboard.env` run by the
