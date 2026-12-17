@@ -49,6 +49,12 @@ To share Test Runner jobs and deployments across compatible items, set `ReleaseS
 - mw operator is a separate loopback listener on port 18752. Run interactively. Use the temporary operator password printed at startup to visit /lead locally. Never persist that terminal output. Control access to the operating-system account. The private console can add a brief, pause and resume. It has no direct approval action.
 - mw inspect DIGEST opens the private archive browser on port 18751. Use it on the archive host only. It does not show live assignments or grant access to other snapshots.
 
+### Name the project and review agent setup
+
+Every dashboard page, including Help, shows the active project beside Mainworks. Set `MW_PROJECT_NAME` before starting `mw serve` or `mw operator` to choose a public display label such as `Invoice Portal`. Use up to 48 letters, digits, spaces, dots, hyphens or underscores, starting and ending with a letter or digit. Restart the process to change it. Without a valid label the dashboard uses the bare repository's folder name without `.git`, never its path. Generic or opaque names such as `repo`, `main` or a long hash show `Project` instead, as does anything with a path, URL, address or other punctuation. Dashboard readers see the label, so never use a private codename.
+
+Agents in the header opens a read-only Agent setup view. It shows how many aliases the project file lists in `BuilderAccounts` and `ReviewAccounts` and whether `Registry` is configured. These counts describe configuration, not availability. The dashboard never publishes aliases, registry paths or contents, health records, remotes, commands or credentials, and the view cannot change anything. On the Coordinator, run `mw agents` for aliases, health records and active work and `mw attention` for account waits and parked items. Keep that output private.
+
 ## 4. Upgrade this pilot
 
 Pause, drain before changing policy, confirm no outstanding jobs and save the private database, bare repository, recovery directory, configuration and prior binary. For older release commands, finish active work with the prior version before upgrading. Deploy and Live now have to read the active revision into the fresh file at MW_OBSERVED_REVISION using the serving endpoint or active copy. Simply echoing the requested revision defeats that check.

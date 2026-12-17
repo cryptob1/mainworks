@@ -238,6 +238,8 @@ func run(args []string) error {
 		if err := dashboard.RegisterProject(m, os.Getenv("MW_FEATURE_MAP"), os.Getenv("MW_CASE_ARCHIVE"), s.BoundRepo()); err != nil {
 			return err
 		}
+		// Public header label and configured pool sizes only. Aliases and registry data stay in mw agents.
+		dashboard.RegisterAgents(m, dashboard.Agents{Name: dashboard.ProjectLabel(os.Getenv("MW_PROJECT_NAME"), p.Repo), Builders: len(p.BuilderAccounts), Reviewers: len(p.ReviewAccounts), Registry: p.Registry != ""})
 		m.HandleFunc("GET /help", guide.Page)
 		m.HandleFunc("GET /help/deck/", guide.Deck)
 		m.HandleFunc("GET /map", guide.Page)
