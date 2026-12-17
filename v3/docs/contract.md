@@ -14,7 +14,7 @@ On the second attempt Alice received 200 and Bob received 403 with zero bytes. T
 | Validation | Validator tries the product interface | Approved | A failed scenario returns to rework |
 | Approved | Merge writer compares main with the tested base | Merged | A moved base discards the approval and queues another check |
 | Merged | Deployer publishes the landed revision and records a tag | Released | A failed deployment remains merged for retry |
-| Released | Validator probes the deployed revision | Live | Failure remains released with the reason visible |
+| Released | Validator probes the deployed revision | Live | Failure remains released with the reason visible. With `RepairLive` it returns to rework instead, and with `Rollback` as well the last fully verified release is restored once while the item is repaired |
 
 Building and Testing denote active work. The ledger keeps the original stage key `verifying` for Testing. See [Factory](factory.md) for the full stage list. A queued commit consumes no Builder session. A single command can run one assignment or continue through the sequence. The Coordinator can select work automatically by priority and readiness. Builders can work concurrently. One proposed merge at a time normally enters testing. Test jobs can run in isolated Docker containers on eligible SSH hosts.
 

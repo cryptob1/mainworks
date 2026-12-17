@@ -180,6 +180,7 @@ input,select,button{font:inherit;color:inherit;background:#13212a;border:1px sol
 {{else if .Arch}}
 <section class="hero"><h1>Mainworks architecture<mw-help label="How to read the architecture">Select a role or step to see what it does and how it recovers. The Coordinator records each handoff in the Ledger.</mw-help></h1>
 <p>Follow the stages on the <a href="/factory">Factory floor</a>. The engineer setting the goal acts as the Owner. Mainworks checks the app before merge and after deployment. Projects can add a QA agent to review screenshots at both stages.</p>
+{{if .Film}}<p class="meta"><a href="/help/deck/#architecture-film" target="_blank" rel="noopener">Watch the architecture film<span class="sr"> (opens in a new tab)</span> <span aria-hidden="true">↗</span></a></p>{{end}}
 </section>
 <div class="diagram">
 <div class="flow">

@@ -110,7 +110,7 @@ func TestDeckFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("no"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/help/deck/secret.txt", "/help/deck/assets/", "/help/deck/../page.go", "/help/deck/%2e%2e/page.go", "/help/deck/index.html/", "/help/deck/sub/index.html", "/help/index.html"} {
+	for _, path := range []string{"/help/deck/secret.txt", "/help/deck/assets/", "/help/deck/../page.go", "/help/deck/%2e%2e/page.go", "/help/deck/index.html/", "/help/deck/sub/index.html", "/help/index.html", "/help/deck/architecture.html", "/help/deck/architecture.mp4/"} {
 		if w := fetch(Deck, path); w.Code != http.StatusNotFound {
 			t.Fatal("served", path, w.Code)
 		}
@@ -150,5 +150,97 @@ func TestDeckRoute(t *testing.T) {
 	m.ServeHTTP(w, httptest.NewRequest("GET", "/help/deck", nil))
 	if (w.Code != http.StatusMovedPermanently && w.Code != http.StatusTemporaryRedirect) || w.Header().Get("Location") != "/help/deck/" {
 		t.Fatal("redirect", w.Code, w.Header().Get("Location"))
+	}
+}
+
+const filmLink = `href="/help/deck/#architecture-film"`
+
+func writeFilm(t *testing.T, dir string) {
+	t.Helper()
+	for name := range filmTypes {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("0123456789 "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// filmLinked checks that only the architecture page shows exactly one film link.
+func filmLinked(t *testing.T, want bool) {
+	t.Helper()
+	for _, path := range guidePaths {
+		n := strings.Count(fetch(Page, path).Body.String(), filmLink)
+		if expect := want && path == "/architecture"; (n == 1) != expect || n > 1 {
+			t.Fatalf("%s has %d film links, want %v", path, n, expect)
+		}
+	}
+}
+
+func TestArchitectureFilm(t *testing.T) {
+	dir := writeDeck(t)
+	filmLinked(t, false)
+	for name := range filmTypes {
+		if w := fetch(Deck, "/help/deck/"+name); w.Code != http.StatusNotFound {
+			t.Fatal("absent film served", name, w.Code)
+		}
+	}
+	if w := fetch(Deck, "/help/deck/"); w.Code != 200 {
+		t.Fatal("older deck without film", w.Code)
+	}
+	writeFilm(t, dir)
+	filmLinked(t, true)
+	for name, kind := range filmTypes {
+		w := fetch(Deck, "/help/deck/"+name)
+		if w.Code != 200 || w.Header().Get("Content-Type") != kind || w.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasSuffix(w.Body.String(), name) {
+			t.Fatal(name, w.Code, w.Header())
+		}
+	}
+	w := fetch(Deck, "/help/deck/architecture.mp4", "Range", "bytes=3-6")
+	if w.Code != http.StatusPartialContent || w.Body.String() != "3456" || !strings.HasPrefix(w.Header().Get("Content-Range"), "bytes 3-6/") {
+		t.Fatal("seek", w.Code, w.Body.String(), w.Header().Get("Content-Range"))
+	}
+	if err := os.Remove(filepath.Join(dir, "architecture.vtt")); err != nil {
+		t.Fatal(err)
+	}
+	filmLinked(t, false)
+	if w := fetch(Deck, "/help/deck/architecture.vtt"); w.Code != http.StatusNotFound {
+		t.Fatal("removed captions served", w.Code)
+	}
+	writeFilm(t, dir)
+	if err := os.Remove(filepath.Join(dir, "story.vtt")); err != nil {
+		t.Fatal(err)
+	}
+	filmLinked(t, false)
+	if w := fetch(Deck, "/help/deck/architecture.mp4"); w.Code != http.StatusNotFound {
+		t.Fatal("film served from incomplete deck", w.Code)
+	}
+}
+
+func TestArchitectureFilmSymlinks(t *testing.T) {
+	dir := writeDeck(t)
+	writeFilm(t, dir)
+	outside := filepath.Join(t.TempDir(), "outside.mp4")
+	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "architecture.mp4")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, path); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	filmLinked(t, false)
+	if w := fetch(Deck, "/help/deck/architecture.mp4", "Range", "bytes=0-2"); w.Code != http.StatusNotFound {
+		t.Fatal("symlinked film served", w.Code)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	filmLinked(t, false)
+	if w := fetch(Deck, "/help/deck/architecture.mp4"); w.Code != http.StatusNotFound {
+		t.Fatal("directory served as film", w.Code)
 	}
 }

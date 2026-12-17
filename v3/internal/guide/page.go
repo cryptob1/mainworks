@@ -29,10 +29,11 @@ func register() []feature {
 }
 func Page(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	arch, dir := r.URL.Path == "/architecture", deckDir()
 	page.Execute(w, struct {
-		Arch, Overview, Deck bool
-		Rows                 []feature
-	}{r.URL.Path == "/architecture", r.URL.Path == "/help", deckDir() != "", register()})
+		Arch, Overview, Deck, Film bool
+		Rows                       []feature
+	}{arch, r.URL.Path == "/help", dir != "", arch && film(dir), register()})
 }
 
 // deckTypes lists the only files served from MW_HELP_DECK and their types.
@@ -44,6 +45,28 @@ var deckTypes = map[string]string{
 	"story.vtt":      "text/vtt; charset=utf-8",
 	"story.txt":      "text/plain; charset=utf-8",
 	"Mainworks.pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+
+// filmTypes lists the optional architecture film files. Older decks omit them.
+var filmTypes = map[string]string{
+	"architecture.mp4": "video/mp4",
+	"architecture.vtt": "text/vtt; charset=utf-8",
+	"architecture.txt": "text/plain; charset=utf-8",
+}
+
+// film reports whether a complete deck directory also holds every film file
+// as a regular file.
+func film(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	for name := range filmTypes {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }
 
 // deckDir returns the configured slide deck directory only when it is an
@@ -73,6 +96,9 @@ func Deck(w http.ResponseWriter, r *http.Request) {
 		name = "index.html"
 	}
 	kind, known := deckTypes[name]
+	if !known {
+		kind, known = filmTypes[name]
+	}
 	dir := deckDir()
 	if !ok || !known || dir == "" {
 		http.NotFound(w, r)

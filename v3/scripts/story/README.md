@@ -41,6 +41,12 @@ The Mainworks dashboard can serve the built deck itself. Keep the web directory 
 MW_HELP_DECK="$PWD/web" mw serve
 ```
 
-The Help, Design decisions and Architecture pages then show a Slide deck link beside Overview. It opens `/help/deck/` in a new tab on the same port. The dashboard serves only index.html, manual.jpg, poster.jpg, story.mp4, story.vtt, story.txt and Mainworks.pptx from that directory, with byte ranges for video seeking. It never lists the directory and refuses symlinks and any other file name.
+The Help, Design decisions and Architecture pages then show a Slide deck link beside Overview. It opens `/help/deck/` in a new tab on the same port. The dashboard serves only index.html, manual.jpg, poster.jpg, story.mp4, story.vtt, story.txt and Mainworks.pptx from that directory, plus the optional architecture film files below, with byte ranges for video seeking. It never lists the directory and refuses symlinks and any other file name.
 
 If `MW_HELP_DECK` is unset, relative, a symlink, or missing any of the seven files as regular files, the link is hidden and `/help/deck/` returns 404.
+
+## Optional architecture film
+
+A complete deck can also hold architecture.mp4, architecture.vtt and architecture.txt. The HTML player and these media files are managed separately outside Git, and older decks without them keep working. The dashboard serves each film file that exists as a regular file, with the same symlink refusal, content types and byte ranges as the story film. Film files never make an incomplete deck available.
+
+When all three exist as regular files, the Mainworks architecture page shows one link to `/help/deck/#architecture-film` in a new tab, so index.html must provide that anchor. Help and Design decisions do not show it. A missing, symlinked or non-regular film file hides the link and that file returns 404.
