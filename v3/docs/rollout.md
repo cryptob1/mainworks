@@ -124,3 +124,9 @@ changes. Upgrading a dashboard never switches database ownership.
 The probe checks the service executable and the revision returned by HTTP.
 Use a separate protected ScenarioProducer for required application checks.
 Keep the existing deployment and live gates enabled.
+
+## Upgrade a paused legacy installation
+
+A transfer directory with a regular `./mw` and `./dashboard.env` run by the
+`mw3-prod-PROJECT` and `mw3-coordinator-PROJECT` user units does not use
+`mw-release`. Follow [Upgrade a paused V3 installation](upgrade.md) instead.
