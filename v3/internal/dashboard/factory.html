@@ -322,6 +322,7 @@ function age(s, end) {
 function returned(e){return e.stage==='rework'&&['failed','retry'].includes(e.action)}
 function explanation(e){
   if(e.summary)return e.summary
+  if(e.action==='attention')return 'Interactive QA needs human attention. Nothing was approved.'
   if(e.qa_reason)return ''
   if(e.action==='base-moved')return 'Main changed before merge. The proposed merge needs a fresh test run.'
   if(e.action==='retry')return recordedRole(e)+' could not finish this attempt. The private log contains the diagnostic.'
@@ -343,6 +344,9 @@ function screenshotThumb(src){
 }
 function evidenceLink(box,e){
   qaEvidence(box,e)
+  // Interactive QA keeps its own verdict and media beside any visual review.
+  const interactive=e.interactive_qa
+  if(interactive)qaEvidence(box,{...e,qa_files:interactive.qa_files||[],qa_verdict:interactive.qa_verdict||'',qa_reason:interactive.qa_reason||''})
   if(e.screenshot){
     if(e.screenshot.startsWith('/screenshots/'))box.append(screenshotThumb(e.screenshot))
     const a=el('a','View screenshot ↗')
@@ -351,7 +355,7 @@ function evidenceLink(box,e){
     a.target='_blank'
     a.rel='noopener noreferrer'
     box.append(a)
-  }else if(!e.qa_files?.length&&e.actor==='Validator'&&e.action==='passed')box.append(el('div','No screenshot shared for this run.','receipt-note'))
+  }else if(!e.qa_files?.length&&!e.interactive_qa?.qa_files?.length&&e.actor==='Validator'&&e.action==='passed')box.append(el('div','No screenshot shared for this run.','receipt-note'))
 }
 function observations(box,event){
   const receipt=event.evidence
@@ -375,7 +379,7 @@ function validation(panel,w,events){
       const state=w.note|| (latest.action==='assigned'?'Assigned':'Reassigned')
       panel.append(el('p',name+' · '+state+' · '+date(latest.at),'receipt-note'))
     }
-    const last=checks.findLast(e=>['passed','failed','retry'].includes(e.action))
+    const last=checks.findLast(e=>['passed','failed','retry','attention'].includes(e.action))
     if(!last){
       panel.append(el('p',name+' · No result recorded','receipt-note'))
       continue
@@ -386,13 +390,13 @@ function validation(panel,w,events){
       panel.append(el('p',name+' · Earlier revision only. See Activity.','receipt-note'))
       continue
     }
-    const outcome={passed:'Passed',failed:'Failed',retry:'Interrupted'}[last.action]||last.action
+    const outcome={passed:'Passed',failed:'Failed',retry:'Interrupted',attention:'Needs human attention'}[last.action]||last.action
     const box=el('div',null,last.action==='passed'?'verdict':'verdict warn')
     box.append(el('b',name+' · '+outcome),el('div',date(last.at),'meta'))
     observations(box,last)
     if(explanation(last))box.append(el('p',explanation(last)))
     evidenceLink(box,last)
-    if(!receipt&&!last.qa_verdict&&last.action==='passed')box.append(el('p','No individual observations recorded.','receipt-note'))
+    if(!receipt&&!last.qa_verdict&&!last.interactive_qa&&last.action==='passed')box.append(el('p','No individual observations recorded.','receipt-note'))
     panel.append(box)
   }
 }
@@ -428,6 +432,7 @@ function showDetails(w, history) {
   }
   panel.append(el('span','#'+w.id+' · '+label(w.stage),'badge '+w.stage),el('h2',w.title),
     el('p',w.note||(w.owner?'Assigned to '+assignedRole(w.owner)+'.':prompts[w.stage]),'prompt'));
+  if(w.attention)panel.append(el('div','Needs human attention · '+w.attention,'copy reason'))
   const lastReturn=history.findLast(returned)
   if(lastReturn){
     const reason=el('div',null,'return-reason')

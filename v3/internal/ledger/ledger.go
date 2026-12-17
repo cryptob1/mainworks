@@ -31,6 +31,7 @@ type Work struct {
 	Account      string   `json:"account,omitempty"`
 	Builders     []string `json:"builders,omitempty"`
 	Waiting      string   `json:"waiting,omitempty"`
+	Attention    string   `json:"attention,omitempty"`
 
 	Needs         []int64         `json:"needs,omitempty"`
 	Proofs        []string        `json:"proofs,omitempty"`
@@ -71,6 +72,7 @@ type Event struct {
 	Environment string    `json:"environment,omitempty"`
 	Revision    string    `json:"revision,omitempty"`
 	Evidence    *Evidence `json:"evidence,omitempty"`
+	Interactive *QARecord `json:"interactive_qa,omitempty"`
 	ID          int64     `json:"id"`
 	WorkID      int64     `json:"work_id"`
 	At          time.Time `json:"at"`
@@ -133,6 +135,8 @@ func (w Work) CheckEvidence(e *Evidence) error {
 
 type Result struct {
 	QA          *QARecord `json:"qa,omitempty"`
+	Interactive *QARecord `json:"qa_interactive,omitempty"`
+	Attention   string    `json:"attention,omitempty"`
 	QAPath      string    `json:"qa_path,omitempty"`
 	Observed    string    `json:"observed_revision,omitempty"`
 	Environment string    `json:"environment,omitempty"`
@@ -530,6 +534,20 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				return err
 			}
 			w.Group = ""
+		case "attention":
+			// Interactive QA could not decide. Hold the item for a person.
+			if w.Stage != "validation" || strings.TrimSpace(r.Attention) == "" {
+				return errors.New("unexpected attention")
+			}
+			w.Attention = r.Attention
+			// A shared candidate cannot merge while one member is held. Requeue
+			// the others, and run this item alone once a person resolves it.
+			if w.Group != "" {
+				if _, err = s.dissolve(ctx, tx, w, false, "Another member of the shared candidate needs human attention. Requeued for a fresh candidate."); err != nil {
+					return err
+				}
+				w.Stage, w.Candidate, w.Group, w.Isolated = "queued", "", "", true
+			}
 		case "isolate":
 			if w.Group == "" || w.Stage != "verifying" {
 				return errors.New("unexpected isolation")
@@ -582,7 +600,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT stamp FROM mw3_changes WHERE project=$1),'initial')", s.project).Scan(&stamp); err != nil {
 				return err
 			}
-			tag = fmt.Sprintf(`"summary-7-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
+			tag = fmt.Sprintf(`"summary-8-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
 			if known == tag {
 				return nil
 			}
@@ -615,7 +633,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		}
 		events := `SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 THEN '' ELSE detail END,
  CASE WHEN e.actor='Validator' AND e.action='passed' AND e.stage IN ('approved','live') THEN e.result->'evidence' END,
- coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb)
+ coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb),e.result->'qa_interactive'
  FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id WHERE w.project=$1 ORDER BY e.id`
 		if compact {
 			// The overview needs only the latest activity and the last verdict on each open item.
@@ -626,7 +644,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
  SELECT id FROM recent UNION
  SELECT (SELECT id FROM mw3_events WHERE work_id=w.id ORDER BY epoch DESC,id DESC LIMIT 1)
  FROM mw3_work w WHERE project=$1 AND body->>'stage'<>'live')
- SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb
+ SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb
  FROM wanted JOIN mw3_events e USING(id) ORDER BY e.id`
 		}
 		rows, err = tx.Query(ctx, events, s.project, shared)
@@ -636,11 +654,12 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		defer rows.Close()
 		for rows.Next() {
 			var e Event
-			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord); err != nil {
+			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive); err != nil {
 				return err
 			}
 			if shared && !s.ShareQA {
 				e.QARecord = QARecord{}
+				e.Interactive = nil
 			}
 			// Expose only required checks, never arbitrary producer fields. Empty
 			// values mean the result passed but its observation is private.
@@ -671,6 +690,6 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 func (s *Store) QAPath(ctx context.Context, id int64, name string) (string, error) {
 	var dir string
 	err := s.db.QueryRow(ctx, `SELECT e.result->>'qa_path' FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
- WHERE w.project=$1 AND e.id=$2 AND (e.result->'qa'->'qa_files') ? $3`, s.project, id, name).Scan(&dir)
+ WHERE w.project=$1 AND e.id=$2 AND ((e.result->'qa'->'qa_files') ? $3 OR (e.result->'qa_interactive'->'qa_files') ? $3)`, s.project, id, name).Scan(&dir)
 	return dir, err
 }
