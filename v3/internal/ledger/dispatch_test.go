@@ -400,3 +400,63 @@ func TestRehearsalOrigin(t *testing.T) {
 		t.Fatal("ordinary plan reused rehearsal")
 	}
 }
+
+func TestQueueReasons(t *testing.T) {
+	url := os.Getenv("MW_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires disposable database")
+	}
+	ctx := t.Context()
+	s, err := Open(ctx, url, rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ids, err := s.Plan(ctx, "goal", []Brief{{Title: "A", Criteria: "a"}, {Title: "B", Criteria: "b", Needs: &[]int{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{ids[0], ids[1], ids[0]} {
+		a, err := s.ClaimAutomatic(ctx, id, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.Finish(ctx, a, Result{Outcome: "passed", Head: "head", Candidate: "candidate", Base: "base"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reason := func(compact bool) QueueReason {
+		t.Helper()
+		st, _, err := s.Dashboard(ctx, compact, "")
+		if err != nil || len(st.Queue) != 1 || st.Queue[0].WorkID != ids[1] {
+			t.Fatal(st.Queue, err)
+		}
+		return st.Queue[0]
+	}
+	if q := reason(true); q.Reason != "lane" || q.Blocker != ids[0] || q.BlockerStage != "review" {
+		t.Fatal(q)
+	}
+	if err = s.Pause(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if q := reason(false); q.Reason != "paused" {
+		t.Fatal(q)
+	}
+	if err = s.Pause(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Preview(ctx, ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Waiting = "No independent reviewer available"
+	if _, err = s.ClaimReserved(ctx, w, time.Minute, true); !errors.Is(err, ErrBusy) {
+		t.Fatal(err)
+	}
+	if q := reason(true); q.Reason != "next" || q.Blocker != 0 {
+		t.Fatal(q)
+	}
+	if id, err := s.Next(ctx, ids[0]); err != nil || id != ids[1] {
+		t.Fatal(id, err)
+	}
+}

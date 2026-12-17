@@ -59,6 +59,8 @@ aside h2{font-size:18px;margin:3px 0 4px}
 .station.busy .key{color:var(--signal)}
 .readout{display:flex;align-items:center;flex-wrap:wrap;gap:10px 24px;padding-top:14px;border-top:1px solid var(--line);color:#bdd0da;font-size:14px}
 .readout a{margin-left:auto}
+#queue-why{flex:1 1 100%;font-size:14px;margin:0;overflow-wrap:anywhere}
+#queue-why a{margin-left:0}
 #rework{font:14px var(--mono)}
 .machines-head{margin-bottom:14px;gap:8px}
 @media(max-width:1080px){
@@ -195,7 +197,7 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
   <button class="output" data-stage="live">Live <b id="live">—</b></button>
  </div>
  <div id="flow" class="metrics"></div>
- <div class="readout"><span id="job">Reading pipeline…</span><button id="rework" data-stage="rework"></button><button id="inspect" aria-controls="inspector" aria-expanded="false">Inspect work &amp; replay</button></div>
+ <div class="readout"><span id="job">Reading pipeline…</span><button id="rework" data-stage="rework"></button><button id="inspect" aria-controls="inspector" aria-expanded="false">Inspect work &amp; replay</button><p id="queue-why" hidden></p></div>
 <div id="inspector" tabindex="-1" hidden>
  <p id="warning" role="alert" hidden></p>
  <div class="timeline"><strong id="mode"></strong>
@@ -290,6 +292,30 @@ function delivery(s){
  }
  $('job').textContent=notes.join(' · ')
  $('job').classList.toggle('warn',!!(s.paused||counts.queued||counts.held))
+ whyQueued(s,counts.queued||0)
+}
+// Summarize the ledger's queue reasons beside the count. Replay passes null.
+function whyQueued(s,queued){
+ const box=$('queue-why')
+ box.hidden=!queued||s.queue===null
+ if(box.hidden)return box.replaceChildren()
+ const byID=new Map((s.queue||[]).map(q=>[q.work_id,q]))
+ const lane=(s.queue||[]).find(q=>q.reason==='lane')
+ const nodes=[]
+ if(lane){
+  const link=el('a','#'+lane.blocker+' · '+stageLabel(lane.blocker_stage||''))
+  link.href='/factory?work='+lane.blocker+'#detail'
+  nodes.push('Tests wait for ',link,'. Each test must use the latest main, so the next starts after it merges or returns for rework.')
+ }
+ const counts={}
+ for(const w of s.work)if(w.stage==='queued'){
+  const reason=byID.get(w.id)?.reason||(s.paused?'paused':'unknown')
+  if(reason!=='lane')counts[reason]=(counts[reason]||0)+1
+ }
+ const words={paused:'paused until assignments resume',parked:'auto-parked',attention:'need human attention',retry:'waiting for a delayed retry',dependency:'waiting for prerequisites',assigned:'assigned',next:'ready for the next Test Runner',unknown:'reason not reported'}
+ const rest=Object.entries(counts).map(([reason,n])=>n+' '+(words[reason]||words.unknown))
+ if(rest.length)nodes.push((nodes.length?' ':'')+rest.join(' · ')+'.')
+ box.replaceChildren(...nodes)
 }
 let paused=false
 const pending=new Map()
@@ -311,7 +337,7 @@ async function sample(path,show,unavailable){
  }
 }
 
-let work=[],events=[],projectPaused=false,cursor=null,timer=null
+let work=[],events=[],projectPaused=false,cursor=null,timer=null,queueState
 let deliveryBack='',tableView=false,lastHistory=0,selected=0,displayed=0,filter='',jump=false
 const full='/api/state',compact=full+'?overview'
 const prompts = {
@@ -457,6 +483,12 @@ function showDetails(w, history) {
   panel.append(el('span','#'+w.id+' · '+label(w.stage),'badge '+w.stage),el('h2',w.title),
     el('p',w.note||(w.owner?'Assigned to '+assignedRole(w.owner)+'.':prompts[w.stage]),'prompt'));
   if(w.attention)panel.append(el('div','Needs human attention · '+w.attention,'copy reason'))
+  if(cursor===null&&w.stage==='queued'&&w.blocker){
+    const blocking=el('a','Open blocking work #'+w.blocker+' →')
+    blocking.href=viewURL(w.blocker,'')
+    blocking.onclick=e=>{e.preventDefault();navigate(w.blocker,'')}
+    panel.append(blocking)
+  }
   const lastReturn=history.findLast(returned)
   if(lastReturn){
     const reason=el('div',null,'return-reason')
@@ -533,7 +565,7 @@ function inspectWork() {
       dot.animate([point(a),point(b)],{duration:440,easing:'ease-in-out'}).onfinish=()=>dot.remove()
     }
   }
-  delivery({work:visible,paused:!past&&projectPaused})
+  delivery({work:visible,paused:!past&&projectPaused,queue:past?null:queueState})
   if(past){
     const method=new URLSearchParams(location.search).has('event')?'replaceState':'pushState'
     window.history[method](null,'',viewURL(selected,filter))
@@ -860,7 +892,8 @@ function displayHistory(data){
  combineArchive()
  const archivedIDs=new Set(work.filter(w=>w.stage==='archived').map(w=>w.id))
  projectPaused=data.paused
- describeDispatch(work,projectPaused,Date.now())
+ queueState=data.queue
+ describeDispatch(work,projectPaused,Date.now(),queueState)
  events=(data.events||[]).filter(e=>!archivedIDs.has(e.work_id)).sort((a,b)=>stamp(a.at)-stamp(b.at)||a.id-b.id)
  for(const event of events)if(event.actor==='Verifier')event.actor='Test Runner'
  cursor=tableView?null:replayCursor()
@@ -959,6 +992,7 @@ function refresh(){
   $('rework').textContent=''
   $('job').textContent='Delivery history unavailable.'
   $('job').classList.add('warn')
+  $('queue-why').hidden=true
  })
  return pipeline
 }

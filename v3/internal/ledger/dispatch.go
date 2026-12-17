@@ -173,13 +173,15 @@ const eligible = ` FROM mw3_work w WHERE project=$1
 // A candidate approved against today's main expires when another lands.
 // Keep Builders parallel but avoid paying twice for speculative tests.
 // Delayed retries and parked reviews must not monopolize the queue.
-const automatic = ` AND (w.body->>'stage'<>'queued' OR NOT EXISTS
- (SELECT FROM mw3_work prev WHERE prev.project=w.project
- AND prev.body->>'stage' IN ('verifying','review','validation','approved')
+// holdsLane matches a candidate that keeps queued work from testing.
+const holdsLane = `prev.body->>'stage' IN ('verifying','review','validation','approved')
  AND coalesce(prev.body->>'waiting','')=''
  AND coalesce(prev.body->>'attention','')=''
  AND ` + progressing + `
- AND coalesce((prev.body->>'retry_at')::timestamptz,'-infinity')<=clock_timestamp()))
+ AND coalesce((prev.body->>'retry_at')::timestamptz,'-infinity')<=clock_timestamp()`
+const automatic = ` AND (w.body->>'stage'<>'queued' OR NOT EXISTS
+ (SELECT FROM mw3_work prev WHERE prev.project=w.project
+ AND ` + holdsLane + `))
  AND coalesce((body->>'failures')::int,0)<3
  AND coalesce((body->>'retries')::int,0)<3
  AND coalesce((body->>'recoveries')::int,0)<3
@@ -284,4 +286,91 @@ func (s *Store) LeadDecision(ctx context.Context, seen Work, retry bool) error {
 		}
 		return s.save(ctx, tx, w, "Lead", action, w.Stage, "", nil)
 	})
+}
+
+// QueueReason explains why a queued item has not started testing. The
+// ledger evaluates the same predicates the Coordinator uses to dispatch.
+type QueueReason struct {
+	WorkID       int64      `json:"work_id"`
+	Reason       string     `json:"reason"`
+	Blocker      int64      `json:"blocker,omitempty"`
+	BlockerStage string     `json:"blocker_stage,omitempty"`
+	RetryAt      *time.Time `json:"retry_at,omitempty"`
+	Needs        []int64    `json:"needs,omitempty"`
+}
+
+// queueReasons reports only recorded state. It never estimates a position or time.
+func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueReason, error) {
+	reasons := []QueueReason{}
+	if !slices.ContainsFunc(st.Work, func(w Work) bool { return w.Stage == "queued" }) {
+		return reasons, nil
+	}
+	ids := func(query string) (map[int64]bool, error) {
+		rows, err := tx.Query(ctx, query, s.project)
+		if err != nil {
+			return nil, err
+		}
+		found, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		set := map[int64]bool{}
+		for _, id := range found {
+			set[id] = true
+		}
+		return set, err
+	}
+	// Eligible ignores the test lane. Automatic adds it, exactly as Next does.
+	open, err := ids(`SELECT id` + eligible + ` AND body->>'stage'='queued'`)
+	if err != nil {
+		return nil, err
+	}
+	ready, err := ids(`SELECT id` + eligible + automatic + ` AND body->>'stage'='queued'`)
+	if err != nil {
+		return nil, err
+	}
+	var blocker int64
+	var blockerStage string
+	err = tx.QueryRow(ctx, `SELECT prev.id,prev.body->>'stage' FROM mw3_work prev WHERE prev.project=$1 AND `+holdsLane+` ORDER BY prev.id LIMIT 1`, s.project).Scan(&blocker, &blockerStage)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	var now time.Time
+	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		return nil, err
+	}
+	stages := map[int64]string{}
+	for _, w := range st.Work {
+		stages[w.ID] = w.Stage
+	}
+	for _, w := range st.Work {
+		if w.Stage != "queued" {
+			continue
+		}
+		r := QueueReason{WorkID: w.ID, Reason: "unknown"}
+		switch {
+		case st.Paused:
+			r.Reason = "paused"
+		case w.Parked():
+			r.Reason = "parked"
+		case w.Attention != "":
+			r.Reason = "attention"
+		case w.RetryAt != nil && w.RetryAt.After(now):
+			r.Reason, r.RetryAt = "retry", w.RetryAt
+		case w.Expires != nil && w.Expires.After(now):
+			r.Reason = "assigned"
+		case ready[w.ID]:
+			r.Reason = "next"
+		case open[w.ID] && blocker != 0:
+			r.Reason, r.Blocker, r.BlockerStage = "lane", blocker, blockerStage
+		case !open[w.ID]:
+			for _, id := range append(slices.Clone(w.Needs), w.After) {
+				if id != 0 && stages[id] != "live" && !slices.Contains(r.Needs, id) {
+					r.Needs = append(r.Needs, id)
+				}
+			}
+			if len(r.Needs) > 0 {
+				r.Reason = "dependency"
+			}
+		}
+		reasons = append(reasons, r)
+	}
+	return reasons, nil
 }

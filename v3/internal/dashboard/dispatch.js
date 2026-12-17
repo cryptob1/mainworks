@@ -29,15 +29,15 @@ function qaEvidence(box,e){
 const stageLabel=s=>s==='verifying'?'Testing':s.charAt(0).toUpperCase()+s.slice(1)
 // Describe the recorded snapshot. The Coordinator alone assigns work.
 // An expired lease can be recovered even if the last recorded owner is gone.
-function describeDispatch(work,paused,now){
+// Queued reasons come from the ledger's own dispatch predicates.
+function describeDispatch(work,paused,now,queue){
  const byID=new Map(work.map(w=>[w.id,w]))
- // Match the Coordinator's candidate and publication waits (ledger/dispatch.go).
+ const queued=new Map((queue||[]).map(q=>[q.work_id,q]))
+ // Match the Coordinator's publication waits (ledger/dispatch.go).
  const limits=w=>['failures','retries','recoveries'].filter(k=>w[k]>=3)
  const release=w=>['approved','merged','released'].includes(w.stage)
  const active=work.find(w=>release(w)&&Date.parse(w.expires)>now)
  const publishing=work.find(w=>['merged','released'].includes(w.stage)&&!limits(w).length)
- const candidate=work.find(w=>['verifying','review','validation','approved'].includes(w.stage)
-   &&!limits(w).length&&!(Date.parse(w.retry_at)>now))
  for(const w of work){
   w.needs??=[]
   if(w.after&&!w.needs.includes(w.after))w.needs.push(w.after)
@@ -45,6 +45,14 @@ function describeDispatch(work,paused,now){
   if(w.stage==='archived'||w.stage==='held'){
    w.wait=w.stage
    w.note=w.stage==='held'?'Migration hold · Review required before assignment.':'Archived'
+   continue
+  }
+  if(w.stage==='queued'){
+   // Without a ledger entry, a paused project still explains the wait.
+   const q=queued.get(w.id),why=queueReason(q??(paused?{reason:'paused'}:null),now)
+   w.wait=why.kind
+   w.note=why.text
+   w.blocker=q?.reason==='lane'?q.blocker:0
    continue
   }
   const unmet=w.needs.filter(id=>byID.get(id)?.stage!=='live')
@@ -68,11 +76,24 @@ function describeDispatch(work,paused,now){
   if(expired)wait('expired',assignedRole(w.owner)+' assignment expired.')
   if(unmet.length)wait('dependency','Waiting for live checks on #'+unmet.join(', #')+'.')
   if(Date.parse(w.retry_at)>now)wait('retry','Automatic retry eligible after '+new Date(w.retry_at).toLocaleString()+'.')
-  if(w.stage==='queued'&&candidate)wait('candidate','Waiting for candidate #'+candidate.id+' to finish before testing.')
   if(blocker)wait('release','Waiting for release #'+blocker.id+(expired?' before recovery.':' before proceeding.'))
   if(paused)wait('paused','New assignments paused for this project.')
   if(expired&&reasons.length===1)reasons.push('Awaiting recovery.')
   if(!reasons.length)w.wait='available'
   if(reasons.length)w.note=reasons.join(' ')
  }
+}
+// Wording for one ledger queue reason. Unknown reasons fall back to neutral text.
+function queueReason(q,now){
+ switch(q?.reason){
+ case 'lane':return {kind:'candidate',text:'Waiting for #'+q.blocker+' · '+stageLabel(q.blocker_stage||'')+'. Automatic tests must use the latest main, so Mainworks tests one candidate at a time. After #'+q.blocker+' merges or returns for rework, a Test Runner tests this item on the new main.'}
+ case 'paused':return {kind:'paused',text:'New assignments are paused for this project. Testing starts after assignments resume.'}
+ case 'parked':return {kind:'parked',text:'Auto-parked after repeated failures, retries or recoveries. Automatic testing waits for the Lead or an operator to authorize another attempt.'}
+ case 'attention':return {kind:'attention',text:'Needs human attention before testing. Testing can start once a person resolves it.'}
+ case 'retry':return {kind:'retry',text:Date.parse(q.retry_at)>now?'Delayed retry. Eligible for testing after '+new Date(q.retry_at).toLocaleString()+'.':'Retry delay ended. Waiting for the Coordinator to pick it up.'}
+ case 'dependency':return {kind:'dependency',text:'Waiting for #'+(q.needs||[]).join(', #')+' to pass its live check before testing.'}
+ case 'assigned':return {kind:'assigned',text:'A Test Runner holds this assignment.'}
+ case 'next':return {kind:'available',text:'Eligible now. The next free Test Runner tests it on the latest main. Compatible queued work can share that run when this project batches tests.'}
+ }
+ return {kind:'unknown',text:'Queued. Mainworks has not reported a specific reason.'}
 }

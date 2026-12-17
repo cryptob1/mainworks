@@ -82,10 +82,11 @@ type Event struct {
 	Detail      string    `json:"detail"`
 }
 type State struct {
-	QAEnabled bool    `json:"qa_enabled"`
-	Paused    bool    `json:"paused"`
-	Work      []Work  `json:"work"`
-	Events    []Event `json:"events"`
+	QAEnabled bool          `json:"qa_enabled"`
+	Paused    bool          `json:"paused"`
+	Work      []Work        `json:"work"`
+	Events    []Event       `json:"events"`
+	Queue     []QueueReason `json:"queue"`
 }
 
 type Store struct {
@@ -593,14 +594,14 @@ func (s *Store) Dashboard(ctx context.Context, compact bool, known string, publi
 
 func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string, public ...string) (State, string, error) {
 	var tag string
-	state := State{Work: []Work{}, Events: []Event{}}
+	state := State{Work: []Work{}, Events: []Event{}, Queue: []QueueReason{}}
 	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if shared {
 			var stamp string
 			if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT stamp FROM mw3_changes WHERE project=$1),'initial')", s.project).Scan(&stamp); err != nil {
 				return err
 			}
-			tag = fmt.Sprintf(`"summary-8-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
+			tag = fmt.Sprintf(`"summary-9-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
 			if known == tag {
 				return nil
 			}
@@ -623,6 +624,9 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			state.Work = append(state.Work, w)
 		}
 		if err = rows.Err(); err != nil {
+			return err
+		}
+		if state.Queue, err = s.queueReasons(ctx, tx, state); err != nil {
 			return err
 		}
 		required := make(map[int64][]string)

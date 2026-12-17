@@ -64,6 +64,17 @@ Work #7 has the full revision `4f2c9a1e07b3d5c6e8f9a0b1c2d3e4f5a6b7c8d9`. Both p
 
 Independent Builders can overlap. The automated path tests one integration at a time per repository. See [dispatch and recovery](operations.md) for worker counts and dependencies.
 
+### Why work is queued
+
+Beside the queued count, Delivery explains why queued items have not started testing. A queued item's details give the same reason. The ledger evaluates the Coordinator's own dispatch rules, so the page does not guess.
+
+- **Tests wait for #N** names the candidate in Testing, Review, Validation or Approved. Automatic tests must use the latest main, so Mainworks tests one candidate at a time. After that item merges or returns for rework, the next queued item is tested on the new main. Select the link to open it. A candidate waiting for an account or reviewer, needing human attention, delayed for a retry or auto-parked does not hold the lane.
+- **Paused**, **Auto-parked**, **Needs human attention**, **Waiting for a delayed retry** with its recorded retry time and **Waiting for prerequisites** mean the item itself cannot start yet. While the project is paused, both the summary and the item details say so.
+- **Ready for the next Test Runner** means it can start now. When the project batches tests, compatible queued items may share that run.
+- **Reason not reported** is a neutral fallback.
+
+The page shows no queue position, capacity or time estimate. The reason describes the present, so replay hides it. Freeze display keeps the last reason on screen.
+
 ## Finding current and archived work
 
 Open **Factory → Work**. Current items appear first. Use All work to narrow the list to current or archived items or an original stage. Selecting a dial or replaying events shows only the current pipeline. The date is the backup time. Search a key such as GY-42, a title or a goal. The filters combine. As in Product → Quality, choose 20, 40 or 80 rows per page and use Previous and Next to browse. Choose **No goal recorded** to find ungrouped work. V2 stages keep their original meanings. Done includes closed work, so use V3 Delivery to check current releases.
