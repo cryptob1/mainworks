@@ -233,7 +233,7 @@ func run(args []string) error {
 			w.Header().Set("Cache-Control", "no-store")
 			_ = writeVersion(w, []string{"--json"})
 		})
-		m.HandleFunc("GET /api/fleet", fleet.Handler(strings.Fields(os.Getenv("MW_FLEET"))))
+		m.HandleFunc("GET /api/fleet", fleet.Handler(fleet.Targets(os.LookupEnv)))
 		m.HandleFunc("GET /", dashboard.Page)
 		if err := dashboard.RegisterProject(m, os.Getenv("MW_FEATURE_MAP"), os.Getenv("MW_CASE_ARCHIVE"), s.BoundRepo()); err != nil {
 			return err

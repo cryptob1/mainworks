@@ -65,6 +65,17 @@ func parse(data string) (Sample, error) {
 	return s, nil
 }
 
+// Targets returns the trusted hosts to sample. Only an unset MW_FLEET
+// defaults to the control host. An empty or blank value turns telemetry off
+// and a configured list is used exactly, without adding local or discovering hosts.
+func Targets(lookup func(string) (string, bool)) []string {
+	value, set := lookup("MW_FLEET")
+	if !set {
+		return []string{"local"}
+	}
+	return strings.Fields(value)
+}
+
 // Share a short-lived sample between viewers. Never accept SSH targets from HTTP.
 func Handler(targets []string) http.HandlerFunc {
 	var mu sync.Mutex
