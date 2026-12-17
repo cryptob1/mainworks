@@ -67,7 +67,7 @@ func TestAgentsMarkup(t *testing.T) {
 	rec := httptest.NewRecorder()
 	m.ServeHTTP(rec, httptest.NewRequest("GET", "/agents.js", nil))
 	script := rec.Body.String()
-	for _, want := range []string{"/api/project", "showModal", "BuilderAccounts", "ReviewAccounts", "'Registry'", "mw agents", "mw attention"} {
+	for _, want := range []string{"/api/project", "showModal", "BuilderAccounts", "ReviewAccounts", "'Registry'", "mw agents", "mw attention", "/api/version", "engine-version", "updated_source", "'Updated '", "'Binary date '", "'Update unknown'", ".brand-line", ".brand-text"} {
 		if rec.Code != http.StatusOK || !strings.Contains(script, want) {
 			t.Fatal("agents.js lacks", want)
 		}
@@ -86,5 +86,11 @@ func TestAgentsMarkup(t *testing.T) {
 		if !bytes.Contains(head, []byte(`<script defer src="/agents.js"></script>`)) || bytes.Contains(page, []byte("MW_PROJECT_NAME")) {
 			t.Fatal(name, "lacks the shared header script")
 		}
+		if bytes.Contains(page, []byte("<small>V3</small>")) || !bytes.Contains(page, []byte(`<span class="brand-text"><span class="brand-line">Mainworks</span></span>`)) {
+			t.Fatal(name, "needs the compact two-line brand without a static version tag")
+		}
+	}
+	if bytes.Contains(archiveHTML, []byte("<small>V3</small>")) {
+		t.Fatal("archive keeps a static version tag")
 	}
 }

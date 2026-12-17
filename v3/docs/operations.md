@@ -55,6 +55,16 @@ Every dashboard page, including Help, shows the active project beside Mainworks.
 
 Agents in the header opens a read-only Agent setup view. It shows how many aliases the project file lists in `BuilderAccounts` and `ReviewAccounts` and whether `Registry` is configured. These counts describe configuration, not availability. The dashboard never publishes aliases, registry paths or contents, health records, remotes, commands or credentials, and the view cannot change anything. On the Coordinator, run `mw agents` for aliases, health records and active work and `mw attention` for account waits and parked items. Keep that output private.
 
+### Read the version and last update
+
+The header on every dashboard page shows a compact second line under Mainworks and the project name: the running version such as `v3.1.0-dev`, the first seven characters of its build revision and the last update in the browser's local time. On narrow screens the line wraps instead of truncating, so the date stays readable on a phone. Hover over it for the full revision and date. `mw version` prints the same version. `mw version --json` and `/api/version` return `version`, `revision` (the full build revision or `unknown`), `go`, `os`, `arch`, `updated_source` and, when known, `updated` as a UTC timestamp.
+
+- `activated` shows as Updated. The process was started as `ROOT/current`, the `mw-release` link, and that link names a release revision and resolves to the running binary. The time is when the link was switched, read once at startup. Start the supervised service through `ROOT/current`, not the revision file, to get this reading.
+- `binary` shows as Binary date. Every other install, including any other symlink or alias such as `/usr/local/bin/mw`. The time is the executable's modification date, which can be a build or copy time rather than an upgrade.
+- `unknown` shows as Update unknown. No reliable date exists and `updated` is omitted.
+
+The dashboard never presents process start time, repository activity or the browser clock as an update. The endpoint publishes no paths. The reading refreshes when the process restarts. Mainworks never upgrades itself.
+
 ## 4. Upgrade this pilot
 
 Pause, drain before changing policy, confirm no outstanding jobs and save the private database, bare repository, recovery directory, configuration and prior binary. For older release commands, finish active work with the prior version before upgrading. Deploy and Live now have to read the active revision into the fresh file at MW_OBSERVED_REVISION using the serving endpoint or active copy. Simply echoing the requested revision defeats that check.

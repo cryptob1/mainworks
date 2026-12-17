@@ -244,11 +244,13 @@ func run(args []string) error {
 		if p.QAArchive != "" && (args[0] == "operator" || s.ShareQA) {
 			m.HandleFunc("GET /api/qa/{event}/{file}", qaFile(s, p.QAArchive))
 		}
+		// Read install metadata once at startup. The header shows what this process runs.
+		engine := currentVersion()
 		m.HandleFunc("GET /factory", dashboard.Factory)
 		m.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
-			_ = writeVersion(w, []string{"--json"})
+			_ = writeVersionInfo(w, []string{"--json"}, engine)
 		})
 		m.HandleFunc("GET /api/fleet", fleet.Handler(fleet.Targets(os.LookupEnv)))
 		m.HandleFunc("GET /", dashboard.Page)

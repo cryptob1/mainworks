@@ -19,7 +19,7 @@ function contrasts(selectors){
   return [[s,(Math.max(a,b)+.05)/(Math.min(a,b)+.05)]]
  })
 }
-const checked=['h1','p','header nav a','header nav a[aria-current]','.meta','small','button','.badge','.theme-toggle','mw-help button','mw-help span:not([hidden])','#project-name','.agents-link']
+const checked=['h1','p','header nav a','header nav a[aria-current]','.meta','small','button','.badge','.theme-toggle','mw-help button','mw-help span:not([hidden])','#project-name','#engine-version','.agents-link']
 // Agent setup is a read-only dialog with configured pool sizes only.
 async function agentSetup(page,label){
  const open=page.getByRole('button',{name:'Agents',exact:true})
@@ -82,6 +82,10 @@ function tones(classes){
     await project.waitFor()
     assert.match(await project.textContent(),/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u,path)
     assert.equal(await page.getByRole('button',{name:'Agents',exact:true}).count(),1,path)
+    // The second brand line shows the running version without a static V3 tag.
+    await page.waitForFunction(()=>document.getElementById('engine-version')?.textContent)
+    assert.match(await page.locator('header .brand #engine-version').textContent(),/^(v\d+\.\d+\.\d+\S*( \u00b7 |$)|Version unknown$)/,path)
+    assert.equal(await page.locator('header .brand small').count(),0,path)
     const help=page.locator('mw-help button:visible').first()
     await help.waitFor()
     await help.focus()
@@ -92,12 +96,20 @@ function tones(classes){
    }
    // A fixed configuration shows counts. A label and pool sizes are all the page receives.
    await page.route('**/api/project',r=>r.fulfill({json:{name:'Invoice Portal',builders:2,reviewers:1,registry:false}}))
+   // A typical version line wraps instead of clipping, so its labelled date stays visible.
+   await page.route('**/api/version',r=>r.fulfill({json:{version:'3.1.0-dev',revision:'0123456789abcdef0123456789abcdef01234567',go:'go1.24',os:'linux',arch:'amd64',updated_source:'binary',updated:'2026-12-17T08:30:00Z'}}))
    await page.goto(url('lead'))
    await page.locator('#project-name',{hasText:'Invoice Portal'}).waitFor()
+   const engine=page.locator('#engine-version',{hasText:'Binary date'})
+   await engine.waitFor()
+   assert.match(await engine.textContent(),/^v3\.1\.0-dev \u00b7 0123456 \u00b7 Binary date \S/,'version line at '+width)
    const setup=await agentSetup(page,'light '+width)
    for(const want of ['2 accounts configured','1 account configured','Not configured'])assert(setup.includes(want),want)
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'header fits at '+width)
+   if(width===1440)assert((await page.locator('header').boundingBox()).height<100,'compact header at 1440')
+   assert(await engine.evaluate(n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);return n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight+1&&s.textOverflow!=='ellipsis'&&r.left>=0&&r.right<=innerWidth}),'version line clipped at '+width)
    await page.unroute('**/api/project')
+   await page.unroute('**/api/version')
    await page.route('**/api/state?overview',r=>r.fulfill({json:{work:[{stage:'queued',updated_at:new Date().toISOString()},{stage:'rework',updated_at:new Date().toISOString()}],paused:false}}))
    await page.goto(url('factory'))
    await page.locator('.station').first().waitFor()

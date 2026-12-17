@@ -95,6 +95,11 @@ header nav{margin:auto}
 .brand{min-width:0}
 .project-name{max-width:min(36vw,26ch);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:10px;border-left:1px solid var(--line);color:var(--ink);font-size:17px;font-weight:620;letter-spacing:-.2px}
 .project-name:empty{display:none}
+.brand-text{display:flex;flex-direction:column;justify-content:center;min-width:0;line-height:1.2}
+.brand-line{display:flex;align-items:center;gap:10px;min-width:0}
+.engine-version{display:block;max-width:min(60vw,52ch);white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;font:500 12px/1.35 var(--mono);color:var(--muted);letter-spacing:0;text-transform:none}
+.engine-version:empty{display:none}
+@media(max-width:560px){header .brand-line{gap:6px}header .engine-version{font-size:10px}}
 .agents-link{display:inline-flex;align-items:center;min-height:34px;padding:0 13px;border-radius:17px;border:1px solid #53727a;background:transparent;color:var(--a);font:600 13px/1 system-ui,sans-serif;letter-spacing:0;text-transform:none;cursor:pointer}
 .agents-link:hover{background:#193732}
 :is(.agents-link,.agents-close):focus-visible{outline:2px solid var(--a);outline-offset:2px}

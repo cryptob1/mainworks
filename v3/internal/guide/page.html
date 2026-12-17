@@ -120,7 +120,7 @@ input,select,button{font:inherit;color:inherit;background:#13212a;border:1px sol
 }
 </style><script defer src="/help.js"></script></head><body>
 <header>
- <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 27V7l10 7V7l10 7V5h5v22Z" fill="none" stroke="#7af2d0" stroke-width="2"/><path d="M8 22h4m3 0h4m3 0h3" stroke="#ffab67" stroke-width="3"/></svg>Mainworks <small>V3</small></div>
+ <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 27V7l10 7V7l10 7V5h5v22Z" fill="none" stroke="#7af2d0" stroke-width="2"/><path d="M8 22h4m3 0h4m3 0h3" stroke="#ffab67" stroke-width="3"/></svg><span class="brand-text"><span class="brand-line">Mainworks</span></span></div>
 <nav aria-label="Main"><a href="/overview">Overview</a><a href="/product">Product</a><a href="/factory">Factory</a><a href="/lead">Lead</a><a href="/performance">Performance</a></nav>
 <span class="meta">Local pilot · Design guide</span><a class="help-link" href="/help" title="Mainworks guide" aria-label="Mainworks guide" {{if .Overview}}aria-current="page"{{end}}>?</a></header><main>
 <nav class="guide" aria-label="Guide"><a href="/help" {{if .Overview}}aria-current="page"{{end}}>Overview</a>{{if .Deck}}<a class="deck" href="/help/deck/" target="_blank" rel="noopener">Slide deck<span class="sr"> (opens in a new tab)</span><span aria-hidden="true">↗</span></a>{{end}}<a href="/map" {{if and (not .Arch) (not .Overview)}}aria-current="page"{{end}}>Design decisions</a><a href="/architecture" {{if .Arch}}aria-current="page"{{end}}>Mainworks architecture</a></nav>
