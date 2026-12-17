@@ -36,6 +36,49 @@ The container has no external network, a read-only root filesystem, a 256-proces
 
 Run `go test -race ./cmd/mw-test` for real Git and tar tests using simulated Docker and SSH. These tests do not establish that a particular daemon enforces limits or that a fleet improves throughput.
 
+## Let the V3 candidate gate use approved Docker workers
+
+The V3 candidate gate (`scripts/v3-candidate-gate.ts`, see `v3-candidate-gate.md`) is not `mw-test`. It runs the installed release trial from the operator's `ScenarioProducer`. By default the whole trial runs on the producer machine. The gate never reads `mw-test` `-hosts` lists, `MW_FLEET` (the dashboard telemetry list read by `v3/internal/fleet`), the Mainworks `hosts.json` registry, candidate files or secrets to find workers. Only the trusted producer script names workers, with `MW_CANDIDATE_HOSTS`. The gate passes those aliases as the trial's `remote.hosts`, so the existing Docker shard and E2E case execution over SSH runs there. It adds no scheduler, transport or dependency.
+
+### Operator setup
+
+1. Choose machines approved to receive the repository contents. The trial sends its image through the shim when a worker lacks it.
+2. Use the existing host shim, `mainworks-host-shim`. Its script is `src/host-shim-script.ts` and its verb checks are in `src/host-shim.ts`. Install or refresh it with `mainworks host add YOU@HOST` (`src/cli/hosts.ts`), or on a host with no SSH login run the script from `mainworks host prepare` once with sudo. Either creates the unprivileged `gy-compute` account with rootless Docker and writes the producer key into `~gy-compute/.ssh/authorized_keys` as a `restrict,command=` line that runs only `mainworks-host-shim`. The gate needs no `hosts.json` entry and changes neither the key line nor the shim. As an administrator on the worker, check that every key line in that file starts with `restrict,command=` and names `mainworks-host-shim`.
+3. In the producer account's `~/.ssh/config`, add one protected alias per worker:
+
+```
+Host omarchypc-compute
+    HostName omarchypc
+    User gy-compute
+    BatchMode yes
+    StrictHostKeyChecking yes
+```
+
+4. Preconfigure the worker's host key. Copy `/etc/ssh/ssh_host_ed25519_key.pub` from the worker over a trusted channel and add it as `omarchypc <key>` to the producer's `~/.ssh/known_hosts`. Add the same line to the `known_hosts` beside `hosts.json` in the Mainworks machine directory (`ownerMachineDirectory` in `src/hosts.ts`, or `MAINWORKS_CLUSTER_HOME` when set). Trial probes pass that file with `StrictHostKeyChecking=accept-new`, so a preloaded key means nothing is accepted on first use. Check with `ssh-keygen -F omarchypc`.
+5. Check the alias with `ssh -G omarchypc-compute | grep -E '^(user|hostname|batchmode|stricthostkeychecking) '`. It must print `user gy-compute`, the worker host name, `batchmode yes` and `stricthostkeychecking true`.
+6. Probe each alias through the shim with `ssh -o BatchMode=yes omarchypc-compute probe`. The shim answers from the `probe)` branch of `src/host-shim-script.ts`, the reading `probeHost` in `src/hosts.ts` parses. A valid reading exits 0 and prints `shim` with a 64-character hex digest, a `verbs` line including `probe:3` and `run-shard:6`, `user` with a nonzero UID and no `docker` group, and `cores`, `load`, `runs` and `compose` lines. `mainworks-no-docker` or `docker-hung` means Docker is not answering. A refusal or nonzero exit means the alias is not ready. Never run `ssh … true`, `docker ps` or any other command against a shim-only host. The shim refuses them, so the refusal says nothing about the worker.
+7. Write the list literally in the producer's candidate branch, separated by spaces:
+
+```sh
+if [ "$MW_ENVIRONMENT" = candidate ]; then
+    (cd /opt/mainworks && MW_CANDIDATE_HOSTS='omarchypc-compute' node --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
+fi
+```
+
+Each entry must start with a letter or digit, contain only letters, digits, `.`, `_` and `-`, have at most 63 characters and appear once. Options such as `-oProxyCommand=…`, `user@host`, ports, URLs, paths, commas, tabs, `..` and the names `local` and `localhost` are refused. One invalid entry makes the installed command exit 75 before it creates a checkout or starts any trial. Put the user in the SSH alias, never in the list. Never build the list from a command, a candidate file or a secret.
+
+### Local fallback
+
+An unset or blank `MW_CANDIDATE_HOSTS` keeps the whole trial on the producer machine. The gate passes an empty host list and a host reader that answers no host. The trial's E2E compute-lane lookup may still see names from `hosts.json`, but it reads them through that reader, so no machine receives a probe, shard or case. With hosts configured, the gate passes exactly those aliases and a reader that probes only them. Any other name the trial asks about is reported away without contact. A named host that is unreachable, busy, too hot, overloaded or dropped mid-run hands its shards and cases back to the producer machine. The verdict rules do not change. Every required case must still run and pass, protected cases still stop the gate and the candidate revision is still checked.
+
+### Verification
+
+In the Mainworks checkout run `node --import tsx --test tests/v3-candidate-gate.test.ts`, `npm run typecheck` and `npm run build`. The tests cover the default path, configured aliases, the reader refusing ambient names through `computeLaneHosts`, malformed lists, the installed command's exit 75 and failing trials. One test drives the real `runMergeTrial` with `MW_FLEET` and a host registry set, unset and configured, and checks the hosts consulted and dispatched to. `tests/merge-trial-counts-remote-proofs.test.ts` shows a shard dispatched to a named host through the shim. Then probe each alias as above and run the producer once on a known candidate. The gate prints `Candidate gate passed` with the commit and cases, and the producer continues to the observer.
+
+### Rollback
+
+Remove the `MW_CANDIDATE_HOSTS=…` assignment from the producer script or set it to an empty string. The next run stays on the producer machine. Nothing else needs undoing. Leave the alias, host key and shim in place for other users. To retire a worker, delete its alias block and its `restrict,command=` line in `~gy-compute/.ssh/authorized_keys`. Trial containers are removed when their trial ends. After a worker outage, check for leftovers as an administrator on the worker console, never through the shim alias.
+
 ## Reuse trusted Go compiler layers
 
 `v3/docker/go-test.Dockerfile` builds a fast Test Runner image for the V3 dashboard and guide Go tests. It runs through the unchanged `mw-test` adapter. It is a subset: keep every existing protected gate, history check and release requirement.
