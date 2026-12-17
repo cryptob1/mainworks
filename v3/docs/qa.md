@@ -4,6 +4,14 @@ For how optional AI review fits with tests, code review and live checks, see [Va
 
 The browser performs the steps. An AI agent inspects the resulting screens for visible defects, such as a clipped action or a confusing error. The agent cannot verify what happens behind a button from a screenshot. Keep the existing tests, access checks and live revision checks.
 
+## Check readiness
+
+Run `mw qa-setup` on the Coordinator with `MW_PROJECT` set, on a new install and after every upgrade. It validates the project file with the same rules as the Coordinator and reports the QA archive, the interactive wrapper, what triggers a run (`InteractivePaths` and `[UX]` titles) and whether the driver is configured. It also reports a missing or invalid project, prints a copyable example with `InteractiveQA`, `InteractivePaths` and `QAArchive`, and lists the next steps.
+
+A configured driver is not a verified run. The command never reports a real run as verified: screenshots are archived for blocked and failed attempts too, so finding them only shows that an attempt ran. Confirm a pass verdict in **Factory → Work** or `mw state`. Sharing is a setting of the `mw serve` process, so the command only reports `MW_SHARE_QA` in its own shell. Check the dashboard's environment file, such as `dashboard.env`, for the setting actually in effect.
+
+The command is read-only. It needs no database, starts no wrapper or model, changes no approval, sharing setting or project policy and prints no credentials. Apply its suggestions only after existing work finishes.
+
 ## Connect a project
 
 Configure both executables and an absolute path to a private archive directory in the project file. Create the directory with mode 0700 for the runner. Restrict access and plan retention for recordings and screenshots.

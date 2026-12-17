@@ -2,6 +2,7 @@
 
 Use one trusted Linux control host, a local bare repository per project and a private PostgreSQL database. This is an opt-in pilot. A project that still uses V2 production gates must stay on those gates until its replacement is proven.
 For AI review of a browser walkthrough, see [Visual QA and recorded evidence](qa.md).
+To check browser QA readiness for the active project, run `mw qa-setup`. See [Check readiness](qa.md#check-readiness).
 
 
 ## 1. Plan the work

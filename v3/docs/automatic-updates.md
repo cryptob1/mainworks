@@ -48,6 +48,8 @@ Copy `version`, `os` and `arch` exactly from the bundle's `mw version --json`. P
 
 Exit status 0 means upgraded, already current, deferred or refused by policy. Exit status 1 means verification failed or the upgrade did not complete. Exit status 2 means a usage or environment error. The reason is in the journal.
 
+The timer does not check QA setup. After an upgrade, run `./mw qa-setup` from the transfer directory with `dashboard.env` loaded to check browser QA readiness for the new engine. It is read-only and changes no policy or sharing setting. See [Check readiness](qa.md#check-readiness).
+
 ## Install the timer
 
 Install `auto-upgrade` and `mw-upgrade` side by side outside every checkout, for example in `/srv/mainworks/bin`. Run the service in the legacy transfer working directory that contains `./mw`. Load the same environment file as the dashboard service: `dashboard.env` in that transfer directory, which the prod unit must load and which `mw-upgrade` rewrites for `MW_HELP_DECK`. It must set `MW_PROJECT` to the absolute config path and set `MW_DATABASE_URL`. The script keeps both as inherited and never derives them from PROJECT. PROJECT is the bare installation name, such as `opensdr`, that `mw-upgrade` uses to find the installation and its service. PORT is the loopback dashboard port that `mw-upgrade` restarts.

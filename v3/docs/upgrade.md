@@ -80,6 +80,8 @@ curl -s http://127.0.0.1:18754/api/state | jq '.paused'
 
 Open `/help` and follow the presentation link when a deck was supplied. Review the Activity list. Resuming work is a separate operator decision with `./mw resume`.
 
+With the project's environment loaded, run `./mw qa-setup` to check browser QA readiness for the upgraded binary. It is read-only and changes no policy. See [Check readiness](qa.md#check-readiness).
+
 ## 6. Roll back
 
 While the project is still paused and idle, run
