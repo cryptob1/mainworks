@@ -394,9 +394,6 @@ function screenshotThumb(src){
 }
 function evidenceLink(box,e){
   qaEvidence(box,e)
-  // Interactive QA keeps its own verdict and media beside any visual review.
-  const interactive=e.interactive_qa
-  if(interactive)qaEvidence(box,{...e,qa_files:interactive.qa_files||[],qa_verdict:interactive.qa_verdict||'',qa_reason:interactive.qa_reason||''})
   if(e.screenshot){
     if(e.screenshot.startsWith('/screenshots/'))box.append(screenshotThumb(e.screenshot))
     const a=el('a','View screenshot ↗')
