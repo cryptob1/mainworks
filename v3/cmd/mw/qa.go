@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 func qaFile(s *ledger.Store, archive string) http.HandlerFunc {
@@ -35,7 +36,7 @@ func qaFile(s *ledger.Store, archive string) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Type", "image/png")
-		if name == "run.webm" {
+		if strings.HasSuffix(name, ".webm") {
 			w.Header().Set("Content-Type", "video/webm")
 		}
 		http.ServeContent(w, r, name, info.ModTime(), f)

@@ -41,6 +41,10 @@ type Project struct {
 	ScenarioProducer                                          string            `json:",omitempty"`
 	Repo, Builder, TestRunner, Review, Validate, Deploy, Live string
 	Seconds                                                   int
+
+	// Interactive candidate validation. Both settings bind into the project policy.
+	InteractiveQA    string   `json:",omitempty"`
+	InteractivePaths []string `json:",omitempty"`
 }
 
 func Load(path string) (Project, string, error) {
@@ -79,6 +83,20 @@ func Load(path string) (Project, string, error) {
 		}
 		if !filepath.IsAbs(p.QAAgent) || !filepath.IsAbs(p.QACapture) {
 			return p, "", errors.New("QAAgent and QACapture must both be absolute executable paths")
+		}
+	}
+	if p.InteractiveQA != "" || len(p.InteractivePaths) > 0 {
+		if !filepath.IsAbs(p.InteractiveQA) || filepath.Clean(p.InteractiveQA) != p.InteractiveQA || p.QAArchive == "" {
+			return p, "", errors.New("InteractiveQA must be an absolute path to an operator-controlled executable and requires QAArchive")
+		}
+		if rel, err := filepath.Rel(filepath.Clean(p.Repo), p.InteractiveQA); err == nil && filepath.IsLocal(rel) {
+			return p, "", errors.New("InteractiveQA must be outside the candidate repository")
+		}
+		for _, prefix := range p.InteractivePaths {
+			clean := strings.TrimSuffix(prefix, "/")
+			if clean == "." || !filepath.IsLocal(clean) || filepath.ToSlash(filepath.Clean(clean)) != clean {
+				return p, "", errors.New("InteractivePaths must be relative repository files or directory prefixes")
+			}
 		}
 	}
 	for _, c := range []string{p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live} {
@@ -177,7 +195,10 @@ func Load(path string) (Project, string, error) {
 		QAAgent, QACapture, QAArchive                           string   `json:",omitempty"`
 		ReleaseStrategy string `json:",omitempty"`
 		MaxBatchSize    int    `json:",omitempty"`
-	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize})
+
+		InteractiveQA    string   `json:",omitempty"`
+		InteractivePaths []string `json:",omitempty"`
+	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.InteractiveQA, p.InteractivePaths})
 	return p, fmt.Sprintf("%x", sha256.Sum256(policy)), nil
 }
 
@@ -616,7 +637,13 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 		}
 	}
 	if p.QAAgent != "" && (a.Stage == "validation" || a.Stage == "released") {
-		return p.visualQA(ctx, a, r)
+		if err = p.visualQA(ctx, a, r); err != nil {
+			return err
+		}
+	}
+	// Interactive candidate QA runs only after every required check and visual review passed.
+	if err = p.candidateQA(ctx, a, r); err != nil {
+		return err
 	}
 	if a.Stage == "merged" {
 		// One deployment tags every member of a combined release.

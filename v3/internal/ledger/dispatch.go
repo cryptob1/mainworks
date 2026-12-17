@@ -153,6 +153,7 @@ const progressing = `coalesce((prev.body->>'failures')::int,0)<3
 const eligible = ` FROM mw3_work w WHERE project=$1
  AND (expires IS NULL OR expires<=clock_timestamp())
  AND body->>'stage' NOT IN ('live','archived','held')
+ AND coalesce(body->>'attention','')=''
  AND NOT EXISTS (SELECT FROM jsonb_array_elements_text(w.body->'needs') required(id)
  WHERE NOT EXISTS (SELECT FROM mw3_work prev WHERE prev.id=required.id::bigint AND prev.project=w.project AND prev.body->>'stage'='live'))
  AND (coalesce((body->>'after')::bigint,0)=0 OR EXISTS
@@ -176,6 +177,7 @@ const automatic = ` AND (w.body->>'stage'<>'queued' OR NOT EXISTS
  (SELECT FROM mw3_work prev WHERE prev.project=w.project
  AND prev.body->>'stage' IN ('verifying','review','validation','approved')
  AND coalesce(prev.body->>'waiting','')=''
+ AND coalesce(prev.body->>'attention','')=''
  AND ` + progressing + `
  AND coalesce((prev.body->>'retry_at')::timestamptz,'-infinity')<=clock_timestamp()))
  AND coalesce((body->>'failures')::int,0)<3

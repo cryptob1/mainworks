@@ -89,6 +89,23 @@ func run(args []string) error {
 			return errors.New("mw rehearse-item DIGEST PLAN.json KEY requires an isolated RehearsalChecks project")
 		}
 		return intakeItem(ctx, db, s, p.RehearsalChecks, args[1:], false)
+	case "qa-retry":
+		// Private recovery after human attention. It reruns the held checks and never approves.
+		if len(args) != 4 {
+			return errors.New("mw qa-retry ID EPOCH NOTE")
+		}
+		id, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil {
+			return err
+		}
+		epoch, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil {
+			return err
+		}
+		if err = s.ResolveAttention(ctx, id, epoch, args[3]); err == nil {
+			fmt.Println("Work", id, "will rerun its held checks on the next assignment")
+		}
+		return err
 	case "goal", "pause", "resume", "plan", "loop", "drain":
 		return dispatch(ctx, s, p, args)
 	case "add":
@@ -114,7 +131,7 @@ func run(args []string) error {
 		if args[0] == "attention" {
 			pending := []ledger.Work{}
 			for _, w := range work {
-				if w.Waiting != "" || w.Parked() {
+				if w.Waiting != "" || w.Parked() || w.Attention != "" {
 					pending = append(pending, w)
 				}
 			}
@@ -269,7 +286,7 @@ func run(args []string) error {
 			}
 			w.Header().Set("Content-Type", "application/json")
 
-			st.QAEnabled = p.QAAgent != ""
+			st.QAEnabled = p.QAAgent != "" || p.InteractiveQA != ""
 			notes.Attach(st.Events)
 			shots.Attach(st.Events)
 			json.NewEncoder(w).Encode(st)

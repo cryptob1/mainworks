@@ -88,3 +88,75 @@ Open **Factory → Work**, select an item and open its QA results or activity. E
 Configure the same private archive path on the runner and dashboard. Keep it stable across upgrades. The archive holds the media while the Ledger records its location. Back them up together. Removing a recording breaks its link. Mainworks does not expire it automatically.
 
 Configure QA after current work finishes. The Coordinator rejects changes to the project policy while work is unfinished. Existing projects without these settings continue their automated checks. Those checks must pass before AI review runs. An attempt that stops before capture has no recording.
+
+## Interactive candidate validation
+
+Some changes need a guided walkthrough of the running candidate before merge. A project can bind a trusted interactive QA wrapper to the paths that carry its user experience.
+
+```json
+{
+  "QAArchive": "/var/lib/mainworks/qa-archive",
+  "InteractiveQA": "/opt/mainworks/qa/interactive",
+  "InteractivePaths": ["web/", "src/components/", "styles/app.css"]
+}
+```
+
+`InteractiveQA` must be an absolute path to an operator-controlled executable outside the candidate repository. Each `InteractivePaths` entry is a relative file or directory prefix. Both settings are part of the project policy, so change them only after current work finishes. `QAArchive` is required. Projects without `InteractiveQA` keep their existing behavior.
+
+The Validator runs the wrapper on the pre-merge candidate after the `Validate` command, required evidence and any visual QA review pass. It runs when the diff from the recorded base to the candidate adds, changes, moves or deletes a path under a configured prefix, or when the work title contains `[UX]`. Live checks, the Code Reviewer, the Merge writer and rollback are unchanged.
+
+### Wrapper contract
+
+Mainworks starts the wrapper directly, without a shell, with a fixed `PATH` and only these variables:
+
+- `MW_REVISION`, `MW_BASE`, `MW_ID`, `MW_TITLE`, `MW_CRITERIA` and `MW_ENVIRONMENT=candidate` describe the assignment.
+- `MW_SCENARIO_TREE` is a private checkout of the exact candidate for an isolated preview.
+- `MW_UX_PATHS` lists the matching paths, one per line. It is empty for an item marked only with `[UX]`.
+- `MW_QA_DIR` receives one to eight numbered screenshots starting at `1.png`, each up to 8 MiB, and an optional `run.webm` up to 128 MiB.
+- `MW_OBSERVED_REVISION` receives the revision the isolated preview reported.
+- `MW_QA_RESULT` receives `{"revision":"<MW_REVISION>","verdict":"pass|fail|blocked","reason":"..."}`. The reason is required and limited to 4 KiB.
+
+The wrapper starts the isolated candidate, runs `qa-interactive.cjs` against it with the approved model and dedicated account, and stops the preview. Keep the browser limited to the preview address and use synthetic records. Adapt this sketch to the installed preview launcher:
+
+```sh
+#!/bin/sh
+set -e
+export PLAYWRIGHT_BROWSERS_PATH=/opt/mainworks/qa/browsers
+origin=$(/opt/mainworks/qa/start-preview "$MW_SCENARIO_TREE")
+trap '/opt/mainworks/qa/stop-preview' EXIT
+/opt/mainworks/qa/qa-interactive.cjs "$origin" /opt/mainworks/qa/explore > verdict.json || true
+node -e 'const v=JSON.parse(require("fs").readFileSync("verdict.json"));process.stdout.write(JSON.stringify({revision:process.argv[1],verdict:v.verdict,reason:v.reason}))' "$MW_REVISION" > "$MW_QA_RESULT"
+```
+
+`start-preview` stands for the operator's own launcher. It serves the checkout in an isolated preview with synthetic records and prints its origin. `explore` is the approved model executable described in [Explore interactively](#explore-interactively). It keeps the provider credentials in its own wrapper.
+
+### Outcomes
+
+- **Pass** continues to the Merge writer only with a reason, the assigned revision in both `MW_OBSERVED_REVISION` and the result, and valid screenshots.
+- **Fail** returns the item to rework with the reason in the private log, like any other validation failure.
+- **Blocked**, a non-zero exit, a timeout, missing or invalid screenshots, a different revision, a missing or malformed result, or a run that cannot start, for example without a candidate checkout, scope or archive, stops the item for human attention. It is never approved, retried automatically or released by Lead follow-up.
+
+Every attempt records an interactive QA result with its verdict and reason, separate from the visual QA verdict of the same attempt. An attempt that stops is recorded as blocked with its cause. Media are stored in the same private archive under names starting `interactive-`, including the valid screenshots of an attempt that stopped. The verdict, reason and media follow the same `MW_SHARE_QA` rules as visual QA. The wrapper output stays in the private log.
+
+A held member of a combined release does not hold its batch. Its siblings are requeued for a fresh candidate without blame. The held item waits in the queue and runs alone, from the Test Runner onward, once a person resolves it.
+
+### Recover after human attention
+
+1. `mw attention` lists the item. Its `attention` field states the problem and the exact command to run. **Factory → Work** shows **Needs human attention** with the same text.
+2. Inspect the private log with `mw state` and the media on the operator dashboard. Fix the wrapper, preview, model access, account or archive. Do not edit the candidate.
+3. On the Coordinator host, run `mw qa-retry ID EPOCH 'what changed'` with the ID and epoch from `mw attention`.
+
+The command has no HTTP endpoint. It refuses an item that changed since you read it, is not waiting for attention, is assigned, or belongs to a different project policy. It records an Operator `attention-resolved` event with your note in the private audit trail and never approves work. The next assignment reruns the held stage in full, including `Validate`, required evidence, visual QA and interactive QA. If main moves before merge, the usual stale-base check requires a fresh test run.
+
+### Verify the integration
+
+Run the focused Go tests after changing this integration:
+
+```sh
+cd v3
+MW_REQUIRE_DATABASE_TESTS=1 go test ./internal/runner -run 'TestInteractive' -v
+MW_REQUIRE_DATABASE_TESTS=1 go test ./internal/ledger -run 'TestResolveAttention|TestAttentionDissolvesSharedCandidate' -v
+go test ./internal/gitops -run TestChangedPaths -v
+```
+
+`TestInteractivePaths`, `TestInteractivePolicy` and `TestInteractiveScope` cover prefix and deletion scope, the `[UX]` marker and policy validation. `TestInteractiveQA` covers pass, fail, blocked with retained screenshots, stale revision, missing reason, no screenshots, an unavailable wrapper, a missing candidate and an archive failure. `TestInteractiveAttention` runs the full flow from hold to `mw qa-retry`, rerun and approval, and checks that the held and passing attempts each keep their own archived evidence. The database tests use `MW_TEST_DATABASE_URL` or a local PostgreSQL installation. `MW_REQUIRE_DATABASE_TESTS=1` makes a missing database fail instead of skipping.
