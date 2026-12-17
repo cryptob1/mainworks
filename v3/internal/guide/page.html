@@ -23,6 +23,9 @@ small{display:block;font:600 12px var(--mono);letter-spacing:.06em;text-transfor
 .intro-tour p{max-width:78ch;font-size:15px;color:#bbced7;margin-top:12px}
 .hero h1{text-wrap:balance}
 .hero small{color:var(--a);margin-bottom:12px}
+.explain{max-width:78ch;margin:4px 0 18px;padding:12px 16px;border:1px solid #385360;border-radius:9px;background:#0d1c25}
+.explain summary{font-weight:600;min-height:24px}
+.explain p{font-size:14px;line-height:1.55;color:#bbced7;margin:8px 0 0}
 main{padding-bottom:64px}
 aside,article{padding:22px}
 aside{margin:18px 0}
@@ -130,6 +133,11 @@ input,select,button{font:inherit;color:inherit;background:#13212a;border:1px sol
 <h1>Claude Code is a robotic arm. <span>Mainworks is the factory.</span></h1>
 <p>The engineer sets the goals. Mainworks coordinates AI agents and automated checks from the first line of code to the live app.</p>
 </section>
+<details class="explain"><summary>How do parallel changes ship?</summary>
+<p>Independent changes can build at the same time, each in its own Builder checkout.</p>
+<p>With adaptive releases, ready changes can be tested and released together. If the group fails, it splits and each change is tested on its own. If a test lease is lost, the changes return to the queue and can regroup.</p>
+<p>When a project configures interactive browser QA, an agent uses the app in a browser before merge. Its screenshots, and a recording if enabled, appear in Factory Work when shared.</p>
+</details>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
 <symbol id="human" viewBox="0 0 20 20"><circle cx="10" cy="6" r="3.5"/><path d="M3 18v-1a7 5 0 0 1 14 0v1"/></symbol>
 <symbol id="agent" viewBox="0 0 20 20"><rect x="3" y="5" width="14" height="12" rx="3"/><path d="M10 2v3M7 10v2m6-2v2M1 10v2m18-2v2"/></symbol>
@@ -180,7 +188,7 @@ input,select,button{font:inherit;color:inherit;background:#13212a;border:1px sol
 <a href="/architecture">Explore the roles and handoffs →</a></section>
 {{else if .Arch}}
 <section class="hero"><h1>Mainworks architecture<mw-help label="How to read the architecture">Select a role or step to see what it does and how it recovers. The Coordinator records each handoff in the Ledger.</mw-help></h1>
-<p>Follow the stages on the <a href="/factory">Factory floor</a>. The engineer setting the goal acts as the Owner. Mainworks checks the app before merge and after deployment. Projects can add a QA agent to review screenshots at both stages.</p>
+<p>Follow the stages on the <a href="/factory">Factory floor</a>. The engineer setting the goal acts as the Owner. Mainworks checks the app before merge and after deployment. Projects can configure interactive browser QA, where an agent uses the app before merge. Separately, a QA agent can review screenshots at both stages.</p>
 {{if .Film}}<p class="meta"><a href="/help/deck/#architecture-film" target="_blank" rel="noopener">Watch the architecture film<span class="sr"> (opens in a new tab)</span> <span aria-hidden="true">↗</span></a></p>{{end}}
 </section>
 <div class="diagram">
@@ -219,7 +227,7 @@ const parts=[
 ['The Builder has saved a commit. The Coordinator waits for the integration slot and a Test Runner. Other independent work can build in parallel.',6,11],
 ['Create the candidate on current main and run automated checks in a fresh checkout. A conflict goes back to the Builder.',4,5,9,12],
 ['A separate command examines the change and its requirements. The demo uses a narrow scripted rule. Human-quality judgment remains unproven.',4,16],
-['Automated checks exercise the app. When enabled, a QA agent compares screenshots with the requirements and flags usability problems. Either can block the merge.',4,5,19],
+['Automated checks exercise the app. When configured, interactive browser QA gives an agent the running app to use before merge and records screenshots and an optional recording. Separate screenshot review is optional: a QA agent compares screenshots with the requirements and flags usability problems. Any failed check can block the merge.',4,5,19],
 ['Compare the approved base to main and advance atomically. On a mismatch discard approval and verify again.',11],
 ['Publish the approved revision and create a stable release tag. The deployment command must tolerate a retry.',9,11],
 ['Verify the deployed revision and repeat the required checks. If enabled, the QA agent reviews fresh screenshots. Failed pre-merge validation sends the change to Rework. A failed live check keeps it at Released unless live repair is enabled. Then it returns to the Builder for rework.',4,14,19],

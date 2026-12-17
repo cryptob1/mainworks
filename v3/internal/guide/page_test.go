@@ -29,6 +29,37 @@ func TestRegister(t *testing.T) {
 	}
 }
 
+const explainer = `<details class="explain"><summary>How do parallel changes ship?</summary>`
+
+func TestOverviewExplainer(t *testing.T) {
+	for _, path := range guidePaths {
+		body := fetch(Page, path).Body.String()
+		want := 0
+		if path == "/help" {
+			want = 1
+		}
+		if n := strings.Count(body, explainer); n != want {
+			t.Fatalf("%s has %d parallel explainers, want %d", path, n, want)
+		}
+	}
+	help := fetch(Page, "/help").Body.String()
+	at := strings.Index(help, explainer)
+	if at < strings.Index(help, "</section>") || at > strings.Index(help, `class="eras`) {
+		t.Fatal("explainer must follow the hero", at)
+	}
+	for _, text := range []string{"build at the same time", "tested and released together", "tested on its own", "lease is lost", "interactive browser QA", "Factory Work when shared"} {
+		if !strings.Contains(help, text) {
+			t.Fatal("overview explainer missing", text)
+		}
+	}
+	arch := fetch(Page, "/architecture").Body.String()
+	for _, text := range []string{"interactive browser QA", "Separate screenshot review is optional"} {
+		if !strings.Contains(arch, text) {
+			t.Fatal("architecture validation missing", text)
+		}
+	}
+}
+
 var guidePaths = []string{"/help", "/map", "/architecture"}
 
 const deckLink = `href="/help/deck/" target="_blank"`

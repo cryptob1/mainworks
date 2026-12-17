@@ -15,7 +15,7 @@ import (
 
 // version is the single application version. mw version, its JSON form,
 // /api/version and the dashboard header all read it from here.
-const version = "3.1.0-dev"
+const version = "3.1.1-dev"
 
 func writeVersion(out io.Writer, args []string) error {
 	return writeVersionInfo(out, args, currentVersion())
