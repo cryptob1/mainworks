@@ -204,7 +204,7 @@ Configure these absolute paths in project JSON before binding the project. Each 
 | Field | What the Coordinator does |
 | --- | --- |
 | `Machines` | Reads a shared JSON file keyed by hostname. Each host claims only its configured stages. Projects using the same file share its slot limit. |
-| `AccountProbe` | Runs a trusted executable on demand to refresh `Registry`. It reads the complete registry JSON from stdout and keeps the previous file on failure. Entries still expire. |
+| `AccountProbe` | Runs a trusted executable on demand to refresh `Registry`. It reads the complete registry JSON from stdout and keeps the previous file on failure. Entries still expire. `mw loop` also refreshes once a minute in one background task per process, during idle time and long builds, so the Agents tab stays current. It uses the same lock, 30-second reuse, 15-second timeout and expiry checks, never delays assignments and stops on shutdown. `mw drain` only refreshes on demand during assignment attempts, and the dashboard never starts a probe. |
 | `LeadFollowUp` | Checks eligible work between assignments about once a minute. After three failures, retries or recoveries, or a 15-minute account wait, it sends the work JSON to the executable on stdin. |
 | `Rollback` | On a failed live check with `RepairLive` enabled, asks the release adapter to restore the last verified revision. The failed item still needs repair. |
 

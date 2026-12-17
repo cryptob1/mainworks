@@ -51,6 +51,16 @@ func (p Project) machine(host, stage string) (*os.File, error) {
 	return slot, err
 }
 
+// RefreshAccounts runs AccountProbe with the same validation, shared lock,
+// 30-second coalescing and expiry limits as an assignment attempt. Without a
+// probe it does nothing.
+func (p Project) RefreshAccounts(ctx context.Context) error {
+	if p.AccountProbe == "" {
+		return nil
+	}
+	return p.refresh(ctx)
+}
+
 // A provider adapter returns the whole registry. Never replace a valid
 // observation with partial output from a failed or timed out probe.
 func (p Project) refresh(ctx context.Context) error {

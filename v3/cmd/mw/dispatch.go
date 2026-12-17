@@ -51,6 +51,15 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 	}
 	var wg sync.WaitGroup
 	errorsCh := make(chan error, *workers)
+	// One refresher per loop process, independent of workers, so idle time
+	// and long builds keep the shared registry current. Drain is unchanged.
+	if args[0] == "loop" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			refreshAccounts(stop, p, time.Minute)
+		}()
+	}
 	for i := range *workers {
 		wg.Add(1)
 		go func() {
@@ -110,4 +119,23 @@ func worker(ctx, stop context.Context, s *ledger.Store, p runner.Project, once, 
 		}
 	}
 	return nil
+}
+
+// refreshAccounts runs the AccountProbe refresh at start and then every
+// interval until stop. Each run is bounded by the probe timeout and keeps the
+// previous registry on failure, so readings still expire on schedule.
+func refreshAccounts(stop context.Context, p runner.Project, every time.Duration) {
+	if p.AccountProbe == "" {
+		return
+	}
+	for stop.Err() == nil {
+		if err := p.RefreshAccounts(stop); err != nil && stop.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Account refresh failed, using unexpired observations only")
+		}
+		select {
+		case <-stop.Done():
+			return
+		case <-time.After(every):
+		}
+	}
 }
