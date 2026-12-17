@@ -27,6 +27,7 @@ type Work struct {
 	ResumedFrom  string   `json:"resumed_from,omitempty"`
 	SourceChecks []string `json:"source_checks,omitempty"`
 	Repairs      int      `json:"repairs,omitempty"`
+	Recheck      bool     `json:"recheck,omitempty"`
 	Account      string   `json:"account,omitempty"`
 	Builders     []string `json:"builders,omitempty"`
 	Waiting      string   `json:"waiting,omitempty"`
@@ -136,6 +137,7 @@ type Result struct {
 	Observed    string    `json:"observed_revision,omitempty"`
 	Environment string    `json:"environment,omitempty"`
 	Evidence    *Evidence `json:"evidence,omitempty"`
+	RolledBack  bool      `json:"rolled_back,omitempty"`
 	Outcome     string
 	Detail      string
 	Base        string
@@ -319,7 +321,10 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			lostGroup, a.Group = a.Group, ""
 		}
 		if a.Stage == "merged" || a.Stage == "released" {
-			err = tx.QueryRow(ctx, `SELECT coalesce((SELECT body->>'candidate' FROM mw3_work WHERE project=$1 AND body->>'stage'='live' AND body->>'candidate'<>$2 ORDER BY (body->>'updated_at')::timestamptz DESC LIMIT 1),'')`, s.project, a.Candidate).Scan(&a.LastLive)
+			// Never restore a revision that some item on it has not verified live.
+			err = tx.QueryRow(ctx, `SELECT coalesce((SELECT body->>'candidate' FROM mw3_work w WHERE project=$1 AND body->>'stage'='live' AND body->>'candidate'<>$2
+ AND NOT EXISTS (SELECT FROM mw3_work o WHERE o.project=w.project AND o.body->>'candidate'=w.body->>'candidate' AND o.body->>'stage' NOT IN ('live','archived'))
+ ORDER BY (body->>'updated_at')::timestamptz DESC LIMIT 1),'')`, s.project, a.Candidate).Scan(&a.LastLive)
 			if err != nil {
 				return err
 			}
@@ -499,6 +504,12 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			case "released":
 				// Repair on current main with the same criteria, proofs and dependencies.
 				if s.RepairLive {
+					// The restored deployment no longer runs this revision.
+					if r.RolledBack {
+						if err = s.rollBackShared(ctx, tx, w); err != nil {
+							return err
+						}
+					}
 					if w.RehearsalBase != "" {
 						w.RehearsalBase = w.Candidate
 					}
@@ -532,6 +543,12 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		}
 		if err = s.save(ctx, tx, w, actor, r.Outcome, r.Detail, a.principal, &r); err != nil {
 			return err
+		}
+		// A repaired release lets the items it rolled back recheck live.
+		if r.Outcome == "passed" && from == "released" {
+			if err = s.recheck(ctx, tx, w); err != nil {
+				return err
+			}
 		}
 		// Publish and deploy once for the whole group.
 		if r.Outcome == "passed" && w.Group != "" && (from == "approved" || from == "merged") {

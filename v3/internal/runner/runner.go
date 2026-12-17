@@ -316,6 +316,7 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 				r.Detail += "\nRollback failed: " + e.Error()
 			} else {
 				r.Detail += "\nRolled back to " + a.LastLive
+				r.RolledBack = true
 			}
 		}
 	} else {

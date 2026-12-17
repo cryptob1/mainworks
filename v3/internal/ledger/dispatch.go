@@ -160,8 +160,10 @@ const eligible = ` FROM mw3_work w WHERE project=$1
  AND (body->>'stage' NOT IN ('approved','merged','released') OR NOT EXISTS
  (SELECT FROM mw3_work prev WHERE prev.project=w.project AND prev.expires>clock_timestamp()
  AND prev.body->>'stage' IN ('approved','merged','released')))
+ -- Items rolled back with a failed release wait for its repair to ship.
  AND (body->>'stage'<>'approved' OR NOT EXISTS
- (SELECT FROM mw3_work prev WHERE prev.project=w.project AND ` + progressing + ` AND prev.body->>'stage' IN ('merged','released')))
+ (SELECT FROM mw3_work prev WHERE prev.project=w.project AND ` + progressing + ` AND prev.body->>'stage' IN ('merged','released')
+ AND NOT coalesce((prev.body->>'recheck')::boolean,false)))
  AND (body->>'stage'<>'approved' OR coalesce(body->>'group','')='' OR NOT EXISTS
  (SELECT FROM mw3_work g WHERE g.project=w.project AND g.id<>w.id AND g.body->>'group'=w.body->>'group'
  AND g.body->>'stage' NOT IN ('approved','merged','released','live')))

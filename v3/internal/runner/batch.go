@@ -13,9 +13,11 @@ import (
 )
 
 // batchLimit is the most items that share one Test Runner candidate.
-// Migration and rehearsal source checks always run individually.
+// Rehearsal projects always run individually. Native work in a migrated
+// installation may batch. The ledger keeps resumed, source-check, repair
+// and solo work apart, including as the leader.
 func (p Project) batchLimit() int {
-	if p.ReleaseStrategy != "adaptive" || len(p.sourceChecks()) > 0 {
+	if p.ReleaseStrategy != "adaptive" || len(p.RehearsalChecks) > 0 {
 		return 1
 	}
 	if p.MaxBatchSize == 0 {

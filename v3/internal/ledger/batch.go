@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,11 +13,14 @@ import (
 )
 
 // Items that may share one Test Runner candidate. Solo work, isolated
-// items and audited intake always run individually.
+// items, audited or resumed intake, source-check work and live repairs
+// always run individually.
 const batchable = ` AND body->>'stage'='queued'
  AND NOT coalesce((body->>'solo')::boolean,false)
  AND NOT coalesce((body->>'isolated')::boolean,false)
  AND coalesce(body->>'rehearsal_base','')='' AND coalesce(body->>'resumed_from','')=''
+ AND coalesce((body->>'repairs')::int,0)=0
+ AND coalesce(jsonb_array_length(body->'source_checks'),0)=0
  AND coalesce((body->>'failures')::int,0)<3 AND coalesce((body->>'retries')::int,0)<3
  AND coalesce((body->>'recoveries')::int,0)<3
  AND coalesce((body->>'retry_at')::timestamptz,'-infinity')<=clock_timestamp()`
@@ -37,7 +41,8 @@ func (s *Store) CreateBrief(ctx context.Context, b Brief) (Work, error) {
 // Membership and leases commit together. No members means the lead runs alone.
 func (s *Store) JoinBatch(ctx context.Context, lead Assignment, ttl time.Duration, limit int) ([]Assignment, error) {
 	if limit < 2 || ttl <= 0 || lead.principal == "" || lead.Stage != "verifying" || lead.Group != "" ||
-		lead.Solo || lead.Isolated || lead.RehearsalBase != "" || lead.ResumedFrom != "" {
+		lead.Solo || lead.Isolated || lead.RehearsalBase != "" || lead.ResumedFrom != "" ||
+		lead.Repairs > 0 || len(lead.SourceChecks) > 0 {
 		return nil, nil
 	}
 	var members []Assignment
@@ -63,7 +68,14 @@ func (s *Store) JoinBatch(ctx context.Context, lead Assignment, ttl time.Duratio
 		if leader.Group != "" {
 			return nil
 		}
-		rows, err := tx.Query(ctx, `SELECT body`+eligible+batchable+` AND id<>$2 ORDER BY (body->>'priority')::int,id LIMIT $3 FOR UPDATE OF w SKIP LOCKED`, s.project, lead.ID, limit-1)
+		// Each member's reviewer must be independent of every Builder in the
+		// combination. Only items with the same Builder history share one.
+		builders, err := json.Marshal(append([]string{}, leader.Builders...))
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT body`+eligible+batchable+` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$4::text::jsonb
+ ORDER BY (body->>'priority')::int,id LIMIT $3 FOR UPDATE OF w SKIP LOCKED`, s.project, lead.ID, limit-1, string(builders))
 		if err != nil {
 			return err
 		}
@@ -163,4 +175,44 @@ func (s *Store) dissolve(ctx context.Context, tx pgx.Tx, w Work, isolate bool, r
 		m.Stage, m.Candidate, m.Group, m.Reason = "queued", "", "", reason
 		m.Isolated = m.Isolated || isolate
 	}, "Coordinator", action, reason, nil)
+}
+
+// rollBackShared takes every other item off a revision the deployment no
+// longer runs, whether it passed live or had not checked yet. Each keeps its
+// history and evidence, waits for the failed item's repair, then rechecks.
+func (s *Store) rollBackShared(ctx context.Context, tx pgx.Tx, w Work) error {
+	rows, err := tx.Query(ctx, `SELECT body FROM mw3_work WHERE project=$1 AND id<>$2 AND body->>'candidate'=$3
+ AND body->>'stage' IN ('released','live') ORDER BY id FOR UPDATE`, s.project, w.ID, w.Candidate)
+	if err != nil {
+		return err
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowTo[Work])
+	if err != nil {
+		return err
+	}
+	detail := fmt.Sprintf("Work %d failed its live check on shared revision %s and the deployment was rolled back. Waiting for its repair, then rechecking live.", w.ID, w.Candidate)
+	return s.moveGroup(ctx, tx, w, members, func(m *Work) {
+		m.Stage, m.Group, m.After, m.Recheck, m.Reason = "released", "", w.ID, true, detail
+	}, "Coordinator", "rolled-back", detail, nil)
+}
+
+// recheck binds items rolled back with a repaired release to its revision,
+// which contains their merged changes. Each then runs its own live check.
+func (s *Store) recheck(ctx context.Context, tx pgx.Tx, w Work) error {
+	rows, err := tx.Query(ctx, `SELECT body FROM mw3_work WHERE project=$1 AND body->>'stage'='released'
+ AND coalesce((body->>'recheck')::boolean,false) AND body->>'after'=$2 ORDER BY id FOR UPDATE`, s.project, fmt.Sprint(w.ID))
+	if err != nil {
+		return err
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowTo[Work])
+	if err != nil {
+		return err
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	detail := fmt.Sprintf("Work %d repaired the rolled-back release. Recheck live on %s", w.ID, w.Candidate)
+	return s.moveGroup(ctx, tx, w, members, func(m *Work) {
+		m.Candidate, m.Base, m.Recheck, m.Reason = w.Candidate, w.Base, false, detail
+	}, "Coordinator", "recheck", detail, nil)
 }

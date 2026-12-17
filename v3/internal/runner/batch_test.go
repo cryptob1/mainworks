@@ -46,6 +46,11 @@ func TestReleaseStrategySettings(t *testing.T) {
 	if (Project{}).batchLimit() != 1 || (Project{ReleaseStrategy: "adaptive"}).batchLimit() != 4 || (Project{ReleaseStrategy: "adaptive", MaxBatchSize: 1}).batchLimit() != 1 {
 		t.Fatal("wrong batch limit")
 	}
+	migrated := Project{ReleaseStrategy: "adaptive", MigrationChecks: map[string]string{"legacy": "true"}}
+	rehearsal := Project{ReleaseStrategy: "adaptive", RehearsalChecks: map[string]string{"legacy": "true"}}
+	if migrated.batchLimit() != 4 || rehearsal.batchLimit() != 1 {
+		t.Fatal("native work in a migrated installation must batch and rehearsal must not")
+	}
 }
 
 // A project whose commands record every expensive step. Items are built

@@ -199,3 +199,147 @@ func TestGroupDeployLeasesMembers(t *testing.T) {
 		t.Fatal("released member kept a lease")
 	}
 }
+
+// Repairs, source-check work and different Builder histories never share a
+// candidate, and repair or source-check work never leads a group.
+func TestBatchKeepsSpecialWorkApart(t *testing.T) {
+	s, ids, must := queuedStore(t, false, false, false, false, false, false, false)
+	ctx := t.Context()
+	set := func(id int64, field, value string) {
+		t.Helper()
+		_, err := s.db.Exec(ctx, "UPDATE mw3_work SET body=jsonb_set(body,$2::text[],$3::text::jsonb) WHERE id=$1", id, []string{field}, value)
+		must(err)
+	}
+	for i, id := range ids {
+		if i != 1 {
+			set(id, "builders", `["alice"]`)
+		}
+	}
+	set(ids[1], "builders", `["alice","bob"]`)
+	set(ids[2], "repairs", "1")
+	set(ids[3], "source_checks", `["legacy"]`)
+	lead, err := s.ClaimAutomatic(ctx, ids[0], time.Minute)
+	must(err)
+	members, err := s.JoinBatch(ctx, lead, time.Minute, 3)
+	if err != nil || len(members) != 2 || members[0].ID != ids[4] || members[1].ID != ids[5] {
+		t.Fatal("expected only native work with the same Builder history", members, err)
+	}
+	for _, a := range append([]Assignment{lead}, members...) {
+		must(s.Finish(ctx, a, Result{Outcome: "retry"}))
+	}
+	for _, id := range ids[2:4] {
+		alone, err := s.ClaimAutomatic(ctx, id, time.Minute)
+		must(err)
+		if more, err := s.JoinBatch(ctx, alone, time.Minute, 3); err != nil || len(more) != 0 {
+			t.Fatal("repair or source-check work led a group", id, more, err)
+		}
+		must(s.Finish(ctx, alone, Result{Outcome: "retry"}))
+	}
+}
+
+// A verified baseline, then two batched changes. One passes its live check,
+// the other fails and the deployment rolls back to the baseline once.
+func TestGroupRollbackRechecksMembers(t *testing.T) {
+	s, ids, must := queuedStore(t, false, false, false)
+	s.RepairLive = true
+	ctx := t.Context()
+	step := func(id int64, r Result) Assignment {
+		t.Helper()
+		a, err := s.Claim(ctx, id, time.Minute)
+		must(err)
+		must(s.Finish(ctx, a, r))
+		return a
+	}
+	pass := Result{Outcome: "passed"}
+	step(ids[2], Result{Outcome: "passed", Base: "base", Candidate: "baseline"})
+	for range 5 {
+		step(ids[2], pass)
+	}
+	if w, err := s.Preview(ctx, ids[2]); err != nil || w.Stage != "live" {
+		t.Fatal("missing baseline", w, err)
+	}
+	lead, err := s.ClaimAutomatic(ctx, ids[0], time.Minute)
+	must(err)
+	members, err := s.JoinBatch(ctx, lead, time.Minute, 4)
+	if err != nil || len(members) != 1 || members[0].ID != ids[1] {
+		t.Fatal(members, err)
+	}
+	shared := Result{Outcome: "passed", Base: "base", Candidate: "combined"}
+	must(s.Finish(ctx, lead, shared))
+	must(s.Finish(ctx, members[0], shared))
+	for _, id := range ids[:2] {
+		step(id, pass)
+		step(id, pass)
+	}
+	step(ids[0], pass)
+	if deploy := step(ids[0], pass); deploy.Stage != "merged" || len(deploy.Members) != 1 {
+		t.Fatal("expected one shared deployment", deploy.Work, deploy.Members)
+	}
+	if a := step(ids[0], pass); a.Stage != "released" || a.LastLive != "baseline" {
+		t.Fatal(a.Work, a.LastLive)
+	}
+	failed, err := s.Claim(ctx, ids[1], time.Minute)
+	must(err)
+	if failed.Stage != "released" || failed.LastLive != "baseline" {
+		t.Fatal("wrong rollback target", failed.Work, failed.LastLive)
+	}
+	must(s.Finish(ctx, failed, Result{Outcome: "failed", Detail: "broken", RolledBack: true}))
+	w, err := s.Preview(ctx, ids[0])
+	if err != nil || w.Stage != "released" || !w.Recheck || w.After != ids[1] || w.Candidate != "combined" || w.Group != "" {
+		t.Fatal("rolled-back member stayed live", w, err)
+	}
+	if w, err = s.Preview(ctx, ids[1]); err != nil || w.Stage != "rework" || w.Repairs != 1 {
+		t.Fatal(w, err)
+	}
+	if _, err = s.Claim(ctx, ids[0], time.Minute); !errors.Is(err, ErrBusy) {
+		t.Fatal("rolled-back member checked live again before the repair", err)
+	}
+	dependent, err := s.CreateBrief(ctx, Brief{Title: "dependent", Criteria: "needs the first change"})
+	must(err)
+	_, err = s.db.Exec(ctx, "UPDATE mw3_work SET body=jsonb_set(body,'{needs}',$2::text::jsonb) WHERE id=$1", dependent.ID, fmt.Sprintf("[%d]", ids[0]))
+	must(err)
+	if _, err = s.Claim(ctx, dependent.ID, time.Minute); !errors.Is(err, ErrBusy) {
+		t.Fatal("rolled-back member satisfied a dependency", err)
+	}
+	// Repair on current main. The waiting member does not hold the release.
+	step(ids[1], Result{Outcome: "passed", Base: "combined", Head: "repair"})
+	step(ids[1], Result{Outcome: "passed", Base: "combined", Candidate: "repaired"})
+	for range 4 {
+		step(ids[1], pass)
+	}
+	if a := step(ids[1], pass); a.Stage != "released" || a.LastLive != "baseline" {
+		t.Fatal("chose a partly verified release", a.Work, a.LastLive)
+	}
+	w, err = s.Preview(ctx, ids[0])
+	if err != nil || w.Stage != "released" || w.Recheck || w.Candidate != "repaired" {
+		t.Fatal("member was not rechecked after repair", w, err)
+	}
+	if a := step(ids[0], pass); a.LastLive != "baseline" {
+		t.Fatal(a.LastLive)
+	}
+	for _, id := range ids {
+		if w, err := s.Preview(ctx, id); err != nil || w.Stage != "live" {
+			t.Fatal(w, err)
+		}
+	}
+	if _, err = s.Claim(ctx, dependent.ID, time.Minute); err != nil {
+		t.Fatal("dependency not restored", err)
+	}
+	state, err := s.State(ctx)
+	must(err)
+	live, rolled := 0, 0
+	for _, e := range state.Events {
+		if e.WorkID != ids[0] {
+			continue
+		}
+		if e.Action == "passed" && e.Stage == "live" {
+			live++
+		}
+		if e.Action == "rolled-back" {
+			rolled++
+		}
+	}
+	if live != 2 || rolled != 1 {
+		t.Fatal("lost per-item history", live, rolled)
+	}
+}
