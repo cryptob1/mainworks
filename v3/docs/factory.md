@@ -4,6 +4,8 @@
 
 **Machines** opens at `/factory?tab=machines`. The gauges include load from all projects. Switching tabs retains the work, stage and replay position in the URL. Machine readings always describe the present. Freeze display pauses updates on that page while the factory continues running.
 
+On first startup and after an upgrade, `mw serve` and `mw operator` show the Linux control host when MW_FLEET is unset. Every dashboard viewer can see its hostname and host-wide CPU, memory, disk and I/O pressure readings. To opt out, start the dashboard with an empty MW_FLEET (`MW_FLEET=`). To select trusted SSH hosts, set a space-separated list of aliases such as `MW_FLEET='local build1'`. The list is used exactly, so omit `local` to hide the control host. Mainworks does not discover hosts. A host that cannot be read appears offline rather than idle. Machine readings never change dispatch or SSH policy.
+
 ## Validation and evidence
 
 A change passes four checks before it counts as Live. Each attempt is recorded as an event on the work item.
