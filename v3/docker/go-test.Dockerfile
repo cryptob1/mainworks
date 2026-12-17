@@ -21,7 +21,7 @@ ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
 # No source tree, Git metadata or credentials reach this stage.
 COPY --from=modules /opt/mw-go/mod /opt/mw-go/mod
 COPY --from=compile /opt/mw-go/cache /opt/mw-go/seed
-COPY v3/go.mod v3/go.sum /opt/mw-go/
+COPY --chmod=0444 v3/go.mod v3/go.sum /opt/mw-go/
 COPY --chmod=0555 v3/docker/mw-go-test /usr/local/bin/mw-go-test
 USER 65534:65534
 CMD ["mw-go-test"]

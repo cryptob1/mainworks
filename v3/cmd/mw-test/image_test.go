@@ -66,6 +66,11 @@ func TestGoTestImageDefinition(t *testing.T) {
 			t.Errorf("final stage lacks %q", want)
 		}
 	}
+	// UID 65534 must read the dependency copies even when the trusted checkout
+	// was created under a private umask such as 077.
+	if !strings.Contains(final, "\nCOPY --chmod=0444 v3/go.mod v3/go.sum /opt/mw-go/\n") || strings.Count(final, "v3/go.mod") != 1 || strings.Count(final, "v3/go.sum") != 1 {
+		t.Error("final stage must copy go.mod and go.sum exactly once with COPY --chmod=0444 to /opt/mw-go/")
+	}
 	if !strings.HasPrefix(ignore, "*\n") {
 		t.Error("build context must start by excluding everything")
 	}

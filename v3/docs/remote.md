@@ -57,6 +57,13 @@ IMAGE="$(cat /tmp/mw-go-test.iid)"
 
 The context is the repository root. `v3/docker/go-test.Dockerfile.dockerignore` limits it to `v3` and excludes environment files, keys, `v3/bin` and `v3/.local`.
 
+The final stage copies `go.mod` and `go.sum` with mode `0444`, so UID 65534 can read them even if the trusted checkout was created under a private umask such as `077`. Before distributing, smoke test from the build worktree that the image user can read both files and that they match the release. Both commands must succeed silently. A failure means every candidate would exit 75 as a dependency mismatch, so do not distribute that image.
+
+```sh
+docker run --rm --network none --read-only --user 65534:65534 --entrypoint cat "$IMAGE" /opt/mw-go/go.mod | cmp - v3/go.mod
+docker run --rm --network none --read-only --user 65534:65534 --entrypoint cat "$IMAGE" /opt/mw-go/go.sum | cmp - v3/go.sum
+```
+
 Preload the image by its full ID on every eligible daemon. The adapter never pulls it.
 
 ```sh
