@@ -20,21 +20,25 @@ function contrasts(selectors){
  })
 }
 const checked=['h1','p','header nav a','header nav a[aria-current]','.meta','small','button','.badge','.theme-toggle','mw-help button','mw-help span:not([hidden])','#project-name','#engine-version','.agents-link']
-// Agent setup is a read-only dialog with configured pool sizes only.
-async function agentSetup(page,label){
- const open=page.getByRole('button',{name:'Agents',exact:true})
- await open.click()
- const setup=page.getByRole('dialog',{name:'Agent setup'})
- await setup.locator('dl').waitFor()
- const text=await setup.innerText()
- for(const want of ['BuilderAccounts','ReviewAccounts','Registry','mw agents','mw attention'])assert(text.includes(want),label+' '+want)
- assert.equal(await setup.locator('input,select,textarea,form,a[href]').count(),0,label+' read only')
- assert.deepEqual(await setup.locator('button').allInnerTexts(),['Close'])
- for(const [selector,ratio] of await page.evaluate(contrasts,['#agent-setup h2','#agent-setup p','#agent-setup dt','#agent-setup dd','#agent-setup code','#agent-setup button']))assert(ratio>=4.5,label+' '+selector+' contrast '+ratio.toFixed(2))
- assert(await setup.evaluate(n=>{const r=n.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&n.scrollWidth<=n.clientWidth}),label+' fits')
- await page.keyboard.press('Escape')
- await setup.waitFor({state:'hidden'})
- assert(await open.evaluate(n=>n===document.activeElement),label+' focus returns')
+// Server projection fixture: exhausted, busy and stale rows.
+function roster(){
+ const at=minutes=>new Date(Date.now()+minutes*60000).toISOString()
+ return {checked_at:at(0),registry:true,health_readable:true,agents:[
+  {alias:'blue',roles:['Builder'],status:'Exhausted',reason:'Credit used up. Waiting for a fresh observation.',slots:1,occupied:0,active:[],valid_until:at(60)},
+  {alias:'green',roles:['Builder','Code Reviewer'],status:'Busy',reason:'Every slot in use by this project',slots:1,occupied:1,active:[7],valid_until:at(60)},
+  {alias:'gold',roles:['Code Reviewer'],status:'Unknown',reason:'Health record expired',occupied:0,active:[],valid_until:at(-5)}]}
+}
+// Agents in the header opens the read-only Factory Agents tab.
+async function agentsTab(page,label){
+ await page.locator('header').getByRole('link',{name:'Agents',exact:true}).click()
+ await page.waitForURL(u=>u.searchParams.get('tab')==='agents')
+ await page.locator('.agent-row').nth(2).waitFor()
+ await page.locator('#agent-pools summary').click()
+ const text=await page.locator('#agents').innerText()
+ for(const want of ['Exhausted','Busy','Unknown','BuilderAccounts','ReviewAccounts','Registry','mw agents','mw attention'])assert(text.includes(want),label+' '+want)
+ assert.equal(await page.locator('#agents').locator('input,select,textarea,form').count(),0,label+' read only')
+ for(const [selector,ratio] of await page.evaluate(contrasts,['.agent-name b','.agent-name .meta','.agent-status b','.agent-status .meta','.agent-load span','.agent-seen','#agent-pools summary','#agent-pools dd','#agent-pools code']))assert(ratio>=4.5,label+' '+selector+' contrast '+ratio.toFixed(2))
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),label+' fits')
  return text
 }
 // Status paragraphs (warnings, prompts, notes) keep their own colors in both themes.
@@ -60,6 +64,7 @@ function tones(classes){
    const errors=[]
    page.on('pageerror',e=>errors.push(e.message))
    page.setDefaultTimeout(5000)
+   await page.route('**/api/agents',r=>r.fulfill({json:roster()}))
    const toggle=page.getByRole('button',{name:'Light theme'})
    await page.goto(url('overview'))
    await toggle.waitFor()
@@ -81,7 +86,7 @@ function tones(classes){
     const project=page.locator('header .brand #project-name')
     await project.waitFor()
     assert.match(await project.textContent(),/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u,path)
-    assert.equal(await page.getByRole('button',{name:'Agents',exact:true}).count(),1,path)
+    assert.equal(await page.locator('header').getByRole('link',{name:'Agents',exact:true}).count(),1,path)
     // The second brand line shows the running version without a static V3 tag.
     await page.waitForFunction(()=>document.getElementById('engine-version')?.textContent)
     assert.match(await page.locator('header .brand #engine-version').textContent(),/^(v\d+\.\d+\.\d+\S*( \u00b7 |$)|Version unknown$)/,path)
@@ -95,7 +100,7 @@ function tones(classes){
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    }
    // A fixed configuration shows counts. A label and pool sizes are all the page receives.
-   await page.route('**/api/project',r=>r.fulfill({json:{name:'Invoice Portal',builders:2,reviewers:1,registry:false}}))
+   await page.route('**/api/project',r=>r.fulfill({json:{name:'Invoice Portal',builders:2,reviewers:2,registry:true}}))
    // A typical version line wraps instead of clipping, so its labelled date stays visible.
    await page.route('**/api/version',r=>r.fulfill({json:{version:'3.1.0-dev',revision:'0123456789abcdef0123456789abcdef01234567',go:'go1.24',os:'linux',arch:'amd64',updated_source:'binary',updated:'2026-12-17T08:30:00Z'}}))
    await page.goto(url('lead'))
@@ -103,11 +108,11 @@ function tones(classes){
    const engine=page.locator('#engine-version',{hasText:'Binary date'})
    await engine.waitFor()
    assert.match(await engine.textContent(),/^v3\.1\.0-dev \u00b7 0123456 \u00b7 Binary date \S/,'version line at '+width)
-   const setup=await agentSetup(page,'light '+width)
-   for(const want of ['2 accounts configured','1 account configured','Not configured'])assert(setup.includes(want),want)
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'header fits at '+width)
    if(width===1440)assert((await page.locator('header').boundingBox()).height<100,'compact header at 1440')
    assert(await engine.evaluate(n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);return n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight+1&&s.textOverflow!=='ellipsis'&&r.left>=0&&r.right<=innerWidth}),'version line clipped at '+width)
+   const setup=await agentsTab(page,'light '+width)
+   for(const want of ['2 aliases configured','Configured','Health expired'])assert(setup.includes(want),want)
    await page.unroute('**/api/project')
    await page.unroute('**/api/version')
    await page.route('**/api/state?overview',r=>r.fulfill({json:{work:[{stage:'queued',updated_at:new Date().toISOString()},{stage:'rework',updated_at:new Date().toISOString()}],paused:false}}))
@@ -162,8 +167,8 @@ function tones(classes){
    await toggle.waitFor()
    assert.equal(await page.evaluate(()=>themeAtBody),'dark')
    assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),'rgb(8, 14, 20)')
-   // The Agent setup view stays readable in the dark theme.
-   await agentSetup(page,'dark '+width)
+   // The Agents tab stays readable in the dark theme.
+   await agentsTab(page,'dark '+width)
    assert.deepEqual(errors,[])
    await context.close()
    // Blocked storage falls back to dark and still switches the open page.

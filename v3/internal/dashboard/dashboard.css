@@ -101,19 +101,10 @@ header nav{margin:auto}
 .engine-version:empty{display:none}
 @media(max-width:560px){header .brand-line{gap:6px}header .engine-version{font-size:10px}}
 .agents-link{display:inline-flex;align-items:center;min-height:34px;padding:0 13px;border-radius:17px;border:1px solid #53727a;background:transparent;color:var(--a);font:600 13px/1 system-ui,sans-serif;letter-spacing:0;text-transform:none;cursor:pointer}
-.agents-link:hover{background:#193732}
-:is(.agents-link,.agents-close):focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.agents-link:hover,.agents-link[aria-current]{background:#193732;text-decoration:none}
+.agents-link:focus-visible{outline:2px solid var(--a);outline-offset:2px}
 @media(pointer:coarse){.agents-link{min-height:40px}}
-.agent-setup{width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:20px 22px;border:1px solid #527579;border-radius:13px;background:#13232d;color:var(--ink);box-shadow:0 12px 36px #000a}
-.agent-setup::backdrop{background:#020609b3}
-.agent-setup h2{font-size:20px;margin:0 0 6px}
-.agent-setup p{margin:10px 0;font-size:14px}
-.agent-setup dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;margin:14px 0;padding:12px 0;border:0;border-block:1px solid var(--line)}
-.agent-setup dt{color:var(--muted);font:600 13px/1.5 system-ui,sans-serif;letter-spacing:0;text-transform:none}
-.agent-setup dd{margin:0;font:14px/1.5 system-ui,sans-serif;color:var(--ink)}
-.agent-setup code{font:13px var(--mono);color:var(--a)}
-.agents-close{display:block;margin-left:auto;min-height:40px;padding:8px 16px;border-radius:8px;border:1px solid var(--a);background:#193732;color:var(--a);font:600 14px system-ui,sans-serif;letter-spacing:0;text-transform:none;cursor:pointer}
-@media(max-width:560px){header .project-name{font-size:14px;padding-left:6px;max-width:34vw}.agents-link{padding:0 9px;font-size:12px}.agent-setup{padding:16px}.agent-setup dl{grid-template-columns:1fr;gap:2px}.agent-setup dd+dt{margin-top:8px}}
+@media(max-width:560px){header .project-name{font-size:14px;padding-left:6px;max-width:34vw}.agents-link{padding:0 9px;font-size:12px}}
 /* Light theme. Dark stays the default; theme.js sets data-theme before first paint. */
 [data-theme=light]{color-scheme:light;--a:#08735b;--b:#9a4708;--ink:#14232b;--muted:#4c626d;--line:#c5d2d8}
 [data-theme=light] body{background:#f2f5f6}
@@ -127,10 +118,7 @@ header nav{margin:auto}
 [data-theme=light] .help-link{border-color:#8ba0a8}
 [data-theme=light] .theme-toggle{background:transparent;color:var(--a);border-color:#8ba0a8}
 [data-theme=light] .agents-link{background:transparent;color:var(--a);border-color:#8ba0a8}
-[data-theme=light] .agents-link:hover{background:#d7eee6}
-[data-theme=light] .agent-setup{background:#fff;border-color:#93a8b1;box-shadow:0 12px 36px #12303c40}
-[data-theme=light] .agent-setup::backdrop{background:#12303c66}
-[data-theme=light] .agents-close{background:#d7eee6;color:var(--a);border-color:var(--a)}
+[data-theme=light] :is(.agents-link:hover,.agents-link[aria-current]){background:#d7eee6}
 [data-theme=light] :is(article,.strip,aside,.panel){background:#fff;border-color:var(--line);box-shadow:0 1px 2px #12303c14,0 6px 18px #12303c0f}
 [data-theme=light] .capabilities article{border-top-color:var(--a)}
 [data-theme=light] mw-help span{background:#fff;color:var(--ink);border-color:#8ba3ac;box-shadow:0 8px 24px #12303c33}

@@ -4,6 +4,16 @@
 
 **Machines** opens at `/factory?tab=machines`. Each host card shows four bars: CPU busy, I/O pressure, Memory and Disk, plus free space and the one-minute I/O average. They include load from all projects. Switching tabs retains the work, stage and replay position in the URL. Machine readings always describe the present. Freeze display pauses updates on that page while the factory continues running.
 
+**Agents** opens at `/factory?tab=agents`. The **Agents** link in the header opens the same tab. Each row is one alias from this project's `BuilderAccounts` or `ReviewAccounts`, with its roles, a status in words, occupied slots and links to active work. Each status also has its own symbol, so none relies on color alone.
+
+- **Available** · a fresh health record says the alias accepts work and has a free slot for this project.
+- **Busy** · every slot is occupied by this project's unexpired assignments.
+- **Exhausted** · the record reports no remaining credit. Assignments skip the alias until a fresh record says otherwise.
+- **Unavailable** · the record is fresh but the alias is disabled, has no slots, or would be refused by dispatch on this Coordinator because the record names another machine, lacks the configured role or has invalid spending limits. The row never says which.
+- **Unknown** · the record is missing, expired or unreadable. Missing health never counts as capacity.
+
+Each row shows how long its health record stays valid or how long ago it expired. Occupied slots and active work count this project only, although other projects can share an alias. The list refreshes every 10 seconds while visible, and Freeze display pauses it. **Pools and setup** keeps the pool counts and the private Coordinator commands. The tab is read only and never changes dispatch. See [Name the project and review agent setup](operations.md#name-the-project-and-review-agent-setup) for what it publishes.
+
 On first startup and after an upgrade, `mw serve` and `mw operator` show the Linux control host when MW_FLEET is unset. Every dashboard viewer can see its hostname and host-wide CPU, memory, disk and I/O pressure readings. To opt out, start the dashboard with an empty MW_FLEET (`MW_FLEET=`). To select trusted SSH hosts, set a space-separated list of aliases such as `MW_FLEET='local build1'`. The list is used exactly, so omit `local` to hide the control host. Mainworks does not discover hosts. A host that cannot be read appears offline rather than idle. Machine readings never change dispatch or SSH policy.
 
 ## Validation and evidence
