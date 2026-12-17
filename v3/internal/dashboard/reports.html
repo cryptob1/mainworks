@@ -77,6 +77,13 @@ code{font:14px var(--mono);color:var(--a)}
 .legend{justify-content:flex-start;gap:12px 28px}
 .legend small{display:flex;align-items:center;gap:9px}
 .legend small:before{content:"";flex:none;width:14px;height:14px;border-radius:3px;background:currentColor}
+.scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px 24px}
+.scores>div{border-top:1px solid var(--line);padding-top:10px;min-width:0}
+.scores dt{color:var(--muted);font-size:13px}
+.scores dd{margin-top:2px;font:600 18px/1.4 var(--mono)}
+.scores dd .meta{font:400 13px system-ui,sans-serif}
+.scores dd.meta{font-weight:400;font-size:15px}
+@media(max-width:480px){#report .metrics{grid-template-columns:1fr}}
 table{border-collapse:collapse;width:100%;font:14px/1.5 var(--mono)}
 th,td{text-align:right;border-top:1px solid var(--line);padding:12px 4px}
 th:first-child,td:first-child{text-align:left}
@@ -161,7 +168,7 @@ const [title,description]={
  'product/architecture':['Product','Components and direct dependencies configured for this project. Select a component to see its connections.'],
  'product/quality':['Product','Recorded outcomes for changes in this project. Named requirements describe what each check must prove.'],
  releases:['Product','A merge updates main. The Deployer publishes that revision. QA checks run again on the deployed copy.'],
- performance:['Performance','Count delivered outcomes, including how long work spent waiting between assignments.']
+ performance:['Performance','Delivery outcomes come first. Rates and claim times count work by when it finished in the selected window. Machine diagnostics stay in Factory.']
 }[page]
 if(isProduct)document.querySelector('#product-tabs a[href="'+location.pathname+'"]').setAttribute('aria-current','page')
 document.title='Mainworks · '+title+(isProduct?' · '+document.querySelector('#product-tabs [aria-current]').textContent:'')
@@ -502,14 +509,49 @@ function performanceReport(root,work,events,live,now,from,backlog){
  }
  const merges=bins.reduce((n,b)=>n+b.merged,0)
  const first=live.filter(w=>!w.history.some(e=>exceptions.includes(e.action))).length
- const times=live.filter(w=>w.claim).map(w=>w.live-w.claim)
- const waits=live.flatMap(w=>w.history.flatMap((e,i,h)=>e.stage==='verifying'&&h[i-1]?.stage==='queued'?[e.ms-h[i-1].ms]:[]))
- function median(values){
-  values.sort((a,b)=>a-b)
-  const n=values.length
-  return n?duration((values[Math.floor(n/2)]+values[Math.floor((n-1)/2)])/2):'—'
+ const retries=events.filter(e=>e.action==='retry'&&within(e.ms)).length
+ const toMain=summarize(work.filter(w=>w.claim&&within(w.merged)).map(w=>w.merged-w.claim))
+ const toLive=summarize(live.filter(w=>w.claim).map(w=>w.live-w.claim))
+ const waits=summarize(work.flatMap(w=>w.history.flatMap((e,i,h)=>e.stage==='verifying'&&h[i-1]?.stage==='queued'&&within(e.ms)?[e.ms-h[i-1].ms]:[])))
+ const cohort=work.filter(w=>within(w.claim))
+ const cohortLive=cohort.filter(w=>w.stage==='live').length,cohortArchived=cohort.filter(w=>w.stage==='archived').length
+ function summarize(values){
+  const v=values.sort((a,b)=>a-b),n=v.length
+  return {n,median:n?duration((v[Math.floor(n/2)]+v[Math.floor((n-1)/2)])/2):'—',p90:n?duration(v[Math.ceil(.9*n)-1]):'—'}
  }
- root.append(stats(['Live checks passed',live.length,period+' · '+(live.length/hours).toFixed(2)+' per hour'],['Claim → live',median(times),'Median · '+quantity(times.length,'item')],['First pass',first+' / '+live.length,'Verified without interruption'],['Test queue',median(waits),'Median · '+quantity(waits.length,'completed wait')]))
+ const p90='P90 is the time 90% of items finished within, by nearest rank. A dash means no completed sample.'
+ function metric(id,name,value,note,about){
+  const card=el('article'),label=el('small',name)
+  card.id='metric-'+id
+  label.append(help('About '+name.toLowerCase(),about))
+  card.append(label,el('b',value),el('div',note,'meta'))
+  return card
+ }
+ const cards=el('div',null,'stats metrics')
+ cards.append(
+  metric('merges','Merges per hour',(merges/hours).toFixed(2)+'/h',quantity(merges,'merge')+' · '+period,'Successful merges into main completed in the selected window, divided by its full length in hours, including idle time.'),
+  metric('live','Live items per hour',(live.length/hours).toFixed(2)+'/h',quantity(live.length,'live item')+' · '+period,'Items whose live check passed in the selected window, divided by its hours. Each item counts once.'),
+  metric('main','Claim → main',toMain.median,'Median · P90 '+toMain.p90+' · '+quantity(toMain.n,'item'),'Time from first assignment to merge for items merged in the window, including any time before the window. '+p90),
+  metric('claim-live','Claim → live',toLive.median,'Median · P90 '+toLive.p90+' · '+quantity(toLive.n,'item'),'Time from first assignment to a passing live check for items live in the window, including any time before the window. '+p90))
+ const scores=el('dl',null,'scores')
+ function score(id,name,value,note,about){
+  const box=el('div'),term=el('dt',name),def=el('dd',value,value==='Not tracked'?'meta':'')
+  box.id='score-'+id
+  term.append(help('About '+name.toLowerCase(),about))
+  if(note)def.append(el('span',' · '+note,'meta'))
+  box.append(term,def)
+  scores.append(box)
+ }
+ score('first-pass','First pass',live.length?Math.round(100*first/live.length)+'%':'—',first+' / '+live.length+' live items','Share of items live in the window with no failed step, retry, moved base or recovered assignment. Denominator: live items in the window.')
+ score('retries','Retries',retries,period,'Retry requests recorded in the window, counted per event. One item can retry several times.')
+ score('queue','Test queue wait',waits.median,'P90 '+waits.p90+' · '+quantity(waits.n,'wait'),'Median time a candidate waited before the Test Runner started, for waits that ended in the window. Open waits are excluded. '+p90)
+ score('unfinished','Unfinished now',backlog,'Any window','Items not live or archived right now. The selected window does not change this count.')
+ score('cohort','Claimed in window',quantity(cohort.length,'item'),cohortLive+' live · '+(cohort.length-cohortLive-cohortArchived)+' unfinished'+(cohortArchived?' · '+cohortArchived+' archived':''),'Items first assigned in the window and where they stand now. This cohort differs from the completion counts above, which count by finish time.')
+ score('cost','Cost','Not tracked',null,'This pilot records no spend. Cost is not estimated from assignment time or failures.')
+ score('defects','Escaped defects','Not tracked',null,'Defects found after release are not recorded. Failed checks are not counted as escaped defects.')
+ const quality=panel('Quality and flow','Machine diagnostics in Factory','/factory')
+ quality.append(scores)
+ root.append(cards,quality)
  const flow=panel('Delivery trend')
  const key=el('div',null,'row legend')
  key.setAttribute('role','group')
@@ -533,34 +575,15 @@ function performanceReport(root,work,events,live,now,from,backlog){
  axis.append(el('span',period+' ago'),el('span',hours>24?'7-hour intervals':'Hourly'),el('span','Now'))
  flow.append(key,chart,axis)
  flow.querySelector('h2').append(help('How rates work','Bars count successful merges and live checks by completion time. Hourly rates divide by the entire selected interval, including idle hours and time before the first recorded assignment.'))
- const columns=el('div',null,'pair')
- const latency=panel('Elapsed time')
- latency.querySelector('h2').append(help('How times are measured','Claim to live and test queue use items verified in the selected window, including time spent waiting before the window began. Open intervals are excluded. P90 uses nearest rank.'))
- const table=el('table')
- function tr(tag,...values){
-  const row=el('tr')
-  row.append(...values.map(v=>el(tag,v)))
-  table.append(row)
- }
- tr('th','Interval','Count','Median','P90')
- function measure(name,values){
-  const n=values.length
-  tr('td',name,n,median(values),n?duration(values[Math.ceil(.9*n)-1]):'—')
- }
- measure('Claim → main',work.filter(w=>w.claim&&within(w.merged)).map(w=>w.merged-w.claim))
- measure('Claim → live',times)
- measure('Test queue',waits)
- latency.append(table,el('p','Backlog now · '+quantity(backlog,'unfinished item'),'meta'))
  const issues=panel('Failed attempts','Lead queue','/lead')
- issues.querySelector('h2').append(help('How first pass works','First pass counts live items with no failed step, retry request, moved base or recovered assignment during delivery. Failure rows count attempts during the selected window and show recovery as of now.'))
+ issues.querySelector('h2').append(help('How failed attempts are counted','Failed steps recorded during the selected window, grouped by item. Each row shows where the item stands now. Failures are not treated as cost or escaped defects.'))
  issues.append(el('p',quantity(Array.from(failed.values()).reduce((a,b)=>a+b,0),'failed step')+' across '+quantity(failed.size,'item')+' · '+period))
  for(const w of work)if(failed.has(w.id)){
   const entry=el('div',null,'entry')
   entry.append(link('#'+w.id+' · '+w.title,'/?work='+w.id+'#detail'),el('div',quantity(failed.get(w.id),'attempt')+' · '+(w.live?'Recovered · Live check passed':'Now · '+stageLabel(w.stage)),'meta'))
   issues.append(entry)
  }
- columns.append(latency,issues)
- root.append(flow,columns)
+ root.append(flow,issues)
 }
 let reading,saving=false,pausedState
 function controls(){
