@@ -1,0 +1,36 @@
+# Combined releases
+
+By default each work item gets its own Test Runner job, publication and deployment. A project can opt in to sharing those steps across compatible items. Each item still gets its own review, validation, required proofs and live check, all bound to the exact combined revision.
+
+## Settings
+
+| Field | Meaning |
+| --- | --- |
+| `ReleaseStrategy` | Omit it or set `individual` for the original behavior and policy key. Set `adaptive` to share the Test Runner job, publication and deployment. |
+| `MaxBatchSize` | The most items in one combined candidate with `adaptive`. The default is 4 and the maximum is 16. Use 1 to keep every item solo. |
+
+Other values are rejected when the project loads. Both settings change the policy, so configure them while no work is outstanding. Projects with `MigrationChecks` or `RehearsalChecks` always run items individually.
+
+## How a group forms
+
+When the automatic loop starts a Test Runner assignment, it adds other queued items that are already ready, in priority order, up to the limit. It never waits for more work. Each member's prerequisites have already passed their live checks. Membership and leases commit in one transaction and appear in each item's history.
+
+The Coordinator merges each submission onto current main in order. A submission that conflicts with the combination is requeued for an individual run. One Test Runner job checks the combined revision with `MW_GROUP` set to the member IDs. Review and Validate also receive the item's own commit in `MW_SUBMISSION`.
+
+Main does not move until every remaining member is approved. One member publishes and runs Deploy once. While it deploys, every other member is leased with it, so no other worker can claim a second deployment. Every member gets its `mw-<work ID>` tag and runs its own live check.
+
+To keep a risky change alone, add `"solo":true` to its brief or use `mw add -solo`. Manual `mw step` and `mw run` never form groups.
+
+## Failures and recovery
+
+- A failed combined Test Runner job, review or validation requeues every unmerged member for an individual run on a fresh candidate. Shared approvals are discarded and no member is charged a failure. An isolated item stays solo until its Builder submits a new commit, so the failed group does not form again.
+- An infrastructure fault (any exit other than 1, or a timeout) returns members to the queue with the normal retry delay and no isolation. Members that already passed on the shared candidate return to the queue too.
+- If main moves before publication, every approved member returns to the queue and can form a new group on the new main.
+- If the Coordinator dies during a combined test, the first member recovered from an expired lease runs alone. Every other unmerged member returns to the queue at once, and its shared candidate and approvals are discarded. Nobody is isolated or charged a failure. Pause, leases, account exclusions and work locks still apply to each member, and a stale worker cannot record a verdict.
+- An interrupted or failed deployment releases the other members for the next attempt. Their leases also expire with the deployer's.
+- A member waiting for an account or past its retry limit holds the group's merge. Find it with `mw attention`, then use `mw step ID`.
+- With `Rollback`, a failed live check restores the last verified revision outside the group. Other members may then fail their own live checks and enter repair. Inspect `mw state` before retrying.
+
+## Tests
+
+`go test ./internal/gitops ./internal/ledger ./internal/runner` exercises combined success with one shared test and one deployment, failure isolation, the individual default, stale-base safety, crash recovery, deploy fencing and concurrent group verdicts. Without MW_TEST_DATABASE_URL the ledger and runner batching tests start a private PostgreSQL cluster from a local installation (initdb and pg_ctl on PATH, under /usr/lib/postgresql/*/bin, or in MW_TEST_POSTGRES_BIN). Set MW_REQUIRE_DATABASE_TESTS=1 so a missing database fails the run instead of skipping.

@@ -19,6 +19,9 @@ import (
 )
 
 type Work struct {
+	Solo         bool     `json:"solo,omitempty"`
+	Isolated     bool     `json:"isolated,omitempty"`
+	Group        string   `json:"group,omitempty"`
 	LeadReviewed bool     `json:"lead_reviewed,omitempty"`
 	Machine      string   `json:"machine,omitempty"`
 	ResumedFrom  string   `json:"resumed_from,omitempty"`
@@ -93,6 +96,7 @@ type Store struct {
 }
 type Assignment struct {
 	previousFailures, previousRetries, previousRecoveries int
+	Members []Work
 	Work
 	LastLive       string
 	TestReport     string
@@ -308,9 +312,20 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		if selected == nil {
 			a.Machine = ""
 		}
+		// A combined run that lost its process recovers as individual runs.
+		// The other members lose the shared candidate, without blame.
+		lostGroup := ""
+		if a.Stage == "verifying" && a.Group != "" {
+			lostGroup, a.Group = a.Group, ""
+		}
 		if a.Stage == "merged" || a.Stage == "released" {
-			err = tx.QueryRow(ctx, `SELECT coalesce((SELECT body->>'candidate' FROM mw3_work WHERE project=$1 AND body->>'stage'='live' ORDER BY (body->>'updated_at')::timestamptz DESC LIMIT 1),'')`, s.project).Scan(&a.LastLive)
+			err = tx.QueryRow(ctx, `SELECT coalesce((SELECT body->>'candidate' FROM mw3_work WHERE project=$1 AND body->>'stage'='live' AND body->>'candidate'<>$2 ORDER BY (body->>'updated_at')::timestamptz DESC LIMIT 1),'')`, s.project, a.Candidate).Scan(&a.LastLive)
 			if err != nil {
+				return err
+			}
+		}
+		if a.Stage == "merged" && a.Group != "" {
+			if a.Members, err = s.groupAt(ctx, tx, a.Work, "merged"); err != nil {
 				return err
 			}
 		}
@@ -345,6 +360,23 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		if err != nil {
 			return err
 		}
+		if lostGroup != "" {
+			lost := a.Work
+			lost.Group = lostGroup
+			if _, err = s.dissolve(ctx, tx, lost, false, "A shared run was lost before every member finished. Requeued for a fresh candidate."); err != nil {
+				return err
+			}
+		}
+		// Lease every member while one runs the group's deployment.
+		if len(a.Members) > 0 {
+			ids := make([]int64, len(a.Members))
+			for i, m := range a.Members {
+				ids[i] = m.ID
+			}
+			if _, err = tx.Exec(ctx, "UPDATE mw3_work SET expires=clock_timestamp()+$2::interval WHERE id=ANY($1) AND principal IS NULL", ids, ttl); err != nil {
+				return err
+			}
+		}
 		detail := fmt.Sprintf("Assignment %d", a.Epoch)
 		if a.Machine != "" {
 			detail += " · " + a.Machine
@@ -364,6 +396,10 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 // Retry of an already committed result acknowledges it without another event.
 func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// Group outcomes update sibling rows. Take locks in dispatch order.
+		if err := s.lockDispatch(ctx, tx); err != nil {
+			return err
+		}
 		var w Work
 		var principal string
 		var expires *time.Time
@@ -396,11 +432,12 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		}
 		actor := w.Owner
 		step := steps[w.Stage]
+		from := w.Stage
 		if w.Owner != a.Owner || w.Stage != a.Stage || w.Head != a.Head || w.Base != a.Base || w.Candidate != a.Candidate {
 			return ErrStale
 		}
 		w.Owner, w.Reason, w.Account, w.Machine = "", r.Detail, "", ""
-		if r.Outcome != "waiting" {
+		if r.Outcome != "waiting" && r.Outcome != "isolate" {
 			w.record(r.Outcome)
 		}
 		switch r.Outcome {
@@ -424,6 +461,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 					return errors.New("missing submission")
 				}
 				w.Head, w.Base, w.Candidate = r.Head, r.Base, ""
+				w.Isolated = false
 			}
 			if w.Stage == "verifying" {
 				if r.Candidate == "" || r.Base == "" {
@@ -438,13 +476,26 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			case "building":
 				w.Stage = "rework"
 			case "verifying":
-				w.Stage = "queued"
+				// Members that already passed on this shared candidate start over.
+				if _, err = s.dissolve(ctx, tx, w, false, "A shared run needs a retry. Requeued for a fresh candidate.", "review", "validation", "approved"); err != nil {
+					return err
+				}
+				w.Stage, w.Group = "queued", ""
 			}
 		case "failed":
 			switch w.Stage {
 			case "building", "verifying", "review", "validation":
 				w.Stage = "rework"
 				w.Candidate = ""
+				// A shared candidate cannot show which member broke it.
+				if n, err := s.dissolve(ctx, tx, w, true, "Another member failed a check on the shared candidate. Requeued for an individual run."); err != nil {
+					return err
+				} else if n > 0 {
+					w.Stage, w.Isolated = "queued", true
+					w.Failures--
+					w.Reason = "The shared candidate failed a check. Requeued for an individual run.\n" + r.Detail
+				}
+				w.Group = ""
 			case "released":
 				// Repair on current main with the same criteria, proofs and dependencies.
 				if s.RepairLive {
@@ -453,6 +504,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 					}
 					w.Repairs++
 					w.Stage = "rework"
+					w.Group = ""
 					w.Reason = "Live check failed for " + w.Candidate + ". Repair on current main.\n" + r.Detail
 				}
 			default:
@@ -463,13 +515,34 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				return errors.New("unexpected base change")
 			}
 			w.Stage, w.Candidate = "queued", ""
+			if _, err = s.dissolve(ctx, tx, w, false, "Main moved before the shared candidate merged. Requeued for a fresh candidate."); err != nil {
+				return err
+			}
+			w.Group = ""
+		case "isolate":
+			if w.Group == "" || w.Stage != "verifying" {
+				return errors.New("unexpected isolation")
+			}
+			w.Stage, w.Candidate, w.Group, w.Isolated = "queued", "", "", true
 		default:
 			return errors.New("unknown outcome")
 		}
 		if _, err = tx.Exec(ctx, "UPDATE mw3_work SET principal=NULL,expires=NULL WHERE id=$1", w.ID); err != nil {
 			return err
 		}
-		return s.save(ctx, tx, w, actor, r.Outcome, r.Detail, a.principal, &r)
+		if err = s.save(ctx, tx, w, actor, r.Outcome, r.Detail, a.principal, &r); err != nil {
+			return err
+		}
+		// Publish and deploy once for the whole group.
+		if r.Outcome == "passed" && w.Group != "" && (from == "approved" || from == "merged") {
+			return s.advanceGroup(ctx, tx, w, from, actor, r)
+		}
+		// An unfinished deployment releases the members it leased.
+		if from == "merged" && w.Group != "" {
+			_, err = tx.Exec(ctx, `UPDATE mw3_work SET expires=NULL WHERE project=$1 AND body->>'group'=$2 AND id<>$3 AND principal IS NULL AND body->>'stage'='merged'`, s.project, w.Group, w.ID)
+			return err
+		}
+		return nil
 	})
 }
 

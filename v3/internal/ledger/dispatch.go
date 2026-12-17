@@ -13,6 +13,7 @@ import (
 // The Lead supplies the outcomes in dependency order. There is no client
 // input for lifecycle state, identities, evidence or approvals.
 type Brief struct {
+	Solo bool `json:"solo,omitempty"`
 	previous, auditedBase, resumedFrom string
 	sourceChecks                       []string
 	Needs                              *[]int   `json:"needs,omitempty"`
@@ -115,6 +116,7 @@ func (s *Store) insert(ctx context.Context, tx pgx.Tx, b Brief, goal string, nee
 	if w.Title == "" || w.Criteria == "" || b.Feature < 0 || b.Feature > 20 || b.Priority < 0 || b.Priority > 2 {
 		return Work{}, errors.New("provide title, criteria, feature 0–20 and priority 0–2")
 	}
+	w.Solo = b.Solo
 	if err := tx.QueryRow(ctx, "INSERT INTO mw3_work(project,body) VALUES($1,'{}') RETURNING id,clock_timestamp()", s.project).Scan(&w.ID, &w.Updated); err != nil {
 		return Work{}, err
 	}
@@ -160,6 +162,9 @@ const eligible = ` FROM mw3_work w WHERE project=$1
  AND prev.body->>'stage' IN ('approved','merged','released')))
  AND (body->>'stage'<>'approved' OR NOT EXISTS
  (SELECT FROM mw3_work prev WHERE prev.project=w.project AND ` + progressing + ` AND prev.body->>'stage' IN ('merged','released')))
+ AND (body->>'stage'<>'approved' OR coalesce(body->>'group','')='' OR NOT EXISTS
+ (SELECT FROM mw3_work g WHERE g.project=w.project AND g.id<>w.id AND g.body->>'group'=w.body->>'group'
+ AND g.body->>'stage' NOT IN ('approved','merged','released','live')))
  AND NOT (` + pausedSQL + `)`
 
 // A candidate approved against today's main expires when another lands.

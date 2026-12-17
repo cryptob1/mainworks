@@ -48,7 +48,7 @@ Commands receive a temporary HOME, a short PATH, MW_ID, MW_REVISION and the fiel
 
 ## Test
 
-Run `go vet ./...` and `go test -race -count=1 ./...` with MW_TEST_DATABASE_URL set. Without it, PostgreSQL cases skip. Migration tests use Node. The runner test exercises real Git, an HTTP server and PostgreSQL. Its failures include provider unavailability, bad code, moved main, failed deployment and failed live validation.
+Run `go vet ./...` and `go test -race -count=1 ./...` with MW_TEST_DATABASE_URL set. Without it, the combined release tests in internal/ledger and internal/runner start a private PostgreSQL cluster when initdb and pg_ctl are installed, and other PostgreSQL cases skip. Set MW_REQUIRE_DATABASE_TESTS=1 to fail instead of skipping. Migration tests use Node. The runner test exercises real Git, an HTTP server and PostgreSQL. Its failures include provider unavailability, bad code, moved main, failed deployment and failed live validation.
 
 See the [measured hard-math run](docs/benchmark.md) and [reproduction guide](demo/math/README.md).
 

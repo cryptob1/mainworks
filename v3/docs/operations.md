@@ -41,6 +41,8 @@ The Coordinator favors finishing work at the same priority. Independent Builders
 
 Each infrastructure retry waits another minute. Three failures, consecutive retries or recovered assignments stop automatic dispatch for that work. Read the evidence first. An explicit mw step ID can advance a parked item with fresh evidence. Continue manually with mw run ID if needed. No operation can set a task directly to approved or live. An expired assignment cannot write a new verdict.
 
+To share Test Runner jobs and deployments across compatible items, set `ReleaseStrategy` and `MaxBatchSize`. See [combined releases](batching.md).
+
 ## 3. Use the right interface
 
 - mw serve binds to loopback on port 18749. The dashboard is read-only. It shares titles, goals, criteria, commit IDs, assignments and event metadata. Raw output stays private. Restrict access to people who can see the project.

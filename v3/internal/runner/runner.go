@@ -25,6 +25,8 @@ import (
 var accountAlias = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 type Project struct {
+	ReleaseStrategy string `json:",omitempty"`
+	MaxBatchSize    int    `json:",omitempty"`
 	Machines, AccountProbe, Rollback, LeadFollowUp            string            `json:",omitempty"`
 	QAAgent, QACapture, QAArchive                             string            `json:",omitempty"`
 	MigrationSandbox                                          *MigrationSandbox `json:",omitempty"`
@@ -145,6 +147,19 @@ func Load(path string) (Project, string, error) {
 	if p.Rollback != "" && !p.RepairLive {
 		return p, "", errors.New("Rollback requires RepairLive")
 	}
+	switch p.ReleaseStrategy {
+	case "", "individual", "adaptive":
+	default:
+		return p, "", errors.New("ReleaseStrategy must be individual or adaptive")
+	}
+	if p.MaxBatchSize < 0 || p.MaxBatchSize > 16 || (p.MaxBatchSize > 0 && p.ReleaseStrategy != "adaptive") {
+		return p, "", errors.New("MaxBatchSize must be between 1 and 16 with ReleaseStrategy adaptive")
+	}
+	// Individual is the original behavior and keeps the original policy key.
+	strategy := p.ReleaseStrategy
+	if strategy == "individual" {
+		strategy = ""
+	}
 	policy, _ := json.Marshal(struct {
 		Machines, AccountProbe, Rollback, LeadFollowUp          string            `json:",omitempty"`
 		MigrationSandbox                                        *MigrationSandbox `json:",omitempty"`
@@ -160,7 +175,9 @@ func Load(path string) (Project, string, error) {
 		BuilderAccounts                                         []string `json:",omitempty"`
 		ReviewAccounts                                          []string `json:",omitempty"`
 		QAAgent, QACapture, QAArchive                           string   `json:",omitempty"`
-	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive})
+		ReleaseStrategy string `json:",omitempty"`
+		MaxBatchSize    int    `json:",omitempty"`
+	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize})
 	return p, fmt.Sprintf("%x", sha256.Sum256(policy)), nil
 }
 
@@ -273,6 +290,13 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	case "approved", "merged", "released":
 		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	}
+	if err == nil && automatic && a.Stage == "verifying" && p.batchLimit() > 1 {
+		members, joinErr := s.JoinBatch(ctx, a, ttl, p.batchLimit())
+		if joinErr == nil && len(members) > 0 {
+			return p.verifyGroup(ctx, s, limit, append([]ledger.Assignment{a}, members...))
+		}
+		err = joinErr
+	}
 	job, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	start := time.Now()
@@ -347,6 +371,11 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 		r.Base, a.Reason = c.Base, c.Reason
 		revision, script = r.Base, p.Builder
 	case "verifying":
+		if a.Group != "" && r.Candidate != "" {
+			// verifyGroup prepared one combined candidate for every member.
+			revision, script = r.Candidate, p.TestRunner
+			break
+		}
 		r.Base, err = p.Base(ctx)
 		if err != nil {
 			return err
@@ -444,6 +473,12 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 	}
 	if resumed {
 		cmd.Env = append(cmd.Env, "MW_RESUMED=1")
+	}
+	if a.Head != "" && (a.Stage == "review" || a.Stage == "validation") {
+		cmd.Env = append(cmd.Env, "MW_SUBMISSION="+a.Head)
+	}
+	if a.Group != "" && a.Stage == "verifying" {
+		cmd.Env = append(cmd.Env, "MW_GROUP="+a.Group)
 	}
 	if a.Account != "" {
 		cmd.Env = append(cmd.Env, "MW_ACCOUNT="+a.Account)
@@ -583,17 +618,13 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 		return p.visualQA(ctx, a, r)
 	}
 	if a.Stage == "merged" {
-		tag := fmt.Sprintf("mw-%d", a.ID)
-		if len(p.RehearsalChecks) > 0 {
-			tag = "rehearsal/" + a.Candidate + "/" + tag
+		// One deployment tags every member of a combined release.
+		for _, w := range append([]ledger.Work{a.Work}, a.Members...) {
+			if err = p.releaseTag(ctx, w); err != nil {
+				return err
+			}
 		}
-		if a.Repairs > 0 {
-			tag += fmt.Sprintf("-repair-%d", a.Repairs)
-		}
-		if p.Remote != "" {
-			return gitops.ReleaseRemote(ctx, p.Repo, p.Remote, a.Candidate, tag)
-		}
-		return gitops.Release(ctx, p.Repo, a.Candidate, tag)
+		return nil
 	}
 	return nil
 }

@@ -97,10 +97,11 @@ func run(args []string) error {
 		criteria := flags.String("criteria", "", "required evidence")
 		feature := flags.Int("feature", 0, "spec number")
 		priority := flags.Int("priority", 1, "0 first")
+		solo := flags.Bool("solo", false, "never share a combined candidate")
 		if err = flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		w, err := s.Create(ctx, *title, *criteria, *feature, *priority)
+		w, err := s.CreateBrief(ctx, ledger.Brief{Title: *title, Criteria: *criteria, Feature: *feature, Priority: *priority, Solo: *solo})
 		if err == nil {
 			fmt.Println(w.ID)
 		}

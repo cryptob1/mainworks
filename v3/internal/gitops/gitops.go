@@ -178,7 +178,12 @@ func Candidate(ctx context.Context, repo, base, head string) (string, error) {
 	if tip != base {
 		return "", ErrStaleBase
 	}
-	if err = commit(ctx, repo, head); err != nil {
+	return integrate(ctx, repo, base, head)
+}
+
+// integrate merges head onto base. Callers check main when required.
+func integrate(ctx context.Context, repo, base, head string) (string, error) {
+	if err := commit(ctx, repo, head); err != nil {
 		return "", err
 	}
 	if ok, err := ancestor(ctx, repo, base, head); err != nil {
