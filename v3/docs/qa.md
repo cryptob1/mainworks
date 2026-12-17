@@ -1,5 +1,7 @@
 # Visual QA
 
+For how optional AI review fits with tests, code review and live checks, see [Validation and evidence](factory.md#validation-and-evidence).
+
 The browser performs the steps. An AI agent inspects the resulting screens for visible defects, such as a clipped action or a confusing error. The agent cannot verify what happens behind a button from a screenshot. Keep the existing tests, access checks and live revision checks.
 
 ## Connect a project

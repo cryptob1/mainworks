@@ -1,5 +1,7 @@
 # Reading Product → Quality
 
+For an overview of each validation stage and what it records, see [Validation and evidence](factory.md#validation-and-evidence).
+
 - **Test cases** lists one row per imported case. Search by name, ID or category. Filter by type and result, then page through 20, 40 or 80 cases at a time. The date identifies the historical snapshot.
 - **Current checks** lists the observations required by work in this project and its configured browser suites. Expand a check to read shared evidence, see the revision and open the work item. A suite verdict covers the whole job.
 - **Validation history** shows attempts, failures and outcomes over a selected period. A change can fail an automated run and later reach Live. This time range only affects history.

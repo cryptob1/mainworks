@@ -4,6 +4,36 @@
 
 **Machines** opens at `/factory?tab=machines`. The gauges include load from all projects. Switching tabs retains the work, stage and replay position in the URL. Machine readings always describe the present. Freeze display pauses updates on that page while the factory continues running.
 
+## Validation and evidence
+
+A change passes four checks before it counts as Live. Each attempt is recorded as an event on the work item.
+
+| Check | Stage | What it checks | What is recorded |
+| --- | --- | --- | --- |
+| Test Runner | Testing | The project's test command runs on the proposed merge of the commit with current main. | One verdict for the whole job: passed, failed or interrupted. Command output stays in the private log. It does not name individual failing tests. |
+| Code Reviewer | Review | An independent reviewer compares the change with the acceptance criteria. | Passed, or failed with findings that return the item to Rework. |
+| Candidate check | Validation | The Validator checks the candidate revision before merge. | A Candidate verdict for that revision and any named observations. |
+| Live check | Released | After the Deployer publishes, the Validator confirms the live app serves the same revision and checks it. | A Live verdict. A pass requires the observed revision to match. |
+
+Results come from three kinds of evidence.
+
+- **Automatic checks** run for every item. The test command and the Validator's configured commands each record a verdict.
+- **Scenario proofs** apply only when the work lists **Required checks**. The scenario producer writes a receipt with one observation per named proof. A pinned E2E scenario must match its approved definition.
+- **AI screenshot review** is optional and configured per project. The capture saves 1 to 8 screenshots and possibly a video, and the QA agent returns pass, fail or blocked. See [Visual QA](qa.md).
+
+Not every run has a readable summary, log excerpt, screenshot, recording or AI verdict. A run can pass without any of them.
+
+### Example: candidate and live proof
+
+Work #7 has the full revision `4f2c9a1e07b3d5c6e8f9a0b1c2d3e4f5a6b7c8d9`. Both pages abbreviate it: Factory shows the first 10 characters, `4f2c9a1e07`, and Product → Quality shows the first 9, `4f2c9a1e0`. After the candidate check passes and the merge writer advances main, the item waits at **Merged** for the Deployer. At that point **Validation results** in **Factory → Work** shows **Candidate · Passed** for `4f2c9a1e07` with its named observation, and **Live · No result recorded**. In **Product → Quality → Current checks** the same proof lists `#7 · Candidate passed` with `4f2c9a1e0`, and `#7 · Awaiting deployment · live · 4f2c9a1e0`. Earlier, at Validation and Approved, only the candidate row appears. After the Deployer publishes and the live check passes, both pages also show a Live pass for the same revision. A candidate pass never stands in for the live check.
+
+### Inspect evidence
+
+- Open **Factory → Work** and select the item. Read **Validation results**, then expand **Activity** to see every attempt, newest first, including earlier revisions.
+- Open **Product → Quality**. **Current checks** lists each required observation and its recorded results. **Validation history** labels attempts as Automated tests, Candidate validation or Live validation.
+- A failed check shows **Failed** in history and **Returned for rework** in Activity. Without a published summary it reads, for example, "Pre-merge validation failed. Details are in the private log." The operator reads the output with `mw state`, as described in [Product → Quality](quality.md#read-a-work-items-evidence).
+- **No screenshot shared for this run** means no image was published. QA screenshots and recordings stay in the operator's private archive unless the dashboard sets `MW_SHARE_QA=1`. An attempt that stopped before capture has no recording, and a removed archive file breaks its link.
+
 ## Reading the stages
 
 | Stage | Role | What happens |
