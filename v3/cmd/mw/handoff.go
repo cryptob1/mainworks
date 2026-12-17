@@ -51,8 +51,11 @@ func handoff(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(report)
 	}
+	if len(args) > 0 && args[0] == "revalidate" {
+		return handoffRevalidate(args[1:])
+	}
 	if (len(args) != 3 && !(len(args) == 4 && args[0] == "switch")) || (args[0] != "switch" && args[0] != "rollback") {
-		return errors.New("mw handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO")
+		return errors.New("mw handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY")
 	}
 	ctx := context.Background()
 	action, digest, repo := args[0], args[1], args[2]
@@ -331,6 +334,114 @@ func transferEvent(ctx context.Context, db *pgx.Conn, source, digest, phase, rep
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO mw_archive.handoff(source,digest,phase,repo,policy,destination) SELECT $1,$2,$3,$4,$5,system_identifier::text||'/'||oid::text FROM pg_database,pg_control_system() WHERE datname=current_database()", source, digest, phase, repo, policy)
+		return err
+	})
+}
+
+// Revalidate binds the same active handoff to a changed project policy.
+// It never reopens dispatch, rewrites archive rows or relaxes intake checks.
+func handoffRevalidate(args []string) error {
+	if len(args) != 3 {
+		return errors.New("mw handoff revalidate DIGEST BARE_REPO OLD_POLICY")
+	}
+	project, policy, err := runner.Load(os.Getenv("MW_PROJECT"))
+	if err != nil {
+		return err
+	}
+	if len(project.MigrationChecks) == 0 {
+		return errors.New("project requires MigrationChecks for legacy intake")
+	}
+	repo, err := filepath.Abs(args[1])
+	if err == nil {
+		repo, err = filepath.EvalSymlinks(repo)
+	}
+	if err != nil {
+		return err
+	}
+	if bound, err := filepath.EvalSymlinks(project.Repo); err != nil || bound != repo {
+		return errors.New("project repository differs from handoff mirror")
+	}
+	target := os.Getenv("MW_DATABASE_URL")
+	if target == "" {
+		return errors.New("set MW_DATABASE_URL")
+	}
+	ctx := context.Background()
+	db, err := pgx.Connect(ctx, target)
+	if err != nil {
+		return errors.New("cannot connect to destination")
+	}
+	defer db.Close(ctx)
+	if err = revalidateHandoff(ctx, db, args[0], repo, args[2], policy); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "Handoff revalidated for the current project policy. Dispatch remains paused.")
+	return nil
+}
+
+func revalidateHandoff(ctx context.Context, db *pgx.Conn, digest, repo, old, policy string) error {
+	if digest == "" || old == "" || policy == "" || old == policy {
+		return errors.New("expected digest and a different previous project policy are required")
+	}
+	var key string
+	if err := db.QueryRow(ctx, "SELECT project FROM mw3_projects WHERE repo=$1", repo).Scan(&key); err != nil {
+		return errors.New("repository is not bound on this destination")
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		// Dispatch order first, then the work lock taken by switch, rollback and intake.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", key); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `LOCK TABLE mw3_work IN ACCESS EXCLUSIVE MODE;
+ ALTER TABLE mw_archive.handoff ADD COLUMN IF NOT EXISTS revalidates bigint`); err != nil {
+			return err
+		}
+		var bound string
+		var paused, busy bool
+		if err := tx.QueryRow(ctx, "SELECT policy FROM mw3_projects WHERE repo=$1 AND project=$2 FOR SHARE", repo, key).Scan(&bound); err != nil {
+			return err
+		}
+		if bound != policy {
+			return errors.New("bind the changed project first by running mw pause with it")
+		}
+		if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT paused FROM mw3_control WHERE project=$1 ORDER BY id DESC LIMIT 1),false)", key).Scan(&paused); err != nil {
+			return err
+		}
+		if !paused {
+			return errors.New("pause dispatch before revalidation")
+		}
+		var id int64
+		var source, phase, pin, from, prior, destination, current string
+		if err := tx.QueryRow(ctx, "SELECT id,source,phase,digest,coalesce(repo,''),coalesce(policy,''),coalesce(destination,'') FROM mw_archive.handoff ORDER BY id DESC LIMIT 1").Scan(&id, &source, &phase, &pin, &from, &prior, &destination); err != nil {
+			return errors.New("no handoff recorded on this destination")
+		}
+		if err := tx.QueryRow(ctx, "SELECT system_identifier::text||'/'||oid::text FROM pg_database,pg_control_system() WHERE datname=current_database()").Scan(&current); err != nil {
+			return err
+		}
+		switch {
+		case phase != "active":
+			return errors.New("latest handoff is not active")
+		case pin != digest:
+			return errors.New("snapshot differs from the active handoff")
+		case from != repo:
+			return errors.New("repository differs from the active handoff")
+		case destination != current:
+			return errors.New("destination database differs from the active handoff")
+		case prior == "":
+			return errors.New("a database-only handoff cannot gain project authority")
+		case prior != old:
+			return errors.New("stale revalidation, the active handoff has a different policy")
+		}
+		// Archive rows stay held. Leases, running stages and unfinished continuations block the change.
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mw3_work WHERE principal IS NOT NULL OR expires IS NOT NULL
+ OR CASE WHEN project='archive:'||$1 THEN coalesce(body->>'stage','') NOT IN ('held','archived')
+ ELSE coalesce(body->>'stage','') NOT IN ('live','archived') END)`, digest).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return errors.New("finish or reconcile nonterminal work before revalidation")
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO mw_archive.handoff(source,digest,phase,repo,policy,destination,revalidates)
+ VALUES($1,$2,'active',$3,$4,$5,$6)`, source, digest, repo, policy, current, id)
 		return err
 	})
 }

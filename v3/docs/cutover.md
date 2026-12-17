@@ -132,3 +132,20 @@ Run `mw resume-item "$DIGEST" plan.json --all` after the project handoff to impo
 When a current inventory explicitly records no pin for a required E2E case, the draft looks for `e2e/cases/NAME.json` at the submitted commit. It lists matching definitions under `submitted_cases`. Older inventories that omit pin information need a fresh projection. A file alone cannot pass a check.
 
 For each submitted case the independent producer must support both the original proof name and the exact `e2e:NAME@sha256:…` proof in the draft. List both in `available_proofs` only after implementing them. The Coordinator compares the candidate file with the digest before accepting candidate and live evidence. Changing the definition requires a fresh review. See [offline dependencies and scratch storage](migration-checks.md) for source checks.
+
+## Revalidate the handoff after a project change
+
+A continuation runs under the project policy hash recorded by the switch. A legitimate configuration change, such as moving delivery from individual runs to adaptive batching, changes that hash. `mw resume-item` then refuses intake with `no active handoff`. Do not repeat the switch. Revalidate the same active handoff explicitly.
+
+1. Let every continuation finish live, or reconcile it, before changing the project. Leased, running or unfinished V3 work and any archive row that is no longer held block revalidation.
+2. Record the policy hash of the active handoff: `psql "$MW_DATABASE_URL" -Atc "SELECT policy FROM mw_archive.handoff ORDER BY id DESC LIMIT 1"`. An empty value means a database-only switch. It cannot be revalidated.
+3. Update the project file. With `MW_PROJECT` set to it, run `mw pause`. This binds the new policy to the original project key and stops dispatch.
+4. Revalidate with the same digest and mirror used for the switch.
+
+```sh
+mw handoff revalidate "$DIGEST" "$BARE_REPO" "$OLD_POLICY"
+```
+
+The command loads `MW_PROJECT`, resolves its Repo and the mirror, and connects to `MW_DATABASE_URL`. Under the dispatch and handoff locks it requires that the bound policy matches the current project file, dispatch is paused and the latest handoff is active for this digest, repository, destination database and previous hash. It appends a new active handoff row with the new policy and the previous row ID in `revalidates`. Earlier rows, archive records, continuations and their resumption links stay unchanged. A rollback, a mismatch, outstanding work or a stale hash leaves the history untouched. Repeating a successful call fails because the active hash has already changed. Revalidation never resumes dispatch.
+
+5. Inspect `SELECT id, phase, policy, revalidates, actor, at FROM mw_archive.handoff ORDER BY id`. Generate a fresh plan, review the dry run and resume selected items as above. Every intake gate still applies. Run `mw resume` only after the new configuration is verified.

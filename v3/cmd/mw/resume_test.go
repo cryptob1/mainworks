@@ -264,6 +264,35 @@ echo Download >invoice; git add invoice; git -c user.name=Test -c user.email=t@e
 		t.Fatal("missing link to original archive")
 	}
 	must(run(all))
+	// An operator changes the delivery policy after the continuation went live.
+	project.TestRunner = "test -f invoice && test -s invoice"
+	write(path, project)
+	_, changed, err := runner.Load(path)
+	must(err)
+	again := []string{"revalidate", digest, repo, policy}
+	if err = handoff(again); err == nil || !strings.Contains(err.Error(), "bind the changed project") {
+		t.Fatal("revalidated an unbound policy", err)
+	}
+	if run(args) == nil {
+		t.Fatal("changed policy resumed without revalidation")
+	}
+	if err = handoff(again); err == nil || !strings.Contains(err.Error(), "pause dispatch") {
+		t.Fatal("revalidated while dispatch was running", err)
+	}
+	must(run([]string{"pause"}))
+	if handoff([]string{"revalidate", digest, repo, changed}) == nil {
+		t.Fatal("accepted the current policy as the previous one")
+	}
+	must(handoff(again))
+	if err = handoff(again); err == nil || !strings.Contains(err.Error(), "stale") {
+		t.Fatal("accepted a stale revalidation", err)
+	}
+	must(run(args))
+	held, err := store.State(ctx)
+	must(err)
+	if !held.Paused || len(held.Work) != 1 || held.Work[0].ID != w.ID {
+		t.Fatal("revalidation changed dispatch or work", held)
+	}
 	plan["available_checks"] = []string{"test", "other"}
 	write(file, plan)
 	if run(args) == nil {
