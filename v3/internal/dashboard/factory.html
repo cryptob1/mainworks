@@ -22,12 +22,22 @@ article:before{content:"";position:absolute;top:0;left:24px;width:48px;border-to
 article.alert{--accent:var(--b)}
 article .tag{color:var(--accent);font-size:11px}
 article h2{font-family:var(--mono);font-weight:500}
-.dials{display:flex;gap:4px;margin:14px -8px 6px}
-.dials svg{width:50%;display:block;overflow:visible;font-family:var(--mono)}
-.bar{gap:10px;display:grid;grid-template-columns:68px 1fr 55px;margin:10px 0}
-.bar b{font:14px var(--mono);text-align:right}
 .track{height:10px;background:#35454f;mask:repeating-linear-gradient(to right,black 0 calc(4% - 2px),transparent calc(4% - 2px) 4%)}
 .track div{height:100%;background:#a7c3d1}
+#machines article{container-type:inline-size}
+.readings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 20px;margin:14px 0 4px}
+@container (max-width:560px){.readings{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:240px){.readings{grid-template-columns:minmax(0,1fr)}}
+.reading{min-width:0}
+.reading-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 8px;margin-bottom:6px}
+.reading-head span{font:12px/1.5 var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.reading-head b{font:500 16px/1.4 var(--mono);color:var(--ink)}
+.reading.hot b{color:var(--b)}
+@media(max-width:500px){.reading-head span{font-size:11px;letter-spacing:.5px}}
+.track div.cpu{background:var(--a)}
+.track div.io{background:#88caff}
+.track div.hot{background:var(--b)}
+[data-theme=light] .track div.io{background:#1d63a8}
 .extra{border-top:1px solid var(--line);padding-top:13px;margin-top:16px;font:12px/1.5 var(--mono);color:#b2c6cf}
 .extra span:last-child{color:var(--accent)}
 .strip,aside{margin:18px 0;padding:18px 24px}
@@ -185,8 +195,8 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <div id="telemetry" hidden>
 <div class="row machines-head"><div><h2>Machine telemetry<mw-help label="About readings">Readings include all projects and refresh every 10 seconds while visible. Freezing the display leaves jobs running. Check worker limits, credits and queues separately.</mw-help></h2></div><p id="summary">Sampling the machines…</p></div>
 <section class="grid" id="machines" aria-label="Machine readings"></section>
-<aside><div><small>Operating note</small><h2 id="note">Waiting for readings</h2><p id="why">The gauges cover all processes on each machine.</p></div><div><small>Dispatch policy</small><h2>Parallel Builders · One merge at a time<mw-help label="Dispatch requirements">Each project sets its worker limit. A remote Test Runner also needs a pinned image, free disk and low I/O pressure. Readings here cover the whole host.</mw-help></h2></div></aside>
-<footer><details><summary>How to read the instruments</summary><p>CPU shows busy time over one second across all logical CPUs, excluding I/O wait. I/O pressure is the Linux PSI “some” 10-second average. It measures time when at least one task was stalled on I/O. It is independent of CPU utilization. Amber marks a 60-second I/O average of at least 20% or a home filesystem at least 90% used. These are display hints only. Memory excludes available RAM. Disk shows used space as a share of used plus available space on /home.</p></details>Read only</footer></div>
+<aside><div><small>Operating note</small><h2 id="note">Waiting for readings</h2><p id="why">The readings cover all processes on each machine.</p></div><div><small>Dispatch policy</small><h2>Parallel Builders · One merge at a time<mw-help label="Dispatch requirements">Each project sets its worker limit. A remote Test Runner also needs a pinned image, free disk and low I/O pressure. Readings here cover the whole host.</mw-help></h2></div></aside>
+<footer><details><summary>How to read the instruments</summary><p>Each host shows four bars from 0 to 100%. CPU shows busy time over one second across all logical CPUs, excluding I/O wait. I/O pressure is the Linux PSI “some” 10-second average. It measures time when at least one task was stalled on I/O. It is independent of CPU utilization. Amber marks a 60-second I/O average of at least 20% or a home filesystem at least 90% used. These are display hints only. Memory excludes available RAM. Disk shows used space as a share of used plus available space on /home.</p></details>Read only</footer></div>
 </main>
 <script src="/pager.js"></script>
 <script src="/dispatch.js"></script>
@@ -195,15 +205,10 @@ const $=id=>document.getElementById(id)
 function point(angle,r){let a=angle*Math.PI/180;return [100+Math.sin(a)*r,98-Math.cos(a)*r]}
 function line(a,r,R,color,width){let [x,y]=point(a,r),[X,Y]=point(a,R);return '<line x1="'+x+'" y1="'+y+'" x2="'+X+'" y2="'+Y+'" stroke="'+color+'" stroke-width="'+width+'"/>'}
 function arc(r,end,color,w){return '<path d="M'+point(-125,r)+' A'+r+' '+r+' 0 '+(end>55?1:0)+' 1 '+point(end,r)+'" stroke="'+color+'" fill="none" stroke-width="'+w+'"/>'}
-function gauge(label,v,color){
- let a=-125+2.5*v
- let svg=arc(90,125,'#344854',1)+arc(82,125,'#2a3b46',6)+arc(82,a,color,6)
- for(let i=0;i<=50;i++)svg+=line(-125+i*5,i%5?72:66,76,i*2<=v?color:'#738992',i%5?1:2)
- for(let i of [0,25,50,75,100]){let [x,y]=point(-125+i*2.5,54);svg+='<text x="'+x+'" y="'+(y+3)+'" font-size="10" fill="#acbec7">'+i+'</text>'}
- svg+='<polygon points="'+point(a,72)+' '+point(a-90,4)+' '+point(a+90,4)+'" fill="'+color+'"/><circle cx="100" cy="98" r="8" stroke="'+color+'" stroke-width="2" fill="#102028"/><circle cx="100" cy="98" r="3" fill="'+color+'"/>'
- return '<svg role="img" aria-label="'+label+' '+v.toFixed(1)+' percent" text-anchor="middle" viewBox="0 0 200 186">'+svg+'<text x="100" y="154" font-size="24" fill="'+color+'">'+v.toFixed(1)+'%</text><text x="100" y="177" font-size="12" letter-spacing="1" fill="#bdd2da">'+label+'</text></svg>'
+function reading(name,v,shown,kind){
+ const width=Math.min(100,Math.max(0,v))
+ return '<div class="reading'+(kind==='hot'?' hot':'')+'"><div class="reading-head" aria-hidden="true"><span>'+name+'</span><b>'+shown+'</b></div><div class="track" role="meter" aria-label="'+name+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+width+'" aria-valuetext="'+shown+'"><div class="'+kind+'" style="width:'+width+'%"></div></div></div>'
 }
-function bar(name,v){return '<div class="bar"><label>'+name+'</label><div class="track"><div style="width:'+v+'%"></div></div><b>'+Math.round(v)+'%</b></div>'}
 function render(samples){
  const online=samples.filter(s=>!s.Offline)
  $('machines').replaceChildren()
@@ -214,7 +219,7 @@ function render(samples){
  card.innerHTML='<div class="row"><h2></h2><span class="tag"><i class="lamp"></i>'+tag+'</span></div>'
  card.querySelector('h2').textContent=s.Host
  if(s.Offline)card.insertAdjacentHTML('beforeend','<p>Sample unavailable. No capacity estimate.</p>')
- else card.insertAdjacentHTML('beforeend','<div class="key">'+s.CPUs+' logical CPUs</div><div class="dials">'+gauge('CPU BUSY',s.Busy,'#7af2d0')+gauge('I/O PRESSURE',s.IO,hot?'#ffab67':'#88caff')+'</div>'+bar('Memory',s.Memory)+bar('Disk',s.Disk)+'<div class="row extra"><span>'+Math.round(s.Free)+' GiB free</span><span>I/O · 1 min &nbsp; '+s.Minute.toFixed(1)+'%</span></div>')
+ else card.insertAdjacentHTML('beforeend','<div class="key">'+s.CPUs+' logical CPUs</div><div class="readings">'+reading('CPU busy',s.Busy,s.Busy.toFixed(1)+'%','cpu')+reading('I/O pressure',s.IO,s.IO.toFixed(1)+'%',hot?'hot':'io')+reading('Memory',s.Memory,Math.round(s.Memory)+'%','')+reading('Disk',s.Disk,Math.round(s.Disk)+'%',full?'hot':'')+'</div><div class="row extra"><span>'+Math.round(s.Free)+' GiB free</span><span>I/O · 1 min &nbsp; '+s.Minute.toFixed(1)+'%</span></div>')
  $('machines').append(card)
  }
  $('summary').textContent=samples.length?online.length+' of '+samples.length+' hosts reporting · '+online.reduce((n,s)=>n+s.CPUs,0)+' logical CPUs':'No hosts configured for this pilot.'

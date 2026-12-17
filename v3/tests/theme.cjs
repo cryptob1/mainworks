@@ -79,6 +79,41 @@ function tones(classes){
    const [rework,amber]=await page.locator('#rework').evaluate(n=>{const p=document.createElement('span');p.style.color='var(--b)';n.after(p);const c=getComputedStyle(p).color;p.remove();return [getComputedStyle(n).color,c]})
    assert.equal(rework,amber,'light rework button')
    await page.unroute('**/api/state?overview')
+   if(width===1440){
+    // Machines readings stay compact for one or several hosts at desktop and phone widths.
+    const host=(Host,Minute)=>({Host,CPUs:8,Busy:12.34,IO:7.46,Memory:52.4,Disk:61,Free:41.2,Minute,At:new Date().toISOString(),Offline:false})
+    for(const hosts of [[host('builder-1',3.2)],[host('builder-1',3.2),host('runner-2',24),host('runner-3',1)]]){
+     await page.route('**/api/fleet',r=>r.fulfill({json:hosts}))
+     for(const size of [1440,390]){
+      const where=hosts.length+' hosts at '+size
+      await page.setViewportSize({width:size,height:900})
+      await page.goto(url('factory?tab=machines'))
+      await page.locator('#machines article').nth(hosts.length-1).waitFor()
+      const cards=await page.locator('#machines article').evaluateAll(nodes=>nodes.map(card=>{
+       const box=card.getBoundingClientRect()
+       const cells=[...card.querySelectorAll('.reading')].map(n=>n.getBoundingClientRect())
+       return {height:box.height,text:card.textContent,fits:card.scrollWidth<=card.clientWidth&&cells.every(r=>r.left>=box.left&&r.right<=box.right),widths:cells.map(r=>r.width),rows:new Set(cells.map(r=>Math.round(r.top))).size}
+      }))
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'machines overflow '+where)
+      assert.equal(await page.locator('#machines article.alert').count(),hosts.filter(h=>h.Minute>=20).length,where)
+      assert.equal(await page.getByRole('meter',{name:'CPU busy'}).first().getAttribute('aria-valuetext'),'12.3%')
+      assert.equal(await page.getByRole('meter',{name:'I/O pressure'}).count(),hosts.length)
+      for(const card of cards){
+       assert.equal(card.widths.length,4,where)
+       assert(card.fits,'reading overflow '+where)
+       assert(Math.max(...card.widths)-Math.min(...card.widths)<1,'unequal readings '+where)
+       for(const text of ['8 logical CPUs','CPU busy','12.3%','I/O pressure','7.5%','Memory','52%','Disk','61%','41 GiB free','1 min'])assert(card.text.includes(text),text+' missing '+where)
+       if(size===1440)assert(card.height<300,'card height '+card.height+' '+where)
+       if(size===1440&&hosts.length===1)assert.equal(card.rows,1,'side by side '+where)
+       else assert(card.rows>1,'wrapped '+where)
+      }
+      assert(cards[0].text.includes('3.2%'),'minute I/O '+where)
+      for(const [selector,ratio] of await page.evaluate(contrasts,['#machines .key','.reading-head span','.reading-head b','.extra span']))assert(ratio>=4.5,'machines '+selector+' contrast '+ratio.toFixed(2)+' '+where)
+     }
+     await page.unroute('**/api/fleet')
+    }
+    await page.setViewportSize({width,height:900})
+   }
    await toggle.click()
    assert.equal(await toggle.getAttribute('aria-pressed'),'false')
    await page.reload()

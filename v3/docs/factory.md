@@ -2,7 +2,7 @@
 
 **Delivery** opens at `/factory`. Select a dial to see the work at that stage. The name below the dial tells you which role handles the work. The count includes items waiting for that role. Open **Inspect work & replay** to follow one change through its history.
 
-**Machines** opens at `/factory?tab=machines`. The gauges include load from all projects. Switching tabs retains the work, stage and replay position in the URL. Machine readings always describe the present. Freeze display pauses updates on that page while the factory continues running.
+**Machines** opens at `/factory?tab=machines`. Each host card shows four bars: CPU busy, I/O pressure, Memory and Disk, plus free space and the one-minute I/O average. They include load from all projects. Switching tabs retains the work, stage and replay position in the URL. Machine readings always describe the present. Freeze display pauses updates on that page while the factory continues running.
 
 ## Validation and evidence
 
