@@ -238,7 +238,7 @@ func run(args []string) error {
 		})
 		m.HandleFunc("GET /api/fleet", fleet.Handler(fleet.Targets(os.LookupEnv)))
 		m.HandleFunc("GET /", dashboard.Page)
-		if err := dashboard.RegisterProject(m, os.Getenv("MW_FEATURE_MAP"), os.Getenv("MW_CASE_ARCHIVE"), s.BoundRepo()); err != nil {
+		if err := dashboard.RegisterProject(m, os.Getenv("MW_FEATURE_MAP"), os.Getenv("MW_CASE_ARCHIVE"), os.Getenv("MW_ARCHITECTURE_MAP"), s.BoundRepo()); err != nil {
 			return err
 		}
 		// Public header label and configured pool sizes only. Aliases and registry data stay in mw agents.

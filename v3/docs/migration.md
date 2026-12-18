@@ -6,6 +6,10 @@ Use **Factory → Work** and search by the original key or select a goal. Curren
 
 New adoptions recover original goal labels from the verified backup even when an older inventory omitted them. This can require a full read of the backup on first adoption. Original inventory checksums remain valid. Existing adopted rows are left intact. Imported work stays held or archived.
 
+## Bring the component map
+
+Import keeps the project map, archive and work links unchanged. Product → Architecture stays empty until the project map lists `productArchitecture` or a generated map is configured. To generate one during the case export, set `MW_ARCHITECTURE_MAP` to the dashboard's map file before running `scripts/export-cases.mjs` from a checkout containing `src/architecture/extract.ts`. The export reads committed files from main of the repository bound by `MW_PROJECT`, writes the map and reports the result on stderr. Without the extractor it leaves the map unchanged and says so on stderr. Installations without a V2 database run `scripts/export-architecture.mjs` directly. See [Generate the component map from main](operations.md#generate-the-component-map-from-main) for the exact setup and the refresh timer.
+
 ## Rehearse with your own installation
 
 Use the CLI that wrote your database. The earliest Graphyard releases use `graphyard`. Later installs use `mainworks`. Keep the old service in charge. The script imports a private archive and creates held or archived copies. It never enables a worker, publishes a release or switches the merge writer.

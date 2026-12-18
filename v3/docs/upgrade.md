@@ -52,6 +52,8 @@ Mainworks 3.1.8-dev changes only the dashboard: the Factory Delivery dials renam
 
 Mainworks 3.1.9-dev is also dashboard-only. It adds two optional fields to shared dashboard events (`tests` and `private_qa`, both omitted when empty) and rewrites the Factory activity labels. The ledger schema and the stored JSON of `mw3_work` and `mw3_events` are unchanged, so the previous binary reads anything it writes and `rollback` alone is enough; `mw state` output gains the same optional fields and keeps its raw log detail.
 
+Mainworks 3.1.9-dev also adds an optional generated component map for Product → Architecture. The dashboard reads the file named by `MW_ARCHITECTURE_MAP` only when it is set and adds the read-only `/api/architecture` endpoint. A configured `productArchitecture` still takes precedence. To fill the tab for a migrated project, follow [Generate the component map from main](operations.md#generate-the-component-map-from-main) after upgrading.
+
 ## 3. Dry run
 
 Run from the transfer directory as the user that owns both units. Use the dashboard's loopback port.

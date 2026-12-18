@@ -166,7 +166,7 @@ const [title,description]={
  overview:['Overview','Delivered counts each item once when its live check passes. Current queues and holds stay visible across time windows. This pilot does not track owner requests.'],
  lead:['Lead queue','Available work has no recorded wait. Assignment status does not confirm that the dispatcher is running. At equal priority the Coordinator prefers work past the Builder, then lower IDs.'],
  product:['Product','Configured capabilities and their linked work. A live check verifies a change, not every feature on the page.'],
- 'product/architecture':['Product','Components and direct dependencies configured for this project. Select a component to see its connections.'],
+ 'product/architecture':['Product','Components and direct dependencies from the project map or generated from main. Select a component to see its connections.'],
  'product/quality':['Product','Recorded outcomes for changes in this project. Named requirements describe what each check must prove.'],
  releases:['Product','A merge updates main. The Deployer publishes that revision. QA checks run again on the deployed copy.'],
  performance:['Performance','Delivery outcomes come first. Rates and claim times count work by when it finished in the selected window. Machine diagnostics stay in Factory.']
@@ -659,6 +659,7 @@ async function readEngine(){
  }catch{}
 }
 async function readState(){
+ if(page==='product/architecture')window.loadArchitecture?.()
  try{
   const version=page==='releases'?readEngine():null
   // Feature flows read validator receipts, so Product → Features needs full events.

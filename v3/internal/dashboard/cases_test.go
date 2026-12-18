@@ -50,7 +50,7 @@ func TestCaseArchiveDisplayFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := http.NewServeMux()
-	if err := RegisterProject(active, mapPath, path, "/private/repo"); err != nil {
+	if err := RegisterProject(active, mapPath, path, "", "/private/repo"); err != nil {
 		t.Fatal(err)
 	}
 	for _, url := range []string{"/product/quality", "/api/case-archive", "/api/work-archive"} {
@@ -61,7 +61,7 @@ func TestCaseArchiveDisplayFields(t *testing.T) {
 		}
 	}
 	switched := http.NewServeMux()
-	if err := RegisterProject(switched, mapPath, path, "/other/repo"); err != nil {
+	if err := RegisterProject(switched, mapPath, path, "", "/other/repo"); err != nil {
 		t.Fatal(err)
 	}
 	w = httptest.NewRecorder()
