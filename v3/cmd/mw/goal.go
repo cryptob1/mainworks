@@ -44,39 +44,11 @@ func planGoal(ctx context.Context, s *ledger.Store, p runner.Project, goal strin
 	} else if len(ids) > 0 {
 		return json.NewEncoder(os.Stdout).Encode(ids)
 	}
-	exe := os.Getenv("MW_PLANNER")
-	if !filepath.IsAbs(exe) {
-		return errors.New("set MW_PLANNER to an absolute trusted planner executable")
-	}
-	dir, err := os.MkdirTemp("", "mw-goal-")
+	out, _, err := launchPlanner(ctx, p, "", strings.NewReader(goal))
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
-	base, err := p.Base(ctx)
-	if err != nil {
-		return err
-	}
-	tree := filepath.Join(dir, "tree")
-	if err = gitops.Checkout(ctx, p.Repo, base, tree); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, exe)
-	cmd.Dir = tree
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "MW_REVISION=" + base}
-	cmd.Stdin = strings.NewReader(goal)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err = job.Run(cmd)
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
-	if err != nil {
-		return fmt.Errorf("Lead failed before creating work: %w", err)
-	}
-	steps, err := readBriefs(&out)
+	steps, err := readBriefs(out)
 	if err != nil {
 		return err
 	}
@@ -91,4 +63,44 @@ func planGoal(ctx context.Context, s *ledger.Store, p runner.Project, goal strin
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(ids)
+}
+
+// launchPlanner runs the configured Lead planner on a fresh disposable
+// checkout of main. An empty base reads main first. It returns the planner's
+// stdout and the revision it inspected. Nothing in the ledger changes here.
+func launchPlanner(ctx context.Context, p runner.Project, base string, stdin io.Reader, env ...string) (*bytes.Buffer, string, error) {
+	exe := os.Getenv("MW_PLANNER")
+	if !filepath.IsAbs(exe) {
+		return nil, "", errors.New("set MW_PLANNER to an absolute trusted planner executable")
+	}
+	dir, err := os.MkdirTemp("", "mw-goal-")
+	if err != nil {
+		return nil, "", err
+	}
+	defer os.RemoveAll(dir)
+	if base == "" {
+		if base, err = p.Base(ctx); err != nil {
+			return nil, "", err
+		}
+	}
+	tree := filepath.Join(dir, "tree")
+	if err = gitops.Checkout(ctx, p.Repo, base, tree); err != nil {
+		return nil, "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.Dir = tree
+	cmd.Env = append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "MW_REVISION=" + base}, env...)
+	cmd.Stdin = stdin
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err = job.Run(cmd)
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("Lead failed before creating work: %w", err)
+	}
+	return &out, base, nil
 }
