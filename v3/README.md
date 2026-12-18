@@ -50,9 +50,22 @@ Commands receive a temporary HOME, a short PATH, MW_ID, MW_REVISION and the fiel
 
 ## Test
 
-Run `go vet ./...` and `go test -race -count=1 ./...` with MW_TEST_DATABASE_URL set. Without it, the combined release tests in internal/ledger and internal/runner start a private PostgreSQL cluster when initdb and pg_ctl are installed, and other PostgreSQL cases skip. Set MW_REQUIRE_DATABASE_TESTS=1 to fail instead of skipping. Migration tests use Node. The runner test exercises real Git, an HTTP server and PostgreSQL. Its failures include provider unavailability, bad code, moved main, failed deployment and failed live validation.
+Run `go vet ./...` and `go test -race -count=1 ./...` with MW_TEST_DATABASE_URL set. Without it, the combined release tests in internal/ledger and internal/runner and the Lead delivery test in cmd/mw start a private PostgreSQL cluster when initdb and pg_ctl are installed, and other PostgreSQL cases skip. Set MW_REQUIRE_DATABASE_TESTS=1 to fail instead of skipping. Migration tests use Node. The runner test exercises real Git, an HTTP server and PostgreSQL. Its failures include provider unavailability, bad code, moved main, failed deployment and failed live validation.
 
 See the [measured hard-math run](docs/benchmark.md) and [reproduction guide](demo/math/README.md).
+
+### Lead arithmetic smoke test
+
+`TestLeadMathDelivery` in cmd/mw builds the real `mw` CLI and takes a tiny signed-integer calculator from goal to live on a temporary Git main and the disposable test database. It uses only `mw goal`, `mw run`, `mw drain`, `mw state` and `mw attention`, never `mw add` or `mw plan`. The planner, Builder, Test Runner, Code Reviewer, Validator, Deployer, live check and Lead follow-up are small deterministic shell and Python adapters. No model, network or production data is involved. It runs with the normal database checks above, or alone:
+
+```sh
+cd v3
+MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -run '^TestLeadMathDelivery$' -v ./cmd/mw
+```
+
+The test requires a missing `MW_PLANNER` to fail on a fresh goal without creating work. It then checks that the planner receives the goal and the main revision, the Builder receives the saved criteria and a repeated goal keeps one item. The first submission loses the sign of a product. The Test Runner rejects it and main does not move. The repair passes the frozen tests, a separate review, candidate validation, merge, deployment and a live check. Both validations compare the program with an independent oracle on mixed signed inputs. The test requires the live revision to equal Git main and every role to have run. A separate fixture that never repairs parks after three failures. `mw drain` with `LeadFollowUp` then grants exactly one more attempt through real supervision, and that attempt still faces every gate.
+
+This differs from the [hard-math benchmark](demo/math/README.md). The benchmark runs a real model Builder against the legacy exact-roots contract within an approved budget and reports what that model achieved. The smoke test says nothing about models. It proves the Coordinator's Lead and delivery path offline on any host with Go, Git, Python 3 and PostgreSQL.
 
 ## Reading the dashboard
 
