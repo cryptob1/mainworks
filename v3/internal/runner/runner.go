@@ -47,6 +47,10 @@ type Project struct {
 	// Interactive candidate validation. Both settings bind into the project policy.
 	InteractiveQA    string   `json:",omitempty"`
 	InteractivePaths []string `json:",omitempty"`
+
+	// Suites each operator-declared journey requires from the Test Runner.
+	// Part of the project policy. See docs/premerge.md.
+	TestFlows map[string]TestFlow `json:",omitempty"`
 }
 
 func Load(path string) (Project, string, error) {
@@ -100,6 +104,9 @@ func Load(path string) (Project, string, error) {
 				return p, "", errors.New("InteractivePaths must be relative repository files or directory prefixes")
 			}
 		}
+	}
+	if err = validFlows(p.TestFlows); err != nil {
+		return p, "", err
 	}
 	for _, c := range []string{p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live} {
 		if strings.TrimSpace(c) == "" {
@@ -206,7 +213,8 @@ func (p Project) policyKey() string {
 
 		InteractiveQA    string   `json:",omitempty"`
 		InteractivePaths []string `json:",omitempty"`
-	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.InteractiveQA, p.InteractivePaths})
+		TestFlows        map[string]TestFlow `json:",omitempty"`
+	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.InteractiveQA, p.InteractivePaths, p.TestFlows})
 	return fmt.Sprintf("%x", sha256.Sum256(policy))
 }
 
@@ -622,6 +630,14 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 		r.Detail += out.String()
 		return ctx.Err()
 	}
+	// Operator-declared journeys need results from every suite they name.
+	var flows *flowPlan
+	if a.Stage == "verifying" {
+		if flows, err = p.planFlows(ctx, r.Base, revision, home); err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Env, flows.env()...)
+	}
 	if err == nil {
 		if slot != nil && !p.stillEligible(a.Account, slot.snapshot) {
 			r.Outcome = "waiting"
@@ -653,6 +669,11 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 			r.Outcome = "failed"
 		}
 		return err
+	}
+	if flows != nil {
+		if err = flows.check(r); err != nil {
+			return err
+		}
 	}
 	if a.Stage == "building" {
 		r.Head, err = gitops.Submit(ctx, p.Repo, dir, r.Base)
