@@ -9,6 +9,7 @@ package diagnose
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -283,4 +284,94 @@ func clean(s string) string {
 		s = head(s, 200) + "…"
 	}
 	return s
+}
+
+// Node test runner summary lines. node --test prints "# tests 12" in TAP and
+// "ℹ tests 12" with the spec reporter. A sharded full suite announces each
+// shard with a line such as "Full suite shard 3/8 (exit 0)" before its summary.
+var (
+	nodeTotal = regexp.MustCompile(`^(?:# |ℹ )(tests|pass|fail) (\d{1,6})$`)
+	shardMark = regexp.MustCompile(`Full suite shard (\d{1,3})/(\d{1,3}) \(exit (-?\d{1,3})\)`)
+)
+
+// PassedTests returns the passing test count only when it is unambiguous:
+// exactly one Node summary without failures, or one consistent summary after
+// each shard of a complete numbered set that all exited 0. Summaries before
+// the first shard are ignored. A summary printed between a shard marker and
+// the shard's own summary, or a second summary that disagrees with the
+// shard's first one, is a focused rerun and makes the total ambiguous, so it
+// returns 0 rather than double count. No log text is returned.
+func PassedTests(output string) int {
+	type shard struct {
+		index, of, exit int
+		totals          map[string]int
+		rerun           bool
+	}
+	var shards []*shard
+	loose, seen := map[string]int{}, map[string]int{}
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if m := shardMark.FindStringSubmatch(line); m != nil {
+			s := &shard{totals: map[string]int{}}
+			s.index, _ = strconv.Atoi(m[1])
+			s.of, _ = strconv.Atoi(m[2])
+			s.exit, _ = strconv.Atoi(m[3])
+			shards = append(shards, s)
+			continue
+		}
+		m := nodeTotal.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		n, _ := strconv.Atoi(m[2])
+		if len(shards) == 0 {
+			seen[m[1]]++
+			loose[m[1]] = n
+			continue
+		}
+		// The first summary after a shard marker belongs to that shard. Any
+		// later summary in the same block is a focused rerun: it may only
+		// repeat the same values, never replace or add to them.
+		s := shards[len(shards)-1]
+		if first, ok := s.totals[m[1]]; ok {
+			if first != n {
+				s.rerun = true
+			}
+			continue
+		}
+		if s.rerun {
+			// Any summary line after a rerun keeps the block ambiguous.
+			continue
+		}
+		s.totals[m[1]] = n
+	}
+	if len(shards) == 0 {
+		if seen["tests"] != 1 || seen["pass"] != 1 || seen["fail"] != 1 || !passing(loose) || loose["pass"] < 1 {
+			return 0
+		}
+		return loose["pass"]
+	}
+	of, total, used := shards[0].of, 0, map[int]bool{}
+	if len(shards) != of {
+		return 0
+	}
+	for _, s := range shards {
+		if s.of != of || s.index < 1 || s.index > of || used[s.index] || s.exit != 0 || s.rerun || !passing(s.totals) {
+			return 0
+		}
+		used[s.index] = true
+		total += s.totals["pass"]
+	}
+	if total < 1 || total > 999999 {
+		return 0
+	}
+	return total
+}
+
+// passing reports a complete summary with no failures and consistent totals.
+func passing(t map[string]int) bool {
+	_, tests := t["tests"]
+	_, pass := t["pass"]
+	_, fail := t["fail"]
+	return tests && pass && fail && t["fail"] == 0 && t["pass"] <= t["tests"]
 }

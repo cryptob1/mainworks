@@ -90,7 +90,7 @@ const assert=require('node:assert/strict')
    work[0].stage='released'
    await p.evaluate(()=>refresh())
    assert.match(await p.locator('.verdict').last().innerText(),/Live · Failed.*Revision live-sourc/s)
-   await p.getByText(/Live · Assigned/).waitFor()
+   await p.getByText(/Live · Check started/).waitFor()
    work[0].stage='live'
    await p.click('#detail a[href="/lead?goal=17"]')
    const group=p.locator('#goal-17')

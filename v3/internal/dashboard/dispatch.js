@@ -13,15 +13,17 @@ function evidenceKey(box,id){
 }
 // Visual review and interactive Browser QA share one renderer.
 // Browser QA media keep their archived interactive- names in the API path.
-function qaEvidence(box,e){
- qaResult(box,e.id,'QA agent',e,'')
- if(e.interactive_qa)qaResult(box,e.id,'Browser QA',e.interactive_qa,'interactive-')
+// Prominent results also show thumbnails and a recording player. The player
+// loads nothing until it is played.
+function qaEvidence(box,e,prominent=false){
+ qaResult(box,e.id,'QA agent',e,'',prominent)
+ if(e.interactive_qa)qaResult(box,e.id,'Browser QA',e.interactive_qa,'interactive-',prominent)
 }
-function qaResult(box,id,title,r,prefix){
+function qaResult(box,id,title,r,prefix,prominent){
  const verdict={pass:'Passed',fail:'Failed',blocked:'Needs more evidence'}[r.qa_verdict]
  if(verdict)box.append(el('b',title+' · '+verdict))
  if(r.qa_reason)box.append(el('p',r.qa_reason))
- const links=el('div',null,'row')
+ const links=el('div',null,'row'),media=[]
  for(const name of new Set(r.qa_files||[])){
   const base=typeof name==='string'&&name.startsWith(prefix)?name.slice(prefix.length):''
   if(!/^(?:[1-8]\.png|run\.webm)$/.test(base))continue
@@ -30,9 +32,24 @@ function qaResult(box,id,title,r,prefix){
   a.target='_blank'
   a.rel='noopener noreferrer'
   a.dataset.focusKey=evidenceKey(box,id)+'-'+name
+  if(prominent&&base==='run.webm'){
+   const video=el('video',null,'shot')
+   video.controls=true
+   video.preload='none'
+   video.src=a.href
+   video.setAttribute('aria-label',title+' recording')
+   media.push(video)
+  }else if(prominent){
+   const img=el('img',null,'shot')
+   img.loading='lazy'
+   img.alt=''
+   img.src=a.href
+   a.prepend(img)
+  }
   links.append(a)
  }
  if(links.childElementCount)box.append(links)
+ box.append(...media)
 }
 const stageLabel=s=>s==='verifying'?'Testing':s.charAt(0).toUpperCase()+s.slice(1)
 // Describe the recorded snapshot. The Coordinator alone assigns work.

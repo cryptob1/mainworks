@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"mainworks.local/v3/internal/diagnose"
 )
 
 func TestRecovery(t *testing.T) {
@@ -287,4 +291,76 @@ func TestAgentRecordPerAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(pub.Events)
+}
+
+// The reduction the snapshot SQL applies to a passing Test Runner run must
+// keep exactly the shard markers and the Node tests/pass/fail lines, so
+// diagnose.PassedTests sees the same input as the parser tests. This mirrors
+// PostgreSQL ARE syntax against realistic output, including a Playwright run,
+// a focused rerun, CRLF line ends and marker-prefixed totals.
+func TestTestTotalsPattern(t *testing.T) {
+	// PostgreSQL ARE supports the trailing lookahead; Go's regexp does not.
+	// The snapshot feeds one line at a time with line ends normalized, so the
+	// lookahead is exactly the end-of-line anchor here.
+	goPattern := strings.Replace(testTotalsPattern, `(?=\r?\n|$)`, `$`, 1)
+	re := regexp.MustCompile(goPattern)
+	shard := func(i, of, exit int) string { return fmt.Sprintf("Full suite shard %d/%d (exit %d)", i, of, exit) }
+	log := strings.Join([]string{
+		"Running 2 tests using 1 worker",
+		"  2 passed (4.6s)",
+		"# tests 6",
+		"# pass 6",
+		"# fail 0",
+		shard(1, 8, 0),
+		"✔ invoice (1ms)",
+		"# tests 123",
+		"# suites 0",
+		"# pass 123",
+		"# fail 0",
+		"# duration_ms 812",
+		shard(2, 8, 0),
+		"✔ invoice (1ms)",
+		"ℹ tests 77",
+		"ℹ pass 77",
+		"ℹ fail 0",
+		"ℹ cancelled 0",
+		shard(3, 8, 0),
+		"prefixed log line # tests 999 stays private",
+		"# tests 98",
+		"# pass 98",
+		"# fail 0",
+		"",
+	}, "\n") + "\r\n"
+	var kept []string
+	for _, line := range strings.Split(strings.ReplaceAll(log, "\r\n", "\n"), "\n") {
+		if m := re.FindStringSubmatch(line); m != nil {
+			kept = append(kept, m[1])
+		}
+	}
+	want := []string{"# tests 6", "# pass 6", "# fail 0",
+		shard(1, 8, 0), "# tests 123", "# pass 123", "# fail 0",
+		shard(2, 8, 0), "ℹ tests 77", "ℹ pass 77", "ℹ fail 0",
+		shard(3, 8, 0), "# tests 98", "# pass 98", "# fail 0"}
+	if !slices.Equal(kept, want) {
+		t.Fatalf("got %q\nwant %q", kept, want)
+	}
+	// The complete numbered set of the real #114 layout yields its verified total.
+	counts := []int{123, 77, 98, 68, 63, 43, 62, 80}
+	var full []string
+	for i, n := range counts {
+		full = append(full, shard(i+1, 8, 0), fmt.Sprintf("# tests %d", n), fmt.Sprintf("# pass %d", n), "# fail 0")
+	}
+	if got := diagnose.PassedTests(strings.Join(full, "\n")); got != 614 {
+		t.Fatalf("validated total %d, want 614", got)
+	}
+	// An incomplete numbered set shows no count.
+	if got := diagnose.PassedTests(strings.Join(kept, "\n")); got != 0 {
+		t.Fatalf("incomplete shard set gave %d, want 0", got)
+	}
+	// The private full line and Playwright wording never match.
+	for _, line := range []string{"prefixed log line # tests 999 stays private", "  2 passed (4.6s)", "Running 2 tests using 1 worker"} {
+		if re.MatchString(line) {
+			t.Fatalf("pattern matched %q", line)
+		}
+	}
 }

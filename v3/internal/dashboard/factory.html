@@ -141,6 +141,8 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 .verdict.warn{border-color:currentColor}
 .verdict p{margin-top:5px;color:var(--ink);font-size:14px}
 #detail .receipt-note{font-size:13px;color:var(--muted);margin-top:4px}
+:is(.verdict,.return-reason) .shot{width:min(100%,320px)}
+:is(.verdict,.return-reason) video.shot{aspect-ratio:auto;object-fit:contain;background:#000}
 
 .columns,.work-view .line-head,.work-view .metrics,.work-view .readout,.work-view .timeline{display:none}
 .work-view .workspace{grid-template-columns:1fr}
@@ -414,6 +416,60 @@ function age(s, end) {
   return Math.floor(mins/60)+'h '+(mins%60)+'m ago';
 }
 function returned(e){return e.stage==='rework'&&['failed','retry'].includes(e.action)}
+// Activity reads as plain sentences. Every word comes from this page. The only
+// recorded values shown are times, a short revision and a validated test count.
+const capital=s=>s.charAt(0).toUpperCase()+s.slice(1)
+function task(e){
+  if(e.actor==='Validator')return e.environment==='live'||['released','live'].includes(e.stage)?'the live check':'candidate validation'
+  return {'Builder':'building','Test Runner':'testing','Code Reviewer':'code review','Merge writer':'the merge','Deployer':'deployment'}[e.actor]||'this step'
+}
+function testCount(e){return Number.isInteger(e.tests)&&e.tests>0&&e.tests<1e6?e.tests:0}
+function headline(e){
+  const what=task(e),validator=e.actor==='Validator'
+  switch(e.action){
+  case 'assigned':return validator?capital(what)+' started':recordedRole(e)+' started '+what
+  case 'recovered':return (validator?capital(what)+' resumed':recordedRole(e)+' resumed '+what)+' after an expired assignment'
+  case 'passed':{
+    const n=testCount(e)
+    if(e.actor==='Test Runner')return 'Tests passed'+(n?' · '+n+(n===1?' test':' tests'):'')
+    return {'Builder':'Builder submitted a change','Code Reviewer':'Code review approved','Merge writer':'Merged into main','Deployer':'Deployed'}[e.actor]||capital(what)+' passed'
+  }
+  case 'failed':return returned(e)?'Returned for rework':capital(what)+' failed'
+  case 'retry':return returned(e)?'Returned for rework':capital(what)+' interrupted · will run again'
+  case 'waiting':return 'Waiting for an account or workspace'
+  case 'base-moved':return 'Main moved before merge · requeued for a fresh test'
+  case 'attention':return 'Held for human attention'
+  case 'isolate':return 'Split from the shared run · requeued to test alone'
+  case 'created':return 'Work created'
+  case 'grouped':return 'Grouped into a shared candidate run'
+  case 'escalated':return 'Lead escalated this item for review'
+  case 'retry-authorized':return 'Lead authorized another attempt'
+  case 'attention-resolved':return 'Resolved the held attention'
+  }
+  return e.action?capital(e.action):label(e.stage||'')
+}
+const handoffs={queued:'Next: Test Runner',review:'Next: Code Reviewer',validation:'Next: candidate validation',approved:'Next: Merge writer',merged:'Next: Deployer',released:'Next: live check',live:'Now Live',rework:'Next: Builder rework'}
+function handoff(e){
+  if(!['passed','failed','retry','base-moved','isolate'].includes(e.action)||(e.action!=='passed'&&e.stage==='released'))return ''
+  return handoffs[e.stage]||''
+}
+// Pair each finish with the latest start by the same role.
+function durations(history){
+  const open=new Map(),took=new Map()
+  for(const e of history){
+    if(['assigned','recovered'].includes(e.action))open.set(e.actor,e)
+    else if(open.has(e.actor)&&['passed','failed','retry','base-moved','attention','isolate','waiting'].includes(e.action)){
+      const ms=stamp(e.at)-stamp(open.get(e.actor).at)
+      if(stamp(e.at)&&ms>=0)took.set(e.id,ms)
+      open.delete(e.actor)
+    }
+  }
+  return took
+}
+function span(ms){
+  const s=Math.round(ms/1000),m=Math.floor(s/60)
+  return s<60?s+'s':m<60?m+'m '+s%60+'s':Math.floor(m/60)+'h '+m%60+'m'
+}
 function explanation(e){
   if(e.summary)return e.summary
   if(e.action==='attention')return 'Interactive QA needs human attention. Nothing was approved.'
@@ -436,8 +492,8 @@ function screenshotThumb(src){
   a.append(img)
   return a
 }
-function evidenceLink(box,e){
-  qaEvidence(box,e)
+function evidenceLink(box,e,prominent=false){
+  qaEvidence(box,e,prominent)
   if(e.screenshot){
     if(e.screenshot.startsWith('/screenshots/'))box.append(screenshotThumb(e.screenshot))
     const a=el('a','View screenshot ↗')
@@ -446,12 +502,33 @@ function evidenceLink(box,e){
     a.target='_blank'
     a.rel='noopener noreferrer'
     box.append(a)
-  }else if(!e.qa_files?.length&&!e.interactive_qa?.qa_files?.length&&e.actor==='Validator'&&e.action==='passed')box.append(el('div','No screenshot shared for this run.','receipt-note'))
+  }
+  const checked=servedCheck(e)
+  if(checked)box.append(el('div',checked,'receipt-note'))
+  if(!sharedMedia(e)&&e.actor==='Validator'&&e.action==='passed')box.append(el('div',noMedia(e,!!checked),'receipt-note'))
 }
-function observations(box,event){
+// Say only what a pass recorded. A served revision check is not a browser walkthrough.
+function sharedMedia(e){
+  const shown=(files,prefix)=>(files||[]).some(n=>typeof n==='string'&&n.startsWith(prefix)&&/^(?:[1-8]\.png|run\.webm)$/.test(n.slice(prefix.length)))
+  return !!e.screenshot||shown(e.qa_files,'')||shown(e.interactive_qa?.qa_files,'interactive-')
+}
+function servedCheck(e){
+  if(e.actor!=='Validator'||e.action!=='passed'||!e.revision||e.observed_revision!==e.revision)return ''
+  return 'Served revision check passed · the live app reported revision '+e.revision.slice(0,10)+'. This confirms the deployed revision, not a browser walkthrough.'
+}
+function noMedia(e,checked){
+  const known=[]
+  if(e.evidence)known.push('The named required checks above were recorded without media.')
+  if(e.private_qa)known.push('QA results were recorded for this run but are private.')
+  if(e.interactive_qa?.qa_verdict)known.push('Browser QA recorded a verdict but shared no screenshot or recording.')
+  if(e.qa_verdict)known.push('The QA agent recorded a verdict but shared no screenshot or recording.')
+  if(!known.length&&!checked)known.push('Mainworks recorded only that the configured checks passed. No browser walkthrough is recorded.')
+  return ['No screenshot shared for this run.',...known].join(' ')
+}
+function observations(box,event,showRevision=true){
   const receipt=event.evidence
   const revision=event.revision||receipt?.revision
-  if(revision)box.append(el('div','Revision '+revision.slice(0,10),'receipt-note'))
+  if(revision&&showRevision)box.append(el('div','Revision '+revision.slice(0,10),'receipt-note'))
   if(!receipt)return
   for(const [name,text] of Object.entries(receipt.passed)){
     box.append(el('p',name+' · '+(text||'Passed · Observation private')))
@@ -467,7 +544,7 @@ function validation(panel,w,events){
     const checks=attempts.filter(e=>(e.environment==='live'||['released','live'].includes(e.stage))===live)
     const latest=checks.at(-1)
     if(latest&&['assigned','recovered'].includes(latest.action)){
-      const state=w.note|| (latest.action==='assigned'?'Assigned':'Reassigned')
+      const state=w.note|| (latest.action==='assigned'?'Check started':'Check resumed')
       panel.append(el('p',name+' · '+state+' · '+date(latest.at),'receipt-note'))
     }
     const last=checks.findLast(e=>['passed','failed','retry','attention'].includes(e.action))
@@ -486,7 +563,7 @@ function validation(panel,w,events){
     box.append(el('b',name+' · '+outcome),el('div',date(last.at),'meta'))
     observations(box,last)
     if(explanation(last))box.append(el('p',explanation(last)))
-    evidenceLink(box,last)
+    evidenceLink(box,last,true)
     if(!receipt&&!last.qa_verdict&&!last.interactive_qa&&last.action==='passed')box.append(el('p','No individual observations recorded.','receipt-note'))
     panel.append(box)
   }
@@ -534,11 +611,11 @@ function showDetails(w, history) {
   if(lastReturn){
     const reason=el('div',null,'return-reason')
     reason.append(el('b',w.stage==='rework'?'Why this needs rework':'Last return for rework'),el('div',date(lastReturn.at)+' · '+recordedRole(lastReturn),'meta'),el('p',explanation(lastReturn)))
-    if(lastReturn.screenshot||lastReturn.actor==='Validator'){observations(reason,lastReturn);evidenceLink(reason,lastReturn)}
+    if(lastReturn.screenshot||lastReturn.actor==='Validator'){observations(reason,lastReturn);evidenceLink(reason,lastReturn,true)}
     if(lastReturn.action==='retry'){
       const prior=history.findLast(e=>returned(e)&&e.action==='failed')
       if(prior)reason.append(el('b','Previous failure · '+recordedRole(prior)+' · '+date(prior.at)),el('p',explanation(prior)))
-      if(prior?.screenshot||prior?.actor==='Validator'){observations(reason,prior);evidenceLink(reason,prior)}
+      if(prior?.screenshot||prior?.actor==='Validator'){observations(reason,prior);evidenceLink(reason,prior,true)}
     }
     panel.append(reason)
   }
@@ -567,12 +644,13 @@ function showDetails(w, history) {
   const log=el('ol')
   log.tabIndex=0
   log.setAttribute('aria-label','Work activity')
+  const took=durations(history)
   for (const e of history.slice().reverse()) {
-    const li=el('li');
-    li.append(el('b',returned(e)?'Returned for rework':e.action||e.stage),el('div',date(e.at)+' · '+recordedRole(e)+' · '+label(e.stage),'meta'));
+    const li=el('li'),revision=e.revision||e.evidence?.revision,ms=took.get(e.id);
+    li.append(el('b',headline(e)),el('div',[date(e.at),ms!=null&&'took '+span(ms),revision&&'Revision '+revision.slice(0,10),handoff(e)].filter(Boolean).join(' · '),'meta activity-meta'));
     if(['Builder','Code Reviewer'].includes(e.actor)&&['assigned','recovered'].includes(e.action))li.append(el('div',agentSetup(e.agent),'meta agent-setup'))
     if(explanation(e))li.append(el('p',explanation(e)))
-    if(e.actor==='Validator'||e.screenshot)observations(li,e)
+    if(e.actor==='Validator'||e.screenshot)observations(li,e,false)
     evidenceLink(li,e)
     if (e.detail) li.append(el('div',e.detail,'copy'));
     log.append(li);
