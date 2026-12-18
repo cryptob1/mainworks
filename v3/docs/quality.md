@@ -51,6 +51,69 @@ A flow passes in an environment only when the latest Validator verdict for one l
 
 Scope: flows read existing explicit links and shared receipts from `/api/state`. Work stages, browser suite verdicts, imported V2 history and generic readiness checks such as `dashboard-http` and `e2e:served-head` never count. Observations appear only where the receipt shares them. Others read **Observation not shared**. Flows add no database, gate or test run. To exercise the page, start `mw serve` with `MW_FEATURE_MAP=$PWD/tests/product.json` and run `MW_URL=http://127.0.0.1:PORT node tests/flows.cjs`.
 
+## Test coverage from flows
+
+`mw coverage` compares the tests each flow declares with the committed tree of the bound repository's `main`. It reads Git objects only. It never checks out, builds or runs repository code and never runs tests or commits. Without flags it prints JSON and changes nothing.
+
+Opt a flow in by adding `tests` next to its `steps` and `expected` fields in the file selected by `MW_FEATURE_MAP`:
+
+```json
+{
+  "name": "Download an invoice",
+  "steps": ["Sign in as a customer", "Open Invoices", "Select Download on the latest invoice"],
+  "expected": "A PDF of that customer's invoice downloads",
+  "proofs": ["invoice-download"],
+  "tests": [
+    {"level": "unit", "path": "internal/invoice/pdf_test.go", "scenario": "Rendering an invoice returns a PDF for its owner"},
+    {"level": "integration", "path": "internal/invoice/download_test.go", "scenario": "Another customer receives 404 for the invoice"},
+    {"level": "e2e", "path": "e2e/invoice-download.spec.ts", "scenario": "Download saves the latest invoice PDF"}
+  ]
+}
+```
+
+`level` is `unit`, `integration` or `e2e`. `path` is a canonical repository-relative file path. `scenario` states the specific expected behavior. Each flow reports one status:
+
+- **unplanned** · the flow declares no `tests`.
+- **invalid** · a missing name, step, expected result or scenario, an unknown level or field, an unsafe or non-canonical path, a path inside `.git`, or a target or flow declared twice. Invalid flows never create work.
+- **blocked** · a declared path is a directory, symlink or submodule on `main`. No work is created.
+- **missing** · at least one declared file is absent and no goal exists yet.
+- **planned** · a coverage goal exists. `work` lists its items with their stage and the latest Test Runner, Code Reviewer or Validator verdict.
+- **files-present** · every declared file exists. This is not evidence: a file can be empty, skipped or failing.
+
+Each test also reports `file` as `present`, `missing` or `not-regular`. Only ledger verdicts in `work` say whether anything passed. Missing Validator receipts for `proofs` are reported by Product → Features, not here, and never create test-writing work.
+
+`mw coverage -apply` plans one ordinary work item per **missing** flow through the same Plan as `mw plan`. The brief lists the steps, expected result and each missing level, path and scenario, and asks for meaningful executable tests that use the project's existing fakes, with no real services, sends or spend and no weakened checks. The item inherits the project's required proofs and passes the normal Builder, Test Runner, Code Reviewer and Validator gates. There are no extra approvals. The goal key is the feature, flow and a hash of the declared tests. It names no revision or file state, so repeat scans, concurrent scans and unrelated commits on `main` reuse the existing goal. While dispatch is paused, `-apply` reports and creates nothing.
+
+Run `-apply` only from a trusted operator job, never from a Builder or a public dashboard. A sample systemd timer:
+
+```ini
+# /etc/systemd/system/mw-coverage.service
+[Service]
+Type=oneshot
+User=mainworks
+EnvironmentFile=/etc/mainworks/coverage.env
+ExecStart=/usr/local/bin/mw coverage -apply
+
+# /etc/systemd/system/mw-coverage.timer
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+`coverage.env` sets `MW_PROJECT`, `MW_DATABASE_URL` and `MW_FEATURE_MAP` as for `mw loop`. Enable it with `systemctl enable --now mw-coverage.timer` and read results with `journalctl -u mw-coverage`.
+
+Limitations:
+
+- Renaming a feature or flow, or changing its declared tests, creates a new goal. Earlier work is not cancelled.
+- A planned goal is never replanned. If delivered work leaves a file missing, the flow stays **planned** with the recorded verdicts. Change the declaration to request new work.
+- Paths are compared byte for byte with the raw names on `main`, including names with quotes or non-ASCII characters. Unknown keys in `tests` make the flow invalid.
+- An unreadable feature map, a missing `main` or a Git error stops the command before any work is planned.
+
+Verification: `MW_REQUIRE_DATABASE_TESTS=1 go test ./cmd/mw -run Coverage` and `go test ./internal/gitops -run TreeModes`. The tests use real Git repositories and a temporary PostgreSQL cluster. They prove the dry run changes nothing, apply plans exactly one item with inherited gates, paused dispatch, repeat, concurrent and unrelated-change scans add nothing, present files never read as passing, files with quoted or non-ASCII names read as present, and invalid declarations or unreadable Git create no work.
+
 ## Bringing over V2 cases
 
 Use a trusted restored V2 checkout with its original dependencies and a read-only DATABASE_URL for the restored database. Set `MW_PROJECT` to the destination V3 project file so the snapshot is bound to its bare repository path. From that checkout run the following with the actual repository and backup time.
