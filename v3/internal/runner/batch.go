@@ -26,6 +26,32 @@ func (p Project) batchLimit() int {
 	return p.MaxBatchSize
 }
 
+// leaseCheck is how often a parallel batch review confirms its lease.
+var leaseCheck = 5 * time.Second
+
+// watchLease cancels a review of a shared candidate once the ledger revokes
+// its assignment, for example when a sibling's failure isolated and requeued
+// this member. Cancelling the job context kills the process group and the
+// runner then releases the account slot. Only the assignment's own principal
+// and epoch are compared, so a newer assignment is never affected. Read
+// errors never cancel. The runner stops it before recording a verdict.
+func watchLease(ctx context.Context, s *ledger.Store, a ledger.Assignment, cancel context.CancelFunc) {
+	t := time.NewTicker(leaseCheck)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if held, err := s.Holds(ctx, a); err == nil && !held && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "Work %d lost assignment %d, stopping its review\n", a.ID, a.Epoch)
+			cancel()
+			return
+		}
+	}
+}
+
 // verifyGroup tests one combined candidate for several claimed items. Each
 // member keeps its own review, validation, proofs and live check.
 func (p Project) verifyGroup(ctx context.Context, s *ledger.Store, limit time.Duration, all []ledger.Assignment) (ledger.Result, error) {

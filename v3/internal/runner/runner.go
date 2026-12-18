@@ -327,6 +327,23 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	}
 	job, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	// A sibling's verdict can revoke a parallel batch review's lease. Stop the
+	// obsolete process instead of waiting for Finish to reject its result.
+	// The watcher ends before Finish, so it never reacts to our own verdict.
+	stopWatch := func() {}
+	if a.Stage == "review" && a.Group != "" {
+		watch, stop := context.WithCancel(job)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			watchLease(watch, s, a, cancel)
+		}()
+		stopWatch = func() {
+			stop()
+			<-done
+		}
+		defer stopWatch()
+	}
 	start := time.Now()
 	r := ledger.Result{Outcome: "retry", Base: a.Base, Head: a.Head, Candidate: a.Candidate}
 	if a.Stage == "validation" || a.Stage == "released" {
@@ -350,6 +367,7 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	} else {
 		r.Outcome = "passed"
 	}
+	stopWatch()
 	host, _ := os.Hostname()
 	r.Detail = fmt.Sprintf("%s · %s · %s · base %s · submission %s · candidate %s\n%s", a.Owner, host, time.Since(start).Round(time.Millisecond), r.Base, r.Head, r.Candidate, strings.TrimSpace(r.Detail))
 	r.Detail = strings.ToValidUTF8(strings.ReplaceAll(r.Detail, "\x00", ""), "�")

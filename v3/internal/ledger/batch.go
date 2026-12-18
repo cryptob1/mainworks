@@ -110,6 +110,24 @@ func (s *Store) JoinBatch(ctx context.Context, lead Assignment, ttl time.Duratio
 	return members, nil
 }
 
+// Holds reports whether an assignment still owns its row: the same lease
+// capability and epoch. It is one plain read with no transaction, so a
+// runner can poll it while external work runs. It never changes state.
+func (s *Store) Holds(ctx context.Context, a Assignment) (bool, error) {
+	if a.principal == "" {
+		return false, ErrStale
+	}
+	var held bool
+	err := s.db.QueryRow(ctx, `SELECT coalesce(principal,'')=$3 AND (body->>'epoch')::bigint=$4 FROM mw3_work WHERE id=$1 AND project=$2`, a.ID, s.project, a.principal, a.Epoch).Scan(&held)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return held, nil
+}
+
 // groupAt returns the other members at a stage with the same candidate.
 // A member held by another assignment is never moved on its behalf.
 func (s *Store) groupAt(ctx context.Context, tx pgx.Tx, w Work, stage string) ([]Work, error) {
