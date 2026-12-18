@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/job"
@@ -469,7 +470,7 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 	}
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", script)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria, "MW_BASE=" + r.Base, "MW_REVISION=" + revision, "MW_REASON=" + truncate(a.Reason, 8192), fmt.Sprintf("MW_ID=%d", a.ID)}
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria, "MW_BASE=" + r.Base, "MW_REVISION=" + revision, "MW_REASON=" + headTail(a.Reason, reasonLimit), fmt.Sprintf("MW_ID=%d", a.ID)}
 	if a.Stage == "review" {
 		report := filepath.Join(home, "test-report")
 		if err = os.WriteFile(report, []byte(a.TestReport), 0600); err != nil {
@@ -703,9 +704,120 @@ func truncate(s string, n int) string {
 	return s
 }
 
-type logBuffer struct{ strings.Builder }
+// Raw output and builder feedback stay within fixed byte budgets. Short text
+// is kept intact. Longer text keeps its identifying start and its most recent
+// end around an omission marker, because test runners report the failing
+// assertion last. Cuts never split a UTF-8 sequence.
+const (
+	logLimit    = 65536
+	logHead     = 16384
+	reasonLimit = 8192
+)
+
+func omission(n int64) string {
+	return fmt.Sprintf("\n[... %d bytes omitted ...]\n", n)
+}
+
+// headTail returns s when it fits in n bytes. Otherwise it keeps about a
+// quarter of n from the start, preferring a line break, and fills the rest
+// with the end of s.
+func headTail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	keep := n / 4
+	head := s[:runeEnd(s, keep)]
+	if i := strings.LastIndexByte(head, '\n'); i >= keep/2 {
+		head = head[:i+1]
+	}
+	room := n - len(head) - len(omission(int64(len(s))))
+	if room <= 0 {
+		return s[:runeEnd(s, n)]
+	}
+	start := runeStart(s, len(s)-room)
+	return head + omission(int64(start-len(head))) + s[start:]
+}
+
+// runeEnd backs n off to the start of the rune containing byte n.
+func runeEnd(s string, n int) int {
+	if n >= len(s) {
+		return len(s)
+	}
+	for i := 0; i < utf8.UTFMax-1 && n > 0 && !utf8.RuneStart(s[n]); i++ {
+		n--
+	}
+	return n
+}
+
+// runeStart advances n past continuation bytes to the next rune.
+func runeStart(s string, n int) int {
+	for i := 0; i < utf8.UTFMax-1 && n < len(s) && !utf8.RuneStart(s[n]); i++ {
+		n++
+	}
+	return n
+}
+
+// fullRunes drops a trailing incomplete UTF-8 sequence.
+func fullRunes(s string) int {
+	for i := len(s) - 1; i >= 0 && i >= len(s)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(s[i]) {
+			if utf8.FullRuneInString(s[i:]) {
+				return len(s)
+			}
+			return i
+		}
+	}
+	return len(s)
+}
+
+// logBuffer collects streamed output in bounded memory. It keeps the first
+// logHead bytes and enough of the latest bytes to fill logLimit.
+type logBuffer struct {
+	strings.Builder        // the first logHead bytes
+	tail            []byte // later bytes, at most twice the tail budget
+	dropped         int64  // bytes discarded between head and tail
+}
 
 func (b *logBuffer) Write(data []byte) (int, error) {
-	b.WriteString(truncate(string(data), 65536-b.Len()))
-	return len(data), nil
+	n := len(data)
+	if room := logHead - b.Builder.Len(); room > 0 {
+		k := min(room, len(data))
+		b.Builder.Write(data[:k])
+		data = data[k:]
+	}
+	keep := logLimit - logHead
+	if all := len(b.tail) + len(data); all > 2*keep {
+		b.dropped += int64(all - keep)
+		if len(data) >= keep {
+			b.tail = append(b.tail[:0], data[len(data)-keep:]...)
+		} else {
+			b.tail = append(b.tail[:0], b.tail[len(b.tail)-(keep-len(data)):]...)
+			b.tail = append(b.tail, data...)
+		}
+	} else {
+		b.tail = append(b.tail, data...)
+	}
+	return n, nil
+}
+
+// String returns everything when at most logLimit bytes were written.
+// Otherwise it returns the head, an omission marker and the latest output.
+func (b *logBuffer) String() string {
+	head := b.Builder.String()
+	total := int64(len(head)+len(b.tail)) + b.dropped
+	if total <= logLimit {
+		return head + string(b.tail)
+	}
+	head = head[:fullRunes(head)]
+	tail := string(b.tail)
+	room := logLimit - len(head) - len(omission(total))
+	start := runeStart(tail, len(tail)-room)
+	return head + omission(total-int64(len(head)+len(tail)-start)) + tail[start:]
+}
+
+func (b *logBuffer) Len() int { return len(b.String()) }
+
+func (b *logBuffer) Reset() {
+	b.Builder.Reset()
+	b.tail, b.dropped = nil, 0
 }

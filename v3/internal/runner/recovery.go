@@ -76,7 +76,9 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 		c.Base = base
 	}
 	if !resume {
-		c = checkpoint{Base: c.Base, Brief: brief, Reason: truncate(a.Reason, 8192)}
+		// Keep the identifying header and the latest failure, which test
+		// runners report last. This excerpt is what the Builder receives.
+		c = checkpoint{Base: c.Base, Brief: brief, Reason: headTail(a.Reason, reasonLimit)}
 		if privateData.MatchString(c.Reason) {
 			c.Reason = "[sensitive repair details omitted]"
 		}

@@ -39,14 +39,14 @@ For GitHub, the operator supplies an executable SSH wrapper beside the coordinat
 
 | Command | Required behavior |
 |---|---|
-| Builder | Read MW_TITLE and MW_CRITERIA, check your changes and commit to the detached checkout. Inspect MW_REASON and the prior submission at $HOME/previous during rework. |
+| Builder | Read MW_TITLE and MW_CRITERIA, check your changes and commit to the detached checkout. Inspect MW_REASON and the prior submission at $HOME/previous during rework. MW_REASON holds up to 8 KiB: short feedback in full, longer feedback as its header and the most recent failure output around an omission marker. |
 | TestRunner | The Test Runner executes automated checks against the proposed merge. |
 | Review | Inspect the diff against MW_BASE and the requirements. |
 | Validate | Exercise real user behavior including expected failures. |
 | Deploy | Publish MW_REVISION idempotently. Use a revision-specific target and write its observed running revision to MW_OBSERVED_REVISION. |
 | Live | Probe that installed revision. Probe independently of the working copy and write the served revision to MW_OBSERVED_REVISION. |
 
-Commands receive a temporary HOME, a short PATH, MW_ID, MW_REVISION and the fields above. The Coordinator runs trusted commands under its OS user. A disposable checkout does **not** isolate hostile code. Keep agents sandboxed and credentials outside their reach. Never use a production repository, deployment token or shared account in this pilot. Work briefs are visible to dashboard readers. Raw output is limited to 64 KiB per step and visible in the CLI and private operator console. Keep secrets out of both. Read-only browsers revalidate their snapshots. Replay and performance load full event metadata on changes.
+Commands receive a temporary HOME, a short PATH, MW_ID, MW_REVISION and the fields above. The Coordinator runs trusted commands under its OS user. A disposable checkout does **not** isolate hostile code. Keep agents sandboxed and credentials outside their reach. Never use a production repository, deployment token or shared account in this pilot. Work briefs are visible to dashboard readers. Raw output is limited to 64 KiB per step and visible in the CLI and private operator console. Longer output keeps its first 16 KiB and its most recent end around an omission marker, so a final failing assertion stays visible. Keep secrets out of both. Read-only browsers revalidate their snapshots. Replay and performance load full event metadata on changes.
 
 ## Test
 
