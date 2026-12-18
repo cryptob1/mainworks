@@ -63,3 +63,22 @@ func TestIncompleteRoute(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestProductArchiveKeys(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "map.json")
+	if err := os.WriteFile(file, []byte(`{"featureMap":[{"name":"Inbox","archiveKeys":["GY-8","GY-12"]},{"name":"Plain"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body, err := ProductData(file)
+	if err != nil || !strings.Contains(string(body), `"ArchiveKeys":["GY-8","GY-12"]`) {
+		t.Fatal(err, body)
+	}
+	for _, key := range []string{"8", "gy-8", "GY-8 ", "GY-", "</script>"} {
+		if err := os.WriteFile(file, []byte(`{"featureMap":[{"name":"Inbox","archiveKeys":["`+key+`"]}]}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ProductData(file); err == nil {
+			t.Fatal("accepted archive key", key)
+		}
+	}
+}

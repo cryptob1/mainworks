@@ -684,6 +684,7 @@ async function readState(){
 }
 if(isProduct)productHelp()
 if(page==='product'||page==='product/architecture')showMap()
+if(page==='product')loadWorkArchive()
 if(page==='lead')enableOperator().catch(()=>{})
 document.addEventListener('visibilitychange',refresh)
 refresh()

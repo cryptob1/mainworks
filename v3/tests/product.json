@@ -2,7 +2,7 @@
   "browserSuites":[{"name":"Search","description":"Find a message"},{"name":"Compose","description":"Write a message"}],
   "publicRouteValues":["all","grid"],
   "featureMap": [
-    {"name":"Inbox","url":"/search?tab=all","workIDs":[42,999],"demoURL":"/mail","screenshotURL":"javascript:alert(1)"},
+    {"name":"Inbox","url":"/search?tab=all","workIDs":[42,999],"archiveKeys":["GY-8","GY-9"],"demoURL":"/mail","screenshotURL":"javascript:alert(1)"},
     {"name":"Install","url":"/docs#install"},
     {"name":"API"},
     {"name":"Anchor","url":"#install"},

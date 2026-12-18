@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -21,6 +22,7 @@ type productMap struct {
 		Name, URL              string
 		Traps                  []string
 		WorkIDs                []int64
+		ArchiveKeys            []string
 		DemoURL, ScreenshotURL string
 	}
 	ProductArchitecture []struct {
@@ -85,6 +87,9 @@ func routeLabel(raw string, public []string) string {
 	return raw
 }
 
+// Archive keys name imported V2 records explicitly. Nothing is inferred.
+var archiveKey = regexp.MustCompile(`^GY-[0-9]+$`)
+
 func readProduct(path string) (productMap, error) {
 	var config productMap
 	if path != "" {
@@ -103,6 +108,11 @@ func readProduct(path string) (productMap, error) {
 			f.ScreenshotURL = publicURL(f.ScreenshotURL)
 			if strings.TrimSpace(f.Name) == "" {
 				return productMap{}, errors.New("missing feature name")
+			}
+			for _, key := range f.ArchiveKeys {
+				if !archiveKey.MatchString(key) {
+					return productMap{}, errors.New("invalid archive key")
+				}
 			}
 		}
 		config.PublicRouteValues = nil

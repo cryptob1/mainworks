@@ -52,6 +52,47 @@ const assert=require('node:assert/strict')
    assert.match(await p.locator('#changes-0 summary').textContent(),/1 unavailable/)
    assert.equal(await p.locator('#feature-0 a[target]').count(),1)
    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+   // Imported history stays separate from live checks. Native pages, a migrated snapshot and a failed read.
+   for(const [snapshot,note] of [[{TakenAt:'',Work:null},'No imported snapshot configured'],[null,'Imported history unavailable']]){
+    await p.unroute('**/api/work-archive')
+    await p.route('**/api/work-archive',r=>r.fulfill(snapshot?{json:snapshot}:{status:503}))
+    await p.reload()
+    await p.locator('#feature-0').getByText(note).waitFor()
+    await p.getByText('1 / 2 linked changes verified').waitFor()
+    assert.equal(await p.locator('#imported-work').count(),0)
+    assert(await p.getByText('No linked work').count()>1)
+   }
+   await p.unroute('**/api/work-archive')
+   await p.route('**/api/work-archive',r=>r.fulfill({json:{TakenAt:age(72),Work:[
+    {Key:'GY-8',Title:'Old inbox',Goal:'Mail',Stage:'done'},
+    {Key:'GY-12',Title:'Draft rules',Goal:'',Stage:'held'},
+    {Key:'GY-13',Title:'Spam filter',Goal:'',Stage:'done'}]}}))
+   await p.reload()
+   const imported=p.locator('#imported-work')
+   await imported.getByText('Imported work · 3').waitFor()
+   await imported.getByText('Original stages · done 2 · held 1').waitFor()
+   assert.equal(await imported.locator('a').getAttribute('href'),'/factory?tab=work&source=archive')
+   await p.getByText('1 / 2 linked changes verified').waitFor()
+   assert.equal(await p.getByText('No linked work').count(),0)
+   await p.locator('#feature-0').getByText('1 / 2 imported records matched · 1 not in snapshot').click()
+   const old=p.locator('#imported-0 a')
+   assert.equal(await old.getAttribute('href'),'/factory?tab=work&source=archive&work=GY-8#detail')
+   await p.locator('#imported-0').getByText('Original stage · done').waitFor()
+   await p.locator('#imported-0').getByText('GY-9 · Not in snapshot').waitFor()
+   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+   work[0].stage='review'
+   await p.evaluate(()=>readState())
+   await p.getByText(/No V3 live checks since migration/).waitFor()
+   assert(await p.locator('#imported-0').isVisible())
+   work[0].stage='live'
+   await p.evaluate(()=>readState())
+   await p.getByText('1 / 2 linked changes verified').waitFor()
+   await old.click()
+   await p.locator('#detail h2').getByText('Old inbox').waitFor()
+   assert.equal(new URL(p.url()).searchParams.get('work'),'GY-8')
+   await p.unroute('**/api/work-archive')
+   await go('/product')
+   await p.getByText('1 / 2 linked changes verified').waitFor()
    offline=true
    await p.click('#product-tabs a[href="/product/architecture"]')
    await p.getByText('Search · Unmapped').waitFor()

@@ -1,9 +1,14 @@
 // Work numbers are explicit project links. The ledger's feature number
 // identifies a Mainworks design decision, not a product capability.
+// Imported V2 history is read-only. Only explicit ArchiveKeys link it to a feature.
+let workArchive
+const archiveURL='/factory?tab=work&source=archive'
 function projectReport(root,work,shipped,within){
  const config=JSON.parse($('project-map').textContent)
  const features=config.FeatureMap||[],nodes=config.ProductArchitecture||[]
  const items=new Map((work||[]).map(w=>[w.id,w]))
+ const archive=workArchive?.Work||[],byKey=new Map(archive.map(w=>[w.Key,w]))
+ const migrated=page==='product'&&archive.length>0
  const record=w=>link('#'+w.id+' · '+w.title,'/factory?work='+w.id+'#detail')
  const openIDs=new Set(Array.from(document.querySelectorAll('#report details[open]'),d=>d.id))
  function details(id,title){
@@ -15,7 +20,7 @@ function projectReport(root,work,shipped,within){
  }
  function related(entry,id){
   const ids=[...new Set(entry.WorkIDs)]
-  if(!ids.length)return el('p','No linked work','meta')
+  if(!ids.length)return migrated?null:el('p','No linked work','meta')
   if(!work)return el('p',$('warning').hidden?'Reading linked work…':'Linked work unavailable','meta link-status')
   const verified=ids.filter(n=>items.get(n)?.stage==='live').length
   const unknown=ids.filter(n=>!items.has(n)).length
@@ -42,6 +47,22 @@ function projectReport(root,work,shipped,within){
    return a
   }catch{return null}
  }
+ function imported(f,i){
+  const keys=[...new Set((f.ArchiveKeys||[]).filter(k=>/^GY-[0-9]+$/.test(k)))]
+  if(!keys.length)return null
+  if(workArchive===undefined)return el('p','Reading imported history…','meta')
+  if(workArchive===null)return el('p','Imported history unavailable','meta')
+  if(!workArchive.TakenAt)return el('p','No imported snapshot configured','meta')
+  const missing=keys.filter(k=>!byKey.has(k)).length
+  const box=details('imported-'+i,(keys.length-missing)+' / '+keys.length+' imported records matched'+(missing?' · '+missing+' not in snapshot':''))
+  for(const k of keys){
+   const w=byKey.get(k),row=el('div',null,'row entry')
+   if(w)row.append(link(k+' · '+w.Title,archiveURL+'&work='+k+'#detail'),el('small','Original stage · '+(w.Stage||'Unknown')))
+   else row.append(el('span',k+' · Not in snapshot','meta'))
+   box.append(row)
+  }
+  return box
+ }
  if(page==='product'){
   if(features.length){
    const grid=el('div',null,'capabilities')
@@ -57,7 +78,7 @@ function projectReport(root,work,shipped,within){
      bar.append(...links)
      card.append(bar)
     }
-    card.append(related(f,'changes-'+i))
+    for(const node of [related(f,'changes-'+i),imported(f,i)])if(node)card.append(node)
     if(f.Traps?.length){
      const notes=details('notes-'+i,'Testing notes')
      for(const text of f.Traps)notes.append(el('p',text))
@@ -67,6 +88,14 @@ function projectReport(root,work,shipped,within){
    })
    root.append(grid)
   }else root.append(el('p','No project feature map configured.'))
+  if(migrated){
+   const box=panel('Imported work · '+archive.length,'Browse imported work',archiveURL),stages=new Map()
+   box.id='imported-work'
+   for(const w of archive)stages.set(w.Stage||'Unknown',(stages.get(w.Stage||'Unknown')||0)+1)
+   const counts=[...stages].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([s,n])=>s+' '+n)
+   box.append(el('p','Original stages · '+counts.join(' · ')),el('p','V2 snapshot · '+time(workArchive.TakenAt)+' · Read-only history. Imported records never count as V3 live checks.','meta'))
+   root.append(box)
+  }
   if(!work)return
   const recent=panel('Recently verified changes','Release history','/releases')
   const passed=work.filter(w=>w.stage==='live').sort((a,b)=>b.live-a.live)
@@ -75,7 +104,7 @@ function projectReport(root,work,shipped,within){
    row.append(record(w),el('span',time(w.live),'meta'))
    recent.append(row)
   }
-  if(!passed.length)recent.append(el('p','No live checks recorded yet.'))
+  if(!passed.length)recent.append(el('p',migrated?'No V3 live checks since migration. The snapshot from '+time(workArchive.TakenAt)+' is history only.':'No live checks recorded yet.'))
   root.append(recent)
   return
  }
@@ -224,10 +253,19 @@ function screenshotThumb(src){
 function showMap(){
  if(snapshot)report(...snapshot)
  else{
-  const root=document.createDocumentFragment()
+  const root=document.createDocumentFragment(),host=$('report')
+  const key=n=>[n.closest('[id]')?.id,n.tagName,n.getAttribute('href')].join('|')
+  const focus=host.contains(document.activeElement)?key(document.activeElement):null
   projectReport(root,null)
-  $('report').replaceChildren(root)
+  host.replaceChildren(root)
+  if(focus)Array.from(host.querySelectorAll('a,summary')).find(n=>key(n)===focus)?.focus({preventScroll:true})
  }
+}
+function loadWorkArchive(){
+ fetch('/api/work-archive',{signal:AbortSignal.timeout(8000)})
+  .then(r=>{if(!r.ok)throw Error();return r.json()})
+  .then(d=>{workArchive={TakenAt:d?.TakenAt||'',Work:Array.isArray(d?.Work)?d.Work:[]}},()=>{workArchive=null})
+  .then(showMap)
 }
 window.addEventListener('hashchange',()=>{
  if(page==='product/architecture'){
@@ -252,7 +290,8 @@ function productHelp(){
  const topics={
   product:[
    ['Feature links','Open feature launches the configured demo in another tab. View screenshot opens a saved image that may differ from the current build.'],
-   ['Verified changes','Expand a card to see linked work. The fraction counts changes that passed a live check out of all linked IDs, including unavailable ones. It measures delivery, not test coverage.']
+   ['Verified changes','Expand a card to see linked work. The fraction counts changes that passed a live check out of all linked IDs, including unavailable ones. It measures delivery, not test coverage.'],
+   ['Imported history','Imported V2 work is read-only. A card lists only records named in its archiveKeys. Imported records never count as verified or live.']
   ],
   'product/architecture':[
    ['Follow a dependency','Select a component. Arrows point from a caller to what it uses. Follow a name on either side to explore the next connection.'],
