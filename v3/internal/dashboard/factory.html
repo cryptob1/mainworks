@@ -592,7 +592,10 @@ function inspectWork() {
   }
   // A future work item is absent until its first recorded event.
   const visible=past?work.filter(w=>byWork.has(w.id)).map(w=>{
-    const last=byWork.get(w.id).at(-1);
+    // A grouped event only marks a shared batch. It never changes the stage or
+    // clears a recorded assignment, so replay looks past it to the last real
+    // transition such as assigned or isolate.
+    const timeline=byWork.get(w.id), last=timeline.findLast(e=>e.action!=='grouped')||timeline.at(-1);
     // A recorded assignment counts as running even if the actor was not recorded.
     const owner=['assigned','recovered'].includes(last.action)?(recordedRole(last)||stageRole[last.stage]):null;
     return {id:w.id,title:w.title,stage:last.stage,updated_at:last.at,owner};
