@@ -6,6 +6,7 @@ import test from 'node:test';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { candidateGate } from '../src/daemon/v3-candidate-gate.js';
 import { runMergeTrial, type MergeTrialInput } from '../src/merge-writer/executor.js';
+import type { TrialE2eCase } from '../src/merge-writer/e2e-trial.js';
 import { computeLaneHosts, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { patchEnv } from './helpers/env.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
@@ -62,6 +63,33 @@ test('unit:tests/v3-candidate-gate.test.ts — reject failed, missing and unexec
   }
   await assert.rejects(candidateGate(base, { ...env, MW_ENVIRONMENT: 'live' }), /Expected a V3 candidate/);
   await assert.rejects(candidateGate(base, { ...env, MW_REVISION: base }), /HEAD differs/);
+});
+
+test('unit:tests/v3-candidate-gate.test.ts — name each failed case and its step, redacted and bounded, apart from missing, deferred and unrun cases', async t => {
+  const { env, base } = await fixture();
+  const errors = t.mock.method(console, 'error', () => {});
+  const code = await candidateGate(base, env, async input => {
+    const e2e: TrialE2eCase[] = input.e2eProofs!.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 }));
+    const at = (proof: string) => e2e.find(entry => entry.proof === proof)!;
+    Object.assign(at('e2e:smoke'), { failed: 1, failingStep: 'step 1 Verify: exit 1 with token=ghp_' + 'a'.repeat(30) + ' ' + 'x'.repeat(2000),
+      output: ['first', '\u001b[31mAuthorization: Bearer hunter2secret\u001b[0m', 'last line'] });
+    Object.assign(at('e2e:billing'), { executed: 0, deferred: true, failingStep: 'deferred to merge trial' });
+    Object.assign(at('e2e:page-guard'), { executed: 0, failed: 1, failingStep: 'the run stopped at required case smoke' });
+    e2e.splice(e2e.indexOf(at('e2e:upgrade')), 1);
+    return { build: 'pass', tests: { files: 0, failed: [], passed: 0 }, e2e, files: [], proofs: {}, durationMs: 1, logTail: '' };
+  });
+  assert.equal(code, 1);
+  const text = errors.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+  assert.match(text, /^Candidate gate failed e2e:smoke e2e:upgrade e2e:billing e2e:page-guard$/m);
+  assert.match(text, /e2e:smoke: failed at step 1 Verify: exit 1 with token=\[redacted\]/);
+  assert.match(text, /output: first \/ Authorization: Bearer \[redacted\] \/ last line/);
+  assert.match(text, /e2e:upgrade: missing evidence/);
+  assert.match(text, /e2e:billing: deferred evidence/);
+  assert.match(text, /e2e:page-guard: not run: the run stopped at required case smoke/);
+  assert.doesNotMatch(text, /e2e:(billing|upgrade|page-guard): failed/);
+  assert.doesNotMatch(text, /ghp_|hunter2secret|\u001b/);
+  assert.ok(text.split('\n').every(line => line.length < 1000), 'every diagnostic line is bounded');
+  assert.ok(!text.includes('x'.repeat(400)), 'the failing step is cut');
 });
 
 test('integration:v3-candidate-gate — the installed command refuses cases needing secrets before launching a trial', async () => {
