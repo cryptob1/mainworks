@@ -3,7 +3,55 @@
 // Imported V2 history is read-only. Only explicit ArchiveKeys link it to a feature.
 let workArchive
 const archiveURL='/factory?tab=work&source=archive'
-function projectReport(root,work,shipped,within){
+// User flows pass only on Validator receipts for explicitly linked V3 work.
+// One receipt must name every required proof for the item's current revision
+// in that environment. Stages, browser suites and readiness checks never count.
+const flowStates={pass:'Passed',missing:'Missing proof',failed:'Latest check failed',stale:'Stale',untested:'Untested',
+ unavailable:'Linked items missing',unlinked:'No work linked',undefined:'No proofs named',loading:'Evidence not loaded'}
+function latestValidation(events,id,env){
+ let latest=null
+ for(const e of events||[]){
+  if(e.work_id!==id)continue
+  if(e.action==='base-moved'||(e.action==='passed'&&['queued','review'].includes(e.stage))){latest=null;continue}
+  if(e.actor!=='Validator'||!['passed','failed'].includes(e.action))continue
+  const at=e.evidence?.environment||e.environment||(['released','live'].includes(e.stage)?'live':'candidate')
+  if(at===env)latest=e
+ }
+ return latest
+}
+function flowResult(f,flow,work,events,env){
+ const proofs=[...new Set(flow.Proofs||[])],ids=[...new Set(f.WorkIDs||[])]
+ if(!proofs.length)return {state:'undefined'}
+ if(!ids.length)return {state:'unlinked'}
+ if(!work)return {state:'loading'}
+ const items=new Map(work.map(w=>[w.id,w])),rank=Object.keys(flowStates).reverse()
+ let best={state:'unavailable'}
+ for(const id of ids){
+  const w=items.get(id)
+  if(!w)continue
+  const e=latestValidation(events,id,env),evidence=e?.evidence
+  let r
+  if(!e)r={state:'untested',w}
+  else if(e.action!=='passed')r={state:'failed',w,e,revision:evidence?.revision||''}
+  else if(evidence?.environment!==env||!evidence.revision||!evidence.passed||typeof evidence.passed!=='object')r={state:'missing',w,e,revision:evidence?.revision||'',missing:proofs}
+  else if(evidence.revision!==w.candidate)r={state:'stale',w,e,revision:evidence.revision}
+  else{
+   const missing=proofs.filter(p=>!Object.hasOwn(evidence.passed,p))
+   r={state:missing.length?'missing':'pass',w,e,revision:evidence.revision,missing}
+  }
+  if(rank.indexOf(r.state)>rank.indexOf(best.state))best=r
+ }
+ return best
+}
+function flowLine(env,r){
+ const parts=[env==='live'?'Live':'Candidate',flowStates[r.state]]
+ if(r.w)parts.push('#'+r.w.id)
+ if(r.revision)parts.push('Revision '+r.revision.slice(0,9))
+ if(r.w?.candidate&&r.revision!==r.w.candidate)parts.push('Current '+r.w.candidate.slice(0,9))
+ if(r.missing?.length)parts.push('Needs '+r.missing.join(', '))
+ return parts.join(' · ')
+}
+function projectReport(root,work,shipped,within,events){
  const config=JSON.parse($('project-map').textContent)
  const features=config.FeatureMap||[],nodes=config.ProductArchitecture||[]
  const items=new Map((work||[]).map(w=>[w.id,w]))
@@ -63,6 +111,33 @@ function projectReport(root,work,shipped,within){
   }
   return box
  }
+ const proofLabel=name=>Object.hasOwn(config.ProofNames||{},name)?config.ProofNames[name]:name
+ function flowList(f,i){
+  const flows=f.Flows||[]
+  if(!flows.length)return el('p','No user flows defined','meta')
+  const box=el('div',null,'flows')
+  box.append(el('h3','User flows · '+flows.length))
+  flows.forEach((flow,j)=>{
+   const proofs=[...new Set(flow.Proofs||[])]
+   const results=['candidate','live'].map(env=>[env,flowResult(f,flow,work,events,env)])
+   const item=details('flow-'+i+'-'+j,flow.Name)
+   const passed=results.every(([,r])=>r.state==='pass')
+   item.firstChild.append(el('span',results.map(([env,r])=>' · '+(env==='live'?'Live ':'Candidate ')+flowStates[r.state]).join(''),passed?'meta':'warn'))
+   const steps=el('ol')
+   for(const step of flow.Steps||[])steps.append(el('li',step))
+   item.append(steps.children.length?steps:el('p','No steps listed','meta'),el('p','Expected · '+(flow.Expected||'Not described')),
+    el('p','Required proofs · '+(proofs.length?proofs.map(proofLabel).join(' · '):'None named'),'meta'))
+   for(const [env,r] of results){
+    const row=el('div',null,'entry')
+    row.append(el('div',flowLine(env,r),r.state==='pass'?'':'warn'))
+    if(r.state==='pass')for(const name of proofs)row.append(el('p',proofLabel(name)+' · '+(r.e.evidence.passed[name]||'Observation not shared')))
+    if(r.w)row.append(link('Open #'+r.w.id+' · '+r.w.title,'/factory?work='+r.w.id+'#detail'))
+    item.append(row)
+   }
+   box.append(item)
+  })
+  return box
+ }
  if(page==='product'){
   if(features.length){
    const grid=el('div',null,'capabilities')
@@ -78,7 +153,7 @@ function projectReport(root,work,shipped,within){
      bar.append(...links)
      card.append(bar)
     }
-    for(const node of [related(f,'changes-'+i),imported(f,i)])if(node)card.append(node)
+    for(const node of [related(f,'changes-'+i),imported(f,i),flowList(f,i)])if(node)card.append(node)
     if(f.Traps?.length){
      const notes=details('notes-'+i,'Testing notes')
      for(const text of f.Traps)notes.append(el('p',text))
@@ -291,7 +366,8 @@ function productHelp(){
   product:[
    ['Feature links','Open feature launches the configured demo in another tab. View screenshot opens a saved image that may differ from the current build.'],
    ['Verified changes','Expand a card to see linked work. The fraction counts changes that passed a live check out of all linked IDs, including unavailable ones. It measures delivery, not test coverage.'],
-   ['Imported history','Imported V2 work is read-only. A card lists only records named in its archiveKeys. Imported records never count as verified or live.']
+   ['Imported history','Imported V2 work is read-only. A card lists only records named in its archiveKeys. Imported records never count as verified or live.'],
+   ['User flows','Expand a flow to see its steps, expected result and required proofs. A flow passes in an environment only when one validator receipt for linked work names every required proof on the current revision of that item. Stages, browser suites and readiness checks never count.']
   ],
   'product/architecture':[
    ['Follow a dependency','Select a component. Arrows point from a caller to what it uses. Follow a name on either side to explore the next connection.'],
@@ -302,7 +378,8 @@ function productHelp(){
   'product/quality':[
    ['How attempts count','The window below applies to attempts and history. Automated runs count entire test jobs. A retry can add another result for the same change.'],
    ['Pre-merge vs live','Mainworks runs QA checks before merge and on the live app. Projects can add AI review of screenshots at both stages. Expand a change for the timeline.'],
-   ['Failures & interruptions','A failed attempt remains in history even after a fix. Interruptions have no test verdict. Current issues stay visible across time windows.']
+   ['Failures & interruptions','A failed attempt remains in history even after a fix. Interruptions have no test verdict. Current issues stay visible across time windows.'],
+   ['Feature flows','The summary counts configured user flows by candidate and live result. Undefined, untested, stale and missing proof stay visible. Open Product, Features for steps and evidence.']
   ],
   releases:[
    ['Which version is running?','The dashboard reports its own build. The project revision is the last one that passed live validation. The project may have changed since then.'],
@@ -354,7 +431,11 @@ function productHelp(){
  const tests=link('Test cases','#cases'),historyLink=link('Validation history','#history')
  const checks=link('Current checks','#current')
  views.append(tests,checks,historyLink)
- bar.before(views,catalog)
+ const coverage=el('section',null,'panel')
+ coverage.id='flow-coverage'
+ coverage.setAttribute('aria-label','Feature flow coverage')
+ coverage.append(el('h2','Feature flows'),el('p','Reading flow evidence…','meta'))
+ bar.before(coverage,views,catalog)
  function selectView(){
   linkedCheck=/^#checks-\d+$/.test(location.hash)?location.hash.slice(1):''
   const changed=checking!==(location.hash==='#current')
@@ -381,6 +462,45 @@ function productHelp(){
  window.addEventListener('hashchange',selectView)
  selectView()
  loadArchive(archive)
+}
+
+// A plain summary of configured flows. Steps and observations stay on Product → Features.
+function refreshFlowCoverage(work,events){
+ const host=$('flow-coverage')
+ if(!host)return
+ const features=JSON.parse($('project-map').textContent).FeatureMap||[]
+ const rows=features.flatMap(f=>(f.Flows||[]).map(flow=>[f.Name,flow.Name,flowResult(f,flow,work,events,'candidate'),flowResult(f,flow,work,events,'live')]))
+ const key=JSON.stringify(rows.map(([a,b,c,l])=>[a,b,flowLine('candidate',c),flowLine('live',l)]))
+ if(host.dataset.key===key)return
+ host.dataset.key=key
+ const open=!!$('flow-coverage-list')?.open,focused=host.contains(document.activeElement)
+ const body=[el('h2','Feature flows')]
+ if(!features.length)body.push(el('p','No project feature map configured.','meta'))
+ else{
+  body.push(el('p',quantity(rows.length,'flow')+' defined · '+quantity(features.filter(f=>!f.Flows?.length).length,'feature')+' without flows'))
+  for(const [i,env] of ['Candidate','Live'].entries()){
+   const counts=new Map()
+   for(const row of rows)counts.set(row[2+i].state,(counts.get(row[2+i].state)||0)+1)
+   const parts=[env,'Passed '+(counts.get('pass')||0)+' / '+rows.length]
+   for(const state of Object.keys(flowStates))if(state!=='pass'&&counts.get(state))parts.push(flowStates[state]+' '+counts.get(state))
+   body.push(el('p',parts.join(' · ')))
+  }
+  if(rows.length){
+   const list=el('details')
+   list.id='flow-coverage-list'
+   list.open=open
+   list.append(el('summary','Flows by feature'))
+   for(const [feature,name,candidate,live] of rows){
+    const row=el('div',null,'entry')
+    row.append(el('strong',feature+' · '+name),el('div',flowLine('candidate',candidate),'meta'),el('div',flowLine('live',live),'meta'))
+    list.append(row)
+   }
+   body.push(list)
+  }
+  body.push(link('Open feature flows →','/product'),el('p','Only validator receipts for explicitly linked work count. Stages, browser suites and readiness checks do not.','meta'))
+ }
+ host.replaceChildren(...body)
+ if(focused)(host.querySelector('summary')||host.querySelector('a'))?.focus({preventScroll:true})
 }
 
 function filterChecks(rows=$('current-cases'),reset=true){

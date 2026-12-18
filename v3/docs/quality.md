@@ -8,6 +8,49 @@ For an overview of each validation stage and what it records, see [Validation an
 
 The project file selected by `MW_FEATURE_MAP` can include `proofNames` (a map from proof key to readable label) and `browserSuites` (an array of objects with `name` and `description`). These are display fields. Only shared evidence supplies a named result. A grouped test job cannot tell us which individual test failed.
 
+## Feature flows
+
+Product → Features can show how people use each feature. Add `flows` to an entry in the `featureMap` of the file selected by `MW_FEATURE_MAP`. Each flow has a `name`, ordered `steps` a person performs, the observable `expected` result and the exact `proofs` a Validator receipt must name.
+
+```json
+{
+  "featureMap": [
+    {
+      "name": "Invoices",
+      "url": "/invoices",
+      "workIDs": [7],
+      "flows": [
+        {
+          "name": "Download an invoice",
+          "steps": ["Sign in as a customer", "Open Invoices", "Select Download on the latest invoice"],
+          "expected": "A PDF of that customer's invoice downloads",
+          "proofs": ["invoice-download", "invoice-owner"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Operator setup:
+
+1. List the V3 work that delivers the flow in `workIDs`. Nothing is matched by title, feature number or stage.
+2. Require the same proof names on that work so its Validator receipts record them. Names must match exactly.
+3. Restart `mw serve`. A missing or duplicate flow name, a blank step, a blank or padded proof name, or a flow proof named `dashboard-http` or `e2e:served-head` stops the dashboard from loading the map.
+
+Each feature card lists its flows in expandable sections with the steps, expected result, required proofs and separate Candidate and Live results labelled with the receipt revision. **Product → Quality** shows a summary of the same results above the views.
+
+A flow passes in an environment only when the latest Validator verdict for one linked work item in that environment is a pass for the item's current revision that names every required proof. Results read:
+
+- **Passed** · every proof is recorded on the current revision.
+- **Missing proof** · the receipt omits at least one named proof. The missing names are listed.
+- **Stale** · the receipt names an earlier revision than the work's current candidate.
+- **Latest check failed** · the most recent validation in that environment failed.
+- **Untested** · no validation verdict in that environment since the latest test run or base change.
+- **No work linked** or **No proofs named** · the map does not supply what a pass needs. Features without flows show **No user flows defined**.
+
+Scope: flows read existing explicit links and shared receipts from `/api/state`. Work stages, browser suite verdicts, imported V2 history and generic readiness checks such as `dashboard-http` and `e2e:served-head` never count. Observations appear only where the receipt shares them. Others read **Observation not shared**. Flows add no database, gate or test run. To exercise the page, start `mw serve` with `MW_FEATURE_MAP=$PWD/tests/product.json` and run `MW_URL=http://127.0.0.1:PORT node tests/flows.cjs`.
+
 ## Bringing over V2 cases
 
 Use a trusted restored V2 checkout with its original dependencies and a read-only DATABASE_URL for the restored database. Set `MW_PROJECT` to the destination V3 project file so the snapshot is bound to its bare repository path. From that checkout run the following with the actual repository and backup time.
