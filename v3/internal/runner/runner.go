@@ -217,6 +217,20 @@ func (p Project) sourceChecks() map[string]string {
 	return p.RehearsalChecks
 }
 
+// BatchLimit is the effective number of items one Test Runner job may share.
+func (p Project) BatchLimit() int { return p.batchLimit() }
+
+// Lease is how long an assignment stays claimed: the command limit plus 30
+// seconds, and one more limit when a failed live check may roll back.
+func (p Project) Lease() time.Duration {
+	limit := time.Duration(p.Seconds) * time.Second
+	ttl := limit + 30*time.Second
+	if p.Rollback != "" {
+		ttl += limit
+	}
+	return ttl
+}
+
 // Base refreshes the integration repository before selecting a new snapshot.
 func (p Project) Base(ctx context.Context) (string, error) {
 	if p.Remote != "" {
@@ -269,10 +283,7 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	}
 	defer work.Close()
 	limit := time.Duration(p.Seconds) * time.Second
-	ttl := limit + 30*time.Second
-	if p.Rollback != "" {
-		ttl += limit
-	}
+	ttl := p.Lease()
 	var a ledger.Assignment
 	var slot *reservation
 	if p.Machines != "" || len(p.BuilderAccounts)+len(p.ReviewAccounts) > 0 {

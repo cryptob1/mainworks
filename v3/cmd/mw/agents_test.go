@@ -110,3 +110,21 @@ func TestAgentSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// Settings come from the loaded project and never publish its paths.
+func TestProjectSettings(t *testing.T) {
+	p := runner.Project{ReleaseStrategy: "adaptive", MaxBatchSize: 3, Seconds: 600, Rollback: "/opt/private/rollback", Machines: "/srv/private/machines.json",
+		BuilderAccounts: []string{"blue"}, ReviewAccounts: []string{"gold"}}
+	m := http.NewServeMux()
+	dashboard.RegisterSettings(m, projectSettings(p))
+	rec := httptest.NewRecorder()
+	m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/settings", nil))
+	want := `{"release_strategy":"adaptive","max_batch_size":3,"assignment_seconds":600,"lease_seconds":1230,"machines":true,"single_merge_writer":true,"independent_review":true}`
+	if rec.Body.String() != want {
+		t.Fatal(rec.Body.String())
+	}
+	s := projectSettings(runner.Project{Seconds: 60})
+	if s.ReleaseStrategy != "individual" || s.MaxBatchSize > 1 || s.LeaseSeconds != 90 || s.Machines || s.IndependentReview || !s.SingleMergeWriter {
+		t.Fatal(s)
+	}
+}

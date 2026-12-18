@@ -80,7 +80,7 @@ func TestAgentsMarkup(t *testing.T) {
 		}
 	}
 	// The header link and the Factory tab are the only Agents view.
-	for _, want := range []string{`<a id="agents-tab" href="/factory?tab=agents">Agents</a>`, "'/api/agents'", "<code>BuilderAccounts</code>", "<code>ReviewAccounts</code>", "<code>mw agents</code>", "<code>mw attention</code>"} {
+	for _, want := range []string{`<a id="agents-tab" href="/factory?tab=agents">Agents</a>`, `<a id="settings-tab" href="/factory?tab=settings">Settings</a>`, `id="agents-settings-link" href="/factory?tab=settings"`, "'/api/agents'", "'/api/settings'", "<code>BuilderAccounts</code>", "<code>ReviewAccounts</code>", "<code>MaxBatchSize</code>", "<code>-workers</code>", "<code>mw agents</code>", "<code>mw attention</code>"} {
 		if !bytes.Contains(factory, []byte(want)) {
 			t.Fatal("factory lacks", want)
 		}
@@ -218,5 +218,26 @@ func TestAgentListAPI(t *testing.T) {
 	m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/agents", nil))
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(rec.Code)
+	}
+}
+
+// Settings publish only normalized limits and never cache.
+func TestSettingsAPI(t *testing.T) {
+	for _, c := range []struct {
+		in   Settings
+		want string
+	}{
+		{Settings{ReleaseStrategy: "/srv/private", MaxBatchSize: 8, AssignmentSeconds: 600, LeaseSeconds: 630, SingleMergeWriter: true},
+			`{"release_strategy":"individual","max_batch_size":1,"assignment_seconds":600,"lease_seconds":630,"machines":false,"single_merge_writer":true,"independent_review":false}`},
+		{Settings{ReleaseStrategy: "adaptive", MaxBatchSize: 40, AssignmentSeconds: -1, LeaseSeconds: 90, Machines: true, SingleMergeWriter: true, IndependentReview: true},
+			`{"release_strategy":"adaptive","max_batch_size":16,"assignment_seconds":0,"lease_seconds":90,"machines":true,"single_merge_writer":true,"independent_review":true}`},
+	} {
+		m := http.NewServeMux()
+		RegisterSettings(m, c.in)
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/settings", nil))
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || rec.Body.String() != c.want {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
 	}
 }

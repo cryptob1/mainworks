@@ -47,3 +47,17 @@ func admitted(a runner.Account, roles []string, host string) bool {
 	}
 	return false
 }
+
+// projectSettings reads the effective limits for Factory Settings from the
+// loaded project. Only counts and flags leave this function.
+func projectSettings(p runner.Project) dashboard.Settings {
+	s := dashboard.Settings{ReleaseStrategy: "individual", MaxBatchSize: p.BatchLimit(), AssignmentSeconds: p.Seconds,
+		LeaseSeconds: int(p.Lease() / time.Second), Machines: p.Machines != "",
+		// The ledger serializes publication for every project. Reviewer
+		// independence is checked whenever a reviewer pool exists.
+		SingleMergeWriter: true, IndependentReview: len(p.ReviewAccounts) > 0}
+	if s.MaxBatchSize > 1 {
+		s.ReleaseStrategy = "adaptive"
+	}
+	return s
+}

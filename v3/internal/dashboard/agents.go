@@ -219,3 +219,29 @@ func RegisterAgentList(m *http.ServeMux, read func(context.Context) (AgentSnapsh
 		write(w, "application/json", body)
 	})
 }
+
+// Settings are the effective delivery limits under Factory Settings. The
+// caller derives them from the trusted project file at startup. Only fixed
+// words, counts and flags are published, never paths or commands.
+type Settings struct {
+	ReleaseStrategy   string `json:"release_strategy"`
+	MaxBatchSize      int    `json:"max_batch_size"`
+	AssignmentSeconds int    `json:"assignment_seconds"`
+	LeaseSeconds      int    `json:"lease_seconds"`
+	Machines          bool   `json:"machines"`
+	SingleMergeWriter bool   `json:"single_merge_writer"`
+	IndependentReview bool   `json:"independent_review"`
+}
+
+// RegisterSettings serves the read-only data behind the Settings tab.
+func RegisterSettings(m *http.ServeMux, s Settings) {
+	if s.ReleaseStrategy != "adaptive" || s.MaxBatchSize < 2 {
+		s.ReleaseStrategy, s.MaxBatchSize = "individual", 1
+	}
+	s.MaxBatchSize = min(s.MaxBatchSize, 16)
+	s.AssignmentSeconds, s.LeaseSeconds = max(s.AssignmentSeconds, 0), max(s.LeaseSeconds, 0)
+	body, _ := json.Marshal(s)
+	m.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
+		write(w, "application/json", body)
+	})
+}

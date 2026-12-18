@@ -7,7 +7,7 @@
 <script defer src="/agents.js"></script>
 <style>
 
-#delivery[hidden],#telemetry[hidden],#agents[hidden]{display:none}
+#delivery[hidden],#telemetry[hidden],#agents[hidden],#settings[hidden]{display:none}
 .station .role{display:block;font:12px/1.35 system-ui;color:var(--muted);letter-spacing:0;text-transform:none;margin-top:4px}
 @media(max-width:500px){.station .role{font-size:10px}}
 #snapshot-date{color:var(--muted);font:14px system-ui}
@@ -177,6 +177,17 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 #agent-pools code{font:13px var(--mono)}
 [data-theme=light] #agent-pools summary{color:var(--ink)}
 @media(max-width:760px){.agent-list{padding:0 14px}.agent-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px}.agent-status{text-align:right}.agent-load,.agent-seen{grid-column:1/-1}#agent-pools{padding:12px 14px 14px}}
+#settings .settings-head{margin-bottom:14px;gap:8px}
+#settings .panel{padding:4px 20px 18px}
+#settings h3{margin:18px 0 6px}
+#settings dl{grid-template-columns:minmax(0,14em) minmax(0,1fr);margin:0}
+#settings p{font-size:14px;margin-top:10px}
+#settings code{font:13px var(--mono)}
+.limit-list{list-style:none;margin:0;padding:0}
+.limit-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2.4fr);gap:2px 16px;align-items:start}
+.limit-list li.quiet{display:block}
+.limit-list b{display:block;font:600 15px/1.4 var(--mono);overflow-wrap:anywhere}
+@media(max-width:760px){#settings .panel{padding:4px 14px 14px}#settings dl{grid-template-columns:minmax(0,1fr);gap:2px 0}#settings dd{margin-bottom:8px}.limit-list li{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.limit-list li>:last-child{grid-column:1/-1}}
 </style><script defer src="/help.js"></script></head>
 <body><header>
 <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 27V7l10 7V7l10 7V5h5v22Z" fill="none" stroke="#7af2d0" stroke-width="2"/><path d="M8 22h4m3 0h4m3 0h3" stroke="#ffab67" stroke-width="3"/></svg><span class="brand-text"><span class="brand-line">Mainworks</span></span></div>
@@ -184,14 +195,30 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <small id="status" role="status">Connecting</small><a class="help-link" href="/help" title="Mainworks guide" aria-label="Mainworks guide">?</a></header>
 <main>
 <div class="row intro"><div><small><span id="scope">Pilot · This project</span></small><h1>Factory floor</h1></div><button id="pause">Freeze display</button></div>
-<nav class="subtabs" aria-label="Factory views"><a id="delivery-tab" href="/factory">Delivery</a><a id="work-tab" href="/factory?tab=work">Work</a><a id="machines-tab" href="/factory?tab=machines">Machines</a><a id="agents-tab" href="/factory?tab=agents">Agents</a></nav>
+<nav class="subtabs" aria-label="Factory views"><a id="delivery-tab" href="/factory">Delivery</a><a id="work-tab" href="/factory?tab=work">Work</a><a id="machines-tab" href="/factory?tab=machines">Machines</a><a id="agents-tab" href="/factory?tab=agents">Agents</a><a id="settings-tab" href="/factory?tab=settings">Settings</a></nav>
 <div id="agents" hidden>
 <div class="row agents-head"><div><h2>Agents<mw-help label="About agent status">One row per alias in this project’s Builder and Code Reviewer pools. Status comes from the shared health record and the same eligibility checks dispatch uses. A missing or expired record shows Unknown. Occupied slots and active work count this project only. The list refreshes every 10 seconds while visible. Freezing the display leaves dispatch running.</mw-help></h2></div><p id="agent-summary" role="status">Reading agent status…</p></div>
 <section class="panel" aria-label="Configured agents"><ul id="agent-list" class="agent-list"></ul>
 <details id="agent-pools"><summary>Pools and setup</summary><dl><dt>Builder pool</dt><dd id="pool-builders">—</dd><dt>Reviewer pool</dt><dd id="pool-reviewers">—</dd><dt>Shared registry</dt><dd id="pool-registry">—</dd></dl>
 <p>Pools come from <code>BuilderAccounts</code> and <code>ReviewAccounts</code> in the project file. Health comes from the shared <code>Registry</code> file. Counts describe configuration, not availability. Without pools, Builders and Code Reviewers use the project’s single identity.</p>
+<p>Session totals, release strategy, batch size and timeouts are under <a id="agents-settings-link" href="/factory?tab=settings">Settings</a>.</p>
 <p>On the Coordinator, run <code>mw agents</code> for full health records and <code>mw attention</code> for account waits and parked items. Keep that output private. This tab is read only. Change these settings in the project file.</p></details></section>
 </div>
+<div id="settings" hidden>
+<div class="row settings-head"><div><h2>Effective limits<mw-help label="About effective limits">Read only. Accounts and sessions come from this project’s pools and the shared health records and refresh every 10 seconds while visible. Delivery limits come from the trusted project file loaded at startup. A value that cannot be read shows as unknown, never as an estimate.</mw-help></h2></div><p id="settings-summary" role="status">Reading limits…</p></div>
+<section class="panel" aria-label="Effective limits">
+<h3>Accounts and sessions</h3>
+<dl><dt>Configured accounts</dt><dd id="limit-accounts">—</dd><dt>Builder pool</dt><dd id="limit-builders">—</dd><dt>Reviewer pool</dt><dd id="limit-reviewers">—</dd><dt>Sessions in use</dt><dd id="limit-total">—</dd></dl>
+<ul id="limit-sessions" class="limit-list"></ul>
+<p>A session is one concurrent run an alias accepts, as its health record states. Sessions in use count this project’s unexpired assignments, so another project sharing an alias can hold the rest. Stale or missing records add no capacity. An exhausted or unavailable alias keeps its configured sessions but takes no new work.</p>
+<h3>Delivery</h3>
+<dl><dt>Release strategy</dt><dd id="limit-strategy">—</dd><dt>Maximum batch size</dt><dd id="limit-batch">—</dd><dt>Assignment timeout</dt><dd id="limit-timeout">—</dd><dt>Merge writer</dt><dd id="limit-writer">—</dd><dt>Code review</dt><dd id="limit-reviewer">—</dd></dl>
+<h3>Sessions, loop workers and machines</h3>
+<p>Sessions belong to accounts. Loop workers are the parallel steps one <code>mw loop</code> process runs, set with <code>-workers</code> when it starts. This page cannot see them, so it shows no worker count. Machines limit which stages each host runs.</p>
+<p id="limit-machines">—</p>
+<h3>Change a setting</h3>
+<p>Edit the project file on the Coordinator: <code>BuilderAccounts</code> and <code>ReviewAccounts</code> for pools, <code>ReleaseStrategy</code> and <code>MaxBatchSize</code> for batching, <code>Seconds</code> for the timeout and <code>Machines</code> for host limits. These change the policy, so pause and drain first. Configured sessions and credit come from the trusted adapter that writes the shared <code>Registry</code>. Run <code>mw agents</code> on the Coordinator for full records. This page changes nothing.</p>
+</section></div>
 <section id="delivery" class="strip" aria-label="Delivery pipeline">
  <div class="line-head">
   <h2>Delivery pipeline<mw-help label="How to read the pipeline">Select a stage to see its work. The name below each dial tells you who moves it forward. The colored arc shows its share of unfinished work, including held items and rework. Archived items are excluded. Live counts items that passed the deployed check.</mw-help></h2>
@@ -790,13 +817,14 @@ function updateTabs(){
   $('workTable').removeAttribute('aria-label')
   $('tickets').removeAttribute('role')
  }
- const active=tableView?'work':['machines','agents'].includes(selectedTab)?selectedTab:'delivery'
+ const active=tableView?'work':['machines','agents','settings'].includes(selectedTab)?selectedTab:'delivery'
  $('delivery').classList.toggle('work-view',tableView)
- $('delivery').hidden=active==='machines'||active==='agents'
+ $('delivery').hidden=['machines','agents','settings'].includes(active)
  $('telemetry').hidden=active!=='machines'
  $('agents').hidden=active!=='agents'
+ $('settings').hidden=active!=='settings'
  $('scope').textContent=active==='machines'?'Pilot · All projects':'Pilot · This project'
- for(const view of ['delivery','work','machines','agents']){
+ for(const view of ['delivery','work','machines','agents','settings']){
   const url=new URL(location.href)
   if(view==='work'&&!tableView){
    url.searchParams.delete('tab')
@@ -827,7 +855,7 @@ function openLocation(){
   history.replaceState(null,'','/factory?'+params)
  }
  updateTabs()
- if(!$('telemetry').hidden||!$('agents').hidden){refresh();return}
+ if(!$('telemetry').hidden||!$('agents').hidden||!$('settings').hidden){refresh();return}
  displayed=0
  const id=params.get('work')
  selected=/^GY-\d+$/.test(id)?id:Number(id)
@@ -950,8 +978,67 @@ function showAgents(d){
  $('pool-reviewers').textContent=pool('Code Reviewer')
  $('pool-registry').textContent=!d.registry?'Not configured':d.health_readable?'Configured':'Configured · unreadable now, so health shows Unknown'
 }
+const limitNotes={
+ 'Health record expired':'Stale · the health record expired, so its sessions are not counted until the trusted adapter publishes a fresh one',
+ 'No health record':'Missing · the registry has no record for this alias, so it adds no capacity',
+ 'No shared registry configured':'Not tracked · without a shared Registry, sessions are neither limited nor counted',
+ 'Health registry unreadable':'Unknown · the registry cannot be read now, so capacity is not counted'
+}
+function limitNote(a){
+ if(a.status==='Unknown')return limitNotes[a.reason]||'Unknown · capacity is not counted'
+ if(a.status==='Exhausted')return 'Exhausted · no credit remains, so dispatch skips it until a fresh record shows credit'
+ return a.status+' · '+a.reason
+}
+// Settings tab. Each alias counts once, even in both pools. Unknown capacity is never estimated.
+function showLimits(d){
+ const rows=d.agents||[],plural=n=>n+' alias'+(n===1?'':'es')
+ const pool=role=>{const n=rows.filter(a=>(a.roles||[]).includes(role)).length;return n?plural(n):'None configured'}
+ const shared=rows.filter(a=>(a.roles||[]).length>1).length
+ const known=rows.filter(a=>a.slots!=null),unknown=rows.length-known.length
+ const used=known.reduce((n,a)=>n+(a.occupied||0),0),slots=known.reduce((n,a)=>n+a.slots,0)
+ const elsewhere=rows.filter(a=>a.slots==null).reduce((n,a)=>n+(a.occupied||0),0)
+ $('limit-accounts').textContent=rows.length?rows.length+' unique '+(rows.length===1?'alias':'aliases')+(shared?' · '+shared+' in both pools, counted once':''):'None · each role uses the project’s single identity'
+ $('limit-builders').textContent=pool('Builder')
+ $('limit-reviewers').textContent=pool('Code Reviewer')
+ $('limit-total').textContent=(!rows.length?'Not tracked without account pools':!known.length?'Configured sessions unknown for every alias':used+' of '+slots+' configured sessions in use'+(unknown?' · '+plural(unknown)+' with unknown capacity not counted':''))+(elsewhere?' · '+elsewhere+' more in use where capacity is unknown':'')
+ $('limit-sessions').replaceChildren(...(rows.length?rows.map(a=>{
+  const li=el('li'),name=el('div')
+  li.dataset.status=String(a.status).toLowerCase()
+  name.append(el('b',a.alias),el('span',(a.roles||[]).join(' · ')||'No role','meta'))
+  li.append(name,el('span',a.slots!=null?(a.occupied||0)+' of '+a.slots+' sessions in use':(a.occupied||0)+' in use · capacity unknown'),el('span',limitNote(a),'meta'))
+  return li
+ }):[el('li','No Builder or Code Reviewer pools are configured.','quiet')]))
+ $('settings-summary').textContent='Read only · '+(rows.length?plural(rows.length)+' configured':'no account pools')
+ $('settings-summary').classList.remove('warn')
+}
+function limitSpan(v){return v<60?v+' s':Math.floor(v/60)+' min'+(v%60?' '+v%60+' s':'')}
+function showSettings(s){
+ const count=v=>Number.isInteger(v)&&v>0
+ $('limit-strategy').textContent=s.release_strategy==='adaptive'?'Adaptive · compatible queued items share one test run, merge and deployment. Each keeps its own review and checks.':'Individual · each item tests, merges and deploys alone'
+ $('limit-batch').textContent=s.release_strategy==='adaptive'&&count(s.max_batch_size)&&s.max_batch_size>1?'Up to '+s.max_batch_size+' items per combined candidate':'1 · every item runs alone'
+ $('limit-timeout').textContent=count(s.assignment_seconds)?limitSpan(s.assignment_seconds)+' per command · lease expires after '+(count(s.lease_seconds)?limitSpan(s.lease_seconds):'an unknown time'):'Unknown'
+ $('limit-writer').textContent=s.single_merge_writer===true?'One at a time · a single writer advances main for each repository':'Unknown'
+ $('limit-reviewer').textContent=s.independent_review===true?'Independent · a Code Reviewer alias never reviews work it built':'No reviewer pool · review uses the project’s single identity, so independence between aliases is not checked'
+ $('limit-machines').textContent=s.machines===true?'A shared machine file limits which stages each host runs and how many at once. Live host readings are under Machines.':'No machine file is configured, so stages are not limited per host.'
+}
+function settingsUnavailable(){
+ for(const id of ['limit-strategy','limit-batch','limit-timeout','limit-writer','limit-reviewer'])$(id).textContent='Unavailable'
+ $('limit-machines').textContent='Machine settings unavailable. Retrying automatically.'
+}
 function refresh(){
  if(paused||document.hidden||cursor!==null)return
+ if(!$('settings').hidden){
+  sample('/api/settings',showSettings,settingsUnavailable)
+  return sample('/api/agents',d=>{
+   showLimits(d)
+   $('status').textContent='Updated · '+new Date().toLocaleTimeString()
+  },()=>{
+   $('status').textContent='Update failed'
+   $('limit-total').textContent='Unavailable while agent status cannot be read'
+   $('settings-summary').textContent='Agent status unavailable. Retrying automatically.'
+   $('settings-summary').classList.add('warn')
+  })
+ }
  if(!$('agents').hidden)return sample('/api/agents',d=>{
   showAgents(d)
   $('status').textContent='Updated · '+new Date().toLocaleTimeString()

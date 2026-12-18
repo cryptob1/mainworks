@@ -249,6 +249,8 @@ func run(args []string) error {
 			}
 			return agentSnapshot(p, work, time.Now()), nil
 		})
+		// Settings tab: effective delivery limits from the trusted project file.
+		dashboard.RegisterSettings(m, projectSettings(p))
 		m.HandleFunc("GET /help", guide.Page)
 		m.HandleFunc("GET /help/deck/", guide.Deck)
 		m.HandleFunc("GET /map", guide.Page)
