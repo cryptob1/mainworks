@@ -82,3 +82,43 @@ func TestProductArchiveKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestProductFlows(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "flows.json")
+	write := func(features string) {
+		if err := os.WriteFile(file, []byte(`{"featureMap":[`+features+`]}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"name":"Billing","workIDs":[7],"flows":[{"name":"Pay </script><script>","steps":["Open billing","Pay"],"expected":"Receipt shown","proofs":["receipt","receipt-email"],"command":"private"}]},{"name":"Plain"}`)
+	body, err := ProductData(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"Steps":["Open billing","Pay"]`, `"Proofs":["receipt","receipt-email"]`, `"Expected":"Receipt shown"`, `"Flows":null`} {
+		if !strings.Contains(string(body), want) {
+			t.Fatal("missing", want, body)
+		}
+	}
+	if strings.Contains(string(body), "</script><script>") || strings.Contains(string(body), "private") {
+		t.Fatal("flow leaked", body)
+	}
+	for _, flows := range []string{
+		`{"name":""}`,
+		`{"name":"Pay"},{"name":"Pay"}`,
+		`{"name":"Pay","steps":[" "]}`,
+		`{"name":"Pay","proofs":[""]}`,
+		`{"name":"Pay","proofs":["receipt "]}`,
+		`{"name":"Pay","proofs":["dashboard-http"]}`,
+		`{"name":"Pay","proofs":["e2e:served-head"]}`,
+	} {
+		write(`{"name":"Billing","flows":[` + flows + `]}`)
+		if _, err := ProductData(file); err == nil {
+			t.Fatal("accepted flow", flows)
+		}
+	}
+	write(`{"name":"Billing","flows":[{"name":"Pay"}]}`)
+	if _, err := ProductData(file); err != nil {
+		t.Fatal("rejected a flow without proofs", err)
+	}
+}

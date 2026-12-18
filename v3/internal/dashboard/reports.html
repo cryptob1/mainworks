@@ -390,7 +390,7 @@ function report(work,events,paused){
   }
  }
  if(page==='releases')releaseHistory(root,work,live,within)
- else if(isProduct)projectReport(root,work,shipped,within)
+ else if(isProduct)projectReport(root,work,shipped,within,events)
  if(page==='performance')performanceReport(root,work,events,shipped,now,from,remaining.length)
  const container=$('report')
  const focusKey=n=>[n.closest('[id]')?.id,n.tagName,n.getAttribute('href'),n.dataset.revision].join('|')
@@ -661,12 +661,14 @@ async function readEngine(){
 async function readState(){
  try{
   const version=page==='releases'?readEngine():null
-  const response=await fetch(['overview','lead','product','product/architecture'].includes(page)?'/api/state?overview':'/api/state',{signal:AbortSignal.timeout(8000)})
+  // Feature flows read validator receipts, so Product → Features needs full events.
+  const response=await fetch(['overview','lead','product/architecture'].includes(page)?'/api/state?overview':'/api/state',{signal:AbortSignal.timeout(8000)})
   if(!response.ok)throw Error('Ledger unavailable')
   const {work,events,paused,qa_enabled}=await response.json()
   await version
   setQA(qa_enabled)
   snapshot=[work||[],events||[],paused]
+  if(page==='product/quality')refreshFlowCoverage(...snapshot)
   if(page==='product/quality')refreshCases(...snapshot)
   report(...snapshot)
   if(page==='product/quality')revealCheck()

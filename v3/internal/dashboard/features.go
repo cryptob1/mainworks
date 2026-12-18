@@ -24,6 +24,7 @@ type productMap struct {
 		WorkIDs                []int64
 		ArchiveKeys            []string
 		DemoURL, ScreenshotURL string
+		Flows                  []productFlow
 	}
 	ProductArchitecture []struct {
 		Name, Description string
@@ -31,6 +32,16 @@ type productMap struct {
 		WorkIDs           []int64
 	}
 }
+
+// A user flow lists ordered actions, the observable result and the exact
+// proof names one validator receipt must record before the flow passes.
+type productFlow struct {
+	Name, Expected string
+	Steps, Proofs  []string
+}
+
+// Generic readiness checks show a deployment answers, not that a flow works.
+var readinessProofs = map[string]bool{"dashboard-http": true, "e2e:served-head": true}
 
 // Resource links are public to viewers. Exclude credentials, signed queries
 // and ambiguous browser URLs before the configuration reaches the page.
@@ -114,6 +125,9 @@ func readProduct(path string) (productMap, error) {
 					return productMap{}, errors.New("invalid archive key")
 				}
 			}
+			if err := checkFlows(f.Flows); err != nil {
+				return productMap{}, err
+			}
 		}
 		config.PublicRouteValues = nil
 		names := map[string]bool{}
@@ -125,6 +139,32 @@ func readProduct(path string) (productMap, error) {
 		}
 	}
 	return config, nil
+}
+
+// Flow names, steps and proofs are display text. Proof names must match the
+// validator receipt exactly, so surrounding spaces are rejected.
+func checkFlows(flows []productFlow) error {
+	seen := map[string]bool{}
+	for _, flow := range flows {
+		if strings.TrimSpace(flow.Name) == "" || seen[flow.Name] {
+			return errors.New("missing or duplicate flow name")
+		}
+		seen[flow.Name] = true
+		for _, step := range flow.Steps {
+			if strings.TrimSpace(step) == "" {
+				return errors.New("empty flow step")
+			}
+		}
+		for _, proof := range flow.Proofs {
+			if proof == "" || proof != strings.TrimSpace(proof) {
+				return errors.New("invalid flow proof name")
+			}
+			if readinessProofs[proof] {
+				return errors.New("flow proofs must name flow observations, not readiness checks")
+			}
+		}
+	}
+	return nil
 }
 
 var products = template.Must(template.New("features").Parse(`<details class="panel" open>
