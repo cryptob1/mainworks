@@ -28,7 +28,7 @@ cd "$feed/$rev"
 find mw help-deck -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 ./mw version --json
 sum=$(sha256sum SHA256SUMS | cut -d' ' -f1)
-printf '{"version":"3.1.0","revision":"%s","os":"linux","arch":"amd64","sha256":"%s"}\n' "$rev" "$sum" > "$feed/latest.json.new"
+printf '{"version":"3.1.8-dev","revision":"%s","os":"linux","arch":"amd64","sha256":"%s"}\n' "$rev" "$sum" > "$feed/latest.json.new"
 mv "$feed/latest.json.new" "$feed/latest.json"
 ```
 
@@ -120,4 +120,4 @@ Keep the timer disabled while `latest.json` points at the withdrawn release. Pub
 python3 tests/auto-upgrade.py
 ```
 
-Run from `v3/`. The test uses fake `mw` and `mw-upgrade` commands, a temporary feed and a local HTTP stub. The fake `mw-upgrade` enforces the real CLI contract: a bare `--project` name, the exact flag set, a manifest inside the bundle, and inherited `MW_PROJECT` and `MW_DATABASE_URL`. The cases are 3.0 to 3.1, a patch, a dev patch, null and absent work, refusals for major, downgrade and channel changes, a path or malformed name as PROJECT, a missing environment, assigned, recovering and deploying work, a claim during the pause, a paused installation, a tampered, mispinned or mislabeled bundle, equal versions, a rollback, an unrecovered failure and an overlapping run.
+Run from `v3/`. The test uses fake `mw` and `mw-upgrade` commands, a temporary feed and a local HTTP stub. The fake `mw-upgrade` enforces the real CLI contract: a bare `--project` name, the exact flag set, a manifest inside the bundle, and inherited `MW_PROJECT` and `MW_DATABASE_URL`. The cases are 3.0 to 3.1, a patch, a dev patch, 3.1.7-dev to 3.1.8-dev, null and absent work, refusals for major, downgrade and channel changes, a path or malformed name as PROJECT, a missing environment, assigned, recovering and deploying work, a claim during the pause, a paused installation, a tampered, mispinned or mislabeled bundle, equal versions including 3.1.8-dev refusing to replace itself, a rollback, an unrecovered failure and an overlapping run.

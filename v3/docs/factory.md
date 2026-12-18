@@ -1,6 +1,6 @@
 # Following work in Factory
 
-**Delivery** opens at `/factory`. Select a dial to see the work at that stage. The name below the dial tells you which role handles the work. The count includes items waiting for that role. Open **Inspect work & replay** to follow one change through its history.
+**Delivery** opens at `/factory`. Select a dial to see the work at that stage. The name below the dial tells you which role handles the work. The count includes items waiting for that role. Every nonempty dial also shows a compact running and waiting split: **running** counts work items with an active assignment, and **waiting** counts the rest. Ready and Test queue are backlogs, so everything there waits. A lease that has expired or an item with no owner never counts as running. Replay derives the split from the recorded events as of the replay position, never from today's owners, leases or queue. Open **Inspect work & replay** to follow one change through its history.
 
 **Machines** opens at `/factory?tab=machines`. Each host card shows four bars: CPU busy, I/O pressure, Memory and Disk, plus free space and the one-minute I/O average. They include load from all projects. Switching tabs retains the work, stage and replay position in the URL. Machine readings always describe the present. Freeze display pauses updates on that page while the factory continues running.
 
@@ -66,7 +66,7 @@ A Builder returning to rework receives a private summary at the start of `MW_REA
 | --- | --- | --- |
 | Ready | Builder | Work waits for its prerequisites and a free Builder. |
 | Building | Builder | A Builder prepares a commit. |
-| Queued | Test Runner | The commit waits for a turn against the current main. |
+| Test queue | Test Runner | The commit waits for a turn against the current main. |
 | Testing | Test Runner | Automated checks run on the proposed merge. |
 | Review | Code Reviewer | An independent reviewer compares the change with the requirements. |
 | Validation | Validator | The Validator checks the candidate before merge. |
@@ -80,7 +80,7 @@ Independent Builders can overlap. The automated path tests one integration at a 
 
 ### Why work is queued
 
-Beside the queued count, Delivery explains why queued items have not started testing. A queued item's details give the same reason. The ledger evaluates the Coordinator's own dispatch rules, so the page does not guess.
+Beside the Test queue count, Delivery explains why queued items have not started testing. The stage keeps its `queued` key in links and filters. A queued item's details give the same reason. The ledger evaluates the Coordinator's own dispatch rules, so the page does not guess.
 
 - **Tests wait for #N** names the candidate in Testing, Review, Validation or Approved. Automatic tests must use the latest main, so Mainworks tests one candidate at a time. After that item merges or returns for rework, the next queued item is tested on the new main. Select the link to open it. A candidate waiting for an account or reviewer, needing human attention, delayed for a retry or auto-parked does not hold the lane.
 - **Paused**, **Auto-parked**, **Needs human attention**, **Waiting for a delayed retry** with its recorded retry time and **Waiting for prerequisites** mean the item itself cannot start yet. While the project is paused, both the summary and the item details say so.

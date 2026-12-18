@@ -9,7 +9,8 @@
 
 #delivery[hidden],#telemetry[hidden],#agents[hidden],#settings[hidden]{display:none}
 .station .role{display:block;font:12px/1.35 system-ui;color:var(--muted);letter-spacing:0;text-transform:none;margin-top:4px}
-@media(max-width:500px){.station .role{font-size:10px}}
+.station .split{display:block;font:11px/1.4 system-ui;color:var(--ink);letter-spacing:0;text-transform:none;margin-top:2px;overflow-wrap:anywhere}
+@media(max-width:500px){.station .role{font-size:10px}.station .split{font-size:9px}}
 #snapshot-date{color:var(--muted);font:14px system-ui}
 .ticket span{min-width:0;overflow-wrap:anywhere}
 .ticket .badge{flex-shrink:0}
@@ -221,7 +222,7 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 </section></div>
 <section id="delivery" class="strip" aria-label="Delivery pipeline">
  <div class="line-head">
-  <h2>Delivery pipeline<mw-help label="How to read the pipeline">Select a stage to see its work. The name below each dial tells you who moves it forward. The colored arc shows its share of unfinished work, including held items and rework. Archived items are excluded. Live counts items that passed the deployed check.</mw-help></h2>
+  <h2>Delivery pipeline<mw-help label="How to read the pipeline">Select a stage to see its work. The name below each dial tells you who moves it forward. The colored arc shows its share of unfinished work, including held items and rework. Archived items are excluded. Live counts items that passed the deployed check. Every nonempty dial also splits its count into running assignments and waiting work items. Ready and Test queue are backlogs: everything there waits.</mw-help></h2>
   <button class="output" data-stage="live">Live <b id="live">—</b></button>
  </div>
  <div id="flow" class="metrics"></div>
@@ -282,26 +283,40 @@ function render(samples){
  $('note').textContent=!worst?'No current sample':worst.Minute>=20?'Inspect I/O on '+worst.Host:'No sustained I/O alert on reporting hosts'
  $('why').textContent=!worst?'Missing telemetry is not idle capacity.':worst.Minute>=20?'At least one task waited on I/O for about '+Math.round(worst.Minute)+'% of the last minute. Check disk activity before adding jobs.':''
 }
-const stages={ready:'Ready',building:'Building',queued:'Queued',verifying:'Testing',review:'Review',validation:'Validation',approved:'Approved',merged:'Merged',released:'Released'}
-function station(stage,label,n,total){
+
+const stages={ready:'Ready',building:'Building',queued:'Test queue',verifying:'Testing',review:'Review',validation:'Validation',approved:'Approved',merged:'Merged',released:'Released'}
+const backlog=stage=>stage==='ready'||stage==='queued'
+function station(stage,label,n,total,run,waiting){
  const angle=-125+(total?250*n/total:0)
- const color=label==='Queued'?'var(--b)':label==='Merged'||label==='Released'?'#88caff':'var(--a)'
+ const color=stage==='queued'?'var(--b)':label==='Merged'||label==='Released'?'#88caff':'var(--a)'
  let dial=arc(90,125,'#42606e',2)+arc(80,125,'#304954',10)
  if(n)dial+=arc(80,angle,color,10)
  for(let i=0;i<=20;i++)dial+=line(-125+i*12.5,i%5?61:54,69,n&&i*total<=20*n?color:'#68838f',i%5?2:4)
  const size=Math.min(60,166/String(n).length)
+ // Compact running vs waiting split. Backlogs only wait; replay counts a
+ // recorded assignment as running, the present also requires an unexpired lease.
+ const split=n?(backlog(stage)?n+' waiting':run&&waiting?run+' running · '+waiting+' waiting':(run||waiting)+' '+(run?'running':'waiting')):''
+ const counts=n?backlog(stage)?' · '+n+' waiting':' · '+run+' running · '+waiting+' waiting':''
  return '<button data-stage="'+stage+'" class="station '+(n?'busy':'idle')+'" style="--signal:'+color+'">'+
-  '<svg role="img" aria-label="'+label+', '+n+' of '+total+' unfinished" viewBox="0 0 200 165">'+
+  '<svg role="img" aria-label="'+label+', '+n+' of '+total+' unfinished'+counts+'" viewBox="0 0 200 165">'+
   '<path d="M25 151 A92 92 0 1 1 175 151Z" fill="#0a1720"/>'+dial+
   '<text x="100" y="119" text-anchor="middle" font-size="'+size+'">'+n+'</text></svg>'+
-  '<span class="key">'+label+'</span><span class="role">'+(cursor!==null&&['validation','released'].includes(stage)?'QA checks':stageRole[stage])+'</span></button>'
+  '<span class="key">'+label+'</span><span class="role">'+(cursor!==null&&['validation','released'].includes(stage)?'QA checks':stageRole[stage])+'</span>'+(n?'<span class="split">'+split+'</span>':'')+'</button>'
 }
 function delivery(s){
- const counts={}
- for(const w of s.work)counts[w.stage]=(counts[w.stage]||0)+1
+ const counts={},runs={},waits={}
+ const past=!!s.past,now=Date.now()
+ for(const w of s.work){
+  counts[w.stage]=(counts[w.stage]||0)+1
+  if(!(w.stage in stages))continue
+  // Running means an active assignment for this work item, never a session.
+  // Live, an assignment only counts with an unexpired lease.
+  const assigned=past?!!w.owner:!!w.owner&&!!w.expires&&Date.parse(w.expires)>now
+  ;(backlog(w.stage)||!assigned?waits:runs)[w.stage]=((backlog(w.stage)||!assigned?waits:runs)[w.stage]||0)+1
+ }
  const live=counts.live||0,active=s.work.length-live-(counts.archived||0)
  const focus=document.activeElement.closest('#flow button')?.dataset.stage
- $('flow').innerHTML=Object.entries(stages).map(([stage,label])=>station(stage,label,counts[stage]||0,active)).join('')
+ $('flow').innerHTML=Object.entries(stages).map(([stage,label])=>station(stage,label,counts[stage]||0,active,runs[stage]||0,waits[stage]||0)).join('')
  if(focus)$('flow').querySelector('[data-stage="'+focus+'"]').focus({preventScroll:true})
  for(const b of document.querySelectorAll('[data-stage]')){
   b.disabled=paused
@@ -381,7 +396,8 @@ const prompts = {
   live: 'The live check passed.',
   rework: 'The Builder needs to address the findings.'
 };
-const label=stageLabel
+// The list title, badges and meta use the stage's public name.
+const label=s=>s==='queued'?'Test queue':stageLabel(s)
 const date = s => new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
 const stamp = s => Date.parse(s) || 0;
 function el(tag, text, cls) {
@@ -577,7 +593,8 @@ function inspectWork() {
   // A future work item is absent until its first recorded event.
   const visible=past?work.filter(w=>byWork.has(w.id)).map(w=>{
     const last=byWork.get(w.id).at(-1);
-    const owner=['assigned','recovered'].includes(last.action)?recordedRole(last):null;
+    // A recorded assignment counts as running even if the actor was not recorded.
+    const owner=['assigned','recovered'].includes(last.action)?(recordedRole(last)||stageRole[last.stage]):null;
     return {id:w.id,title:w.title,stage:last.stage,updated_at:last.at,owner};
   }):work.filter(w=>w.stage!=='archived');
   const previous=byWork.get(edge?.work_id)?.at(-2)
@@ -591,7 +608,9 @@ function inspectWork() {
       dot.animate([point(a),point(b)],{duration:440,easing:'ease-in-out'}).onfinish=()=>dot.remove()
     }
   }
-  delivery({work:visible,paused:!past&&projectPaused,queue:past?null:queueState})
+  // Replay derives every count from the recorded events up to the cursor,
+  // never from today's owners, leases or queue.
+  delivery({work:visible,paused:!past&&projectPaused,queue:past?null:queueState,past})
   if(past){
     const method=new URLSearchParams(location.search).has('event')?'replaceState':'pushState'
     window.history[method](null,'',viewURL(selected,filter))

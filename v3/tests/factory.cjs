@@ -21,8 +21,37 @@ const assert = require('node:assert/strict')
     assert.equal(await page.locator('#live').textContent(),'2')
     assert.match(await page.locator('#rework').textContent(),/Rework 1/)
     assert.match(await page.locator('#job').textContent(),/Assignments paused.*12 unfinished.*1 held.*2 waiting/)
-    assert.equal(await page.locator('#flow .station').nth(2).locator('svg').getAttribute('aria-label'),'Queued, 2 of 12 unfinished')
+    assert.equal(await page.locator('#flow .station').nth(2).locator('svg').getAttribute('aria-label'),'Test queue, 2 of 12 unfinished · 2 waiting')
     assert.match(await page.locator('#queue-why').textContent(),/2 paused until assignments resume/)
+    // Each nonempty dial splits its count: active assignments run, expired or unowned items wait.
+    const future=new Date(Date.now()+600000).toISOString(),expiredLease=new Date(Date.now()-600000).toISOString()
+    await page.route('**/api/state?overview',route=>route.fulfill({json:{work:[
+     {stage:'ready'},{stage:'queued'},
+     {stage:'building',owner:'Builder',expires:future},
+     {stage:'building',owner:'Builder'},
+     {stage:'verifying',owner:'Test Runner',expires:future},
+     {stage:'review',owner:'Code Reviewer',expires:expiredLease},
+     {stage:'review',owner:'Code Reviewer'},
+     {stage:'validation'},
+     {stage:'approved',owner:'Merge writer',expires:future},
+     {stage:'merged',owner:'Deployer',expires:future},
+     {stage:'released',owner:'Validator',expires:future}]}}))
+    await page.evaluate(()=>refresh())
+    assert.deepEqual(await page.locator('.station .split').allTextContents(),
+     ['1 waiting','1 running · 1 waiting','1 waiting','1 running','2 waiting','1 waiting','1 running','1 running','1 running'])
+    assert.equal(await page.locator('#flow .station').nth(0).locator('svg').getAttribute('aria-label'),'Ready, 1 of 11 unfinished · 1 waiting')
+    assert.equal(await page.locator('#flow .station').nth(1).locator('svg').getAttribute('aria-label'),'Building, 2 of 11 unfinished · 1 running · 1 waiting')
+    assert.equal(await page.locator('#flow .station').nth(2).locator('svg').getAttribute('aria-label'),'Test queue, 1 of 11 unfinished · 1 waiting')
+    assert.equal(await page.locator('#flow .station').nth(4).locator('svg').getAttribute('aria-label'),'Review, 2 of 11 unfinished · 0 running · 2 waiting')
+    assert.equal(await page.locator('#flow .station').nth(6).locator('svg').getAttribute('aria-label'),'Approved, 1 of 11 unfinished · 1 running · 0 waiting')
+    assert.equal(await page.locator('#flow .station').nth(7).locator('svg').getAttribute('aria-label'),'Merged, 1 of 11 unfinished · 1 running · 0 waiting')
+    assert.equal(await page.locator('#flow .station').nth(8).locator('svg').getAttribute('aria-label'),'Released, 1 of 11 unfinished · 1 running · 0 waiting')
+    // The split stays inside the viewport at a phone width.
+    await page.setViewportSize({width:390,height:850})
+    await page.evaluate(()=>refresh())
+    await page.locator('.station .split').first().waitFor()
+    assert(await page.locator('#flow').evaluate(el=>el.scrollWidth<=el.clientWidth&&document.documentElement.scrollWidth<=390),'no horizontal overflow at 390px')
+    await page.setViewportSize({width:1440,height:850})
     await page.click('#pause')
     await page.route('**/api/state?overview', route => route.fulfill({json:{work:[]}}))
     await page.click('#pause')
@@ -345,6 +374,13 @@ const assert = require('node:assert/strict')
     await page.locator('#mode').getByText('Replay',{exact:true}).waitFor()
     assert.equal(await page.locator('#flow .station').nth(2).locator('text').textContent(),'1')
     assert(await why.isHidden(),'replay hides the present queue reason')
+    // The replay split comes from the recorded events at the cursor, not today's state.
+    assert.deepEqual(await page.locator('.station .split').allTextContents(),['1 waiting','1 running'])
+    assert.equal(await page.locator('#flow .station').nth(2).locator('svg').getAttribute('aria-label'),'Test queue, 1 of 2 unfinished · 1 waiting')
+    assert.equal(await page.locator('#flow .station').nth(3).locator('svg').getAttribute('aria-label'),'Testing, 1 of 2 unfinished · 1 running · 0 waiting')
+    // Selecting the Test queue dial titles the list with the public name, not the stage key.
+    await page.click('[data-stage=queued]')
+    await page.locator('#listTitle').getByText('Test queue · 1').waitFor()
     await page.route('**/api/state',r=>r.fulfill({json:{paused:true,work:[{id:6,title:'Paused item',stage:'queued'}],queue:[],events:[]}}))
     await page.goto(new URL('/factory?work=6',process.env.MW_URL).href)
     await page.locator('#detail .prompt').getByText(/paused for this project/).waitFor()

@@ -48,6 +48,8 @@ If the `schema` constant and the stored JSON fields are unchanged, the previous 
 
 Mainworks 3.1.6 adds a nullable `agent` column to `mw3_events` at startup. It holds the harness and model recorded for each Builder and Code Reviewer assignment. Earlier binaries do not read it, so a paused rollback from 3.1.6 needs no database restore. Values recorded by 3.1.6 stay in place, and assignments made by an earlier binary read as unknown.
 
+Mainworks 3.1.8-dev changes only the dashboard: the Factory Delivery dials rename Queued to Test queue and split each nonempty stage into running and waiting work items. The ledger schema, stored JSON fields and API responses are unchanged, so the previous binary reads anything it writes and `rollback` alone is enough. The automatic updater treats it like any release: it installs the bundle only when `mw version --json` reports a strictly newer patch on the same channel, and it never replaces the same version.
+
 ## 3. Dry run
 
 Run from the transfer directory as the user that owns both units. Use the dashboard's loopback port.

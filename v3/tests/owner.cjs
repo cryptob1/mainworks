@@ -119,7 +119,7 @@ const assert=require('node:assert/strict')
    work.find(w=>w.id===8).stage='verifying'
    await page.evaluate(()=>refresh())
    await page.reload()
-   await page.getByText('Selected item outside Queued · Testing').waitFor()
+   await page.getByText('Selected item outside Test queue · Testing').waitFor()
    assert.equal(new URL(page.url()).searchParams.get('stage'),'queued')
    assert.equal(await page.locator('.ticket').count(),0)
    await go('/?work=15#detail')
