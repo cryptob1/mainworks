@@ -185,7 +185,7 @@ def expect(condition, label, r):
 
 
 def cases(port):
-    for local, target in (("3.0.0", "3.1.0"), ("3.1.0", "3.1.1"), ("3.0.0-dev", "3.0.1-dev")):
+    for local, target in (("3.0.0", "3.1.0"), ("3.1.0", "3.1.1"), ("3.0.0-dev", "3.0.1-dev"), ("3.1.2-dev", "3.1.3-dev")):
         r = attempt(port, local, target)
         calls = upgrades(r)
         expect(r.code == 0 and f"upgraded {local}" in r.out and len(calls) == 1, target, r)

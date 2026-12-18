@@ -173,6 +173,12 @@ func Load(path string) (Project, string, error) {
 	if p.MaxBatchSize < 0 || p.MaxBatchSize > 16 || (p.MaxBatchSize > 0 && p.ReleaseStrategy != "adaptive") {
 		return p, "", errors.New("MaxBatchSize must be between 1 and 16 with ReleaseStrategy adaptive")
 	}
+	return p, p.policyKey(), nil
+}
+
+// policyKey is the ledger identity of a loaded project. Reviewer extension
+// compares it after removing only the appended Code Reviewers.
+func (p Project) policyKey() string {
 	// Individual is the original behavior and keeps the original policy key.
 	strategy := p.ReleaseStrategy
 	if strategy == "individual" {
@@ -199,7 +205,7 @@ func Load(path string) (Project, string, error) {
 		InteractiveQA    string   `json:",omitempty"`
 		InteractivePaths []string `json:",omitempty"`
 	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.InteractiveQA, p.InteractivePaths})
-	return p, fmt.Sprintf("%x", sha256.Sum256(policy)), nil
+	return fmt.Sprintf("%x", sha256.Sum256(policy))
 }
 
 func (p Project) sourceChecks() map[string]string {
@@ -582,9 +588,11 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 			}
 			cmd.Env = append(cmd.Env, fmt.Sprintf("MW_MAX_CENTS=%d", slot.snapshot.MaxCents))
 		}
+		// Work may begin once the job is handed over, even if it fails to start
+		// cleanly. Charge the attempt and keep the alias recorded as a Builder.
+		launched = true
 		err = job.Run(cmd)
-		launched = cmd.Process != nil
-		if launched && a.Account != "" {
+		if cmd.Process != nil && a.Account != "" {
 			r.Detail = "Account " + a.Account + "\n" + r.Detail
 		}
 	}

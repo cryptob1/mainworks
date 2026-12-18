@@ -122,8 +122,8 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 	}
 	host, _ := os.Hostname()
 	wait := "Waiting for an independent reviewer"
-	for i := range pool {
-		name := pool[(w.ID+int64(w.Retries+i))%int64(len(pool))]
+	names, withheld := p.candidates(w, pool)
+	for _, name := range names {
 		if w.Stage == "review" && slices.Contains(w.Builders, name) {
 			continue
 		}
@@ -160,7 +160,47 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 		}
 		wait = "All eligible sessions busy"
 	}
+	if withheld {
+		wait += ". Other Builders withheld to keep the last independent reviewer"
+	}
 	return "", nil, wait, nil
+}
+
+// candidates orders the aliases to try. A Builder retry prefers aliases that
+// already built this item. While one of them stays configured, a new alias
+// that is the last independent Code Reviewer is withheld so review cannot starve.
+func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
+	rotated := make([]string, len(pool))
+	for i := range pool {
+		rotated[i] = pool[(w.ID+int64(w.Retries+i))%int64(len(pool))]
+	}
+	if ledger.ActiveStage(w.Stage) != "building" {
+		return rotated, false
+	}
+	var prior, fresh []string
+	for _, name := range rotated {
+		if slices.Contains(w.Builders, name) {
+			prior = append(prior, name)
+		} else {
+			fresh = append(fresh, name)
+		}
+	}
+	names, withheld := prior, false
+	for _, name := range fresh {
+		if len(prior) > 0 && lastReviewer(p.ReviewAccounts, w.Builders, name) {
+			withheld = true
+			continue
+		}
+		names = append(names, name)
+	}
+	return names, withheld
+}
+
+// lastReviewer reports whether name is the only configured Code Reviewer that
+// has not built this item.
+func lastReviewer(reviewers, builders []string, name string) bool {
+	independent := slices.DeleteFunc(slices.Clone(reviewers), func(r string) bool { return slices.Contains(builders, r) })
+	return len(independent) == 1 && independent[0] == name
 }
 
 // Treat an atomic registry replacement as a new admission decision.
@@ -234,4 +274,37 @@ func reserveSlot(dir, name string, limit int) (*os.File, error) {
 		f.Close()
 	}
 	return nil, nil
+}
+
+// ReviewerExtension loads the bound project and its proposed replacement with
+// Load and accepts only appended Code Reviewer aliases. Removing that suffix
+// must reproduce the bound policy key exactly.
+func ReviewerExtension(boundPath, nextPath string) (Project, string, string, []string, error) {
+	bound, key, err := Load(boundPath)
+	if err != nil {
+		return Project{}, "", "", nil, fmt.Errorf("bound project: %w", err)
+	}
+	next, nextKey, err := Load(nextPath)
+	if err != nil {
+		return Project{}, "", "", nil, fmt.Errorf("new project: %w", err)
+	}
+	n := len(bound.ReviewAccounts)
+	if n == 0 {
+		return Project{}, "", "", nil, errors.New("only an existing nonempty ReviewAccounts pool can be extended")
+	}
+	if len(next.ReviewAccounts) <= n {
+		return Project{}, "", "", nil, errors.New("append at least one new alias to the end of ReviewAccounts")
+	}
+	added := slices.Clone(next.ReviewAccounts[n:])
+	for _, name := range added {
+		if slices.Contains(bound.ReviewAccounts, name) {
+			return Project{}, "", "", nil, errors.New("new Code Reviewer aliases must be distinct")
+		}
+	}
+	trimmed := next
+	trimmed.ReviewAccounts = next.ReviewAccounts[:n]
+	if trimmed.policyKey() != key {
+		return Project{}, "", "", nil, errors.New("the new project changes more than appending ReviewAccounts")
+	}
+	return next, key, nextKey, added, nil
 }

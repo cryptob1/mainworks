@@ -156,6 +156,7 @@ var ErrConflict = errors.New("conflicting verdict replay")
 
 const schema = `
 CREATE TABLE IF NOT EXISTS mw3_projects(repo text PRIMARY KEY, project text UNIQUE NOT NULL, policy text NOT NULL);
+CREATE TABLE IF NOT EXISTS mw3_policy_history(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, project text NOT NULL, repo text NOT NULL, old_policy text NOT NULL, new_policy text NOT NULL, note text NOT NULL, actor text DEFAULT session_user, at timestamptz DEFAULT clock_timestamp());
 CREATE TABLE IF NOT EXISTS mw3_changes(project text PRIMARY KEY, stamp text NOT NULL);
 CREATE TABLE IF NOT EXISTS mw3_control(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,project text NOT NULL,paused boolean NOT NULL,at timestamptz DEFAULT clock_timestamp(),actor text DEFAULT 'Lead');
 CREATE TABLE IF NOT EXISTS mw3_goals(project text, goal text, plan jsonb NOT NULL, ids bigint[] DEFAULT '{}', PRIMARY KEY(project,goal));

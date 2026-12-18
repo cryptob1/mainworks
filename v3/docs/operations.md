@@ -58,7 +58,7 @@ Agents in the header opens **Factory → Agents** (`/factory?tab=agents`). It li
 
 ### Read the version and last update
 
-The header on every dashboard page shows a compact second line under Mainworks and the project name: the running version such as `v3.1.2-dev`, the first seven characters of its build revision and the last update in the browser's local time. On narrow screens the line wraps instead of truncating, so the date stays readable on a phone. Hover over it for the full revision and date. `mw version` prints the same version. `mw version --json` and `/api/version` return `version`, `revision` (the full build revision or `unknown`), `go`, `os`, `arch`, `updated_source` and, when known, `updated` as a UTC timestamp.
+The header on every dashboard page shows a compact second line under Mainworks and the project name: the running version such as `v3.1.3-dev`, the first seven characters of its build revision and the last update in the browser's local time. On narrow screens the line wraps instead of truncating, so the date stays readable on a phone. Hover over it for the full revision and date. `mw version` prints the same version. `mw version --json` and `/api/version` return `version`, `revision` (the full build revision or `unknown`), `go`, `os`, `arch`, `updated_source` and, when known, `updated` as a UTC timestamp.
 
 - `activated` shows as Updated. The process was started as `ROOT/current`, the `mw-release` link, and that link names a release revision and resolves to the running binary. The time is when the link was switched, read once at startup. Start the supervised service through `ROOT/current`, not the revision file, to get this reading.
 - `binary` shows as Binary date. Every other install, including any other symlink or alias such as `/usr/local/bin/mw`. The time is the executable's modification date, which can be a build or copy time rather than an upgrade.
@@ -134,6 +134,18 @@ The project file can list `BuilderAccounts` and `ReviewAccounts` as ordered arra
 The trusted command receives one alias in `MW_ACCOUNT`. It must enforce the account’s spending limit and eligibility before launching a model. Exit 75 for temporary unavailability. The Coordinator saves the interruption, then selects the next alias on retry. This also rotates accounts on infrastructure retries. A defect (exit 1) follows rework. The existing three-retry automatic limit still applies. A Builder resumes saved edits. A Code Reviewer receives the same candidate and test report. The private attempt log records the alias.
 
 Aliases do not enforce a spending limit or supply a login. Do not enable unattended paid work until each adapter has demonstrated its account restrictions and budget checks.
+
+### Add Code Reviewers to a stalled project
+
+A Builder retry prefers an alias that already built the item. While one of those aliases stays in `BuilderAccounts`, a new Builder that would be the last configured reviewer who has not built the item is withheld, so a later review cannot starve. The wait reason says so. Code Reviewer retries still rotate and never use an alias that built the item. A Builder whose launch was handed to the job stays recorded even if the launch fails.
+
+To add review capacity while work is unfinished, copy the bound project file, append the new aliases to the end of `ReviewAccounts` and change nothing else. Give each new alias its own login and a registry entry with the reviewer role on this host. Run `mw pause` and wait until `mw state` shows no unexpired assignment. Then run the command with `MW_PROJECT` naming the bound file.
+
+```sh
+MW_PROJECT=/srv/mainworks/project.json mw extend-reviewers /srv/mainworks/project-reviewers.json
+```
+
+The command loads both files with the usual validation. It accepts the new file only when removing the appended aliases reproduces the bound policy key exactly, so the repository, ledger and every other setting stay the same. It requires an existing nonempty reviewer pool, distinct new aliases, a paused project and no active assignment. It replaces the binding in one transaction only if the ledger still holds the old policy, and records both keys in `mw3_policy_history`. Work items, Builders, counters, waits and gates stay as they were. Afterwards point `MW_PROJECT` at the new file for every `mw` process, restart them and run `mw resume`. Processes still on the old file stop with a policy error. Every other policy change is still rejected while work is unfinished. Keep the old file. There is no command to remove reviewers again.
 
 ## Check the V3 dashboard from a separate process
 
