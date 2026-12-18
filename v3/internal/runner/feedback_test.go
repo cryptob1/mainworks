@@ -142,9 +142,40 @@ func TestBuilderReasonKeepsLatestAssertion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkExcerpt(t, string(got), full, reasonLimit)
 	c, _, err := p.prepare(t.Context(), a)
-	if err != nil || c.Reason != string(got) {
-		t.Fatal("checkpoint reason differs from MW_REASON", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkExcerpt(t, c.Reason, full, reasonLimit)
+	if string(got) != builderReason(c.Reason) {
+		t.Fatal("MW_REASON differs from the checkpoint reason")
+	}
+	checkBuilderReason(t, string(got))
+}
+
+// checkBuilderReason verifies the summary of failingSuite precedes its diagnostics.
+func checkBuilderReason(t *testing.T, got string) {
+	t.Helper()
+	if len(got) > reasonLimit || !utf8.ValidString(got) || !strings.HasPrefix(got, "Failure summary\n") || !strings.HasSuffix(got, suiteFailure) || !strings.Contains(got, diagnosticsMarker+suiteHeader) {
+		t.Fatalf("malformed builder reason of %d bytes", len(got))
+	}
+	for _, want := range []string{"Required check: unit\n", "Failing test: TestInvoiceAccess\n", "Location: invoice_test.go:42\n", "Diagnosis: assertion mismatch\n"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+}
+
+func TestBuilderReasonSummaryAndTail(t *testing.T) {
+	if got := builderReason(""); got != "" {
+		t.Fatalf("summary without a reason: %q", got)
+	}
+	for shift := range 4 {
+		full := failingSuite(300*1024, shift)
+		checkBuilderReason(t, builderReason(full))
+	}
+	short := failingSuite(2048, 1)
+	if got := builderReason(short); !strings.HasSuffix(got, diagnosticsMarker+short) {
+		t.Fatal("short diagnostics must stay intact")
 	}
 }

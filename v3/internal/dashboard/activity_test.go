@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"mainworks.local/v3/internal/ledger"
 	"os"
 	"path/filepath"
@@ -51,6 +52,28 @@ func TestPublicActivity(t *testing.T) {
 	for _, e := range events[1:] {
 		if e.Screenshot != "" || e.Summary != "" {
 			t.Fatal(e)
+		}
+	}
+}
+
+func TestActivityPrefersExplicitSummary(t *testing.T) {
+	var notes Activity
+	if err := json.Unmarshal([]byte(`{"7":{"work_id":2,"actor":"Test Runner","action":"failed","summary":"Invoice totals were wrong"},"8":{"work_id":2,"actor":"Test Runner","action":"failed","screenshot":"/x.png"}}`), &notes); err != nil {
+		t.Fatal(err)
+	}
+	diagnosis := "Testing failed because the change did not compile; a Builder will rework the change."
+	events := []ledger.Event{
+		{ID: 7, WorkID: 2, Actor: "Test Runner", Action: "failed", Summary: diagnosis},
+		{ID: 8, WorkID: 2, Actor: "Test Runner", Action: "failed", Summary: diagnosis},
+		{ID: 9, WorkID: 2, Actor: "Test Runner", Action: "failed", Summary: diagnosis},
+	}
+	notes.Attach(events)
+	if events[0].Summary != "Invoice totals were wrong" {
+		t.Fatal("explicit note must replace the diagnosis", events[0])
+	}
+	for _, e := range events[1:] {
+		if e.Summary != diagnosis {
+			t.Fatal("diagnosis lost without an explicit summary", e)
 		}
 	}
 }

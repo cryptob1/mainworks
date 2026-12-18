@@ -16,6 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"mainworks.local/v3/internal/diagnose"
 )
 
 type Work struct {
@@ -602,7 +604,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT stamp FROM mw3_changes WHERE project=$1),'initial')", s.project).Scan(&stamp); err != nil {
 				return err
 			}
-			tag = fmt.Sprintf(`"summary-9-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
+			tag = fmt.Sprintf(`"summary-10-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
 			if known == tag {
 				return nil
 			}
@@ -636,7 +638,8 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 				required[w.ID] = w.Proofs
 			}
 		}
-		events := `SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 THEN '' ELSE detail END,
+		// Failure output is read only to derive a fixed diagnosis. Shared views drop it below.
+		events := `SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry') THEN '' ELSE detail END,
  CASE WHEN e.actor='Validator' AND e.action='passed' AND e.stage IN ('approved','live') THEN e.result->'evidence' END,
  coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb),e.result->'qa_interactive'
  FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id WHERE w.project=$1 ORDER BY e.id`
@@ -649,7 +652,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
  SELECT id FROM recent UNION
  SELECT (SELECT id FROM mw3_events WHERE work_id=w.id ORDER BY epoch DESC,id DESC LIMIT 1)
  FROM mw3_work w WHERE project=$1 AND body->>'stage'<>'live')
- SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb
+ SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb
  FROM wanted JOIN mw3_events e USING(id) ORDER BY e.id`
 		}
 		rows, err = tx.Query(ctx, events, s.project, shared)
@@ -661,6 +664,12 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			var e Event
 			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive); err != nil {
 				return err
+			}
+			// Only fixed wording and a validated count reach the dashboard.
+			// The CLI audit trail keeps its raw output and fields unchanged.
+			if shared {
+				e.Summary = diagnose.Sentence(e.Actor, e.Action, e.Stage, e.Detail)
+				e.Detail = ""
 			}
 			if shared && !s.ShareQA {
 				e.QARecord = QARecord{}

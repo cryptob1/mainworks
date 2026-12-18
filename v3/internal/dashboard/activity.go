@@ -39,7 +39,10 @@ func (notes Activity) Attach(events []ledger.Event) {
 		if !ok || note.WorkID != e.WorkID || note.Action != e.Action || note.Actor != e.Actor || note.Revision != e.Revision {
 			continue
 		}
-		e.Summary = note.Summary
+		// An explicit note wins. Otherwise keep the ledger's fixed diagnosis.
+		if note.Summary != "" {
+			e.Summary = note.Summary
+		}
 		if e.Revision != "" && verifiedLive(*e) {
 			link := publicURL(note.Screenshot)
 			if strings.HasPrefix(link, "/") || strings.HasPrefix(link, "https://") || strings.HasPrefix(link, "http://") {

@@ -22,7 +22,7 @@ A change passes four checks before it counts as Live. Each attempt is recorded a
 
 | Check | Stage | What it checks | What is recorded |
 | --- | --- | --- | --- |
-| Test Runner | Testing | The project's test command runs on the proposed merge of the commit with current main. | One verdict for the whole job: passed, failed or interrupted. Command output stays in the private log. It does not name individual failing tests. |
+| Test Runner | Testing | The project's test command runs on the proposed merge of the commit with current main. | One verdict for the whole job: passed, failed or interrupted, with a safe one-sentence diagnosis when Mainworks recognizes the failure. Command output, test names and file paths stay in the private log. |
 | Code Reviewer | Review | An independent reviewer compares the change with the acceptance criteria. | Passed, or failed with findings that return the item to Rework. |
 | Candidate check | Validation | The Validator checks the candidate revision before merge. | A Candidate verdict for that revision and any named observations. |
 | Live check | Released | After the Deployer publishes, the Validator confirms the live app serves the same revision and checks it. | A Live verdict. A pass requires the observed revision to match. |
@@ -43,8 +43,16 @@ Work #7 has the full revision `4f2c9a1e07b3d5c6e8f9a0b1c2d3e4f5a6b7c8d9`. Both p
 
 - Open **Factory → Work** and select the item. Read **Validation results**, then expand **Activity** to see every attempt, newest first, including earlier revisions.
 - Open **Product → Quality**. **Current checks** lists each required observation and its recorded results. **Validation history** labels attempts as Automated tests, Candidate validation or Live validation.
-- A failed check shows **Failed** in history and **Returned for rework** in Activity. Without a published summary it reads, for example, "Pre-merge validation failed. Details are in the private log." The operator reads the output with `mw state`, as described in [Product → Quality](quality.md#read-a-work-items-evidence).
+- A failed check shows **Failed** in history and **Returned for rework** in Activity, with the diagnosis described in [Why a check failed](#why-a-check-failed). Without a diagnosis or published summary it reads, for example, "Pre-merge validation failed. Details are in the private log." The operator reads the full output with `mw state`, as described in [Product → Quality](quality.md#read-a-work-items-evidence).
 - **No screenshot shared for this run** means no image was published. QA screenshots and recordings stay in the operator's private archive unless the dashboard sets `MW_SHARE_QA=1`. An attempt that stopped before capture has no recording, and a removed archive file breaks its link.
+
+### Why a check failed
+
+When a check fails or stops, the dashboard reads the private runner output with fixed rules and publishes one sentence in history and on the last return for rework. It recognizes six cases: the change did not compile, a test result did not match the expected value, a browser check did not find the expected page state, a check ran past its time limit, a response was not in the expected format, and code review returned findings. For example: "Testing failed because the change did not compile; a Builder will rework the change." Any other failure reads "failed for a reason Mainworks does not recognize" with its stage and next step.
+
+The sentence uses only fixed wording and, when several tests failed, their count. It never quotes test names, file paths, log lines, test data or model output. An explicit `summary` for the same attempt in `MW_ACTIVITY_FILE` replaces it. No model or extra service is involved, and verdicts, access and `mw state` output are unchanged.
+
+A Builder returning to rework receives a private summary at the start of `MW_REASON`: the check and its stage, any required check, the latest failing test, its location, and expected and actual values when the output shows them. The start and end of the diagnostics follow within the 8 KiB limit, because test runners report failures last. The full, unmodified output stays in the ledger for `mw state`.
 
 ## Reading the stages
 

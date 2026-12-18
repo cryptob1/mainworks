@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"mainworks.local/v3/internal/diagnose"
 	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/job"
 	"mainworks.local/v3/internal/ledger"
@@ -470,7 +471,13 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 	}
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", script)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria, "MW_BASE=" + r.Base, "MW_REVISION=" + revision, "MW_REASON=" + headTail(a.Reason, reasonLimit), fmt.Sprintf("MW_ID=%d", a.ID)}
+	// A Builder returning to rework reads a deterministic summary of the latest
+	// failure before the bounded diagnostics. The ledger keeps the raw reason.
+	reason := headTail(a.Reason, reasonLimit)
+	if a.Stage == "building" {
+		reason = builderReason(a.Reason)
+	}
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria, "MW_BASE=" + r.Base, "MW_REVISION=" + revision, "MW_REASON=" + reason, fmt.Sprintf("MW_ID=%d", a.ID)}
 	if a.Stage == "review" {
 		report := filepath.Join(home, "test-report")
 		if err = os.WriteFile(report, []byte(a.TestReport), 0600); err != nil {
@@ -736,6 +743,19 @@ func headTail(s string, n int) string {
 	}
 	start := runeStart(s, len(s)-room)
 	return head + omission(int64(start-len(head))) + s[start:]
+}
+
+// diagnosticsMarker separates the Builder's failure summary from the excerpt.
+const diagnosticsMarker = "\nDiagnostics, start and end of the private log:\n"
+
+// builderReason puts a structured summary of the latest failure ahead of the
+// head and tail excerpt, within reasonLimit bytes in total.
+func builderReason(reason string) string {
+	if strings.TrimSpace(reason) == "" {
+		return headTail(reason, reasonLimit)
+	}
+	summary := diagnose.Summary(reason, reasonLimit/4)
+	return summary + diagnosticsMarker + headTail(reason, reasonLimit-len(summary)-len(diagnosticsMarker))
 }
 
 // runeEnd backs n off to the start of the rune containing byte n.
