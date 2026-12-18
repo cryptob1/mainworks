@@ -6,10 +6,14 @@ dependencies and the official trial image on a dedicated trial host.
 The V3 coordinator supplies a private checkout, the candidate revision,
 the environment and the required proofs. Set the verified SHA from the
 last trusted release record. Never take it from the proposed change.
+Install and update that installation with `mw-candidate-worker` as in
+[the candidate worker guide](candidate-worker.md). Set the worker SHA
+from the worker's release record.
 
 ```sh
 if [ "$MW_ENVIRONMENT" = candidate ]; then
-    (cd /opt/mainworks && node --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
+    /opt/mainworks-ops/bin/mw-candidate-worker preflight --root /opt/mainworks-candidate --expect "$worker_sha" || exit 75
+    (cd /opt/mainworks-candidate/current/tree && node --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
 fi
 exec /opt/mainworks-ops/observe
 ```
