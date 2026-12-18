@@ -31,6 +31,8 @@ type productMap struct {
 		DependsOn         []string
 		WorkIDs           []int64
 	}
+	// Optional V3 work links for generated components, keyed by component name.
+	ArchitectureWorkIDs map[string][]int64 `json:",omitempty"`
 }
 
 // A user flow lists ordered actions, the observable result and the exact
@@ -217,6 +219,7 @@ func ProductData(path string) (template.HTML, error) {
 func (config productMap) html() (template.HTML, error) {
 	// encoding/json escapes HTML delimiters, including closing script tags.
 	config.Repository = ""
+	config.ArchitectureWorkIDs = nil
 	data, err := json.Marshal(config)
 	if err != nil {
 		return "", err

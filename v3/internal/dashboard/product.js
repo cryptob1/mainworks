@@ -53,7 +53,8 @@ function flowLine(env,r){
 }
 function projectReport(root,work,shipped,within,events){
  const config=JSON.parse($('project-map').textContent)
- const features=config.FeatureMap||[],nodes=config.ProductArchitecture||[]
+ const features=config.FeatureMap||[]
+ let nodes=config.ProductArchitecture||[],fromMain=false
  const items=new Map((work||[]).map(w=>[w.id,w]))
  const archive=workArchive?.Work||[],byKey=new Map(archive.map(w=>[w.Key,w]))
  const migrated=page==='product'&&archive.length>0
@@ -68,7 +69,15 @@ function projectReport(root,work,shipped,within,events){
  }
  function related(entry,id){
   const ids=[...new Set(entry.WorkIDs)]
-  if(!ids.length)return migrated?null:el('p','No linked work','meta')
+  if(!ids.length){
+   if(migrated)return null
+   const hint=page!=='product/architecture'?'To link V3 work, add its numbers to workIDs for this feature in the project map.'
+    :fromMain?'To link V3 work, add this component under architectureWorkIDs in the project map and restart the dashboard.'
+    :'To link V3 work, add its numbers to workIDs for this component in the project map.'
+   const box=el('div')
+   box.append(el('p','No linked work','meta'),el('p',hint,'meta'))
+   return box
+  }
   if(!work)return el('p',$('warning').hidden?'Reading linked work…':'Linked work unavailable','meta link-status')
   const verified=ids.filter(n=>items.get(n)?.stage==='live').length
   const unknown=ids.filter(n=>!items.has(n)).length
@@ -184,10 +193,16 @@ function projectReport(root,work,shipped,within,events){
   return
  }
  if(page==='product/architecture'){
+  const manual=nodes.length>0,generated=generatedMap?.Status==='ok'?generatedMap:null
+  if(!manual&&generated){
+   fromMain=true
+   nodes=(generated.Components||[]).map(c=>({Name:c.Name,DependsOn:c.DependsOn||[],WorkIDs:c.WorkIDs||[]}))
+  }
   if(!nodes.length){
-   root.append(el('p','No component map configured for this project.'))
+   root.append(el('p',architectureEmpty(generatedMap)))
    return
   }
+  const source=manual?'Source · Project map':'Source · Generated from main · '+generated.Revision.slice(0,7)+(generated.GeneratedAt?' · '+time(generated.GeneratedAt):'')
   const selected=nodes.find(n=>'#component-'+encodeURIComponent(n.Name)===location.hash)||nodes[0]
   const linked=n=>[...new Set(n.WorkIDs)].map(id=>items.get(id)).filter(Boolean)
   const component=n=>{
@@ -211,7 +226,12 @@ function projectReport(root,work,shipped,within,events){
    const box=el('div')
    box.id=title==='Used by'?'parents':'dependencies'
    box.append(el('small',title))
-   if(!list.length&&!unknown.length)box.append(el('p','None mapped','meta'))
+   if(!list.length&&!unknown.length){
+    const used=title==='Used by'
+    box.append(el('p','None mapped','meta'),el('p',fromMain
+     ?(used?'Nothing at main uses this component. Select another component above to explore.':'Uses no other component at main. Select another component above to explore.')
+     :(used?'To map a caller, add this name to the dependsOn of another component in the project map.':'To map what this uses, list component names in its dependsOn in the project map.'),'meta'))
+   }
    for(const n of list)box.append(component(n))
    for(const name of unknown)box.append(el('div',name+' · Unmapped','warn'))
    return box
@@ -220,12 +240,13 @@ function projectReport(root,work,shipped,within,events){
   const heading=el('h2',selected.Name)
   heading.id='selected-component'
   heading.tabIndex=-1
-  center.append(heading,el('p',selected.Description))
+  center.append(heading)
+  if(selected.Description)center.append(el('p',selected.Description))
   const missing=(selected.DependsOn||[]).filter(name=>!nodes.some(n=>n.Name===name))
   diagram.append(column('Used by',nodes.filter(n=>n.DependsOn?.includes(selected.Name))),
    el('span','→'),center,el('span','→'),column('Depends on',nodes.filter(n=>selected.DependsOn?.includes(n.Name)),missing))
   const box=panel('Project dependencies')
-  box.append(choices,diagram)
+  box.append(el('p',source,'meta'),choices,diagram)
   // Walk toward callers. A component may be reachable through multiple paths.
   const seen=new Set([selected.Name])
   let layer=[selected],distance=0
@@ -336,6 +357,32 @@ function showMap(){
   if(focus)Array.from(host.querySelectorAll('a,summary')).find(n=>key(n)===focus)?.focus({preventScroll:true})
  }
 }
+// The generated map is reread on each refresh, so a new main appears without a restart.
+let generatedMap,generatedText
+function loadArchitecture(){
+ fetch('/api/architecture',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+  .then(r=>{if(!r.ok)throw Error();return r.json()})
+  .then(d=>d&&typeof d==='object'?JSON.stringify(d):'null',()=>generatedText??'null')
+  .then(text=>{
+   if(text===generatedText)return
+   generatedText=text
+   generatedMap=JSON.parse(text)
+   showMap()
+  })
+}
+function architectureEmpty(map){
+ const run=' Run v3/scripts/export-architecture.mjs from a trusted Mainworks checkout, as described under Generate the component map from main in the operations guide.'
+ if(map===undefined)return 'Reading component map…'
+ if(map===null)return 'Component map unavailable. Check that the dashboard is running, then reload this page.'
+ return ({
+  none:'No component map configured for this project. Add productArchitecture to the project map, or set MW_ARCHITECTURE_MAP on the dashboard and generate the map from main.'+run,
+  missing:'The component map has not been generated yet.'+run,
+  mismatch:'The generated component map belongs to another project. Regenerate it with MW_PROJECT naming this project file.'+run,
+  unreadable:'The generated component map exists but the dashboard cannot read it. Check that the dashboard account can read the file (owner and mode), then refresh.',
+  invalid:'The generated component map could not be parsed. Regenerate it with --force.'+run,
+  ok:'No components were found at main '+String(map.Revision||'').slice(0,7)+'. Check that main holds the project source, then rerun v3/scripts/export-architecture.mjs with --force.'
+ })[map.Status]||'No component map configured for this project. Add productArchitecture to the project map.'
+}
 function loadWorkArchive(){
  fetch('/api/work-archive',{signal:AbortSignal.timeout(8000)})
   .then(r=>{if(!r.ok)throw Error();return r.json()})
@@ -373,7 +420,7 @@ function productHelp(){
    ['Follow a dependency','Select a component. Arrows point from a caller to what it uses. Follow a name on either side to explore the next connection.'],
    ['Change impact','Used by shows direct callers. Indirect callers use this component through other components. Inspect both when changing a shared interface.'],
    ['Linked work','Counts reflect linked items available in this project. Assigned means a worker holds the item. Rework and held items need attention. Required checks count distinct names, not code coverage.'],
-   ['Map scope','The project lists direct dependencies. Unmapped means a referenced component has no entry. None mapped means no links were supplied in that direction.']
+   ['Map scope','The project lists direct dependencies. Unmapped means a referenced component has no entry. None mapped means no links were supplied in that direction, with the next step below it. The source line shows whether the map comes from the project map or was generated from a main revision.']
   ],
   'product/quality':[
    ['How attempts count','The window below applies to attempts and history. Automated runs count entire test jobs. A retry can add another result for the same change.'],

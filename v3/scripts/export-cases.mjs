@@ -2,11 +2,19 @@
 import {checkedWork,caseRepository} from './archive-source.mjs'
 import {readFileSync,realpathSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
+const {Repo:configuredRepo}=JSON.parse(readFileSync(process.env.MW_PROJECT,'utf8'))
+if(!configuredRepo)throw Error('Set MW_PROJECT to the destination V3 project file')
+// Refresh the generated component map when asked, before touching the backup.
+// Status goes to stderr only, so the cases JSON on stdout stays unchanged.
+// Without src/architecture/extract.ts in this checkout the map is left as is.
+if(process.env.MW_ARCHITECTURE_MAP){
+ const {migrateArchitecture}=await import('./architecture-source.mjs')
+ const status=await migrateArchitecture({repo:configuredRepo,out:process.env.MW_ARCHITECTURE_MAP})
+ process.stderr.write((status?JSON.stringify(status):'Component map left unchanged: this checkout has no src/architecture/extract.ts')+'\n')
+}
 const {trackedCases}=await import(pathToFileURL(process.cwd()+'/src/scenarios.ts'))
 const release=await import(pathToFileURL(process.cwd()+'/src/release.ts'))
 const {default:pg}=await import(pathToFileURL(process.cwd()+'/node_modules/pg/lib/index.js'))
-const {Repo:configuredRepo}=JSON.parse(readFileSync(process.env.MW_PROJECT,'utf8'))
-if(!configuredRepo)throw Error('Set MW_PROJECT to the destination V3 project file')
 const projectRepo=realpathSync.native(configuredRepo)
 const [repository,takenAt]=process.argv.slice(2)
 if(!repository||!process.env.DATABASE_URL||!Number.isFinite(Date.parse(takenAt)))throw Error('Supply DATABASE_URL, repository and backup timestamp')

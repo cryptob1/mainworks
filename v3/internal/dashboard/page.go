@@ -84,17 +84,20 @@ func write(w http.ResponseWriter, contentType string, data []byte) {
 	w.Write(data)
 }
 
-func RegisterProject(m *http.ServeMux, mapPath, archivePath, activeRepo string) error {
+// architecturePath names an optional generated component map, reread on every request.
+func RegisterProject(m *http.ServeMux, mapPath, archivePath, architecturePath, activeRepo string) error {
 	config, err := readProduct(mapPath)
 	if err != nil {
 		return err
 	}
+	manual, links := len(config.ProductArchitecture) > 0, config.ArchitectureWorkIDs
 	body, err := config.html()
 	if err != nil {
 		return err
 	}
 	Register(m, body)
 	RegisterCases(m, archivePath, config.Repository, activeRepo)
+	RegisterArchitecture(m, architecturePath, activeRepo, manual, links)
 	return nil
 }
 

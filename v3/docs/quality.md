@@ -61,6 +61,8 @@ node --import tsx /path/to/v3/scripts/export-cases.mjs OWNER/REPO 2026-12-13T22:
 
 Review the exported titles and IDs for the dashboard audience. Set `repository` in the project feature map to the same OWNER/REPO. The dashboard withholds mismatched snapshots. Set `MW_CASE_ARCHIVE` to the absolute path of that file and restart the V3 dashboard. Repeat for each new snapshot. Omit the variable for projects without an archive.
 
+When the checkout contains `src/architecture/extract.ts` and `MW_ARCHITECTURE_MAP` names the dashboard's generated map, the same export also refreshes Product → Architecture from the bound repository's main. Its status goes to stderr so cases.json stays unchanged. Without the extractor a one-line notice on stderr says the map was left unchanged. See [Generate the component map from main](operations.md#generate-the-component-map-from-main).
+
 Open **Product → Quality**. Select **Test cases** to search the imported results. The page opens with E2E selected when repository cases are available. All cases includes registry and historical entries without definitions. Search names, IDs or categories. Failing uses the latest result. Flaky uses V2's own classification. Pass rates exclude skipped and withdrawn runs. The snapshot supplies historical summaries only. It never runs a case, approves a change or supplies V3 evidence.
 
 With the server running and MW_CASE_ARCHIVE set to the exported snapshot, run `MW_URL=http://127.0.0.1:18977 node tests/archive.cjs EXPECTED_CASE_ID` using the actual server address and Playwright. This compares every exported result with the HTTP response and exercises the filters.

@@ -116,6 +116,47 @@ The Product tabs are Features, Architecture, Quality and Releases. Quality repor
 
 Only include routes, testing notes, descriptions and media links suitable for dashboard readers. For displayed routes, use the top-level array `publicRouteValues` to allow specific tab and view identifiers, such as `["all","grid"]`. For other query parameters the path stays visible with a Query withheld label. Relative URLs resolve on the dashboard host. Use plain paths or HTTP(S) URLs without credentials, queries or fragments. Never include credentials. The map runs no commands. The standalone `mw inspect` archive retains its read-only list of feature names, routes and notes.
 
+### Generate the component map from main
+
+Projects migrated from V2 usually have no `productArchitecture`, so Product → Architecture is empty. The V2 extractor can generate the map from the bound repository's main branch instead. A configured `productArchitecture` always takes precedence and the generated file is then ignored. `featureMap`, imported archives and work links are never changed.
+
+1. Choose a private file the dashboard account can read, for example `/srv/mainworks/architecture.json`. Add `MW_ARCHITECTURE_MAP=/srv/mainworks/architecture.json` to the environment of `mw serve` and `mw operator` and restart them once.
+2. In a trusted Mainworks checkout with its dependencies installed, run the helper with `MW_PROJECT` naming the bound project file. It needs no V2 database. Migrations can instead set `MW_ARCHITECTURE_MAP` when running the [case export](quality.md#bringing-over-v2-cases).
+
+```sh
+cd /opt/mainworks
+MW_PROJECT=/srv/mainworks/project.json node --import tsx v3/scripts/export-architecture.mjs /srv/mainworks/architecture.json
+```
+
+3. Refresh automatically with a systemd timer. A run where main has not moved costs one `git rev-parse`.
+
+```ini
+# /etc/systemd/system/mw-architecture.service
+[Unit]
+Description=Refresh the Mainworks component map
+[Service]
+Type=oneshot
+User=mainworks
+WorkingDirectory=/opt/mainworks
+Environment=MW_PROJECT=/srv/mainworks/project.json
+ExecStart=/usr/bin/node --import tsx v3/scripts/export-architecture.mjs /srv/mainworks/architecture.json
+
+# /etc/systemd/system/mw-architecture.timer
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+```
+
+Enable it with `systemctl daemon-reload && systemctl enable --now mw-architecture.timer` and read results with `journalctl -u mw-architecture`.
+
+The helper resolves `refs/heads/main` in the project's `Repo` and hands that revision to the V2 `extractArchitecture`, which reads only committed Git blobs of that revision. Worktrees and uncommitted edits are ignored, and no build, hook or product script runs. The file keeps component names, their direct dependency names, the main revision, the generation time and the bound repository path for the binding check. Descriptions, evidence, file paths and every other extractor field are dropped. The dashboard publishes only names, dependencies, revision and time. A partial extraction is refused so a half-read main never replaces the map.
+
+Each run prints one JSON line. `"status":"unchanged"` means the file already describes the current main. `"status":"updated"` means a new file replaced the old one atomically. A nonzero exit keeps the previous file. The helper refuses to replace a map bound to another repository. Add `--force` to regenerate the same revision, for example after updating the extractor.
+
+The dashboard rereads the file on every Product → Architecture refresh, so a new main appears without a restart. The page labels the source as Project map or as Generated from main with the short revision and time. A missing file, a map for another project or a file the dashboard cannot read or parse shows what to do instead of an empty page. If the file exists but cannot be read, check that the dashboard account can read it (owner and mode). Empty Used by and Depends on columns and components without linked work also say how to fill them. Generated components carry no work links. To link V3 work, add `"architectureWorkIDs":{"Mail API":[42]}` to the project map and restart the dashboard.
+
 ### Reading goals and results
 
 Open Lead → Goals for active groups and the expandable list of completed and archived goals. A goal groups work by the exact saved goal text in this project. Open any item and follow its Goal link to see its siblings. Work without a goal is grouped separately.
