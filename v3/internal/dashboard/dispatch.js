@@ -6,6 +6,8 @@ function setQA(enabled){
 }
 const recordedRole=e=>e.actor==='Validator'?(e.qa_verdict?'QA agent':'QA checks'):e.actor
 const assignedRole=owner=>owner==='Validator'?stageRole.validation:owner
+// Harness and model recorded for one assignment or configured for one role. Missing values read as unknown.
+const agentSetup=a=>'Harness '+(a?.harness||'unknown')+' · Model '+(a?.model||'unknown')
 function evidenceKey(box,id){
  return (box.tagName==='LI'?'activity-':box.classList.contains('return-reason')?'reason-':'verdict-')+id
 }

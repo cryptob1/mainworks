@@ -46,6 +46,8 @@ git diff OLD_REVISION "$rev" -- v3/internal/ledger/ledger.go v3/internal/ledger/
 
 If the `schema` constant and the stored JSON fields are unchanged, the previous binary can read anything the new one writes while paused, and `rollback` is enough. Otherwise rehearse the upgrade and rollback on a copy restored from the dump (`pg_restore -d DISPOSABLE_URL FILE`) first, and roll back such an upgrade only together with that rehearsed database restore.
 
+Mainworks 3.1.6 adds a nullable `agent` column to `mw3_events` at startup. It holds the harness and model recorded for each Builder and Code Reviewer assignment. Earlier binaries do not read it, so a paused rollback from 3.1.6 needs no database restore. Values recorded by 3.1.6 stay in place, and assignments made by an earlier binary read as unknown.
+
 ## 3. Dry run
 
 Run from the transfer directory as the user that owns both units. Use the dashboard's loopback port.

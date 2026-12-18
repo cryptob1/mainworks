@@ -343,3 +343,44 @@ func TestGroupRollbackRechecksMembers(t *testing.T) {
 		t.Fatal("lost per-item history", live, rolled)
 	}
 }
+
+// Dissolving a group ends a member's Code Reviewer assignment. The requeued
+// member keeps no owner, account, harness or model from that assignment.
+func TestDissolveClearsAgentLabels(t *testing.T) {
+	s, ids, must := queuedStore(t, false, false)
+	ctx := t.Context()
+	lead, err := s.ClaimAutomatic(ctx, ids[0], time.Minute)
+	must(err)
+	members, err := s.JoinBatch(ctx, lead, time.Minute, 4)
+	if err != nil || len(members) != 1 {
+		t.Fatal(members, err)
+	}
+	pass := Result{Outcome: "passed", Base: "base", Candidate: "combined"}
+	must(s.Finish(ctx, lead, pass))
+	must(s.Finish(ctx, members[0], pass))
+	w, err := s.Preview(ctx, ids[1])
+	must(err)
+	w.Account, w.Harness, w.Model = "gold", "codex", "gpt-5"
+	review, err := s.ClaimReserved(ctx, w, time.Minute, false)
+	must(err)
+	if review.Stage != "review" || review.Harness != "codex" || review.Model != "gpt-5" {
+		t.Fatal("reviewer labels not recorded", review.Work)
+	}
+	if held, err := s.Preview(ctx, ids[1]); err != nil || held.Harness != "codex" || held.Model != "gpt-5" {
+		t.Fatal(held, err)
+	}
+	a, err := s.Claim(ctx, ids[0], time.Minute)
+	must(err)
+	must(s.Finish(ctx, a, Result{Outcome: "failed", Detail: "finding"}))
+	w, err = s.Preview(ctx, ids[1])
+	if err != nil || w.Stage != "queued" || w.Group != "" || w.Owner != "" || w.Account != "" || w.Harness != "" || w.Model != "" {
+		t.Fatal("requeued member kept assignment labels", w, err)
+	}
+	pub, _, err := s.Dashboard(ctx, false, "")
+	must(err)
+	for _, item := range pub.Work {
+		if item.ID == ids[1] && (item.Harness != "" || item.Model != "") {
+			t.Fatal("dashboard shows stale labels", item)
+		}
+	}
+}

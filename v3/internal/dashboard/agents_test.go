@@ -115,10 +115,12 @@ func TestAgentRows(t *testing.T) {
 	drained.Exhausted = true
 	refused := health("available", 2, fresh)
 	refused.Ineligible = true
+	busy := health("available", 1, fresh)
+	busy.Setup = map[string]AgentSetup{"Builder": {Harness: "claude-code", Model: "opus"}, "Code Reviewer": {Harness: "codex", Model: "/srv/logins/check"}}
 	snap := AgentSnapshot{Registry: true, HealthOK: true, Agents: []AgentInput{
 		{Alias: "blue", Roles: []string{"Builder"}, Health: health("exhausted", 1, fresh)},
 		{Alias: "teal", Roles: []string{"Code Reviewer"}, Health: drained},
-		{Alias: "green", Roles: []string{"Builder", "Code Reviewer"}, Health: health("available", 1, fresh), Active: []int64{9}},
+		{Alias: "green", Roles: []string{"Builder", "Code Reviewer"}, Health: busy, Active: []int64{9}},
 		{Alias: "gold", Roles: []string{"Code Reviewer"}, Health: health("available", 2, stale)},
 		{Alias: "ops@example.com", Roles: []string{"Builder", "Owner"}},
 		{Alias: "rose", Roles: []string{"Builder"}, Health: health("disabled", 1, fresh)},
@@ -155,11 +157,20 @@ func TestAgentRows(t *testing.T) {
 	if r := rows[9]; r.Reason != "Not eligible for its role on this Coordinator" || r.Slots == nil || len(r.Active) != 0 {
 		t.Fatal("ineligible", r)
 	}
+	if r := rows[2]; !reflect.DeepEqual(r.Setup, []RoleSetup{{"Builder", "claude-code", "opus"}, {"Code Reviewer", "codex", ""}}) {
+		t.Fatal("setup per role", r.Setup)
+	}
+	if r := rows[4]; !reflect.DeepEqual(r.Setup, []RoleSetup{{Role: "Builder"}}) {
+		t.Fatal("missing setup must read as unknown", r.Setup)
+	}
 	snap.HealthOK = false
 	for _, r := range AgentRows(snap, now) {
 		if r.Status != "Unknown" || r.Reason != "Health registry unreadable" {
 			t.Fatal("unreadable registry", r)
 		}
+	}
+	if r := AgentRows(snap, now)[2]; r.Setup[0].Harness != "" || r.Setup[1].Model != "" {
+		t.Fatal("unreadable registry kept setup", r.Setup)
 	}
 	snap.Registry, snap.HealthOK = false, true
 	if r := AgentRows(snap, now)[0]; r.Status != "Unknown" || r.Reason != "No shared registry configured" {
@@ -193,7 +204,7 @@ func TestAgentListAPI(t *testing.T) {
 		t.Fatal(got)
 	}
 	row, _ := rows[0].(map[string]any)
-	allowed := map[string]bool{"alias": true, "roles": true, "status": true, "reason": true, "slots": true, "occupied": true, "active": true, "valid_until": true}
+	allowed := map[string]bool{"alias": true, "roles": true, "status": true, "reason": true, "slots": true, "occupied": true, "active": true, "valid_until": true, "setup": true}
 	for key := range row {
 		if !allowed[key] {
 			t.Fatal("unexpected field", key)

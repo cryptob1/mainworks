@@ -31,10 +31,12 @@ func TestAgentSnapshot(t *testing.T) {
 	}
 	accounts := map[string]runner.Account{
 		"blue":          {Host: host, Roles: []string{"worker"}, State: "exhausted", Slots: 1, DailyCents: 777777, MaxCents: 555555, ValidUntil: fresh},
-		"green":         {Host: host, Roles: []string{"worker", "reviewer"}, State: "available", Slots: 1, ValidUntil: fresh},
+		"green": {Host: host, Roles: []string{"worker", "reviewer"}, State: "available", Slots: 1, ValidUntil: fresh,
+			Agents: map[string]runner.AgentSetup{"worker": {Harness: "claude-code", Model: "opus"}, "reviewer": {Harness: "codex", Model: "gpt-5"}}},
 		"gold":          {Host: host, Roles: []string{"reviewer"}, State: "available", Slots: 2, ValidUntil: now.Add(-time.Minute)},
 		"teal":          {Host: host, Roles: []string{"reviewer"}, State: "available", Slots: 2, Remaining: &zero, ValidUntil: fresh},
-		"rose":          {Host: "secret-host", Roles: []string{"worker"}, State: "available", Slots: 1, ValidUntil: fresh},
+		"rose": {Host: "secret-host", Roles: []string{"worker"}, State: "available", Slots: 1, ValidUntil: fresh,
+			Agents: map[string]runner.AgentSetup{"worker": {Harness: "claude-code", Model: "sk-ant-api03-AbCdEf0123456789AbCdEf0123"}}},
 		"plum":          {Host: host, Roles: []string{"reviewer"}, State: "available", Slots: 1, ValidUntil: fresh},
 		"other-project": {Host: "secret-host", State: "available", Slots: 3, ValidUntil: fresh},
 	}
@@ -62,7 +64,7 @@ func TestAgentSnapshot(t *testing.T) {
 	rec := httptest.NewRecorder()
 	m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/agents", nil))
 	body := rec.Body.String()
-	for _, private := range []string{"secret-host", "alice", "example", "777777", "555555", "other-project", "private-status", "cents", "remaining", "host", "worker"} {
+	for _, private := range []string{"secret-host", "alice", "example", "777777", "555555", "other-project", "private-status", "cents", "remaining", "host", "worker", "sk-ant"} {
 		if strings.Contains(body, private) {
 			t.Fatal("leaked", private, body)
 		}
@@ -71,6 +73,7 @@ func TestAgentSnapshot(t *testing.T) {
 		Agents []struct {
 			Alias, Status, Reason string
 			Active                []int64
+			Setup                 []struct{ Role, Harness, Model string }
 		}
 	}
 	if err = json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -88,6 +91,12 @@ func TestAgentSnapshot(t *testing.T) {
 	if got.Agents[5].Reason != "Health record expired" || got.Agents[3].Reason != "Not eligible for its role on this Coordinator" || got.Agents[4].Reason != got.Agents[3].Reason ||
 		!slices.Equal(got.Agents[1].Active, []int64{7}) || len(got.Agents[0].Active) != 0 {
 		t.Fatal(body)
+	}
+	type setup = struct{ Role, Harness, Model string }
+	if !slices.Equal(got.Agents[1].Setup, []setup{{"Builder", "claude-code", "opus"}, {"Code Reviewer", "codex", "gpt-5"}}) ||
+		!slices.Equal(got.Agents[3].Setup, []setup{{"Builder", "claude-code", ""}}) ||
+		!slices.Equal(got.Agents[2].Setup, []setup{{"Builder", "", ""}}) {
+		t.Fatal("harness and model labels", body)
 	}
 
 	// An unreadable registry fails mw agents but leaves the tab with Unknown rows.

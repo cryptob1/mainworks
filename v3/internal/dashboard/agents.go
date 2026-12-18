@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"mainworks.local/v3/internal/ledger"
 )
 
 // Agents is the public summary behind the shared header. Counts describe the
@@ -76,7 +78,13 @@ type AgentHealth struct {
 	Exhausted  bool
 	Ineligible bool
 	ValidUntil time.Time
+
+	// Harness and model labels per configured role, keyed Builder or Code Reviewer.
+	Setup map[string]AgentSetup
 }
+
+// AgentSetup is the registry's harness and model for one role.
+type AgentSetup struct{ Harness, Model string }
 
 // AgentInput is one configured alias from the mw agents aggregation.
 type AgentInput struct {
@@ -104,6 +112,16 @@ type AgentRow struct {
 	Occupied   int        `json:"occupied"`
 	Active     []int64    `json:"active"`
 	ValidUntil *time.Time `json:"valid_until,omitempty"`
+
+	// Setup lists the harness and model per role. Empty means unknown.
+	Setup []RoleSetup `json:"setup"`
+}
+
+// RoleSetup is one role's public harness and model labels.
+type RoleSetup struct {
+	Role    string `json:"role"`
+	Harness string `json:"harness"`
+	Model   string `json:"model"`
 }
 
 // Short plain aliases only. Emails, hosts, paths and tokens fail this test.
@@ -140,6 +158,14 @@ func AgentRows(snap AgentSnapshot, now time.Time) []AgentRow {
 		h := a.Health
 		if !snap.Registry || !snap.HealthOK {
 			h = nil
+		}
+		row.Setup = []RoleSetup{}
+		for _, role := range row.Roles {
+			s := RoleSetup{Role: role}
+			if h != nil {
+				s.Harness, s.Model = ledger.AgentLabel(h.Setup[role].Harness), ledger.AgentLabel(h.Setup[role].Model)
+			}
+			row.Setup = append(row.Setup, s)
 		}
 		switch {
 		case h == nil:

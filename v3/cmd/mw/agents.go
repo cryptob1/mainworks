@@ -22,19 +22,26 @@ func agentSnapshot(p runner.Project, work []ledger.Work, now time.Time) dashboar
 		in := dashboard.AgentInput{Alias: name, Roles: entry.Roles, Active: entry.Active}
 		if a := entry.Health; a != nil {
 			in.Health = &dashboard.AgentHealth{State: a.State, Slots: a.Slots, Exhausted: a.Remaining != nil && *a.Remaining <= 0,
-				Ineligible: !admitted(*a, entry.Roles, host), ValidUntil: a.ValidUntil}
+				Ineligible: !admitted(*a, entry.Roles, host), ValidUntil: a.ValidUntil, Setup: map[string]dashboard.AgentSetup{}}
+			for role, key := range registryRoles {
+				harness, model := a.Setup(key)
+				in.Health.Setup[role] = dashboard.AgentSetup{Harness: harness, Model: model}
+			}
 		}
 		snap.Agents = append(snap.Agents, in)
 	}
 	return snap
 }
 
+// registryRoles maps dashboard role names to registry roles.
+var registryRoles = map[string]string{"Builder": "worker", "Code Reviewer": "reviewer"}
+
 // admitted applies the dispatch checks that do not depend on freshness:
 // some configured role must be allowed by the record on this Coordinator
 // within a valid budget.
 func admitted(a runner.Account, roles []string, host string) bool {
 	for _, role := range roles {
-		if a.Admits(map[string]string{"Builder": "worker", "Code Reviewer": "reviewer"}[role], host) {
+		if a.Admits(registryRoles[role], host) {
 			return true
 		}
 	}

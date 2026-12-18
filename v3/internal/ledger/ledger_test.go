@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -183,4 +184,107 @@ func TestDashboardRevalidation(t *testing.T) {
 	if err = s.Pause(ctx, true); err != nil || !changed().Paused {
 		t.Fatal("pause invisible", err)
 	}
+}
+
+func TestAgentLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		"claude-code": "claude-code", "gpt-5.1": "gpt-5.1", "opus_4": "opus_4",
+		"": "", "/srv/logins/build": "", "https://x.example/y": "", "ops@example.com": "",
+		"sk-ant-api03-AbCdEf0123456789AbCdEf0123": "", "3f9a1c22d4e5b6a7c8d9": "", "a..b": "",
+		"two words": "", strings.Repeat("m", 49): "", "-lead": "",
+	} {
+		if got := AgentLabel(in); got != want {
+			t.Errorf("AgentLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Each Builder and Code Reviewer assignment keeps the harness and model
+// selected at that moment, including retries. Unknown stays unknown.
+func TestAgentRecordPerAssignment(t *testing.T) {
+	url := os.Getenv("MW_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires disposable database")
+	}
+	ctx := t.Context()
+	s, err := Open(ctx, url, rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	w, err := s.Create(ctx, "agents", "record each assignment", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(account, harness, model string) Assignment {
+		t.Helper()
+		current, err := s.Preview(ctx, w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current.Account, current.Harness, current.Model = account, harness, model
+		a, err := s.ClaimReserved(ctx, current, time.Minute, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := claim("blue", "claude-code", "opus")
+	if a.Harness != "claude-code" || a.Model != "opus" {
+		t.Fatal(a.Work)
+	}
+	if err = s.Finish(ctx, a, Result{Outcome: "retry"}); err != nil {
+		t.Fatal(err)
+	}
+	if cur, err := s.Preview(ctx, w.ID); err != nil || cur.Harness != "" || cur.Model != "" {
+		t.Fatal(cur, err)
+	}
+	// The retry uses another account whose model label is not a plain identifier.
+	a = claim("green", "codex", "/srv/logins/green")
+	if err = s.Finish(ctx, a, Result{Outcome: "passed", Base: "base", Head: "head"}); err != nil {
+		t.Fatal(err)
+	}
+	// Roles without an account pool record nothing.
+	a = claim("", "claude-code", "opus")
+	if a.Stage != "verifying" || a.Harness != "" || a.Model != "" {
+		t.Fatal(a.Work)
+	}
+	if err = s.Finish(ctx, a, Result{Outcome: "passed", Base: "base", Candidate: "candidate"}); err != nil {
+		t.Fatal(err)
+	}
+	a = claim("gold", "codex", "gpt-5")
+	if a.Stage != "review" {
+		t.Fatal(a.Work)
+	}
+	if err = s.Finish(ctx, a, Result{Outcome: "passed"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(events []Event) {
+		t.Helper()
+		var got []string
+		for _, e := range events {
+			if e.WorkID != w.ID || (e.Action != "assigned" && e.Action != "recovered") {
+				continue
+			}
+			rec := "unknown"
+			if e.Agent != nil {
+				rec = e.Agent.Harness + "/" + e.Agent.Model
+			}
+			got = append(got, e.Actor+" "+rec)
+		}
+		want := []string{"Builder claude-code/opus", "Builder codex/", "Test Runner unknown", "Code Reviewer codex/gpt-5"}
+		if !slices.Equal(got, want) {
+			t.Fatal(got)
+		}
+	}
+	st, err := s.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(st.Events)
+	pub, _, err := s.Dashboard(ctx, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(pub.Events)
 }

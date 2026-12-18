@@ -305,6 +305,23 @@ const assert = require('node:assert/strict')
     assert.equal(await verdictBox.getByText('Watch recording ↗').count(),2)
     assert.equal(await page.locator('#detail li a[href="/api/qa/77/interactive-run.webm"]').count(),1)
     await page.unroute('**/api/state',qaState)
+    // Activity shows the harness and model recorded for each Builder and Code Reviewer assignment.
+    const agentWork={id:31,title:'Recorded agents',stage:'validation',updated_at:new Date().toISOString()}
+    const agentEvents=[
+     {id:80,work_id:31,actor:'Builder',action:'assigned',stage:'building',at:'2026-12-14T10:00:00Z',agent:{harness:'claude-code',model:'opus'}},
+     {id:81,work_id:31,actor:'Builder',action:'retry',stage:'rework',at:'2026-12-14T10:05:00Z'},
+     {id:82,work_id:31,actor:'Builder',action:'recovered',stage:'building',at:'2026-12-14T10:06:00Z'},
+     {id:83,work_id:31,actor:'Code Reviewer',action:'assigned',stage:'review',at:'2026-12-14T10:10:00Z',agent:{harness:'codex',model:'gpt-5'}}]
+    const agentState=r=>r.fulfill({json:{work:[agentWork],events:agentEvents}})
+    await page.route('**/api/state',agentState)
+    await page.goto(new URL('/factory?work=31#detail',process.env.MW_URL).href)
+    await page.locator('#detail summary',{hasText:'Activity'}).click()
+    assert.deepEqual(await page.locator('#detail li .agent-setup').allTextContents(),['Harness codex · Model gpt-5','Harness unknown · Model unknown','Harness claude-code · Model opus'])
+    for(const width of [320,1440]){
+     await page.setViewportSize({width,height:850})
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'activity overflow at '+width)
+    }
+    await page.unroute('**/api/state',agentState)
     await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:5,title:'Blocker',stage:'verifying'},{id:6,title:'Waiting',stage:'queued'}],queue:[{work_id:6,reason:'lane',blocker:5,blocker_stage:'verifying'}],events:[]}}))
     await page.goto(new URL('/factory?work=6',process.env.MW_URL).href)
     await page.locator('#detail .prompt').getByText(/Waiting for #5 · Testing/).waitFor()
@@ -336,8 +353,8 @@ const assert = require('node:assert/strict')
     // Agents tab: the header link opens it. Rows show exhausted, busy and stale health in words.
     const at=minutes=>new Date(Date.now()+minutes*60000).toISOString()
     const roster={checked_at:at(0),registry:true,health_readable:true,agents:[
-     {alias:'blue',roles:['Builder'],status:'Exhausted',reason:'Credit used up. Waiting for a fresh observation.',slots:1,occupied:0,active:[],valid_until:at(60)},
-     {alias:'green',roles:['Builder','Code Reviewer'],status:'Busy',reason:'Every slot in use by this project',slots:1,occupied:1,active:[7],valid_until:at(60)},
+     {alias:'blue',roles:['Builder'],status:'Exhausted',reason:'Credit used up. Waiting for a fresh observation.',slots:1,occupied:0,active:[],valid_until:at(60),setup:[{role:'Builder',harness:'',model:''}]},
+     {alias:'green',roles:['Builder','Code Reviewer'],status:'Busy',reason:'Every slot in use by this project',slots:1,occupied:1,active:[7],valid_until:at(60),setup:[{role:'Builder',harness:'claude-code',model:'opus'},{role:'Code Reviewer',harness:'codex',model:'gpt-5'}]},
      {alias:'gold',roles:['Code Reviewer'],status:'Unknown',reason:'Health record expired',occupied:0,active:[],valid_until:at(-10)},
      {alias:'Agent 4',roles:['Builder'],status:'Unknown',reason:'No health record',occupied:0,active:[]}]}
     let agentCalls=0
@@ -358,6 +375,8 @@ const assert = require('node:assert/strict')
      assert.match(await rows.nth(0).textContent(),/blue.*Builder.*Exhausted.*Credit used up.*0 of 1 slots occupied.*No active work.*Health valid for/)
      assert.equal(await rows.nth(1).getByRole('link',{name:'#7'}).getAttribute('href'),'/factory?work=7#detail')
      assert.match(await rows.nth(1).textContent(),/Busy.*1 of 1 slots occupied/)
+     assert.deepEqual(await rows.nth(1).locator('.agent-setup').allTextContents(),['Builder · Harness claude-code · Model opus','Code Reviewer · Harness codex · Model gpt-5'])
+     assert.deepEqual(await rows.nth(0).locator('.agent-setup').allTextContents(),['Builder · Harness unknown · Model unknown'])
      assert.match(await rows.nth(2).textContent(),/gold.*Unknown.*Health record expired.*capacity unknown.*Health expired \d+ min ago/)
      assert.match(await rows.nth(3).textContent(),/Agent 4.*Unknown.*No health observation/)
      assert.equal(await page.locator('#agent-summary').textContent(),'4 configured · 1 Exhausted · 1 Busy · 2 Unknown')

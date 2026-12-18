@@ -267,3 +267,27 @@ func TestReviewerNeedsBuilderIdentity(t *testing.T) {
 		t.Fatal("review-only alias pool")
 	}
 }
+
+// Harness and model come from trusted per-role registry metadata. An
+// account can use different models per role. Unsafe values read as unknown.
+func TestAgentSetup(t *testing.T) {
+	var a Account
+	raw := `{"roles":["worker","reviewer"],"agents":{"worker":{"harness":"claude-code","model":"opus"},"reviewer":{"harness":"codex","model":"/srv/logins/check"}}}`
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ stage, harness, model string }{
+		{"ready", "claude-code", "opus"},
+		{"rework", "claude-code", "opus"},
+		{"review", "codex", ""},
+		{"queued", "", ""},
+		{"approved", "", ""},
+	} {
+		if h, m := a.Setup(stageRole(c.stage)); h != c.harness || m != c.model {
+			t.Errorf("%s: got %q %q", c.stage, h, m)
+		}
+	}
+	if h, m := (Account{}).Setup("worker"); h != "" || m != "" {
+		t.Fatal("older registry without metadata must stay unknown")
+	}
+}

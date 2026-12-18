@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ type Work struct {
 	Repairs      int      `json:"repairs,omitempty"`
 	Recheck      bool     `json:"recheck,omitempty"`
 	Account      string   `json:"account,omitempty"`
+	Harness      string   `json:"harness,omitempty"`
+	Model        string   `json:"model,omitempty"`
 	Builders     []string `json:"builders,omitempty"`
 	Waiting      string   `json:"waiting,omitempty"`
 	Attention    string   `json:"attention,omitempty"`
@@ -82,6 +85,43 @@ type Event struct {
 	Action      string    `json:"action"`
 	Stage       string    `json:"stage"`
 	Detail      string    `json:"detail"`
+
+	// Harness and model selected for a Builder or Code Reviewer assignment.
+	Agent *AgentRecord `json:"agent,omitempty"`
+}
+
+// AgentRecord is recorded once per assignment from trusted operator
+// registry metadata. Empty means unknown. It never holds credentials, hosts
+// or paths, and later configuration never rewrites it.
+type AgentRecord struct {
+	Harness string `json:"harness,omitempty"`
+	Model   string `json:"model,omitempty"`
+}
+
+var (
+	agentLabel  = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,46}[A-Za-z0-9])?$`)
+	opaqueAgent = regexp.MustCompile(`^(?:[0-9a-fA-F]{16,}|[A-Za-z0-9_-]{32,})$`)
+)
+
+// AgentLabel returns s when it is a short plain identifier such as
+// claude-code or gpt-5.1. Paths, URLs, emails, tokens and anything else
+// become empty, which reads as unknown.
+func AgentLabel(s string) string {
+	if agentLabel.MatchString(s) && !opaqueAgent.MatchString(s) && !strings.Contains(s, "..") {
+		return s
+	}
+	return ""
+}
+
+func (r *AgentRecord) clean() *AgentRecord {
+	if r == nil {
+		return nil
+	}
+	c := AgentRecord{Harness: AgentLabel(r.Harness), Model: AgentLabel(r.Model)}
+	if c == (AgentRecord{}) {
+		return nil
+	}
+	return &c
 }
 type State struct {
 	QAEnabled bool          `json:"qa_enabled"`
@@ -171,7 +211,12 @@ CREATE TABLE IF NOT EXISTS mw3_events (
  at timestamptz NOT NULL, actor text NOT NULL, action text NOT NULL, stage text NOT NULL,
  detail text NOT NULL, epoch bigint NOT NULL, principal text, result jsonb,
  UNIQUE(work_id,epoch,action)
-);`
+);
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='mw3_events' AND column_name='agent') THEN
+  ALTER TABLE mw3_events ADD COLUMN agent jsonb;
+ END IF;
+END $$;`
 
 func Open(ctx context.Context, url, project string) (*Store, error) {
 	if url == "" || project == "" {
@@ -308,6 +353,11 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			a.reservedStage = a.Stage
 			a.Machine = selected.Machine
 			a.Account = selected.Account
+			// Keep only bounded labels selected with this Builder or reviewer slot.
+			a.Harness, a.Model = AgentLabel(selected.Harness), AgentLabel(selected.Model)
+			if a.Account == "" || (step.active != "building" && step.active != "review") {
+				a.Harness, a.Model = "", ""
+			}
 			if a.Account != "" {
 				if step.active == "review" && slices.Contains(a.Builders, a.Account) {
 					return ErrBusy
@@ -321,6 +371,7 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		a.Waiting = ""
 		if selected == nil {
 			a.Machine = ""
+			a.Harness, a.Model = "", ""
 		}
 		// A combined run that lost its process recovers as individual runs.
 		// The other members lose the shared candidate, without blame.
@@ -397,7 +448,14 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		if a.Account != "" {
 			detail += " · Reserved alias " + a.Account
 		}
-		return s.save(ctx, tx, a.Work, a.Owner, action, detail, a.principal, nil)
+		if err = s.save(ctx, tx, a.Work, a.Owner, action, detail, a.principal, nil); err != nil {
+			return err
+		}
+		// One durable record per assignment, including retries and recoveries.
+		if a.Harness != "" || a.Model != "" {
+			_, err = tx.Exec(ctx, "UPDATE mw3_events SET agent=$4 WHERE work_id=$1 AND epoch=$2 AND action=$3", a.ID, a.Epoch, action, AgentRecord{Harness: a.Harness, Model: a.Model})
+		}
+		return err
 	})
 	if err == nil && a.Waiting != "" {
 		return Assignment{}, fmt.Errorf("%w: %s", ErrBusy, a.Waiting)
@@ -450,6 +508,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			return ErrStale
 		}
 		w.Owner, w.Reason, w.Account, w.Machine = "", r.Detail, "", ""
+		w.Harness, w.Model = "", ""
 		if r.Outcome != "waiting" && r.Outcome != "isolate" {
 			w.record(r.Outcome)
 		}
@@ -604,7 +663,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT stamp FROM mw3_changes WHERE project=$1),'initial')", s.project).Scan(&stamp); err != nil {
 				return err
 			}
-			tag = fmt.Sprintf(`"summary-10-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
+			tag = fmt.Sprintf(`"summary-11-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
 			if known == tag {
 				return nil
 			}
@@ -641,7 +700,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		// Failure output is read only to derive a fixed diagnosis. Shared views drop it below.
 		events := `SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry') THEN '' ELSE detail END,
  CASE WHEN e.actor='Validator' AND e.action='passed' AND e.stage IN ('approved','live') THEN e.result->'evidence' END,
- coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb),e.result->'qa_interactive'
+ coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb),e.result->'qa_interactive',e.agent
  FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id WHERE w.project=$1 ORDER BY e.id`
 		if compact {
 			// The overview needs only the latest activity and the last verdict on each open item.
@@ -652,7 +711,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
  SELECT id FROM recent UNION
  SELECT (SELECT id FROM mw3_events WHERE work_id=w.id ORDER BY epoch DESC,id DESC LIMIT 1)
  FROM mw3_work w WHERE project=$1 AND body->>'stage'<>'live')
- SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb
+ SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb,e.agent
  FROM wanted JOIN mw3_events e USING(id) ORDER BY e.id`
 		}
 		rows, err = tx.Query(ctx, events, s.project, shared)
@@ -662,9 +721,10 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		defer rows.Close()
 		for rows.Next() {
 			var e Event
-			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive); err != nil {
+			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive, &e.Agent); err != nil {
 				return err
 			}
+			e.Agent = e.Agent.clean()
 			// Only fixed wording and a validated count reach the dashboard.
 			// The CLI audit trail keeps its raw output and fields unchanged.
 			if shared {

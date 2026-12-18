@@ -142,7 +142,7 @@ func (s *Store) groupAt(ctx context.Context, tx pgx.Tx, w Work, stage string) ([
 // moveGroup updates other members and records their own history.
 func (s *Store) moveGroup(ctx context.Context, tx pgx.Tx, w Work, members []Work, change func(*Work), actor, action, detail string, r *Result) error {
 	for _, m := range members {
-		m.Owner, m.Account, m.Machine, m.Waiting, m.RetryAt = "", "", "", "", nil
+		m.Owner, m.Account, m.Machine, m.Harness, m.Model, m.Waiting, m.RetryAt = "", "", "", "", "", "", nil
 		change(&m)
 		m.Epoch++
 		m.Updated = w.Updated

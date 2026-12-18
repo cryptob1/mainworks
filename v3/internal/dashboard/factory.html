@@ -165,6 +165,7 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 .agent-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1fr);gap:6px 20px;align-items:start}
 .agent-name b{display:block;font:600 16px/1.4 var(--mono);overflow-wrap:anywhere}
 .agent-name .meta,.agent-status .meta,.agent-load span{display:block}
+.agent-name .agent-setup{font-size:13px;overflow-wrap:anywhere}
 .agent-status b{font:600 15px/1.4 var(--mono)}
 .agent-status .mark{display:inline-block;width:1.5em;font:600 15px/1.4 var(--mono)}
 .agent-row[data-status=exhausted] :is(.mark,.agent-status b){color:var(--b)}
@@ -526,6 +527,7 @@ function showDetails(w, history) {
   for (const e of history.slice().reverse()) {
     const li=el('li');
     li.append(el('b',returned(e)?'Returned for rework':e.action||e.stage),el('div',date(e.at)+' · '+recordedRole(e)+' · '+label(e.stage),'meta'));
+    if(['Builder','Code Reviewer'].includes(e.actor)&&['assigned','recovered'].includes(e.action))li.append(el('div',agentSetup(e.agent),'meta agent-setup'))
     if(explanation(e))li.append(el('p',explanation(e)))
     if(e.actor==='Validator'||e.screenshot)observations(li,e)
     evidenceLink(li,e)
@@ -911,6 +913,7 @@ function agentRow(a,now){
  row.dataset.status=String(a.status).toLowerCase()
  const name=el('div',null,'agent-name')
  name.append(el('b',a.alias),el('span',(a.roles||[]).join(' · ')||'No role','meta'))
+ for(const s of a.setup||[])name.append(el('span',s.role+' · '+agentSetup(s),'meta agent-setup'))
  const status=el('div',null,'agent-status'),mark=el('span',agentMarks[a.status]||'?','mark')
  mark.setAttribute('aria-hidden','true')
  status.append(mark,el('b',a.status),el('span',a.reason,'meta'))

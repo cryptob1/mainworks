@@ -301,8 +301,11 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 		if e != nil {
 			return ledger.Result{}, e
 		}
+		// Record what this reservation selects, never an earlier assignment's labels.
+		w.Harness, w.Model = "", ""
 		if slot != nil {
 			defer slot.Close()
+			w.Harness, w.Model = slot.snapshot.Setup(stageRole(w.Stage))
 		}
 		a, err = s.ClaimReserved(ctx, w, ttl, automatic)
 	} else if automatic {
@@ -537,6 +540,13 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 	if a.Account != "" {
 		cmd.Env = append(cmd.Env, "MW_ACCOUNT="+a.Account)
 
+	}
+	// The launcher must honor the harness and model recorded for this assignment.
+	if a.Harness != "" {
+		cmd.Env = append(cmd.Env, "MW_HARNESS="+a.Harness)
+	}
+	if a.Model != "" {
+		cmd.Env = append(cmd.Env, "MW_MODEL="+a.Model)
 	}
 	var out logBuffer
 	cmd.Stdout = &out

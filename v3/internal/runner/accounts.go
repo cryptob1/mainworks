@@ -24,6 +24,35 @@ type Account struct {
 	State      string    `json:"state"`
 	Slots      int       `json:"slots"`
 	ValidUntil time.Time `json:"valid_until"`
+
+	// Trusted operator metadata per registry role ("worker" or "reviewer").
+	// One account can build with one model and review with another.
+	Agents map[string]AgentSetup `json:"agents,omitempty"`
+}
+
+// AgentSetup names the harness and model an account uses for one role.
+// Only bounded plain identifiers are ever recorded or shown.
+type AgentSetup struct {
+	Harness string `json:"harness,omitempty"`
+	Model   string `json:"model,omitempty"`
+}
+
+// Setup returns the labels recorded for role. Missing or unsafe values are
+// empty, which reads as unknown.
+func (a Account) Setup(role string) (harness, model string) {
+	s := a.Agents[role]
+	return ledger.AgentLabel(s.Harness), ledger.AgentLabel(s.Model)
+}
+
+// stageRole maps a work stage to the registry role that dispatch reserves.
+func stageRole(stage string) string {
+	switch ledger.ActiveStage(stage) {
+	case "building":
+		return "worker"
+	case "review":
+		return "reviewer"
+	}
+	return ""
 }
 
 func (p Project) Accounts() (map[string]Account, error) {
