@@ -1,6 +1,7 @@
 package diagnose
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -100,5 +101,90 @@ func TestParsePlaywright(t *testing.T) {
 	f := Parse("", validatorHeader+"Required check invoice-access\n  ✘  1 [chromium] › tests/invoice.spec.ts:12:5 › Alice sees Paid (5.0s)\nError: Timed out 5000ms waiting for expect(locator).toHaveText(expected)\nExpected string: 'Paid'\nReceived string: 'Draft'\n")
 	if f.Kind != Browser || f.Role != "Validator" || f.Check != "invoice-access" || f.Test != "[chromium] › tests/invoice.spec.ts:12:5 › Alice sees Paid" || f.Location != "tests/invoice.spec.ts:12:5" || f.Expected != "'Paid'" || f.Actual != "'Draft'" {
 		t.Fatalf("%+v", f)
+	}
+}
+
+func TestPassedTests(t *testing.T) {
+	tap := "TAP version 13\n# Subtest: invoice\nok 1 - invoice\n  ---\n  duration_ms: 1.2\n  ...\n1..1\n# tests 3\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 12.5\n"
+	for _, c := range []struct {
+		name, output string
+		want         int
+	}{
+		{"tap", runnerHeader + tap, 3},
+		{"spec", "✔ invoice (1ms)\nℹ tests 4\nℹ suites 1\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\n", 4},
+		{"database lines", "# tests 5\n# pass 5\n# fail 0", 5},
+		{"windows line ends", "# tests 2\r\n# pass 2\r\n# fail 0\r\n", 2},
+		{"skipped tests", "# tests 5\n# pass 4\n# fail 0\n# skipped 1\n", 4},
+		{"two summaries", tap + tap, 0},
+		{"failures", "# tests 3\n# pass 2\n# fail 1\n", 0},
+		{"more passes than tests", "# tests 2\n# pass 3\n# fail 0\n", 0},
+		{"no passes", "# tests 0\n# pass 0\n# fail 0\n", 0},
+		{"missing fail", "# tests 3\n# pass 3\n", 0},
+		{"indented", "  # tests 3\n  # pass 3\n  # fail 0\n", 0},
+		{"too large", "# tests 1234567\n# pass 1234567\n# fail 0\n", 0},
+		{"go test", "ok  \tmainworks/invoice\t0.01s\nPASS\n", 0},
+		{"empty", "", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := PassedTests(c.output); got != c.want {
+				t.Fatalf("got %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// A Playwright run and a focused rerun, then numbered full suite shards, as in a real Test Runner log.
+func shardedLog(counts []int, mark func(int) string) string {
+	var b strings.Builder
+	b.WriteString("Running 2 tests using 1 worker\n  2 passed (4.6s)\nℹ tests 6\nℹ suites 1\nℹ pass 6\nℹ fail 0\n")
+	for i, n := range counts {
+		fmt.Fprintf(&b, "%s\n✔ case (1ms)\nℹ tests %d\nℹ suites 0\nℹ pass %d\nℹ fail 0\nℹ cancelled 0\nℹ duration_ms 812\n", mark(i), n, n)
+	}
+	return b.String()
+}
+
+func TestPassedTestsShards(t *testing.T) {
+	counts := []int{123, 77, 98, 68, 63, 43, 62, 80}
+	shard := func(i int) string { return fmt.Sprintf("Full suite shard %d/8 (exit 0)", i+1) }
+	full := shardedLog(counts, shard)
+	var kept []string
+	for _, line := range strings.Split(full, "\n") {
+		if shardMark.MatchString(line) || nodeTotal.MatchString(line) {
+			kept = append(kept, line)
+		}
+	}
+	// The lines the database keeps for a passing Test Runner run: the shard
+	// markers plus the Node tests/pass/fail totals, nothing else.
+	reduced := shardedLog(counts, shard)
+	var keptShards []string
+	for _, line := range strings.Split(reduced, "\n") {
+		if shardMark.MatchString(line) || nodeTotal.MatchString(line) {
+			keptShards = append(keptShards, line)
+		}
+	}
+	for _, c := range []struct {
+		name, output string
+		want         int
+	}{
+		{"complete", full, 614},
+		{"database lines", strings.Join(kept, "\n"), 614},
+		{"reduced lines", strings.Join(keptShards, "\n"), 614},
+		{"windows line ends", strings.ReplaceAll(full, "\n", "\r\n"), 614},
+		{"focused rerun before the shards", full, 614},
+		{"identical repeated totals after the last shard", full + "ℹ tests 80\nℹ pass 80\nℹ fail 0\n", 614},
+		{"rerun between marker and summary", strings.Replace(full, "shard 1/8 (exit 0)\n", "shard 1/8 (exit 0)\nℹ tests 6\nℹ pass 6\nℹ fail 0\n", 1), 0},
+		{"rerun after the last shard", full + "ℹ tests 6\nℹ pass 6\nℹ fail 0\n", 0},
+		{"missing shard", shardedLog(counts[:7], shard), 0},
+		{"repeated shard", shardedLog(counts, func(i int) string { return fmt.Sprintf("Full suite shard %d/8 (exit 0)", max(i, 1)) }), 0},
+		{"mixed shard totals", strings.Replace(full, "shard 3/8", "shard 3/9", 1), 0},
+		{"shard exited non-zero", strings.Replace(full, "shard 3/8 (exit 0)", "shard 3/8 (exit 1)", 1), 0},
+		{"failing test", strings.Replace(full, "ℹ pass 63\nℹ fail 0", "ℹ pass 61\nℹ fail 2", 1), 0},
+		{"missing summary", strings.Replace(full, "ℹ tests 43\n", "", 1), 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := PassedTests(c.output); got != c.want {
+				t.Fatalf("got %d, want %d", got, c.want)
+			}
+		})
 	}
 }

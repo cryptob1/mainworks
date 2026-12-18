@@ -72,6 +72,7 @@ type QARecord struct {
 type Event struct {
 	QARecord
 	Summary     string    `json:"summary,omitempty"`
+	Tests       int       `json:"tests,omitempty"`
 	Screenshot  string    `json:"screenshot,omitempty"`
 	Observed    string    `json:"observed_revision,omitempty"`
 	Environment string    `json:"environment,omitempty"`
@@ -85,6 +86,11 @@ type Event struct {
 	Action      string    `json:"action"`
 	Stage       string    `json:"stage"`
 	Detail      string    `json:"detail"`
+
+	// PrivateQA marks an event whose recorded QA verdicts were withheld by the
+	// privacy policy. The dashboard uses it to say what is known without
+	// claiming a browser walkthrough never happened.
+	PrivateQA bool `json:"private_qa,omitempty"`
 
 	// Harness and model selected for a Builder or Code Reviewer assignment.
 	Agent *AgentRecord `json:"agent,omitempty"`
@@ -195,6 +201,12 @@ type Result struct {
 var ErrBusy = errors.New("no available assignment")
 var ErrStale = errors.New("expired or superseded assignment")
 var ErrConflict = errors.New("conflicting verdict replay")
+
+// testTotalsPattern keeps only the Node test runner summary lines and the full
+// suite shard markers from an event's recorded output. It mirrors the patterns
+// in diagnose.PassedTests; TestTestTotalsPattern checks it against realistic
+// logs so the reduction never keeps anything else.
+const testTotalsPattern = `((?:^|\n)(?:# |ℹ )(?:tests|pass|fail) [0-9]+(?=\r?\n|$)|Full suite shard [0-9]+/[0-9]+ \(exit -?[0-9]+\))`
 
 const schema = `
 CREATE TABLE IF NOT EXISTS mw3_projects(repo text PRIMARY KEY, project text UNIQUE NOT NULL, policy text NOT NULL);
@@ -663,7 +675,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT stamp FROM mw3_changes WHERE project=$1),'initial')", s.project).Scan(&stamp); err != nil {
 				return err
 			}
-			tag = fmt.Sprintf(`"summary-11-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
+			tag = fmt.Sprintf(`"summary-12-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
 			if known == tag {
 				return nil
 			}
@@ -697,10 +709,12 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 				required[w.ID] = w.Proofs
 			}
 		}
-		// Failure output is read only to derive a fixed diagnosis. Shared views drop it below.
+		// Failure output is read only to derive a fixed diagnosis. A passing Test Runner run is
+		// reduced to its shard markers and Node summary lines in the database. Shared views drop both below.
 		events := `SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry') THEN '' ELSE detail END,
  CASE WHEN e.actor='Validator' AND e.action='passed' AND e.stage IN ('approved','live') THEN e.result->'evidence' END,
- coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb),e.result->'qa_interactive',e.agent
+ coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb),e.result->'qa_interactive',e.agent,
+ CASE WHEN e.actor IN ('Test Runner','Verifier') AND e.action='passed' THEN array_to_string(ARRAY(SELECT t.m[1] FROM regexp_matches(e.detail,'` + testTotalsPattern + `','g') AS t(m)),E'\n') ELSE '' END
  FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id WHERE w.project=$1 ORDER BY e.id`
 		if compact {
 			// The overview needs only the latest activity and the last verdict on each open item.
@@ -711,7 +725,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
  SELECT id FROM recent UNION
  SELECT (SELECT id FROM mw3_events WHERE work_id=w.id ORDER BY epoch DESC,id DESC LIMIT 1)
  FROM mw3_work w WHERE project=$1 AND body->>'stage'<>'live')
- SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb,e.agent
+ SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb,e.agent,''::text
  FROM wanted JOIN mw3_events e USING(id) ORDER BY e.id`
 		}
 		rows, err = tx.Query(ctx, events, s.project, shared)
@@ -721,17 +735,24 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		defer rows.Close()
 		for rows.Next() {
 			var e Event
-			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive, &e.Agent); err != nil {
+			var totals string
+			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive, &e.Agent, &totals); err != nil {
 				return err
 			}
 			e.Agent = e.Agent.clean()
-			// Only fixed wording and a validated count reach the dashboard.
-			// The CLI audit trail keeps its raw output and fields unchanged.
+			// Only a validated Node test total leaves the summary lines.
+			if totals != "" {
+				e.Tests = diagnose.PassedTests(totals)
+			}
+			// Fixed wording and a validated count reach the dashboard. The CLI
+			// audit trail keeps its raw output; the additive tests and private_qa
+			// fields only appear on shared dashboard views.
 			if shared {
 				e.Summary = diagnose.Sentence(e.Actor, e.Action, e.Stage, e.Detail)
 				e.Detail = ""
 			}
 			if shared && !s.ShareQA {
+				e.PrivateQA = len(e.QARecord.Files) > 0 || e.QARecord.Verdict != "" || e.QARecord.Reason != "" || e.Interactive != nil
 				e.QARecord = QARecord{}
 				e.Interactive = nil
 			}

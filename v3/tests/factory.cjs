@@ -351,6 +351,80 @@ const assert = require('node:assert/strict')
      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'activity overflow at '+width)
     }
     await page.unroute('**/api/state',agentState)
+    // Activity explains each step in plain words. A served revision check is not a browser walkthrough.
+    const pin='4f2c9a1e07b3d5c6e8f9a0b1c2d3e4f5a6b7c8d9'
+    const minute=m=>new Date(Date.parse('2026-12-14T10:00:00Z')+m*60000).toISOString()
+    const storyWork={id:41,title:'Plain activity',stage:'live',head:pin,candidate:pin,updated_at:minute(28)}
+    const storyEvents=[
+     {id:90,work_id:41,actor:'Builder',action:'assigned',stage:'building',at:minute(0)},
+     {id:91,work_id:41,actor:'Builder',action:'passed',stage:'queued',at:minute(12)},
+     {id:92,work_id:41,actor:'Test Runner',action:'assigned',stage:'verifying',at:minute(13)},
+     {id:93,work_id:41,actor:'Test Runner',action:'passed',stage:'review',revision:pin,tests:42,at:minute(15.5)},
+     {id:94,work_id:41,actor:'Code Reviewer',action:'assigned',stage:'review',at:minute(16)},
+     {id:95,work_id:41,actor:'Code Reviewer',action:'passed',stage:'validation',revision:pin,at:minute(20)},
+     {id:96,work_id:41,actor:'Validator',action:'assigned',stage:'validation',at:minute(21)},
+     {id:97,work_id:41,actor:'Validator',action:'passed',stage:'approved',environment:'candidate',revision:pin,at:minute(22)},
+     {id:98,work_id:41,actor:'Merge writer',action:'assigned',stage:'approved',at:minute(23)},
+     {id:99,work_id:41,actor:'Merge writer',action:'passed',stage:'merged',revision:pin,at:minute(24)},
+     {id:100,work_id:41,actor:'Deployer',action:'passed',stage:'released',revision:pin,at:minute(26)},
+     {id:101,work_id:41,actor:'Validator',action:'assigned',stage:'released',at:minute(27)},
+     {id:102,work_id:41,actor:'Validator',action:'passed',stage:'live',environment:'live',revision:pin,observed_revision:pin,at:minute(28)}]
+    const storyState=r=>r.fulfill({json:{work:[storyWork],events:storyEvents}})
+    await page.route('**/api/state',storyState)
+    const storyVerdicts=page.locator('#detail .verdict')
+    for(const width of [320,1440]){
+     await page.setViewportSize({width,height:850})
+     await page.goto(new URL('/factory?work=41#detail',process.env.MW_URL).href)
+     await storyVerdicts.nth(1).waitFor()
+     const candidate=await storyVerdicts.nth(0).innerText(),served=await storyVerdicts.nth(1).innerText()
+     assert.match(candidate,/Candidate · Passed.*No screenshot shared for this run\..*No browser walkthrough is recorded/s)
+     assert.match(served,/Live · Passed.*Served revision check passed.*4f2c9a1e07.*not a browser walkthrough/s)
+     for(const text of [candidate,served])assert.doesNotMatch(text,/captured|used a browser|Browser QA/i)
+     assert.equal(await page.locator('#detail :is(img,video)').count(),0)
+     await page.locator('#detail summary',{hasText:'Activity'}).click()
+     assert.deepEqual(await page.locator('#detail li > b').allTextContents(),['The live check passed','The live check started','Deployed','Merged into main','Merge writer started the merge','Candidate validation passed','Candidate validation started','Code review approved','Code Reviewer started code review','Tests passed · 42 tests','Test Runner started testing','Builder submitted a change','Builder started building'])
+     const metas=await page.locator('#detail li > .activity-meta').allTextContents()
+     assert.match(metas[0],/took 1m 0s · Revision 4f2c9a1e07 · Now Live$/)
+     assert.match(metas[2],/· Next: live check$/)
+     assert.doesNotMatch(metas[2],/took/)
+     assert.match(metas[9],/took 2m 30s · Revision 4f2c9a1e07 · Next: Code Reviewer$/)
+     assert.match(metas[11],/took 12m 0s · Next: Test Runner$/)
+     assert.doesNotMatch(metas[12],/took|Next/)
+     assert(!(await page.locator('#detail ol').innerText()).includes(pin),'activity shows a short revision')
+     const facts=page.locator('#detail details',{hasText:'Revision and assignment details'})
+     await facts.locator('summary').click()
+     assert((await facts.locator('dd').allTextContents()).includes(pin),'the full revision stays under details')
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'story overflow at '+width)
+    }
+    Object.assign(storyEvents[7],{qa_verdict:'pass',qa_files:['1.png','run.webm']})
+    await page.evaluate(()=>refresh())
+    await storyVerdicts.first().locator('img.shot').waitFor({state:'attached'})
+    assert.equal(await storyVerdicts.first().locator('video').getAttribute('preload'),'none')
+    assert.doesNotMatch(await storyVerdicts.first().innerText(),/No screenshot shared/)
+    assert.equal(await page.locator('#detail ol :is(img,video)').count(),0)
+    assert.equal(await page.locator('#detail ol a[href="/api/qa/97/1.png"]').count(),1)
+    for(const bad of ['42 tests; cat /srv/secret',-3,1e9,2.5,null]){
+     storyEvents[3].tests=bad
+     await page.evaluate(()=>refresh())
+     // The headline lives in the collapsible Activity section, so assert the
+     // rendered content rather than requiring the section to stay expanded.
+     await page.locator('#detail li > b').filter({hasText:/^Tests passed$/}).waitFor({state:'attached'})
+     assert.doesNotMatch(await page.locator('#detail ol').innerText(),/secret|1000000000|2\.5|-3/)
+    }
+    await page.unroute('**/api/state',storyState)
+    // A QA verdict withheld by the private projection is described as private,
+    // never as a run without a browser walkthrough.
+    Object.assign(storyEvents[7],{private_qa:true,qa_verdict:'pass',qa_files:[]})
+    const stripped=r=>r.fulfill({json:{work:[storyWork],events:storyEvents.map(e=>{const{n,...rest}=e;return n==='qa_verdict'||n==='qa_files'?rest:e})}})
+    await page.route('**/api/state',stripped)
+    await page.evaluate(()=>refresh())
+    await storyVerdicts.first().getByText('No screenshot shared for this run.').waitFor()
+    assert.match(await storyVerdicts.first().innerText(),/QA results were recorded for this run but are private\./)
+    assert.doesNotMatch(await storyVerdicts.first().innerText(),/No browser walkthrough is recorded/)
+    delete storyEvents[7].private_qa
+    delete storyEvents[7].qa_verdict
+    delete storyEvents[7].qa_files
+    await page.unroute('**/api/state',stripped)
     await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:5,title:'Blocker',stage:'verifying'},{id:6,title:'Waiting',stage:'queued'}],queue:[{work_id:6,reason:'lane',blocker:5,blocker_stage:'verifying'}],events:[]}}))
     await page.goto(new URL('/factory?work=6',process.env.MW_URL).href)
     await page.locator('#detail .prompt').getByText(/Waiting for #5 · Testing/).waitFor()
@@ -492,6 +566,6 @@ const assert = require('node:assert/strict')
     await page.waitForFunction(()=>!pending.has('/api/settings'))
     await page.evaluate(()=>refresh())
     await page.locator('#limit-strategy').getByText('Unavailable').waitFor()
-    console.log('Factory passed stage counts, delayed telemetry, pause, rework, completed work, errors, agents, settings and five viewport widths')
+    console.log('Factory passed stage counts, delayed telemetry, pause, rework, completed work, errors, activity summaries, evidence wording, agents, settings and five viewport widths')
   } finally { await browser.close() }
 })()

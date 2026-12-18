@@ -50,6 +50,8 @@ Mainworks 3.1.6 adds a nullable `agent` column to `mw3_events` at startup. It ho
 
 Mainworks 3.1.8-dev changes only the dashboard: the Factory Delivery dials rename Queued to Test queue and split each nonempty stage into running and waiting work items. The ledger schema, stored JSON fields and API responses are unchanged, so the previous binary reads anything it writes and `rollback` alone is enough. The automatic updater treats it like any release: it installs the bundle only when `mw version --json` reports a strictly newer patch on the same channel, and it never replaces the same version.
 
+Mainworks 3.1.9-dev is also dashboard-only. It adds two optional fields to shared dashboard events (`tests` and `private_qa`, both omitted when empty) and rewrites the Factory activity labels. The ledger schema and the stored JSON of `mw3_work` and `mw3_events` are unchanged, so the previous binary reads anything it writes and `rollback` alone is enough; `mw state` output gains the same optional fields and keeps its raw log detail.
+
 ## 3. Dry run
 
 Run from the transfer directory as the user that owns both units. Use the dashboard's loopback port.
