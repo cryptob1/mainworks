@@ -34,3 +34,12 @@ stops if it encounters one.
 Exit 0 means all selected cases ran and passed. Exit 1 means a failed
 build, failed test or incomplete case results. Exit 75 means the adapter
 could not start or finish the trial. Only exit 0 continues to the observer.
+
+On exit 1 the adapter prints the failed names on stderr, then one line
+per case that did not pass. It says `missing evidence` when the trial
+returned no result or the case file is absent, `deferred evidence` when
+the case was deferred, and `not run` when it never started. An actual
+failure says `failed at` with its failing step and the last few output
+lines. Each line drops terminal escapes, masks credentials with the
+shared redaction rule and is cut to a fixed length. Keep this stderr in
+the private producer log. Never publish it.
