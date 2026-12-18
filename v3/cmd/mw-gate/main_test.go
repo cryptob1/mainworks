@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -146,5 +148,49 @@ func TestUnsupportedContract(t *testing.T) {
 				t.Fatal("unexpected pass", log.String())
 			}
 		})
+	}
+}
+
+func TestRequiredSuites(t *testing.T) {
+	base := fixture(t, gates)
+	write(t, "api", "change")
+	head := commit(t)
+	dir := t.TempDir()
+	var log bytes.Buffer
+	// Without a declaration only the suite selected for the edit runs.
+	if err := runSuites(base, head, "", "", "", &log); err != nil {
+		t.Fatal(err, log.String())
+	}
+	if actual, _ := os.ReadFile("actual"); string(actual) != "a\n" {
+		t.Fatalf("ran %q", actual)
+	}
+	if err := os.Remove("actual"); err != nil {
+		t.Fatal(err)
+	}
+	results := filepath.Join(dir, "results.json")
+	if err := runSuites(base, head, "", `["browser-tests/","test"]`, results, &log); err != nil {
+		t.Fatal(err, log.String())
+	}
+	if actual, _ := os.ReadFile("actual"); string(actual) != "browser\na\n" {
+		t.Fatalf("ran %q", actual)
+	}
+	var receipt struct {
+		Revision string
+		Suites   []suiteResult
+	}
+	data, err := os.ReadFile(results)
+	if err != nil || json.Unmarshal(data, &receipt) != nil || receipt.Revision != head || len(receipt.Suites) != 2 ||
+		receipt.Suites[0] != (suiteResult{"browser-tests/", "passed", 1}) || receipt.Suites[1] != (suiteResult{"test", "passed", 1}) {
+		t.Fatalf("receipt %s, %v", data, err)
+	}
+	// An undeclared suite is a configuration fault, never a defect or a pass.
+	other := filepath.Join(dir, "other.json")
+	err = runSuites(base, head, "", `["journey"]`, other, &log)
+	var f *failed
+	if err == nil || errors.As(err, &f) {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(other); !os.IsNotExist(statErr) {
+		t.Fatal("wrote results for an unexecuted suite")
 	}
 }

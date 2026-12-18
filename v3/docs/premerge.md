@@ -13,6 +13,56 @@
 - `test` runs the declared selector with changed paths as arguments and `MAINWORKS_SELECTION_BASE` set to the base commit. Its first line must start with `affected: ` or `full: `. Every listed test must match the configured pattern and exist in the committed candidate. Repeated or invalid paths stop the run. A full or empty selection runs every matching committed file. This is deliberately more expensive for documentation-only changes where V2 may select zero files.
 - The adapter runs applicable commands in order. A check exiting 1 returns a defect. Unsupported configuration, absence of applicable checks, selector errors and other command failures return 75 for retry. The enclosing Coordinator limits runtime. The local commands share one disposable checkout.
 
+## Required suites for a journey
+
+A test planner can select only the suite a patch edits. It can then leave out sibling suites that the same user journey needs. The operator closes that gap with `TestFlows` in the project file. Each flow names the suite IDs its journey requires. `Paths` lists optional repository file or directory prefixes. A flow without `Paths` applies to every candidate.
+
+```json
+{
+  "TestFlows": {
+    "checkout": {"Suites": ["unit", "checkout", "journey"], "Paths": ["web/checkout/", "src/server/routes.ts"]}
+  }
+}
+```
+
+`TestFlows` is part of the project policy, so change it only after current work finishes. Some runs receive none of the variables below and keep their existing behavior: projects without `TestFlows`, and candidates that touch no flow path.
+
+### Adapter contract
+
+When a flow applies, the Coordinator starts the Test Runner command with three extra variables:
+
+- `MW_REQUIRED_SUITES` is a sorted JSON array of the distinct suite IDs of every applicable flow.
+- `MW_REQUIRED_FLOWS` is a JSON object from each applicable flow name to its sorted suite IDs.
+- `MW_SUITE_RESULTS` is the path of a file that does not exist yet, outside the checkout.
+
+These values are data. Parse them as JSON and never pass them to a shell or `eval`. Suite IDs contain only letters, digits and `_./:@+-`, up to 128 characters. After the run, write one regular JSON file of at most 64 KiB to `MW_SUITE_RESULTS`:
+
+```json
+{"revision": "<MW_REVISION>", "suites": [{"id": "unit", "status": "passed", "cases": 12}, {"id": "journey", "status": "skipped", "cases": 0}]}
+```
+
+`status` is `passed` or `skipped`. `cases` is the number of test cases the suite executed, or the unit your adapter documents. A passed suite needs at least 1. Mainworks never reads test output prose to decide coverage.
+
+### Verdicts
+
+- Exit 1 is still the only Builder defect. The item returns to rework as before.
+- If the command exits 0 and every required suite of a flow passed with at least one case, the private log records `Flow checkout tested · candidate <revision> · expected [...] · executed [...]`.
+- Some results after exit 0 are a Test Runner configuration fault, not a Builder defect: a missing or malformed results file, results for another revision, a repeated or invalid ID, a status other than `passed` or `skipped`, or a required suite that was omitted, skipped or ran zero cases. The item is retried and never reaches review. The private log reports each such flow as `Flow checkout NOT tested`. It gives the candidate revision and the expected, executed, omitted, skipped and zero-case suite IDs. Fix the planner or wrapper, not the candidate.
+- Other exits retry as before.
+
+Flows cover only the Test Runner stage. These checks are unchanged: the Code Reviewer, `Validate`, required proofs, the scenario producer, visual and interactive QA, and the live check. A tested flow never stands in for a candidate or live proof. Rehearsal and migration source checks run without these variables.
+
+`mw-gate` implements the contract. Each required suite ID must name a `preMerge` check declared on the base. The adapter runs those checks whatever paths changed, and returns 75 for an undeclared ID. Its results list every check it ran. For a check with `selection`, `cases` is the number of selected test files. For a plain command it is 1. Neither is a count of assertions. `scripts/mw-gate-isolated` and `mw-test` forward only their fixed variables. A flow configured behind either one stops as a configuration fault until the wrapper forwards the variables and the results file.
+
+To run the regressions:
+
+```sh
+go test ./internal/runner -run 'TestRequiredSuites|TestTestFlowPolicy'
+go test ./cmd/mw-gate -run TestRequiredSuites
+```
+
+The runner test commits three suites of one journey and edits one. A planner that runs only the edited suite is reported as a configuration fault that names the omitted and skipped siblings. A planner that runs every required suite passes.
+
 ## Evidence and limits
 
 An isolated trial copied the real V2 policy and `scripts/ci-tests.mjs` from the pinned commit. Changing a fixture under `web/` invoked the browser command and selected the importing test out of two files. A second change caused the fixture browser command to fail and the adapter returned 1. The fixture used small replacement test commands. The full Mainworks browser suite and release process remain unproven.

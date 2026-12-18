@@ -24,7 +24,8 @@ type check struct {
 }
 
 func main() {
-	if err := run(os.Getenv("MW_BASE"), os.Getenv("MW_REVISION"), os.Getenv("MW_PROOFS"), os.Stdout); err != nil {
+	if err := runSuites(os.Getenv("MW_BASE"), os.Getenv("MW_REVISION"), os.Getenv("MW_PROOFS"),
+		os.Getenv("MW_REQUIRED_SUITES"), os.Getenv("MW_SUITE_RESULTS"), os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		var failure *failed
 		if errors.As(err, &failure) {
@@ -70,7 +71,7 @@ func command(text string, args []string) (*exec.Cmd, error) {
 	return exec.Command(argv[0], append(argv[1:], args...)...), nil
 }
 
-func plan(base, proofs string, paths []string, log io.Writer) ([]check, error) {
+func plan(base, proofs string, required, paths []string, log io.Writer) ([]check, error) {
 	policy, err := git("show", base+":mainworks.json")
 	if err != nil {
 		return nil, errors.New("cannot read mainworks.json on MW_BASE")
@@ -100,6 +101,10 @@ func plan(base, proofs string, paths []string, log io.Writer) ([]check, error) {
 		if key, ok := strings.CutPrefix(name, "check:"); ok {
 			forced[key] = true
 		}
+	}
+	// Suite IDs the operator declared for a journey are check names.
+	for _, name := range required {
+		forced[name] = true
 	}
 	seen := map[string]bool{}
 	var selected []check
@@ -189,9 +194,25 @@ func selectTests(s selection, base, revision string, paths []string) ([]string, 
 }
 
 func run(base, revision, proofs string, log io.Writer) error {
+	return runSuites(base, revision, proofs, "", "", log)
+}
+
+// suiteResult is one entry of the MW_SUITE_RESULTS receipt. Cases counts the
+// selected test files of a selection check and one for a plain command.
+type suiteResult struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Cases  int    `json:"cases"`
+}
+
+func runSuites(base, revision, proofs, suites, results string, log io.Writer) error {
 	sha := regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 	if !sha.MatchString(base) || !sha.MatchString(revision) {
 		return errors.New("MW_BASE and MW_REVISION must be full commit IDs")
+	}
+	var required []string
+	if (suites != "" && json.Unmarshal([]byte(suites), &required) != nil) || (suites == "") != (results == "") {
+		return errors.New("MW_REQUIRED_SUITES must be a JSON array of suite IDs given with MW_SUITE_RESULTS")
 	}
 	if err := clean(revision); err != nil {
 		return err
@@ -208,10 +229,11 @@ func run(base, revision, proofs string, log io.Writer) error {
 		paths = strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00")
 	}
 	fmt.Fprintf(log, "preMerge base=%s candidate=%s changed=%d\n", base, revision, len(paths))
-	checks, err := plan(base, proofs, paths, log)
+	checks, err := plan(base, proofs, required, paths, log)
 	if err != nil {
 		return err
 	}
+	var executed []suiteResult
 	for _, c := range checks {
 		var files []string
 		if c.Selection != nil {
@@ -253,9 +275,35 @@ func run(base, revision, proofs string, log io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(log, "PASS", c.Check)
+		cases := 1
+		if c.Selection != nil {
+			cases = len(files)
+		}
+		executed = append(executed, suiteResult{c.Check, "passed", cases})
+	}
+	if results != "" {
+		if err = writeResults(results, revision, executed); err != nil {
+			return fmt.Errorf("MW_SUITE_RESULTS: %w", err)
+		}
 	}
 	fmt.Fprintf(log, "preMerge passed=%d\n", len(checks))
 	return nil
+}
+
+func writeResults(path, revision string, suites []suiteResult) error {
+	data, err := json.Marshal(struct {
+		Revision string        `json:"revision"`
+		Suites   []suiteResult `json:"suites"`
+	}{revision, suites})
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
 
 type tail struct{ data []byte }
