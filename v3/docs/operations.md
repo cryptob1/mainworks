@@ -26,6 +26,76 @@ JSON
 
 A plan is transactional. Each outcome defaults to waiting for its predecessor to pass its live check. Set `"needs":[]` on independent outcomes. Use `"needs":[1,2]` on a third outcome to wait for both earlier ones. These numbers refer to positions in this plan starting at 1. Forward references and duplicates are rejected. Only use a dependency when shipping one change actually requires the other. Repeating an identical plan returns its IDs. Changing an existing plan in place is rejected. Existing plans and older single dependencies keep their original ordering. Stop older dispatchers before using a plan with multiple prerequisites.
 
+### Audit user journeys for missing tests
+
+`mw flow-audit` asks the configured Lead planner whether the tests on main really exercise each flow in `MW_FEATURE_MAP`. It can commission ordinary test-writing work for concrete gaps. It is opt-in and never runs by itself.
+
+Every flow with `steps` and `expected` is audited, including flows that already have test files and flows that have none. Flows without both are reported as skipped. `paths` on a feature or flow lists relevant source and test files. The Lead receives the paths that exist on main and the ones that do not, never as proof of coverage. Settings live in the same map.
+
+```json
+{
+  "flowAudit": {"enabled": true, "testCommands": ["npm test --"], "maxNew": 1, "maxOpen": 3},
+  "featureMap": [
+    {"name":"Billing","paths":["src/billing/"],"flows":[
+      {"name":"Pay","steps":["Open billing","Pay with a saved card"],"expected":"A receipt is shown","paths":["e2e/pay.spec.ts"]}
+    ]}
+  ]
+}
+```
+
+For each flow the Coordinator checks out the main revision read at the start of the run into a fresh disposable directory and runs `MW_PLANNER` there with `MW_PLANNER_MODE=flow-audit`, `MW_REVISION` and one JSON object on stdin with `mode`, `feature`, `flow`, `steps`, `expected`, `paths`, `missing_paths`, `test_commands`, `instruction` and `output`. The instruction asks the Lead to read the actual test code and assertions rather than file or test names, and to check the steps in order, the observable expected result, a failure or negative path, recovery after that failure and persistence across steps and reloads. Keep the model read-only in the wrapper. The wrapper uses its existing account. Mainworks never creates an account, buys access or raises a limit, and the audit must not either.
+
+The planner prints exactly one JSON object on stdout:
+
+```json
+{"feature":"Billing","flow":"Pay","result":"gap","rationale":"pay.spec.ts asserts the receipt but never a declined card or a reload.","tests":["e2e/pay.spec.ts:12"],
+ "scenarios":[{"id":"declined-card","title":"Declined card then retry","assertions":["A declined card shows an error and no receipt","After a retry the receipt survives a reload"],"negative":"A declined card never creates a receipt","command":"npm test -- e2e/pay.spec.ts"}]}
+```
+
+- `result` is `gap` or `no-gap`. `rationale` is required.
+- `tests` cites files on the audited revision, optionally followed by `:` and a line or test name. A citation of a file that does not exist on main is rejected. `no-gap` must cite at least one test and list no scenarios.
+- `gap` lists one to five scenarios. Each has a stable `id` of lowercase letters, digits and hyphens, a title, at least one observable assertion, a negative path and a `command` that starts with one of `testCommands`. Shell operators are rejected.
+
+Unknown fields, extra output, an empty reply, an answer for another flow, a failed or timed-out planner and any missing field mark that flow `error`. Nothing is created for it. The other flows are still reported, then the command exits 1.
+
+```sh
+mw flow-audit          # dry run, creates nothing
+mw flow-audit -apply   # also creates work for new gaps
+```
+
+The JSON report lists every flow as `gap`, `no-gap`, `skipped` or `error` with the rationale and cited tests. `verified` is always false. A `no-gap` result is the Lead's reading of the tests. Neither file names nor a model answer count as verified coverage. Only those tests passing in the normal pipeline show it.
+
+With `-apply` each new scenario becomes one ordinary work item with priority 2 and the goal `Flow audit "FEATURE" "FLOW" "SCENARIO-ID"`. The criteria repeat the steps, expected result, assertions, negative path and test command. The item passes the usual Builder, Test Runner, Code Reviewer, Validator, merge and live gates, including `RequiredProofs`. Nothing is approved or skipped.
+
+- `flowAudit.enabled` and `testCommands` are required. A project with `"manual": true` only accepts dry runs.
+- A paused project calls no planner and creates nothing. The report shows `"paused": true` and the command exits 0.
+- A flow with unfinished audit work is skipped without a Lead call, so audit work never overlaps. At most one scenario per flow is created per run. The others report `deferred`.
+- A scenario whose goal exists is reported `already-commissioned` with its work ID, also after that work shipped. Repeated scans never duplicate it.
+- `maxNew` (default 1, at most 20) caps items created per run. `maxOpen` (default 3, at most 50) caps unfinished audit items in the project. Excess scenarios report `quota`.
+
+Each planner call is a Lead call on the planner's account. Builder account pools, spending limits and waits still apply to the created work. Run the audit sparingly, for example weekly with a systemd timer:
+
+```ini
+# /etc/systemd/system/mw-flow-audit.service
+[Service]
+Type=oneshot
+User=mainworks
+EnvironmentFile=/srv/mainworks/coordinator.env
+ExecStart=/usr/local/bin/mw flow-audit -apply
+
+# /etc/systemd/system/mw-flow-audit.timer
+[Timer]
+OnCalendar=Mon *-*-* 06:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+The environment file sets `MW_PROJECT`, `MW_DATABASE_URL`, `MW_PLANNER` and `MW_FEATURE_MAP`. Read a dry run report before enabling the timer with `systemctl enable --now mw-flow-audit.timer`. A failed run shows in `systemctl status mw-flow-audit` and the journal. Stop it with `systemctl disable --now mw-flow-audit.timer`.
+
+To test the audit, run `MW_REQUIRE_DATABASE_TESTS=1 go test ./cmd/mw -run 'TestFlowResultChecks|TestFlowAuditCommissionsTests' -v` in `v3`. It uses real Git repositories and a disposable PostgreSQL database and covers an incomplete existing test file, a complete flow, a flow without files, repeated scans, malformed and missing Lead output, pause and the opt-in.
+
 ## 2. Dispatch and recover
 
 ```sh
