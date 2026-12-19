@@ -8,7 +8,8 @@ const root = new URL('..', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
 
 test('unit:tests/readme-landing.test.ts — README is the approved landing page naming AI coding agents, Claude Code and Codex, with its approved sections and no re-render commands', () => {
-  const readme = read('README.md');
+  // #6007: the V2 landing page is README-v2.md once the V3 page takes the root.
+  const readme = read('README-v2.md');
   const words = readme.trim().split(/\s+/).length;
   assert.ok(words <= 850, `README is at most 850 words: ${words}`);
 

@@ -46,7 +46,8 @@ test('e2e:docs-shared-server-guide — docs/shared-server.md carries the shared 
   const move = section(guide, 'Moving an install by hand');
   for (const fact of ['~/.config/mainworks/<install>/', '~/.config/mainworks/masters/', '.git/worktrees']) assert.ok(move.includes(fact), `Moving says: ${fact}`);
 
-  assert.match(read('README.md'), /\]\(docs\/shared-server\.md\)/, 'README links the guide');
+  // #6007: the V2 README (README-v2.md) is the landing page V2 users read.
+  assert.match(read('README-v2.md'), /\]\(docs\/shared-server\.md\)/, 'the V2 README links the guide');
   assert.match(read('docs/setup.md'), /\]\(shared-server\.md\)/, 'the setup guide links the guide');
 
   assert.doesNotMatch(guide, /\btoken\b/i, 'the guide names no token');

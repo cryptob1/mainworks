@@ -22,6 +22,7 @@ function relativeLinks(markdown: string): string[] {
 test('unit:docs-links-resolve — every relative link and image path in README.md and docs/*.md resolves to a tracked file, and the renamed walkthrough media and updated where-things-run diagram exist', () => {
   const markdownFiles = [
     'README.md',
+    'README-v2.md',
     ...readdirSync(resolve(root, 'docs'))
       .filter(name => name.endsWith('.md'))
       .sort()

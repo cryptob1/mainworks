@@ -6,7 +6,7 @@ Stuck at any step? Run `mainworks doctor`. It checks everything on this page and
 
 ## 1. Check your machine
 
-You need a Linux server you control. A laptop works for a first try; for real use see [what to run it on](../README.md#what-to-run-it-on).
+You need a Linux server you control. A laptop works for a first try; for real use see [what to run it on](../README-v2.md#what-to-run-it-on).
 
 | You need | Check it with |
 |---|---|

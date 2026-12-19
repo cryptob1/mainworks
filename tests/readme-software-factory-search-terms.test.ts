@@ -9,7 +9,8 @@ const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
 const images = ['hero.gif', 'work.png', 'change.png', 'lead.png', 'map-3d.png', 'map-2d.png', 'feature-coverage.png', 'overview.png', 'pipeline.svg'];
 
 test('unit:readme-software-factory-search-terms — README opening, headings and alt texts and package.json name Mainworks an open-source AI software factory', () => {
-  const readme = read('README.md');
+  // #6007: the V2 README is README-v2.md once the V3 landing page takes the root.
+  const readme = read('README-v2.md');
   const words = readme.trim().split(/\s+/);
   assert.ok(words.length <= 876, `README is no longer than on the base (876 words): ${words.length}`);
 

@@ -8,8 +8,9 @@ import { heldVariable } from '../src/master/verification-slots.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-3925 (updating GY-3323): Try it runs from the repository checkout with no unpublished npx block.
+// #6007: the V2 README is README-v2.md once the V3 landing page takes the root.
 const root = fileURLToPath(new URL('..', import.meta.url));
-const start = readFileSync(join(root, 'README.md'), 'utf8').split('## Try it\n')[1]?.split('\n## ')[0] ?? '';
+const start = readFileSync(join(root, 'README-v2.md'), 'utf8').split('## Try it\n')[1]?.split('\n## ')[0] ?? '';
 const blocks = [...start.matchAll(/```sh\n([^`]+)```/g)].map(match => ({ at: match.index, lines: match[1]!.trim().split('\n') }));
 const url = 'https://github.com/cryptob1/mainworks.git';
 const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();

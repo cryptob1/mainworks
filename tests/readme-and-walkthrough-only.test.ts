@@ -25,10 +25,15 @@ test('unit:readme-and-walkthrough-only — docs/ holds only the walkthrough medi
     'workload-failed-releases', 'workload-failed-scenarios', 'workload-failed-tests',
     'workload-stale-releases', 'workload-stale-scenarios', 'workload-stale-tests']
     .flatMap(scene => [1280, 390].map(width => `docs/media/ui-delivery/delivery-${scene}-${width}.png`));
-  assert.deepEqual(tracked, ['docs/architecture.md', 'docs/design/factory-ui/BUILD.md', 'docs/design/factory-ui/index.html', 'docs/design/factory-ui/parity-delivery.png', 'docs/design/factory-ui/parity-goals.png', 'docs/design/factory-ui/parity-lead.png', 'docs/design/factory-ui/parity-overview.png', 'docs/design/factory-ui/parity-settings.png', 'docs/design/factory-ui/parity-work.png', gif, video, 'docs/diagrams/where-things-run.svg', 'docs/how-mainworks-works.md', 'docs/media/change.png', 'docs/media/feature-coverage.png', 'docs/media/feature-map.png', 'docs/media/hero.gif', 'docs/media/hero.mp4', 'docs/media/lead.png', 'docs/media/map-2d.png', 'docs/media/map-3d.png', 'docs/media/overview.png', 'docs/media/pipeline.svg', 'docs/media/setup-connect.png', 'docs/media/setup-first-goal.png', ...deliveryCaptures, 'docs/media/work.png', 'docs/reference.md', 'docs/release-stage.md', 'docs/setup.md', 'docs/shared-server.md', 'docs/ux-findings.md', 'docs/walkthrough.md']);
+  // #6007: the V3 landing page's image, docs/media/agent-swarm.png, is listed once tracked; tests/readme-v3-landing.test.ts pins its size and hash.
+  const swarm = tracked.includes('docs/media/agent-swarm.png') ? ['docs/media/agent-swarm.png'] : [];
+  assert.deepEqual(tracked, ['docs/architecture.md', 'docs/design/factory-ui/BUILD.md', 'docs/design/factory-ui/index.html', 'docs/design/factory-ui/parity-delivery.png', 'docs/design/factory-ui/parity-goals.png', 'docs/design/factory-ui/parity-lead.png', 'docs/design/factory-ui/parity-overview.png', 'docs/design/factory-ui/parity-settings.png', 'docs/design/factory-ui/parity-work.png', gif, video, 'docs/diagrams/where-things-run.svg', 'docs/how-mainworks-works.md', ...swarm, 'docs/media/change.png', 'docs/media/feature-coverage.png', 'docs/media/feature-map.png', 'docs/media/hero.gif', 'docs/media/hero.mp4', 'docs/media/lead.png', 'docs/media/map-2d.png', 'docs/media/map-3d.png', 'docs/media/overview.png', 'docs/media/pipeline.svg', 'docs/media/setup-connect.png', 'docs/media/setup-first-goal.png', ...deliveryCaptures, 'docs/media/work.png', 'docs/reference.md', 'docs/release-stage.md', 'docs/setup.md', 'docs/shared-server.md', 'docs/ux-findings.md', 'docs/walkthrough.md']);
 
-  const readme = read('README.md');
+  // #6007: V2 onboarding lives in README-v2.md, the V2 landing page byte for byte; the root README keeps the same budget.
+  const readme = read('README-v2.md');
   assert.ok(readme.split(/\s+/).length <= 850, `README is short: ${readme.split(/\s+/).length} words`);
+  const landing = read('README.md');
+  assert.ok(landing.split(/\s+/).length <= 850, `README.md is short: ${landing.split(/\s+/).length} words`);
   const setup = readme.split('\n## Try it\n')[1]?.split('\n## ')[0] ?? '';
   assert.match(setup, /mainworks(\.mjs)? up --repo OWNER\/NAME/);
   assert.deepEqual([...new Set([...readme.matchAll(/\]\((docs\/[^)]*\.md)/g)].map(match => match[1]))], ['docs/how-mainworks-works.md', 'docs/setup.md', 'docs/architecture.md', 'docs/shared-server.md'], 'README links the how-it-works page, the setup guide, the architecture page and the shared-server guide');

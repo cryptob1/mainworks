@@ -15,7 +15,8 @@ function splitShellArgs(line: string): string[] {
 }
 
 test('unit:readme-cluster-commands-exist — every command in the multi-machine README section exists in the CLI with those arguments', () => {
-  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  // #6007: the V2 README is README-v2.md once the V3 landing page takes the root.
+  const readme = readFileSync(new URL('../README-v2.md', import.meta.url), 'utf8');
   const afterHeading = readme.split('\n## Run Mainworks on several machines\n')[1];
   assert.ok(afterHeading, 'README.md has a "Run Mainworks on several machines" section');
   const section = afterHeading.split('\n## ')[0]!;
