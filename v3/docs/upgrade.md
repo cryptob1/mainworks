@@ -60,6 +60,8 @@ Mainworks 3.1.10-dev also adds required suite evidence to the pre-merge gate: wh
 
 Mainworks 3.1.11-dev is a same-major patch release. It changes no stored data, so the previous binary reads anything it writes and `rollback` alone is enough. The automatic updater installs it wherever a 3.1.10-dev installation runs: it treats it like any release on the same channel and applies the bundle when `mw version --json` reports a strictly newer patch.
 
+Mainworks 3.1.12-dev is a same-major patch release. It changes no stored data, so the previous binary reads anything it writes and `rollback` alone is enough. The automatic updater installs it wherever a 3.1.11-dev installation runs: it treats it like any release on the same channel and applies the bundle when `mw version --json` reports a strictly newer patch.
+
 The trusted candidate worker is upgraded separately from the engine with `scripts/mw-candidate-worker`, which installs, preflights, rolls back and recovers the worker under its own root. It never downloads anything or touches the transfer directory or the units above, so an engine upgrade here neither updates nor requires the candidate worker; follow [candidate worker](candidate-worker.md) for that installation.
 
 ## 3. Dry run
