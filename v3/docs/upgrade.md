@@ -54,6 +54,12 @@ Mainworks 3.1.9-dev is also dashboard-only. It adds two optional fields to share
 
 Mainworks 3.1.9-dev also adds an optional generated component map for Product → Architecture. The dashboard reads the file named by `MW_ARCHITECTURE_MAP` only when it is set and adds the read-only `/api/architecture` endpoint. A configured `productArchitecture` still takes precedence. To fill the tab for a migrated project, follow [Generate the component map from main](operations.md#generate-the-component-map-from-main) after upgrading.
 
+Mainworks 3.1.10-dev is optional in every part and changes no stored data. `mw flow-audit [-apply]` is an optional Lead audit that reads the actual test code on this revision and reports, per configured user journey, either no-gap or concrete uncovered scenarios; with `apply` it plans ordinary briefs that pass every usual gate. Its answer is a judgement, never verified coverage: neither file names nor model answers are proof. `mw coverage [-apply]` compares the test files each flow declares in the feature map with the committed tree of main and, with `apply`, plans one ordinary test-writing goal per flow with missing files. It never checks out or runs repository code, and a present file is not evidence that a test passes.
+
+Mainworks 3.1.10-dev also adds required suite evidence to the pre-merge gate: when `MW_REQUIRED_SUITES` (a JSON array of suite IDs) and `MW_SUITE_RESULTS` (a path for the receipt) are both set, `mw-gate` runs the declared suites and writes one receipt naming the revision and each suite's verdict. The ordinary Test Runner, Code Reviewer and Validator gates still decide all work; validator proof receipts for a flow are separate and are not satisfied by test files.
+
+The trusted candidate worker is upgraded separately from the engine with `scripts/mw-candidate-worker`, which installs, preflights, rolls back and recovers the worker under its own root. It never downloads anything or touches the transfer directory or the units above, so an engine upgrade here neither updates nor requires the candidate worker; follow [candidate worker](candidate-worker.md) for that installation.
+
 ## 3. Dry run
 
 Run from the transfer directory as the user that owns both units. Use the dashboard's loopback port.
