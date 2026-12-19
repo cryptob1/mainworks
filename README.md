@@ -1,147 +1,55 @@
 # Mainworks
 
-**An open-source AI software factory: give AI coding agents a goal, get tested, reviewed, deployed code.**
+**A self-hosted software factory for AI coding agents.**
 
-Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your goals.
+Give a swarm of coding agents one goal. Mainworks coordinates parallel builds, tests each proposed merge, requires independent review, and verifies the deployed code.
 
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) [![Node 24+](https://img.shields.io/badge/node-%3E%3D24-green)](package.json)
+[Try the demo](#try-the-demo) · [Connect your agents](v3/docs/operations.md) · [How it works](v3/docs/factory.md) · [Apache 2.0](LICENSE)
 
-[![AI coding agents ship one goal](docs/media/hero.gif)](docs/media/hero.mp4)
+![Without Mainworks, scattered warriors follow tangled paths. With Mainworks, a Roman legion advances in formation.](docs/media/agent-swarm.png)
 
-*One goal, start to live, hands-off.*
+| Without Mainworks | With Mainworks |
+| :--- | :--- |
+| You juggle agent sessions and branches. | Builders work in parallel on assigned tasks. |
+| You chase down failures and relay the logs. | The builder gets the failed check and can try again. |
+| You piece together what shipped. | One history connects the task, review, merge, and live check. |
 
-## Why not just Claude Code or Codex?
+## Try the demo
 
-A coding agent is a robot arm: fast and precise, but it can't pick its next job, judge its own work, or recover when it stops. Run several and you end up doing all three for every one of them.
+**Can Bob download Alice’s invoice?** The first change passes its tests and code review. Then Mainworks tries the download as Bob. He gets Alice’s invoice. Validation blocks the merge.
 
-Mainworks is the factory around it: it hands each agent its next job, inspects every change, stops the line on a defect, moves work when an agent jams, and ships only what passed. You decide what to build; you don't stand on the floor. [Why Mainworks exists](docs/how-mainworks-works.md#why-mainworks-exists)
-
-## What it looks like
-
-![Work page listing changes by stage](docs/media/work.png)
-
-**Work** shows every change's stage.
-
-![One change with goal, checks, review](docs/media/change.png)
-
-**Each change carries its proof**: requirement, test and reviewer.
-
-![Lead page with conversation and decisions](docs/media/lead.png)
-
-**Lead** summarizes progress and what needs you.
-
-![Code map of Mainworks in 3D](docs/media/map-3d.png)
-
-![Code map of Mainworks in 2D](docs/media/map-2d.png)
-
-![Feature Map listing what Mainworks does](docs/media/feature-map.png)
-
-![Tests page tiling each feature's coverage](docs/media/feature-coverage.png)
-
-![Overview with merges and change states](docs/media/overview.png)
-
-## How it works
-
-![Pipeline running from goal to watch](docs/media/pipeline.svg)
-
-1. **Goal** — you state it; Lead writes checkable requirements.
-2. **Build** — an agent writes the change and tests in a sandbox.
-3. **Review** — another agent reads the diff and runs the proof.
-4. **Merge** — lands on latest main; the batch gate tests main and reverts what breaks it.
-5. **Deploy** — verified main runs `delivery.deploy.uat`, UAT cases, then `delivery.deploy.production` (`~/.config/mainworks/<install>/deploy.env`, mode 0600).
-6. **Watch** — failed releases roll back and reopen.
-7. **Goal review** — once a goal is live, a reviewer walks it on your dashboard and files each shortfall.
-
-## Release check without smoke
-
-`mainworks lead config gateSmoke=off` leaves the shared smoke case out of each release check on this install. The daily run still covers smoke and files each failing step. `mainworks lead config gateSmoke=on` runs smoke in the release check again.
-
-## Try it
-
-Needs Linux, Docker, Git, Node 24 and a Claude Code, Codex or Gemini account.
+The scripted V3 demo needs Linux, Go 1.25+, recent Git, Python 3, and an empty PostgreSQL database. **No model account or GitHub write access required.** Set `MW_DATABASE_URL` to a disposable database in your shell before you start. Mainworks creates its own tables.
 
 ```sh
-git clone https://github.com/cryptob1/mainworks.git && cd mainworks
-npm ci && npm run build
-node bin/mainworks.mjs up --repo OWNER/NAME
+git clone https://github.com/cryptob1/mainworks.git
+cd mainworks
+cd v3
+go build -o bin/mw ./cmd/mw
+mkdir -p .local
+export MW_PROJECT="$(python3 demo/setup.py .local/invoices)"
+id=$(bin/mw add -title 'Download my invoice' -criteria 'Alice gets invoice 123. Bob gets HTTP 403 and no bytes.' -feature 4)
+bin/mw run "$id"  # Expected failure. Look for Bob 200 11 bytes
 ```
 
-`up` prints a link to connect an agent and type your first goal.
-
-`mainworks doctor` checks prerequisites; see the [setup guide](docs/setup.md).
-
-## How fast is it?
-
-Mainworks building itself:
-
-| | |
-|---|---|
-| Changes merged per day | about 60 |
-| Start to merged, typical | about 25 minutes |
-| Merged on the first attempt | about 7 in 10 |
-| Machines | 24-core coordinator, 2 testers |
-
-Our measurements; your tests set your speed.
-
-## What to run it on
-
-**Use a dedicated server, not a shared virtual one.** Shared CPUs get throttled; our shared 8-core server lost 60 to 75 percent of its CPU.
-
-A good fit: a [Hetzner dedicated server](https://www.hetzner.com/dedicated-rootserver/) from the AX line with 64 GB RAM — roughly 50 to 110 US dollars a month; check the current price. (No affiliation with Hetzner.)
-
-Add machines with `mainworks host add` below.
-
-## Run Mainworks on several machines
-
-Mainworks runs one coordinator per project. The heavy work, building, testing and reviewing, goes to any machine you add, so more machines means more changes at once.
-
-1. Put your machines in one Tailscale tailnet.
-2. From the coordinator, add each machine. It asks for that machine's sudo password once.
-
-   ```sh
-   mainworks host add you@build-1
-   ```
-
-3. Let it run builders as well as tests:
-
-   ```sh
-   mainworks host sessions gy-compute@build-1:2222 3
-   ```
-
-4. Running another project on the same machines? Share them, then add them from that project's coordinator. No sudo needed.
-
-   ```sh
-   mainworks host share build-1 "$(cat other-project-key.pub)"
-   ```
-
-Each project gets a fair share of every machine. A machine that goes away or runs hot is skipped until it is back.
-
-To keep coordinators from reaching anything but the build machines, tag them in your tailnet policy:
-
-```json
-{ "src": ["tag:mainworks-server"], "dst": ["build-1", "build-2"], "ip": ["tcp:2222"] }
-```
-
-## Is it safe to let AI coding agents do this?
-
-- Sandboxed agents cannot push to main; only reviewed, tested changes merge.
-- Writers never approve or prove their own changes.
-- Code and secrets stay on your server, reaching only Git and agent providers.
-- Every decision is recorded.
-
-## Work with a factory from Slack
-
-Create a Slack app from [the manifest](integrations/slack/manifest.json) with Socket Mode on, invite it to a channel, and pipe its app and bot tokens into:
+Run the same item again. The scripted builder repairs the bug. Look for **`Bob 403 0 bytes`** in both the validation and live checks.
 
 ```sh
-mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
+bin/mw run "$id"
+bin/mw serve
 ```
 
-`mainworks lead slack allow SLACK-ID` adds people.
+Open [Factory](http://127.0.0.1:18749/factory) and choose **Inspect work & replay → Replay**. You can follow the rejected change through repair, merge, and local deployment. See the [full walkthrough](v3/README.md#try-the-scripted-invoice-exercise) for more detail.
 
-## Learn more
+## Use your own agents
 
-- [How the parts fit together](docs/architecture.md)
-- [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md)
+V3 is a **local pilot**. Start with a disposable project on a trusted Linux host. Your commands run with the host user’s permissions. Keep credentials outside agent workspaces.
 
+- **Plan and build.** [Connect a Lead and builders](v3/docs/operations.md#1-plan-the-work) through command-line adapters. The Lead turns a goal into tasks with acceptance criteria.
+- **Test user journeys.** [Map features to tests](v3/docs/quality.md#feature-flows) and [configure browser QA](v3/docs/qa.md). See which behaviors have evidence for a specific revision.
+- **Ship and verify.** [Configure delivery](v3/README.md#use-another-trusted-project) so Mainworks can check the running revision after deployment.
+
+Already running V2? See the [V2 guide](README-v2.md) and [migration guide](v3/docs/migration.md). The [original V2 quick start](https://github.com/cryptob1/mainworks/blob/568c736b607186b28679e9fd331c790c976ecf1e/README.md#try-it) is pinned to its original revision.
+
+## Contribute
+
+Found a gap? [Open an issue](https://github.com/cryptob1/mainworks/issues/new) with the goal, what you expected, and what happened. A small, reproducible failing case makes a great first contribution. Read the [repository guide](AGENTS.md) before changing code.
