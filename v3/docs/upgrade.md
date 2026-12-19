@@ -114,3 +114,7 @@ From `v3/`, run the disposable check. It uses a fake `systemctl` and a local fak
 ```sh
 python3 tests/mw-upgrade.py
 ```
+
+## Feature discovery
+
+Mainworks adds `mw discover`, which asks the configured Lead to propose missing features, user journeys and test and case links for `MW_FEATURE_MAP`. It adds no database table or stored ledger field, so `rollback` alone is enough. Proposals stay in a private file until accepted. After upgrading, follow [feature discovery](discovery.md#upgrade).

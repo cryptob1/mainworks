@@ -60,6 +60,15 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 			refreshAccounts(stop, p, time.Minute)
 		}()
 	}
+	// Feature discovery runs only when the map enables it. It asks the Lead at
+	// most once per approved main revision and never publishes proposals.
+	if args[0] == "loop" && os.Getenv("MW_FEATURE_MAP") != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			discoverLoop(stop, s, p, time.Minute)
+		}()
+	}
 	for i := range *workers {
 		wg.Add(1)
 		go func() {

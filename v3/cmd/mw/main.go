@@ -118,6 +118,9 @@ func run(args []string) error {
 		return dispatch(ctx, s, p, args)
 	case "flow-audit":
 		return flowAuditCommand(ctx, s, p, os.Stdout, args[1:])
+	case "discover":
+		// Private Lead proposals for the feature map. Accepting edits only MW_FEATURE_MAP.
+		return discoverCommand(ctx, s, p, os.Stdout, args[1:])
 	case "add":
 		flags := flag.NewFlagSet("add", flag.ContinueOnError)
 		title := flags.String("title", "", "one outcome")
