@@ -125,6 +125,7 @@ Mainworks starts the wrapper directly, without a shell, with a fixed `PATH` and 
 - `MW_QA_DIR` receives one to eight numbered screenshots starting at `1.png`, each up to 8 MiB, and an optional `run.webm` up to 128 MiB.
 - `MW_OBSERVED_REVISION` receives the revision the isolated preview reported.
 - `MW_QA_RESULT` receives `{"revision":"<MW_REVISION>","verdict":"pass|fail|blocked","reason":"..."}`. The reason is required and limited to 4 KiB.
+- With `Guidance` set, `MW_GUIDANCE_DIR`, `MW_GUIDANCE_MANIFEST` and `MW_GUIDANCE_REVISION` hold the approved guidance from `MW_BASE`, never the candidate's. The visual QA agent receives the same variables from the tested base before merge and from the released revision on the live check. See [project guidance](operations.md#8-share-project-guidance). The shipped wrapper does not forward guidance to its model.
 
 The wrapper starts the isolated candidate, runs `qa-interactive.cjs` against it with the approved model and dedicated account, writes the result and always stops the preview. Mainworks ships [qa-interactive-wrapper.cjs](../scripts/qa-interactive-wrapper.cjs) for this. A custom wrapper must meet the same contract.
 

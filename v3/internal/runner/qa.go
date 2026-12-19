@@ -115,6 +115,20 @@ func (p Project) visualQA(ctx context.Context, a ledger.Assignment, r *ledger.Re
 	r.QA = &ledger.QARecord{Files: names}
 	agent := command(p.QAAgent, review)
 	agent.Env = append(agent.Env, fmt.Sprintf("MW_QA_COUNT=%d", count))
+	// The agent reads approved guidance: the tested base before merge and the
+	// released revision, already on main, on the live check.
+	guideRev := a.Base
+	if a.Stage == "released" {
+		guideRev = a.Candidate
+	}
+	guide, summary, err := p.GuidanceContext(ctx, guideRev, root)
+	if err != nil {
+		return err
+	}
+	agent.Env = append(agent.Env, guide...)
+	if summary != "" {
+		r.Detail += "\n" + summary
+	}
 	var output logBuffer
 	agent.Stdout = &output
 	if err := job.Run(agent); err != nil {

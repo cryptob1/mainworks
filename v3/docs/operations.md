@@ -246,6 +246,44 @@ Claim decisions and pause changes serialize per project inside PostgreSQL. Runni
 Each step keeps at most 64 KiB of raw command output in its private event detail. Output within that budget is kept unchanged. Longer or streamed output keeps the first 16 KiB, a marker such as `[... 123456 bytes omitted ...]` and the most recent output, so the failing assertion at the end of a long test run survives. The Builder's `MW_REASON` keeps its 8 KiB limit the same way: short feedback arrives in full, longer feedback keeps its identifying header line and the latest failure output around the marker. The private recovery checkpoint stores that same excerpt, and the sensitive-data check runs on it before it is saved. Cuts never split a UTF-8 character. Gate outcomes, exit-code handling and log visibility are unchanged, and the dashboard still never shows raw output. Version 3.1.4-dev introduces this change. Check `mw version` reports `3.1.4-dev` after upgrading. It needs no data migration, so the normal pause, drain and upgrade procedure applies. A checkpoint saved by an earlier version keeps its head-only reason until that repair is accepted.
 
 
+## 8. Share project guidance
+
+Model-backed roles can read the project's own guidance. Sharing is opt-in. List approved product and design guides in the project file:
+
+```json
+{"Guidance": ["docs/product.md", "docs/design.md"]}
+```
+
+With `Guidance` set, each role below receives `AGENTS.md` first and then the listed files, read from Git at one approved revision named in `MW_GUIDANCE_REVISION`.
+
+| Role | Revision read |
+| --- | --- |
+| Lead planner | The main revision it inspects, also in `MW_REVISION` |
+| Builder | The base of its build, also in `MW_BASE` |
+| Code Reviewer, Validator and interactive QA wrapper | The tested base in `MW_BASE`, never the candidate |
+| Visual QA agent before merge | The tested base, never the candidate. The agent receives no `MW_BASE`, so compare with `MW_GUIDANCE_REVISION` |
+| Visual QA agent on the live check | The released revision in `MW_REVISION`, already on main |
+
+The Test Runner, Deploy, Live, `ScenarioProducer` and QA capture receive no guidance. The Test Runner executes the required checks and never interprets prose.
+
+A candidate that edits `AGENTS.md` or a listed guide is reviewed and validated against the approved text on its base. Its edit applies only after it merges, from the next assignment that reads the new main. Candidate text never becomes policy for its own review.
+
+### Adapter contract
+
+- `MW_GUIDANCE_DIR` holds the included files at their repository paths, for example `$MW_GUIDANCE_DIR/AGENTS.md`.
+- `MW_GUIDANCE_MANIFEST` is a JSON file with `revision`, `included` entries with `path`, `bytes` and `sha256`, and `omitted` entries with `path` and `reason`.
+- `MW_GUIDANCE_REVISION` is the full commit the files came from.
+
+Only regular files are shared, up to 64 KiB each and 256 KiB in total. A missing path, a directory, a symlink, a submodule or a file over a limit is listed under `omitted` with its reason and never followed. Treat guidance as context for the model. It cannot approve work, skip or change a check, choose an account, raise a budget or grant authority. Verdicts still come from exit codes, receipts and the gates. `Guidance` is part of the project policy, so change it after current work finishes.
+
+If the approved revision cannot be read, the role does not start. An account-backed Builder or Code Reviewer waits without a charged attempt, other roles and visual QA retry, and interactive QA stops the item for human attention without approving it.
+
+### Sharing rules
+
+Each role's model provider receives the guidance text. List only files approved for every provider and account those roles use. Never list credentials, customer data or private notes. The dashboard never shows guidance. Each assignment's private log records one line such as `Guidance · revision 3f2c… · included AGENTS.md, docs/product.md · omitted docs/design.md (missing)`, and `mw goal` prints it on stderr. Run `mw guidance` on the Coordinator for the JSON manifest of current main, without contents. It reads main the way every command does, so with `Remote` set it first fast-forwards the coordinator mirror from the remote. It changes no ledger, work, policy or account. The shipped `qa-interactive-wrapper.cjs` does not forward guidance to its model. A custom wrapper may.
+
+To test, run `MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -run 'TestGuidance' -v ./internal/runner ./cmd/mw` in `v3`. `TestGuidanceContext` covers omissions, the Code Reviewer and the Test Runner. `TestGuidanceVisualQA` checks that the visual QA agent reads the tested base before merge and the released revision on the live check, while the capture receives nothing. `TestGuidanceInteractiveQA` checks that the interactive wrapper reads the tested base while the candidate edits `AGENTS.md`, and that a guidance read failure holds the item for a person. `TestGuidanceDelivery` builds the real `mw` and uses a disposable Git repository and PostgreSQL database with fixture planner, Builder, Code Reviewer, Validator, visual QA agent and interactive QA wrapper adapters. Its first change edits `AGENTS.md`. That change's review and QA still read the approved guide, and every role of the next goal reads the merged one.
+
 ## Hand off a Builder or Code Reviewer when credits run out
 
 The project file can list `BuilderAccounts` and `ReviewAccounts` as ordered arrays of approved aliases. Use separate lists when reviews require a different provider. Keep credentials outside the checkout. With no list the existing command and policy identity stay unchanged. Changing a list changes the policy identity, so configure accounts before creating work.

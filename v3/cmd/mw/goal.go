@@ -87,11 +87,19 @@ func launchPlanner(ctx context.Context, p runner.Project, base string, stdin io.
 	if err = gitops.Checkout(ctx, p.Repo, base, tree); err != nil {
 		return nil, "", err
 	}
+	// The planner reads guidance from the same main revision it inspects.
+	guide, summary, err := p.GuidanceContext(ctx, base, dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if summary != "" {
+		fmt.Fprintln(os.Stderr, summary)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
 	cmd.Dir = tree
-	cmd.Env = append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "MW_REVISION=" + base}, env...)
+	cmd.Env = append(append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "MW_REVISION=" + base}, guide...), env...)
 	cmd.Stdin = stdin
 	var out bytes.Buffer
 	cmd.Stdout = &out
