@@ -58,6 +58,8 @@ Mainworks 3.1.10-dev is optional in every part and changes no stored data. `mw f
 
 Mainworks 3.1.10-dev also adds required suite evidence to the pre-merge gate: when `MW_REQUIRED_SUITES` (a JSON array of suite IDs) and `MW_SUITE_RESULTS` (a path for the receipt) are both set, `mw-gate` runs the declared suites and writes one receipt naming the revision and each suite's verdict. The ordinary Test Runner, Code Reviewer and Validator gates still decide all work; validator proof receipts for a flow are separate and are not satisfied by test files.
 
+Mainworks 3.1.11-dev is a same-major patch release. It changes no stored data, so the previous binary reads anything it writes and `rollback` alone is enough. The automatic updater installs it wherever a 3.1.10-dev installation runs: it treats it like any release on the same channel and applies the bundle when `mw version --json` reports a strictly newer patch.
+
 The trusted candidate worker is upgraded separately from the engine with `scripts/mw-candidate-worker`, which installs, preflights, rolls back and recovers the worker under its own root. It never downloads anything or touches the transfer directory or the units above, so an engine upgrade here neither updates nor requires the candidate worker; follow [candidate worker](candidate-worker.md) for that installation.
 
 ## 3. Dry run
