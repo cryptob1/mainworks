@@ -51,6 +51,10 @@ type Project struct {
 	// Suites each operator-declared journey requires from the Test Runner.
 	// Part of the project policy. See docs/premerge.md.
 	TestFlows map[string]TestFlow `json:",omitempty"`
+
+	// Repository guidance for model-backed roles, read from an approved
+	// revision. AGENTS.md always comes first. See docs/operations.md.
+	Guidance []string `json:",omitempty"`
 }
 
 func Load(path string) (Project, string, error) {
@@ -107,6 +111,11 @@ func Load(path string) (Project, string, error) {
 	}
 	if err = validFlows(p.TestFlows); err != nil {
 		return p, "", err
+	}
+	for _, g := range p.Guidance {
+		if g == "" || !filepath.IsLocal(g) || filepath.ToSlash(filepath.Clean(g)) != g {
+			return p, "", errors.New("Guidance must list relative repository files")
+		}
 	}
 	for _, c := range []string{p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live} {
 		if strings.TrimSpace(c) == "" {
@@ -214,7 +223,8 @@ func (p Project) policyKey() string {
 		InteractiveQA    string   `json:",omitempty"`
 		InteractivePaths []string `json:",omitempty"`
 		TestFlows        map[string]TestFlow `json:",omitempty"`
-	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.InteractiveQA, p.InteractivePaths, p.TestFlows})
+		Guidance         []string            `json:",omitempty"`
+	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.InteractiveQA, p.InteractivePaths, p.TestFlows, p.Guidance})
 	return fmt.Sprintf("%x", sha256.Sum256(policy))
 }
 
@@ -530,6 +540,17 @@ func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *le
 				return err
 			}
 			cmd.Env = append(cmd.Env, "MW_PREVIOUS_REVIEW="+previous)
+		}
+	}
+	// Model-backed roles read guidance from an approved base, never the candidate.
+	if a.Stage == "building" || a.Stage == "review" || a.Stage == "validation" {
+		guide, summary, err := p.GuidanceContext(ctx, r.Base, home)
+		if err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Env, guide...)
+		if summary != "" {
+			r.Detail += "\n" + summary
 		}
 	}
 	evidencePath := filepath.Join(home, "evidence.json")

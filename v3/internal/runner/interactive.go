@@ -99,12 +99,21 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 	}
 	observed := filepath.Join(root, "observed")
 	result := filepath.Join(root, "result.json")
+	// The wrapper reads guidance from the tested base, never the candidate.
+	guide, summary, err := p.GuidanceContext(ctx, a.Base, root)
+	if err != nil {
+		return hold("could not read the approved guidance", "The approved guidance could not be read", err)
+	}
 	cmd := exec.CommandContext(ctx, p.InteractiveQA)
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + root, "MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria,
 		"MW_BASE=" + a.Base, "MW_REVISION=" + a.Candidate, "MW_ENVIRONMENT=candidate", fmt.Sprintf("MW_ID=%d", a.ID),
 		"MW_SCENARIO_TREE=" + tree, "MW_QA_DIR=" + shots, "MW_OBSERVED_REVISION=" + observed, "MW_QA_RESULT=" + result,
 		"MW_UX_PATHS=" + truncate(strings.Join(scope, "\n"), 8192)}
+	cmd.Env = append(cmd.Env, guide...)
+	if summary != "" {
+		r.Detail += "\n" + summary
+	}
 	var out logBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	runErr := job.Run(cmd)

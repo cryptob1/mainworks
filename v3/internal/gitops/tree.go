@@ -2,7 +2,12 @@ package gitops
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -39,4 +44,41 @@ func TreeModes(ctx context.Context, repo, rev string, paths []string) (map[strin
 		}
 	}
 	return modes, nil
+}
+
+// ErrTooLarge reports a committed file over the caller's limit.
+var ErrTooLarge = errors.New("file exceeds the size limit")
+
+// Blob returns the committed bytes of path at rev without a checkout. The
+// size is checked before reading, so a large blob is never loaded.
+func Blob(ctx context.Context, repo, rev, path string, limit int64) ([]byte, error) {
+	if err := bare(ctx, repo); err != nil {
+		return nil, err
+	}
+	if err := commit(ctx, repo, rev); err != nil {
+		return nil, err
+	}
+	object := rev + ":" + path
+	size, err := git(ctx, repo, "--git-dir=.", "cat-file", "-s", object)
+	if err != nil {
+		return nil, err
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(size), 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	if n > limit {
+		return nil, ErrTooLarge
+	}
+	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "--git-dir=.", "cat-file", "blob", object)
+	cmd.Dir = repo
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ALLOW_PROTOCOL=file"}
+	data, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file %s: %w", path, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, ErrTooLarge
+	}
+	return data, nil
 }
