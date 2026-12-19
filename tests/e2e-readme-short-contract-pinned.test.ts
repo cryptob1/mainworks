@@ -22,14 +22,15 @@ test('unit:e2e-readme-short-contract-pinned — the readme-short-contract case c
 // the README pins, whose commands hold the case's 850-word budget, and no fixture test that merely names README.md.
 test('unit:e2e-readme-short-contract-pinned — a change to README.md runs both README pins in a trial and the batch gate', () => {
   const pins = ['tests/e2e-readme-short-contract-pinned.test.ts', 'tests/readme-and-walkthrough-only-pinned.test.ts'];
-  // The command a trial and the batch gate run, for a change to README.md alone; the trial sets its base tip and one-hop mode.
-  const selection = (extra: Record<string, string>) => {
+  // The command a trial and the batch gate run, for a change to one README alone; the trial sets its base tip and one-hop mode.
+  // #6007: the V3 landing page (README.md) and the V2 guide (README-v2.md) each select both pins.
+  const selection = (readme: string, extra: Record<string, string>) => {
     const env = { ...process.env, ...extra };
     delete env.NODE_TEST_CONTEXT;
-    return execFileSync(process.execPath, ['scripts/ci-tests.mjs', 'affected', 'README.md'], { cwd: root, env, encoding: 'utf8', timeout: 120_000 }).trim().split('\n');
+    return execFileSync(process.execPath, ['scripts/ci-tests.mjs', 'affected', readme], { cwd: root, env, encoding: 'utf8', timeout: 120_000 }).trim().split('\n');
   };
-  for (const [name, extra] of [['the batch gate', {}], ['a trial', { MAINWORKS_SELECTION_BASE: 'HEAD', MAINWORKS_SELECTION_IMPORTERS: '1' }]] as const) {
-    const [reason, ...files] = selection(extra);
-    assert.deepEqual(files, pins, `${name} runs the README pins for a README change: ${reason}`);
+  for (const readme of ['README.md', 'README-v2.md']) for (const [name, extra] of [['the batch gate', {}], ['a trial', { MAINWORKS_SELECTION_BASE: 'HEAD', MAINWORKS_SELECTION_IMPORTERS: '1' }]] as const) {
+    const [reason, ...files] = selection(readme, extra);
+    assert.deepEqual(files, pins, `${name} runs the README pins for a change to ${readme}: ${reason}`);
   }
 });

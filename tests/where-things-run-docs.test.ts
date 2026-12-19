@@ -37,9 +37,9 @@ const diagramFacts = [
 ];
 
 test('unit:tests/where-things-run-docs.test.ts — docs/architecture.md embeds the diagram, whose every unit, container, port and log command shows there, and points to guide infra', () => {
-  const readme = read('README.md');
-  assert.ok(readme.includes('](docs/architecture.md)'), 'README links docs/architecture.md');
-  assert.ok(!readme.includes('where-things-run.svg'), 'README does not embed where-things-run.svg directly');
+  const readme = read('README-v2.md');
+  assert.ok(readme.includes('](docs/architecture.md)'), 'README-v2.md links docs/architecture.md');
+  assert.ok(!readme.includes('where-things-run.svg'), 'README-v2.md does not embed where-things-run.svg directly');
   const arch = read('docs/architecture.md');
   assert.ok(arch.includes('](diagrams/where-things-run.svg)'), 'docs/architecture.md embeds the diagram');
   assert.ok(arch.includes('`mainworks guide infra`'), 'docs/architecture.md points to guide infra rather than copying its table');

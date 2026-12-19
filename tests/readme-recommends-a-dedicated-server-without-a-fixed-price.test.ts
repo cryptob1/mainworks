@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 // GY-3925 (updating GY-3886): the README's What to run it on recommends a dedicated server
 // with the measured throttling reason, a named fit linked to Hetzner's own page, a price range
 // with no fixed price, adding machines with host add, and an affiliation disclaimer.
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+// #6007: the V2 README is README-v2.md once the V3 landing page takes the root.
+const readme = readFileSync(new URL('../README-v2.md', import.meta.url), 'utf8');
 
 test('unit:readme-recommends-a-dedicated-server-without-a-fixed-price — What to run it on recommends a dedicated Hetzner AX server with 64 GB, gives the measured throttling reason and a price range, adds machines with host add, and disclaims affiliation', () => {
   const section = readme.split('\n## What to run it on\n')[1]?.split('\n## ')[0]?.trim() ?? '';

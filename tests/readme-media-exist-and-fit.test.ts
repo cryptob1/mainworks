@@ -59,7 +59,8 @@ function mp4Seconds(bytes: Buffer): number {
 }
 
 test('unit:readme-media-exist-and-fit — docs/media holds hero.gif+hero.mp4, work.png, change.png, lead.png and pipeline.svg, referenced by README with alt texts of six words or more, within size/dimension limits, reproducible via npm run docs:media from a healthy demo line in plain words', () => {
-  const readme = readFileSync(pathOf('README.md'), 'utf8');
+  // #6007: the V2 README, which shows these media, is README-v2.md once the V3 landing page takes the root.
+  const readme = readFileSync(pathOf('README-v2.md'), 'utf8');
   const manifest = JSON.parse(readFileSync(pathOf('package.json'), 'utf8'));
   assert.ok(typeof manifest.scripts?.['docs:media'] === 'string' && manifest.scripts['docs:media'].length > 0, 'package.json defines npm run docs:media');
 

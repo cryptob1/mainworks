@@ -17,7 +17,8 @@ const moved = [
 ];
 
 test('e2e:readme-landing-budget — README is at most 850 words, links the setup guide, and the guide carries every fact moved out of the README', () => {
-  const readme = read('README.md');
+  // #6007: the V2 README is README-v2.md once the V3 landing page takes the root.
+  const readme = read('README-v2.md');
   const words = readme.trim().split(/\s+/).length;
   assert.ok(words <= 850, `README is at most 850 words: ${words}`);
   assert.match(readme, /\]\(docs\/setup\.md\)/, 'README links docs/setup.md');
@@ -27,7 +28,7 @@ test('e2e:readme-landing-budget — README is at most 850 words, links the setup
 });
 
 test('unit:readme-landing-budget-pinned — the owner-relay fact (GY-1857 answers through any agent) lives in the setup guide the README links, and the README fits its budget', () => {
-  const readme = read('README.md');
+  const readme = read('README-v2.md');
   assert.match(read('docs/reference.md'), /Tell any agent; reverse relayed answers under Needs you\./, 'the reference says any agent relays the owner answer and Needs you reverses it');
   assert.ok(readme.trim().split(/\s+/).length <= 850, 'README stays at most 850 words with the relay fact');
 });

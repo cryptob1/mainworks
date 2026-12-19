@@ -6,7 +6,8 @@ import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // GY-3940: docs/setup.md is the owner-approved getting-started draft, word for word, with its two
-// MEDIA comments removed; every link resolves, anchors into README.md and docs/reference.md included.
+// MEDIA comments removed; every link resolves, anchors into the V2 README and docs/reference.md included.
+// #6007: the V2 README lives in README-v2.md once the V3 landing page takes the root, so the guide links there.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 /** GitHub's heading anchors: lower case, punctuation dropped, spaces to hyphens. */
@@ -20,7 +21,7 @@ Stuck at any step? Run \`mainworks doctor\`. It checks everything on this page a
 
 ## 1. Check your machine
 
-You need a Linux server you control. A laptop works for a first try; for real use see [what to run it on](../README.md#what-to-run-it-on).
+You need a Linux server you control. A laptop works for a first try; for real use see [what to run it on](../README-v2.md#what-to-run-it-on).
 
 | You need | Check it with |
 |---|---|
@@ -80,7 +81,7 @@ test('unit:setup-guide-is-the-approved-text — docs/setup.md is the approved dr
   const setup = read('docs/setup.md');
   assert.equal(setup.trim(), draft.split('\n').filter(line => !line.startsWith('<!-- MEDIA')).join('\n').trim(), 'docs/setup.md is the approved draft word for word');
   const links = [...setup.matchAll(/\]\(([^)\s]+)\)/g)].map(match => match[1]!);
-  assert.ok(links.includes('../README.md#what-to-run-it-on') && links.includes('reference.md#your-apps-address-and-live-deploys'), 'the guide links into README.md and docs/reference.md');
+  assert.ok(links.includes('../README-v2.md#what-to-run-it-on') && links.includes('reference.md#your-apps-address-and-live-deploys'), 'the guide links into README-v2.md and docs/reference.md');
   for (const link of links) {
     const [target, anchor] = link.split('#');
     const file = posix.normalize(posix.join('docs', target!));

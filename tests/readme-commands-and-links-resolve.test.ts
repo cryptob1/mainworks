@@ -59,7 +59,8 @@ function commandsResolve(file: string, text: string, manifest: any) {
 }
 
 test('unit:readme-commands-and-links-resolve — the README opens with the promise, carries true badges, and every fenced command, inline CLI command and file link resolves', () => {
-  const readme = read('README.md');
+  // #6007: the V2 README is README-v2.md, beside README.md at the root, so its links resolve from the same directory.
+  const readme = read('README-v2.md');
   const manifest = JSON.parse(read('package.json'));
   const lines = readme.split('\n');
   assert.equal(lines[0], '# Mainworks');
@@ -94,7 +95,7 @@ test('unit:readme-commands-and-links-resolve — the README opens with the promi
   }
   assert.ok(links.includes('docs/how-mainworks-works.md#why-mainworks-exists'), 'the README links the Why Mainworks exists section of the how-it-works page');
 
-  const inline = commandsResolve('README.md', readme, manifest);
+  const inline = commandsResolve('README-v2.md', readme, manifest);
   assert.ok(inline.some(found => found.startsWith('doctor')), 'the README names mainworks doctor');
 });
 

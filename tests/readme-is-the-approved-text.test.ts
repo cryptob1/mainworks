@@ -148,7 +148,8 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 - [Contributing](AGENTS.md)`;
 
 test('unit:readme-is-the-approved-text — README.md matches the owner-approved draft text, setup prerequisites live in docs/setup.md, where-things-run.svg is linked only from docs/architecture.md, and package.json description matches the first bold line', () => {
-  const readme = read('README.md').replace(/^\[?!\[[^\]]*\]\(docs\/media\/[^\n]*\n\n/gm, '').trim();
+  // #6007: the approved V2 text lives in README-v2.md, the V2 page byte for byte, once the V3 landing page takes the root.
+  const readme = read('README-v2.md').replace(/^\[?!\[[^\]]*\]\(docs\/media\/[^\n]*\n\n/gm, '').trim();
   const [before, rest] = readme.split('\n| Changes merged per day |');
   assert.equal(before, expectedBeforeTable, 'README text before the speed table matches the approved draft word for word');
   assert.ok(rest, 'README carries the speed table');
@@ -190,7 +191,7 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   assert.ok(arch.split(/\s+/).length <= 250, `docs/architecture.md is at most 250 words: ${arch.split(/\s+/).length}`);
   assert.match(arch, /\]\(diagrams\/where-things-run\.svg\)/, 'docs/architecture.md links where-things-run.svg');
 
-  const markdownFiles = ['README.md', ...readdirSync(join(root, 'docs')).filter(name => name.endsWith('.md')).map(name => `docs/${name}`)];
+  const markdownFiles = ['README.md', 'README-v2.md', ...readdirSync(join(root, 'docs')).filter(name => name.endsWith('.md')).map(name => `docs/${name}`)];
   for (const file of markdownFiles) {
     if (file === 'docs/architecture.md') continue;
     assert.doesNotMatch(read(file), /where-things-run\.svg/, `${file} does not link where-things-run.svg`);
