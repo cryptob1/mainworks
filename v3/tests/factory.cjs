@@ -706,6 +706,12 @@ const assert = require('node:assert/strict')
      assert.match(await items.nth(1).textContent(),/green.*Builder · Code Reviewer.*1 of 1 sessions in use/)
      assert.match(await items.nth(2).textContent(),/gold.*capacity unknown.*Stale/)
      assert.match(await items.nth(3).textContent(),/Agent 4.*capacity unknown.*Missing/)
+     assert.equal(await items.nth(2).locator('.session-count span').last().textContent(),'0 / ?')
+     assert.equal(await page.locator('#settings .guide[open]').count(),0)
+     for(const id of ['delivery-limits','worker-limits','qa-planner']){
+      await page.locator('#'+id+' summary').press('Enter')
+      assert(await page.locator('#'+id).evaluate(n=>n.open))
+     }
      await page.locator('#limit-strategy').getByText(/^Adaptive/).waitFor()
      assert.equal(await page.locator('#limit-batch').textContent(),'Up to 4 items per combined candidate')
      for(const [size,text] of [[1,'every item tests alone for now'],[2,'up to 2 items per combined candidate']]){
@@ -828,28 +834,100 @@ const assert = require('node:assert/strict')
      {role:'Review',key:'review',configured:true,on:true,effective:true,editable:false,reason:'Takes new review work',action:editable?'Keep an independent Code Reviewer on for every Builder':'Read only here. Use the operator dashboard to change it'},
      {role:'Test',key:'',configured:false,on:false,effective:false,editable:false,reason:'Tests run on the trusted Test Runner, never on a coding account',action:'Coding accounts never receive test evidence credentials'},
      {role:'QA',key:'',configured:false,on:false,effective:false,editable:false,reason:'Validation and QA run on the trusted Validator, never on a coding account',action:'Coding accounts never receive test evidence credentials'}]
-    await page.route('**/api/agents',r=>r.fulfill({json:{...roster,editable,role_revision:buildOn?4:5,agents:[{...roster.agents[1],agent:2,capabilities:caps()}]}}))
+    const roleRows=()=>[
+     {...roster.agents[1],agent:2,capabilities:caps()},
+     ...['blue','gold','violet','orange','silver','teal'].map((alias,i)=>({
+      alias,agent:i+3,roles:i===0?['Builder','Code Reviewer']:['Builder'],status:['Exhausted','Unknown','Unavailable','Available','Available','Busy'][i],
+      reason:i===1?'Health record expired':'Account check',occupied:i===5?10:2,slots:i===1?undefined:10,active:[],
+      capabilities:[
+       {...caps()[0],editable:i===0&&editable,on:true,effective:i>=3,reason:i===3?'Takes new building work. No launcher is recorded for this role':'Account check'},
+       i===0
+        ?{...caps()[1],editable,effective:false,reason:'Credit exhausted',action:''}
+        :{...caps()[1],configured:false,on:false,effective:false,reason:'Not in ReviewAccounts in the project file',action:''},
+       ...caps().slice(2)]
+     }))]
+    await page.route('**/api/agents',r=>r.fulfill({json:{...roster,editable,role_revision:buildOn?4:5,agents:roleRows()}}))
     await page.route('**/api/agents/roles',async r=>{
      posted=r.request().postDataJSON()
      buildOn=posted.enabled
      await r.fulfill({json:{ok:true,enabled:posted.enabled,revision:5}})
     })
-    for(const width of [1440,390]){
+    const roleWidths=[1440,390,375,366,365,360,320]
+    for(const width of roleWidths){
      await page.setViewportSize({width,height:850})
      buildOn=true,editable=true
      await page.goto(new URL('/factory?tab=settings',process.env.MW_URL).href)
      const toggle=page.getByRole('switch',{name:'Build for green'})
      await toggle.waitFor()
-     assert.equal(await page.getByRole('switch').count(),1,'only enabled, unlocked switches')
+     assert.equal(await page.getByRole('switch').count(),3,'only enabled, unlocked switches')
      assert.equal(await toggle.getAttribute('aria-checked'),'true')
      const item=page.locator('#limit-sessions li').first()
-     assert.match(await item.textContent(),/Current work #7/)
-     assert.match(await item.textContent(),/Review · On.*Keep an independent Code Reviewer on/)
-     assert.match(await item.textContent(),/Test · Not set.*Takes no new work.*never on a coding account/)
-     await toggle.click()
+     assert.equal(await item.getByRole('switch').count(),1)
+     const table=page.getByRole('table',{name:'Agent roles and sessions'})
+     const agents=table.locator('.limit-row')
+     assert.equal(await agents.count(),7)
+     assert.deepEqual((await table.getByRole('columnheader').allTextContents()).slice(0,5),['Agent','Status','Sessions','Build','Review'])
+     assert(await page.locator('#edit-access').isHidden())
+     assert.equal(await table.locator('.agent-facts:visible').count(),0)
+     assert.doesNotMatch(await table.innerText(),/Current work|Test Runner|Validator|Read only|launcher/)
+     assert.match(await page.locator('#trusted-roles').innerText(),/Test Runner.*QA.*Validator.*never on a coding account.*never receive test evidence credentials/)
+     assert.equal(await agents.nth(1).locator('.session-count span').last().textContent(),'2 / 10')
+     assert.match(await agents.nth(1).locator('.cap').first().innerText(),/On · wait/)
+     assert.equal(await agents.nth(2).getByRole('img',{name:'Unassigned'}).count(),1)
+     for(const role of ['Build','Review']){
+      const waiting=agents.nth(1).getByRole('switch',{name:role+' for blue'})
+      assert.equal(await waiting.innerText(),'On · wait')
+      assert.equal(await waiting.getAttribute('aria-checked'),'true')
+      assert.equal(await waiting.getAttribute('aria-description'),'Temporarily unavailable')
+     }
+     async function checkRows(mode){
+      const phone=width<=760,where=mode+' at '+width+'px'
+      assert.equal(await agents.count(),7,where)
+      assert.deepEqual(await agents.nth(1).locator('.cap > :last-child').allTextContents(),['On · wait','On · wait'],where)
+      assert(await table.evaluate(t=>document.documentElement.scrollWidth<=innerWidth&&t.closest('.panel').scrollWidth<=t.closest('.panel').clientWidth&&[...t.querySelectorAll('.limit-row, .limit-row > *, button')].every(n=>n.scrollWidth<=n.clientWidth+1&&n.scrollHeight<=n.clientHeight+1&&n.getBoundingClientRect().left>=0&&n.getBoundingClientRect().right<=innerWidth)),'no clipping '+where)
+      const geometry=await agents.evaluateAll(rows=>rows.map(row=>({
+       height:row.offsetHeight,columns:[...row.children].map(c=>c.offsetLeft),
+       lines:getComputedStyle(row).gridTemplateRows.split(' ').length,
+       inline:[...row.querySelectorAll('.session-count,.cap')].every(cell=>{
+        const label=cell.firstElementChild.getBoundingClientRect(),value=cell.lastElementChild.getBoundingClientRect()
+        return label.width>0&&label.right<=value.left&&Math.abs((label.top+label.bottom-value.top-value.bottom)/2)<1&&value.right<=cell.getBoundingClientRect().right+1
+       }),
+       singleLine:[...row.querySelectorAll('.cap > :last-child,.session-count > :last-child')].every(value=>{
+        const range=document.createRange()
+        range.selectNodeContents(value)
+        const rects=[...range.getClientRects()],box=value.getBoundingClientRect()
+        return rects.length>0&&rects.every(r=>Math.abs(r.top-rects[0].top)<1&&r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1)
+       })
+      })))
+      for(const g of geometry){
+       assert(g.height<=(phone?84:50),'compact rows '+where)
+       assert.deepEqual(g.columns,geometry[0].columns,'aligned columns '+where)
+       assert.equal(g.lines,phone?2:1,'grid rows '+where)
+       assert.equal(g.height,geometry[0].height,'uniform row height '+where)
+       assert(g.singleLine,'unwrapped values and switches '+where)
+       if(phone)assert(g.inline,'inline labels and values '+where)
+      }
+      assert.equal(await agents.first().locator('.mobile-label').first().isVisible(),phone)
+      return geometry[0].height
+     }
+     const operatorHeight=await checkRows('operator')
+     const expand=table.getByRole('button',{name:'Details for green'})
+     await expand.press('Enter')
+     assert.match(await item.innerText(),/Current work #7/)
+     assert.match(await item.innerText(),/Review · On.*Keep an independent Code Reviewer on/)
+     const launcher=table.getByRole('button',{name:'Details for orange'})
+     await launcher.press('Space')
+     await page.evaluate(()=>refresh())
+     assert(await launcher.evaluate(n=>n===document.activeElement))
+     assert.equal(await table.locator('.agent-facts:visible').count(),2)
+     assert.match(await table.innerText(),/No launcher is recorded for this role/)
+     await launcher.press('Enter')
+     await toggle.press('Space')
      await page.locator('#roles-note').getByText(/^Saved · Build is off for green/).waitFor()
      assert.deepEqual(posted,{agent:2,alias:'green',role:'build',enabled:false,revision:4})
      await page.waitForFunction(()=>document.querySelector('[role=switch]')?.getAttribute('aria-checked')==='false')
+     assert(await toggle.evaluate(n=>n===document.activeElement))
+     assert.equal(await expand.getAttribute('aria-expanded'),'true')
      assert.match(await item.textContent(),/Build · Off.*Takes no new work.*Turned off in Factory Settings/)
      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'switches overflow at '+width)
      // The shared view shows the same rows without any switch.
@@ -857,7 +935,18 @@ const assert = require('node:assert/strict')
      await page.waitForFunction(()=>!pending.has('/api/agents'))
      await page.evaluate(()=>refresh())
      await page.waitForFunction(()=>!document.querySelector('[role=switch]'))
-     assert.match(await item.textContent(),/Build · Off.*Read only here/)
+     assert.match(await item.innerText(),/Build · Off.*Takes no new work/)
+     assert.doesNotMatch(await table.textContent(),/Read only here|Test Runner|Validator/)
+     assert.equal(await page.locator('#edit-access summary:visible').count(),1)
+     assert.match(await page.locator('#edit-access summary').innerText(),/Read only.*edit Build and Review/)
+     await page.locator('#edit-access summary').press('Enter')
+     assert.match(await page.locator('#edit-access').innerText(),/mw operator.*Coordinator.*temporary login.*Factory → Settings/)
+     await expand.press('Space')
+     assert.equal(await expand.getAttribute('aria-expanded'),'false')
+     assert(await item.locator('.agent-facts').isHidden())
+     await page.evaluate(()=>document.documentElement.dataset.theme='light')
+     assert.equal(await checkRows('shared'),operatorHeight,'same compact height in both modes at '+width)
+     assert.equal(await table.getByRole('switch').count(),0)
     }
     // A stale change is refused and the row keeps the confirmed state.
     await page.unroute('**/api/agents/roles')
@@ -868,6 +957,6 @@ const assert = require('node:assert/strict')
     await page.getByRole('switch',{name:'Build for green'}).click()
     await page.locator('#roles-note').getByText('Settings changed since this page read them. Reload and try again.').waitFor()
     assert.equal(await page.getByRole('switch',{name:'Build for green'}).getAttribute('aria-checked'),'true')
-    console.log('Factory passed stage counts, delayed telemetry, pause, rework, completed work, errors, activity summaries, evidence wording, agents, settings and five viewport widths')
+    console.log('Factory passed stage counts, delayed telemetry, pause, rework, completed work, errors, activity summaries, evidence wording, agents and shared/operator settings at widths '+roleWidths.join(', '))
   } finally { await browser.close() }
 })()

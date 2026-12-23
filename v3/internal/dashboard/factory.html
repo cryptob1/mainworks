@@ -202,17 +202,64 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 #settings dl{grid-template-columns:minmax(0,14em) minmax(0,1fr);margin:0}
 #settings p{font-size:14px;margin-top:10px}
 #settings code{font:13px var(--mono)}
+#settings summary{color:var(--ink);font-weight:600;padding:5px 0}
+#settings summary:hover,#settings #edit-access summary{color:var(--a)}
+#settings :is(summary,button):focus-visible{outline:2px solid var(--a);outline-offset:2px}
+#settings .settings-head p,#settings #roles-note:empty{margin:0}
+#settings .counters{grid-template-columns:1fr 1fr 1fr 1.5fr;padding:10px 0;gap:12px}
+#settings .counters dd{font:500 13px/1.4 system-ui;margin:2px 0 0}
+#settings .counters dt,.limit-head{font:12px/1.5 var(--mono);color:var(--muted)}
+#settings #edit-access{margin:6px 0;font-size:14px}
+#settings .guide{border-top:1px solid var(--line);padding-top:6px}
+#settings .guide summary{margin-bottom:5px}
 .limit-list{list-style:none;margin:0;padding:0}
-.limit-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2.4fr);gap:2px 16px;align-items:start}
-.limit-list li.quiet{display:block}
-.limit-list b{display:block;font:600 15px/1.4 var(--mono);overflow-wrap:anywhere}
-.limit-list .caps{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:6px}
-.limit-list .cap{flex:1 1 13em;min-width:0;font-size:13px}
-.limit-list .cap b{font-size:13px}
-.limit-list .cap-work{flex-basis:100%}
-.cap-switch{padding:4px 10px;min-height:32px;text-transform:none;letter-spacing:0}
-.cap-switch[aria-checked=true]{border-color:var(--a);color:var(--a)}
-@media(max-width:760px){#settings .panel{padding:4px 14px 14px}#settings dl{grid-template-columns:minmax(0,1fr);gap:2px 0}#settings dd{margin-bottom:8px}.limit-list li{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.limit-list li>:last-child{grid-column:1/-1}}
+.limit-list li{padding:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.limit-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,1fr) repeat(2,minmax(100px,1fr)) 36px;align-items:center;gap:12px;padding:4px 0}
+.limit-head{padding-block:8px;border-bottom:1px solid var(--line);letter-spacing:.5px}
+.limit-grid>:is(:nth-child(3),:nth-child(4),:nth-child(5)){text-align:center}
+.limit-row{font-size:14px;min-height:42px}
+.limit-row b,.session-count{font:600 14px/1.4 var(--mono)}
+.limit-status{display:flex;align-items:center;gap:7px;color:var(--muted);font-weight:600}
+.limit-status:before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.limit-list [data-status=available] .limit-status,.cap[data-effective=yes]{color:var(--a)}
+.limit-list [data-status=busy] .limit-status{color:#88caff}
+[data-theme=light] .limit-list [data-status=busy] .limit-status{color:#1d63a8}
+.limit-list :is([data-status=exhausted],[data-status=unavailable]) .limit-status,.cap[data-waiting=true]{color:var(--b)}
+.cap{color:var(--muted);font-weight:600}
+.limit-list button{background:transparent;color:inherit;font:inherit;letter-spacing:0;text-transform:none;padding:3px 8px;min-height:32px}
+.limit-list .cap-switch{border-color:currentColor;border-radius:16px;min-width:54px;white-space:nowrap}
+.cap-switch[aria-disabled=true]{opacity:.65;cursor:wait}
+.limit-list .expand-agent{display:grid;place-items:center;width:34px;height:34px;border:0;color:var(--a)}
+.expand-agent:before{content:'';width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}
+.expand-agent[aria-expanded=true]:before{transform:rotate(45deg)}
+.limit-list li:focus-within,.limit-list li:hover{background:color-mix(in srgb,var(--a) 5%,transparent)}
+.agent-facts{padding:6px 12px 12px;border-left:2px solid var(--line);margin-bottom:8px;font-size:13px}
+.agent-facts div+div{margin-top:4px}
+.mobile-label{display:none}
+@media(max-width:760px){
+ #settings .panel{padding:4px 12px 14px}#settings dl{grid-template-columns:minmax(0,1fr);gap:2px 0}#settings dd{margin-bottom:8px}
+ #settings .counters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .limit-head{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}
+ .limit-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr) 34px;gap:2px 3px;padding:6px 0;font-size:13px}
+ .limit-row b{grid-column:1/3}.limit-status{grid-column:3/5;justify-content:flex-end}
+ .limit-row .session-count,.limit-row .cap{display:flex;align-items:center;justify-content:flex-start;gap:3px;font:600 12px/1.4 system-ui}
+ .mobile-label{display:inline;color:var(--muted);font:11px system-ui;white-space:nowrap}
+ .limit-list .cap-switch{min-width:0;padding:3px}
+ .limit-row .cap>span:last-child,.session-count>span:last-child{white-space:nowrap}
+}
+@media(max-width:365px){
+ /* Put the chevron beside status so the second line has the full width. */
+ #settings .panel{padding-inline:7px}
+ .limit-row{grid-template-columns:32% 31% minmax(0,1fr) 34px;grid-template-rows:minmax(34px,auto) minmax(32px,auto);padding-block:2px;gap:1px 3px}
+ .limit-row b{grid-column:1/2}.limit-status{grid-column:2/4}
+ .limit-row>:last-child{grid-area:1/4}
+ .limit-row .session-count{grid-area:2/1}
+ .limit-row .cap:nth-child(4){grid-area:2/2}
+ .limit-row .cap:nth-child(5){grid-area:2/3/3/5}
+ .limit-row .session-count,.limit-row .cap{font:600 11px/1.4 Arial,sans-serif;gap:2px}
+ .mobile-label{font:11px Arial,sans-serif}
+ .limit-row .cap-switch{padding-inline:2px}
+}
 </style><script defer src="/help.js"></script></head>
 <body><header>
 <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 27V7l10 7V7l10 7V5h5v22Z" fill="none" stroke="#7af2d0" stroke-width="2"/><path d="M8 22h4m3 0h4m3 0h3" stroke="#ffab67" stroke-width="3"/></svg><span class="brand-text"><span class="brand-line">Mainworks</span></span></div>
@@ -233,18 +280,28 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <div class="row settings-head"><div><h2>Effective limits<mw-help label="About effective limits">Check how many sessions can run at once. Account availability refreshes every 10 seconds. Delivery limits come from the settings loaded at startup. A value that cannot be read shows as unknown, never as an estimate.</mw-help></h2></div><p id="settings-summary" role="status">Reading limits…</p></div>
 <section class="panel" aria-label="Effective limits">
 <h3>Accounts and sessions</h3>
-<dl><dt>Configured accounts</dt><dd id="limit-accounts">—</dd><dt>Builder pool</dt><dd id="limit-builders">—</dd><dt>Reviewer pool</dt><dd id="limit-reviewers">—</dd><dt>Sessions in use</dt><dd id="limit-total">—</dd></dl>
-<ul id="limit-sessions" class="limit-list"></ul>
+<dl class="counters"><div><dt>Configured accounts</dt><dd id="limit-accounts">—</dd></div><div><dt>Builder pool</dt><dd id="limit-builders">—</dd></div><div><dt>Reviewer pool</dt><dd id="limit-reviewers">—</dd></div><div><dt>Sessions in use</dt><dd id="limit-total">—</dd></div></dl>
+<details id="edit-access" hidden><summary>Read only · How to edit Build and Review</summary>
+<p>Run <code>mw operator</code> on the Coordinator. Open the private dashboard using its temporary login, then go to <b>Factory → Settings</b>.</p></details>
 <p id="roles-note" role="status"></p>
-<p>Each alias shows <b>Build</b>, <b>Review</b>, <b>Test</b> and <b>QA</b>: the setting from the project pools and the Build and Review switches beside whether dispatch gives it new work now, with the reason. On the operator dashboard, Build and Review are switches for aliases already in a pool and enrolled in the shared <code>Registry</code>. A change applies to future assignments only. Running assignments keep their lease, at least one Builder and an independent Code Reviewer stay on, and spending, login and approval limits are unchanged. Tests and QA always run on the trusted Test Runner and Validator, never on a coding account.</p>
+<div role="table" aria-label="Agent roles and sessions">
+<div class="limit-grid limit-head" role="row"><span role="columnheader">Agent</span><span role="columnheader">Status</span><span role="columnheader">Sessions</span><span role="columnheader">Build</span><span role="columnheader">Review</span><span role="columnheader" aria-label="Details"></span></div>
+<ul id="limit-sessions" class="limit-list" role="presentation"></ul></div>
+<p class="meta">On and Off show permissions. <b>On · wait</b> means temporarily unavailable. A dash means unassigned. Expand a row for details.</p>
+<p id="trusted-roles">Tests run on the trusted Test Runner and QA runs on the Validator, never on a coding account. Coding accounts never receive test evidence credentials.</p>
+<details class="guide"><summary>How roles and sessions work</summary>
+<p>Operator switches apply to aliases in the project pools. Turning a role on requires enrollment when a shared <code>Registry</code> is configured. Changes affect future assignments only. Running assignments keep their lease, at least one Builder and an independent Code Reviewer stay on, and spending, login and approval limits are unchanged.</p>
 <p>A session is one concurrent run an alias accepts, as its health record states. Sessions in use count this project’s unexpired assignments, so another project sharing an alias can hold the rest. Stale or missing records add no capacity. An exhausted or unavailable alias keeps its configured sessions but takes no new work.</p>
-<h3>Delivery</h3>
+</details>
+<details class="guide" id="delivery-limits"><summary>Delivery</summary>
 <dl><dt>Release strategy</dt><dd id="limit-strategy">—</dd><dt>Maximum batch size</dt><dd id="limit-batch">—</dd><dt>Parallel tests for this project</dt><dd id="limit-lanes">—</dd><dt>Assignment timeout</dt><dd id="limit-timeout">—</dd><dt>Merge writer</dt><dd id="limit-writer">—</dd><dt>Code review</dt><dd id="limit-reviewer">—</dd><dt>Lead planner</dt><dd id="limit-planner">—</dd><dt>Lead follow-up</dt><dd id="limit-followup">—</dd><dt>Lead QA holds</dt><dd id="limit-leadqa">—</dd><dt>Browser QA limits</dt><dd id="limit-browser-qa">—</dd><dt>Test Runner slots per host</dt><dd id="limit-testslots">—</dd><dt>Project tests on this host</dt><dd id="limit-testlimit">—</dd><dt>Who runs tests</dt><dd id="limit-runner">—</dd></dl>
-<h3>Sessions, loop workers and machines</h3>
+</details>
+<details class="guide" id="worker-limits"><summary>Sessions, loop workers and machines</summary>
 <p>If tests run one at a time, check how <code>mw loop</code> starts. It starts with ten workers by default, or one per lane when you configure more than ten lanes. Check the <code>-workers</code> option. With <code>-workers 1</code>, only one task can run at a time. Two simultaneous tests need two free workers and two free test slots on eligible machines. This page cannot see the running worker count.</p>
 <p id="limit-machines">—</p>
 <p id="limit-testwaits">—</p>
-<h3>Plan a browser QA limit</h3>
+</details>
+<details class="guide" id="qa-planner"><summary>Plan a browser QA limit</summary>
 <p id="limit-qa-plan">—</p>
 <div id="limit-qa-edit" hidden>
  <p><label for="qa-steps">Steps per run</label> <input id="qa-steps" type="number" min="1" max="60" step="1" size="4"> <label for="qa-minutes">Minutes per run</label> <input id="qa-minutes" type="number" min="1" max="30" step="1" size="4"> <button id="qa-reset" type="button">Reset to actual values</button></p>
@@ -252,8 +309,10 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
  <p>Configuration for the project file on the Coordinator:</p>
  <pre id="qa-snippet" class="copy"></pre>
 </div>
-<h3>Change a setting</h3>
+</details>
+<details class="guide"><summary>Change a setting</summary>
 <p>Edit the project file on the Coordinator: <code>BuilderAccounts</code> and <code>ReviewAccounts</code> for pools, <code>ReleaseStrategy</code>, <code>MaxBatchSize</code> and <code>BatchGroups</code> for batching, <code>TestLanes</code> for the maximum number of changes testing or awaiting approval at once, <code>Seconds</code> for the timeout, <code>Machines</code> for host limits, <code>Planner</code> with <code>LeadFollowUp</code> for the Lead roles and <code>LeadQA</code> for automatic Lead investigation of blocked QA holds and <code>InteractiveSteps</code> with <code>InteractiveMinutes</code> for browser QA steps and time. These change the policy, so pause and drain first. <code>LeadQA</code> is the exception: it never changes a check, so restart each <code>mw loop</code> after changing it. The browser QA limits share that exception, so a run held at a limit can be retried after raising them. Run <code>mw lead-setup</code> to wire and check both Lead executables together and <code>mw qa-setup</code> to check browser QA. Configured sessions and credit come from the trusted adapter that writes the shared <code>Registry</code>. Run <code>mw agents</code> on the Coordinator for full records. Apart from the Build and Review switches on the operator dashboard, this page changes nothing.</p>
+</details>
 </section></div>
 <section id="delivery" class="strip" aria-label="Delivery pipeline">
  <div class="line-head">
@@ -1176,45 +1235,87 @@ function showLimits(d){
  $('limit-builders').textContent=pool('Builder')
  $('limit-reviewers').textContent=pool('Code Reviewer')
  $('limit-total').textContent=(!rows.length?'Not tracked without account pools':!known.length?'Configured sessions unknown for every alias':used+' of '+slots+' configured sessions in use'+(unknown?' · '+plural(unknown)+' with unknown capacity not counted':''))+(elsewhere?' · '+elsewhere+' more in use where capacity is unknown':'')
- const focusSwitch=document.activeElement?.dataset?.switch
- $('limit-sessions').replaceChildren(...(rows.length?rows.map(a=>{
-  const li=el('li'),name=el('div')
-  li.dataset.status=String(a.status).toLowerCase()
-  name.append(el('b',a.alias),el('span',(a.roles||[]).join(' · ')||'No role','meta'))
-  li.append(name,el('span',a.slots!=null?(a.occupied||0)+' of '+a.slots+' sessions in use':(a.occupied||0)+' in use · capacity unknown'),el('span',limitNote(a),'meta'))
-  if(Array.isArray(a.capabilities)&&a.capabilities.length)li.append(capabilityRow(a,d))
-  return li
- }):[el('li','No Builder or Code Reviewer pools are configured.','quiet')]))
- if(focusSwitch)$('limit-sessions').querySelector('[data-switch="'+focusSwitch+'"]')?.focus({preventScroll:true})
- $('settings-summary').textContent=(d.editable===true?'Build and Review switches available':'Read only')+' · '+(rows.length?plural(rows.length)+' configured':'no account pools')
+ const list=$('limit-sessions'),focused=document.activeElement
+ const alias=focused.closest('#limit-sessions li')?.dataset.alias
+ const opened=new Set(Array.from(list.querySelectorAll('[aria-expanded=true]'),b=>b.closest('li').dataset.alias))
+ const items=rows.map((a,i)=>limitRow(a,d,i,opened.has(a.alias)))
+ if(!items.length){
+  const empty=el('li',null,'quiet'),cell=el('span','No Builder or Code Reviewer pools are configured.')
+  empty.role='row';cell.role='cell';cell.setAttribute('aria-colspan','6');empty.append(cell)
+  items.push(empty)
+ }
+ list.replaceChildren(...items)
+ if(alias){
+  const item=items.find(li=>li.dataset.alias===alias)
+  const target=item&&Array.from(item.querySelectorAll('button')).find(b=>b.dataset.control===focused.dataset.control)
+  ;(target||item?.querySelector('.expand-agent'))?.focus({preventScroll:true})
+ }
+ $('edit-access').hidden=d.editable===true
+ $('settings-summary').textContent=d.editable===true?'Operator · Changes apply to future assignments':''
  $('settings-summary').classList.remove('warn')
 }
-// Build, Review, Test and QA per alias: the configured setting beside what
-// dispatch would do now. Only the operator dashboard offers switches.
-function capabilityRow(a,d){
- const box=el('div',null,'caps'),active=a.active||[]
- box.append(el('span',active.length?'Current work '+active.map(id=>'#'+id).join(', '):'No current work','meta cap-work'))
- for(const c of a.capabilities){
-  const cap=el('span',null,'cap'),setting=c.configured?(c.on?'On':'Off'):'Not set'
+function limitRow(a,d,index,open){
+ const li=el('li'),row=el('div',null,'limit-grid limit-row'),details=el('div'),facts=el('div',null,'agent-facts')
+ li.role='rowgroup';li.dataset.alias=a.alias;li.dataset.status=String(a.status).toLowerCase()
+ row.role=details.role='row'
+ details.id='agent-facts-'+index
+ facts.role='cell';facts.setAttribute('aria-colspan','6')
+ const active=a.active||[],used=a.occupied||0
+ const sessions=el('span',null,'session-count')
+ function mobileLabel(text){
+  const label=el('span',text,'mobile-label');label.setAttribute('aria-hidden','true');return label
+ }
+ sessions.append(mobileLabel('Sessions'),el('span',used+' / '+(a.slots??'?')))
+ row.append(el('b',a.alias),el('span',a.status,'limit-status'),sessions)
+ facts.append(el('div','Pools · '+((a.roles||[]).join(' · ')||'No role')),
+  el('div',used+(a.slots!=null?' of '+a.slots+' sessions in use':' in use · capacity unknown')+' · '+limitNote(a)),
+  el('div',active.length?'Current work '+active.map(id=>'#'+id).join(', '):'No current work'))
+ for(const role of ['Build','Review']){
+  const c=a.capabilities?.find(c=>c.role===role)
+  const cap=el('span',null,'cap')
+  cap.append(mobileLabel(role))
+  row.append(cap)
+  if(!c){cap.append(el('span','Unknown'));continue}
+  const setting=c.configured?(c.on?'On':'Off'):'Unassigned'
+  const waiting=c.configured&&c.on&&!c.effective
   cap.dataset.effective=c.effective?'yes':'no'
-  if(d.editable===true&&c.editable===true&&c.key){
-   const b=el('button',c.role+' · '+setting,'cap-switch')
+  cap.dataset.waiting=String(waiting)
+  const value=waiting?'On · wait':setting
+  if(d.editable===true&&c.configured&&c.editable===true&&c.key){
+   const b=el('button',value,'cap-switch')
    b.type='button'
    b.setAttribute('role','switch')
    b.setAttribute('aria-checked',String(c.on===true))
    b.setAttribute('aria-label',c.role+' for '+a.alias)
+   if(waiting)b.setAttribute('aria-description','Temporarily unavailable')
+   b.dataset.control=role
    b.dataset.switch=a.agent+':'+c.key
    b.onclick=()=>setRole(a,c,d.role_revision,b)
    cap.append(b)
-  }else cap.append(el('b',c.role+' · '+setting))
-  cap.append(el('span',(c.effective?'Takes work now':'Takes no new work')+' · '+c.reason+(c.action?' · '+c.action:''),'meta'))
-  box.append(cap)
+  }else if(!c.configured){
+   const dash=el('span','—');dash.role='img';dash.setAttribute('aria-label','Unassigned');cap.append(dash)
+  }else cap.append(el('span',value))
+  const effective=c.effective?(a.status==='Busy'?'Eligible when a slot frees':'Takes work now'):'Takes no new work'
+  const action=c.action==='Read only here. Use the operator dashboard to change it'?'':c.action
+  facts.append(el('div',[role,setting,effective,c.reason,action].filter(Boolean).join(' · ')))
  }
- return box
+ const cell=el('span'),button=el('button',null,'expand-agent')
+ button.type='button';button.dataset.control='details'
+ button.setAttribute('aria-label','Details for '+a.alias)
+ button.setAttribute('aria-controls',details.id)
+ function expand(show){details.hidden=!show;button.setAttribute('aria-expanded',String(show))}
+ button.onclick=()=>expand(details.hidden)
+ expand(open)
+ cell.append(button);row.append(cell)
+ for(const child of row.children)child.role='cell'
+ row.firstChild.role='rowheader'
+ details.append(facts);li.append(row,details)
+ return li
 }
 // One switch per request. The row only changes after the Coordinator reads it back.
 async function setRole(a,c,revision,button){
- button.disabled=true
+ if(button.getAttribute('aria-disabled')==='true')return
+ button.setAttribute('aria-disabled','true')
  const note=$('roles-note')
  note.classList.remove('warn')
  note.textContent='Saving '+c.role+' for '+a.alias+'…'
