@@ -48,6 +48,9 @@ type Failure struct {
 	// Missing is the redacted step that blocked QA lacked evidence for, and
 	// QAReason the redacted blocked reason when no step is named.
 	Infrastructure, Missing, QAReason string
+	// InfraCode is a fixed short code for the host fault: namespace, disk,
+	// network or host. It never carries log text.
+	InfraCode string
 }
 
 // Roles and their stage names. Only these names appear in a public sentence.
@@ -78,6 +81,9 @@ var (
 		regexp.MustCompile(`(?m)^FAILED (\S+)`),
 		regexp.MustCompile(`(?m)^[ \t]*[✘×][ \t]+\d+[ \t]+(.+?)[ \t]*(?:\(\d[\d.]*m?s\))?[ \t]*$`),
 		regexp.MustCompile(`(?m)^[ \t]*● (.+?)[ \t]*$`),
+		// node --test: TAP "not ok 3 - file" and the spec reporter's "✖ file".
+		regexp.MustCompile(`(?m)^[ \t]*not ok \d+ - (.+?)(?:[ \t]+#[ \t].*)?[ \t]*$`),
+		regexp.MustCompile(`(?m)^[ \t]*✖[ \t]+(.+?)[ \t]*(?:\(\d[\d.]*m?s\))?[ \t]*$`),
 	}
 	expectLine  = regexp.MustCompile(`(?im)^[ \t]*(?:expected|want)(?: \w+)?:[ \t]*(\S.*?)[ \t]*$`)
 	actualLine  = regexp.MustCompile(`(?im)^[ \t]*(?:received|actual|got)(?: \w+)?:[ \t]*(\S.*?)[ \t]*$`)
@@ -99,12 +105,15 @@ func Parse(actor, detail string) Failure {
 	if all := required.FindAllStringSubmatch(detail, -1); len(all) > 0 {
 		f.Check = clean(all[len(all)-1][1])
 	}
+	// Only failing check evidence decides the cause: output that passing or
+	// skipped tests logged is noise, however alarming it reads.
+	evidence := failingEvidence(detail)
 	latest := -1
 	names := map[string]bool{}
 	for _, re := range failMarks {
-		for _, m := range re.FindAllStringSubmatchIndex(detail, -1) {
-			name := strings.TrimSpace(detail[m[2]:m[3]])
-			if name == "" || name == "Console" {
+		for _, m := range re.FindAllStringSubmatchIndex(evidence, -1) {
+			name := strings.TrimSpace(evidence[m[2]:m[3]])
+			if name == "" || name == "Console" || strings.HasSuffix(name, ":") {
 				continue
 			}
 			if len(names) < 500 {
@@ -116,20 +125,20 @@ func Parse(actor, detail string) Failure {
 		}
 	}
 	f.Failed = leaves(names)
-	region := detail
+	region := evidence
 	if latest >= 0 {
-		region = detail[latest:]
+		region = evidence[latest:]
 	}
 	if f.Location = location.FindString(region); f.Location == "" {
-		f.Location = location.FindString(detail)
+		f.Location = location.FindString(evidence)
 	}
 	f.Location = clean(f.Location)
 	if f.Expected, f.Actual = expectations(region); f.Expected == "" && f.Actual == "" {
-		f.Expected, f.Actual = expectations(detail)
+		f.Expected, f.Actual = expectations(evidence)
 	}
 	for _, c := range infraCauses {
-		if c.re.MatchString(detail) {
-			f.Infrastructure = c.cause
+		if c.re.MatchString(evidence) {
+			f.Infrastructure, f.InfraCode = c.cause, c.code
 			break
 		}
 	}
@@ -140,7 +149,7 @@ func Parse(actor, detail string) Failure {
 	if blocked != nil && f.Missing == "" {
 		f.QAReason = safe(blocked[1])
 	}
-	f.Kind = classify(f.Role, detail, f.Infrastructure != "", blocked != nil)
+	f.Kind = classify(f.Role, evidence, f.Infrastructure != "", blocked != nil)
 	return f
 }
 
@@ -160,6 +169,139 @@ func leaves(names map[string]bool) int {
 	}
 	return n
 }
+
+// Test runner lines that tell which test printed the output around them:
+// Go's "=== RUN" and "--- PASS/SKIP/FAIL" markers and package result lines,
+// and node TAP's "# Subtest:" and "ok"/"not ok" result lines.
+var (
+	goRun     = regexp.MustCompile(`^[ \t]*=== (?:RUN|CONT|NAME|PAUSE)[ \t]+(\S+)`)
+	goResult  = regexp.MustCompile(`^([ \t]*)--- (PASS|SKIP|FAIL): (\S+)`)
+	goPackage = regexp.MustCompile(`^(?:ok|FAIL|PASS|\?)(?:[ \t]|$)`)
+	tapStart  = regexp.MustCompile(`^([ \t]*)# Subtest: `)
+	tapResult = regexp.MustCompile(`^([ \t]*)(not ok|ok) \d+(?: - (.*?))?[ \t]*$`)
+	tapNoise  = regexp.MustCompile(`(?i)[ \t]#[ \t]*(?:SKIP|TODO)\b`)
+)
+
+// failingEvidence drops the output of passing and skipped tests, so only
+// failing check evidence decides a cause:
+//   - a Go test's output between its "=== RUN" and its "--- PASS" or
+//     "--- SKIP" line, attributed by the running test's own name, so a
+//     passing subtest's output never stays with its parent, and the log
+//     indented below that result line;
+//   - a node TAP subtest from "# Subtest:" to its "ok" line, and only the
+//     YAML block ("---" to "...") directly after that line, so a following
+//     failing subtest at the same indent keeps all of its own evidence.
+//
+// Output that names no test is kept.
+func failingEvidence(detail string) string {
+	lines := strings.Split(detail, "\n")
+	drop := make([]bool, len(lines))
+	owned := map[string][]int{}
+	type subtest struct{ indent, start int }
+	var open []subtest
+	current, dropped := "", false
+	// goTail is the indent of a passing Go result whose deeper log follows;
+	// yamlAfter the indent of a passing TAP result whose YAML may follow,
+	// and yaml the indent of the YAML block being dropped.
+	goTail, yamlAfter, yaml := -1, -1, -1
+	for i, raw := range lines {
+		line := strings.TrimRight(raw, "\r")
+		trimmed, indent := strings.TrimSpace(line), indentOf(line)
+		if yaml >= 0 {
+			if trimmed == "" || indent >= yaml {
+				drop[i] = true
+				if trimmed == "..." && indent == yaml {
+					yaml = -1
+				}
+				continue
+			}
+			yaml = -1
+		}
+		if after := yamlAfter; after >= 0 {
+			yamlAfter = -1
+			if trimmed == "---" && indent > after {
+				drop[i], yaml = true, indent
+				continue
+			}
+		}
+		result := goResult.FindStringSubmatch(line)
+		run := goRun.FindStringSubmatch(line)
+		start := tapStart.FindStringSubmatch(line)
+		tap := tapResult.FindStringSubmatch(line)
+		if goTail >= 0 {
+			if result == nil && run == nil && start == nil && tap == nil && trimmed != "" && indent > goTail {
+				drop[i] = true
+				continue
+			}
+			goTail = -1
+		}
+		switch {
+		case run != nil:
+			current = run[1]
+			owned[current] = append(owned[current], i)
+			continue
+		case result != nil:
+			name := result[3]
+			if result[2] != "FAIL" {
+				drop[i], dropped, goTail = true, true, len(result[1])
+				for owner, at := range owned {
+					if owner == name || strings.HasPrefix(owner, name+"/") {
+						for _, j := range at {
+							drop[j] = true
+						}
+						delete(owned, owner)
+					}
+				}
+			}
+			if current == name || strings.HasPrefix(current, name+"/") {
+				current = ""
+			}
+			continue
+		case start != nil:
+			open = append(open, subtest{len(start[1]), i})
+		case tap != nil:
+			// The result closes its own subtest and every deeper subtest
+			// still open inside it; a passing result drops from the
+			// earliest of their starts, so a passing parent never leaves
+			// its own start line or an open child's lines behind.
+			at := len(tap[1])
+			first := i
+			for len(open) > 0 && open[len(open)-1].indent >= at {
+				top := open[len(open)-1]
+				open = open[:len(open)-1]
+				first = min(first, top.start)
+				if top.indent == at {
+					break
+				}
+			}
+			if tap[2] == "ok" || tapNoise.MatchString(tap[3]) {
+				for j := first; j <= i; j++ {
+					drop[j] = true
+				}
+				dropped, yamlAfter = true, at
+				continue
+			}
+		case goPackage.MatchString(line):
+			current = ""
+		}
+		if current != "" {
+			owned[current] = append(owned[current], i)
+		}
+	}
+	if !dropped {
+		return detail
+	}
+	kept := make([]string, 0, len(lines))
+	for i, line := range lines {
+		if !drop[i] {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+// indentOf counts the leading spaces and tabs of a line.
+func indentOf(s string) int { return len(s) - len(strings.TrimLeft(s, " \t")) }
 
 func expectations(text string) (expected, actual string) {
 	e, a := expectLine.FindStringSubmatch(text), actualLine.FindStringSubmatch(text)
@@ -318,7 +460,7 @@ func Summary(reason string, limit int) string {
 	line("Infrastructure", f.Infrastructure)
 	line("Missing step", f.Missing)
 	line("QA reason", f.QAReason)
-	if f.Kind != Timeout && timeout.MatchString(reason) {
+	if f.Kind != Timeout && timeout.MatchString(failingEvidence(reason)) {
 		line("Also seen", "a check ran past its time limit")
 	}
 	line("Failing test", f.Test)
@@ -375,13 +517,16 @@ func category(k Kind) string {
 // infraCauses name host and sandbox faults in fixed private wording. Log
 // text is only matched, never quoted. The most specific cause comes first.
 var infraCauses = []struct {
-	re    *regexp.Regexp
-	cause string
+	re          *regexp.Regexp
+	code, cause string
 }{
 	{regexp.MustCompile(`(?i)\bbwrap: [^\n]*namespace|max_user_namespaces|\bunshare\b[^\n]{0,80}\b(?:Operation not permitted|No space left)`),
-		"the sandbox could not create a user namespace on its host, because namespaces were nested too deeply or the host limit was reached"},
-	{regexp.MustCompile(`(?i)\bNo space left on device\b`), "the host ran out of disk space"},
-	{regexp.MustCompile(`\bbwrap: `), "the sandbox could not start on its host"},
+		"namespace", "the sandbox could not create a user namespace on its host, because namespaces were nested too deeply or the host limit was reached"},
+	{regexp.MustCompile(`(?i)\bNo space left on device\b`), "disk", "the host ran out of disk space"},
+	{regexp.MustCompile(`\bbwrap: `), "host", "the sandbox could not start on its host"},
+	// A name lookup the check needed failed on the host's network.
+	{regexp.MustCompile(`(?i)\bgetaddrinfo\b[^\n]{0,40}\b(?:EAI_AGAIN|ENOTFOUND|EAI_NONAME)\b|\bTemporary failure in name resolution\b|\bCould not resolve host\b`),
+		"network", "the host could not resolve or reach a network service the check needed"},
 }
 
 // Blocked interactive QA and the evidence it names, plus what safe removes

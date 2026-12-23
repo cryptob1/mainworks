@@ -324,13 +324,13 @@ func classify(actor, reason string) (string, bool) {
 	f := diagnose.Parse(actor, reason)
 	switch {
 	case f.Kind == diagnose.Infrastructure && !verdictActors[actor]:
-		switch {
-		case strings.Contains(f.Infrastructure, "namespace"):
-			return "infra:namespace", true
-		case strings.Contains(f.Infrastructure, "disk"):
-			return "infra:disk", true
+		// The fixed code keeps a sandbox namespace fault apart from a
+		// network or disk fault on the same host.
+		code := f.InfraCode
+		if code == "" {
+			code = "host"
 		}
-		return "infra:host", true
+		return "infra:" + code, true
 	case f.Kind == diagnose.Infrastructure:
 		return "verdict|" + slug(reason, 120), false
 	case f.Test != "":
