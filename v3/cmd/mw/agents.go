@@ -10,24 +10,35 @@ import (
 	"mainworks.local/v3/internal/runner"
 )
 
-// agentSnapshot reduces the mw agents aggregation for the dashboard. Each
-// record contributes only its state, slot count, expiry, whether credit is
-// at zero and whether dispatch could admit it here. Hosts, record roles,
-// spending limits and balances stay private.
+// agentSnapshot is the read-only projection with every role switched on.
 func agentSnapshot(p runner.Project, work []ledger.Work, now time.Time) dashboard.AgentSnapshot {
+	return agentSnapshotWith(p, work, ledger.RoleSettings{}, false, now)
+}
+
+// agentSnapshotWith reduces the mw agents aggregation for the dashboard. Each
+// record contributes only its state, slot count, expiry, whether credit is
+// at zero and whether dispatch could admit it here for each role. Hosts,
+// record roles, spending limits and balances stay private. roles carries the
+// Build and Review switches, and editable is true only on the operator listener.
+func agentSnapshotWith(p runner.Project, work []ledger.Work, roles ledger.RoleSettings, editable bool, now time.Time) dashboard.AgentSnapshot {
 	pool, err := p.AgentPool(work, now)
 	host, _ := os.Hostname()
-	snap := dashboard.AgentSnapshot{Registry: p.Registry != "", HealthOK: err == nil}
+	snap := dashboard.AgentSnapshot{Registry: p.Registry != "", HealthOK: err == nil, Editable: editable, RoleRevision: roles.Revision}
 	for _, name := range p.AgentAliases() {
 		entry := pool[name]
-		in := dashboard.AgentInput{Alias: name, Roles: entry.Roles, Active: entry.Active}
+		in := dashboard.AgentInput{Alias: name, Roles: entry.Roles, Active: entry.Active, Disabled: map[string]bool{}, Locked: map[string]string{}}
 		if a := entry.Health; a != nil {
 			in.Health = &dashboard.AgentHealth{State: a.State, Slots: a.Slots, Exhausted: a.Remaining != nil && *a.Remaining <= 0,
-				Ineligible: !admitted(*a, entry.Roles, host), ValidUntil: a.ValidUntil, Setup: map[string]dashboard.AgentSetup{}}
+				Ineligible: !admitted(*a, entry.Roles, host), ValidUntil: a.ValidUntil, Setup: map[string]dashboard.AgentSetup{}, Admits: map[string]bool{}}
 			for role, key := range registryRoles {
 				harness, model := a.Setup(key)
 				in.Health.Setup[role] = dashboard.AgentSetup{Harness: harness, Model: model}
+				in.Health.Admits[role] = a.Admits(key, host)
 			}
+		}
+		for _, role := range entry.Roles {
+			in.Disabled[role] = roles.Off[ledger.RoleKey(name, roleKeys[role])]
+			in.Locked[role] = roleLock(p, roles.Off, name, role, entry.Health, host)
 		}
 		snap.Agents = append(snap.Agents, in)
 	}
@@ -36,6 +47,9 @@ func agentSnapshot(p runner.Project, work []ledger.Work, now time.Time) dashboar
 
 // registryRoles maps dashboard role names to registry roles.
 var registryRoles = map[string]string{"Builder": "worker", "Code Reviewer": "reviewer"}
+
+// roleKeys maps dashboard role names to the Factory Settings switches.
+var roleKeys = map[string]string{"Builder": ledger.RoleBuild, "Code Reviewer": ledger.RoleReview}
 
 // admitted applies the dispatch checks that do not depend on freshness:
 // some configured role must be allowed by the record on this Coordinator
@@ -61,7 +75,7 @@ func projectSettings(p runner.Project) dashboard.Settings {
 		// Same effective planner as mw goal, resolved from the trusted
 		// project file with MW_PLANNER as the compatibility fallback.
 		LeadPlanner: p.PlannerPath(os.Getenv("MW_PLANNER")) != "", LeadFollowUp: p.LeadFollowUp != "",
-		LeadQA: p.LeadQA != ""}
+		LeadQA: p.LeadQA != "", NestedTests: p.TestRunnerNested != "", VisualQA: p.QAAgent != ""}
 	// Browser QA limits, the same values the Validator passes to the wrapper. Never the wrapper path.
 	if p.InteractiveQA != "" {
 		steps, run := p.InteractiveLimits()

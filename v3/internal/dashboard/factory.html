@@ -206,6 +206,12 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 .limit-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2.4fr);gap:2px 16px;align-items:start}
 .limit-list li.quiet{display:block}
 .limit-list b{display:block;font:600 15px/1.4 var(--mono);overflow-wrap:anywhere}
+.limit-list .caps{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:6px}
+.limit-list .cap{flex:1 1 13em;min-width:0;font-size:13px}
+.limit-list .cap b{font-size:13px}
+.limit-list .cap-work{flex-basis:100%}
+.cap-switch{padding:4px 10px;min-height:32px;text-transform:none;letter-spacing:0}
+.cap-switch[aria-checked=true]{border-color:var(--a);color:var(--a)}
 @media(max-width:760px){#settings .panel{padding:4px 14px 14px}#settings dl{grid-template-columns:minmax(0,1fr);gap:2px 0}#settings dd{margin-bottom:8px}.limit-list li{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.limit-list li>:last-child{grid-column:1/-1}}
 </style><script defer src="/help.js"></script></head>
 <body><header>
@@ -229,9 +235,11 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <h3>Accounts and sessions</h3>
 <dl><dt>Configured accounts</dt><dd id="limit-accounts">—</dd><dt>Builder pool</dt><dd id="limit-builders">—</dd><dt>Reviewer pool</dt><dd id="limit-reviewers">—</dd><dt>Sessions in use</dt><dd id="limit-total">—</dd></dl>
 <ul id="limit-sessions" class="limit-list"></ul>
+<p id="roles-note" role="status"></p>
+<p>Each alias shows <b>Build</b>, <b>Review</b>, <b>Test</b> and <b>QA</b>: the setting from the project pools and the Build and Review switches beside whether dispatch gives it new work now, with the reason. On the operator dashboard, Build and Review are switches for aliases already in a pool and enrolled in the shared <code>Registry</code>. A change applies to future assignments only. Running assignments keep their lease, at least one Builder and an independent Code Reviewer stay on, and spending, login and approval limits are unchanged. Tests and QA always run on the trusted Test Runner and Validator, never on a coding account.</p>
 <p>A session is one concurrent run an alias accepts, as its health record states. Sessions in use count this project’s unexpired assignments, so another project sharing an alias can hold the rest. Stale or missing records add no capacity. An exhausted or unavailable alias keeps its configured sessions but takes no new work.</p>
 <h3>Delivery</h3>
-<dl><dt>Release strategy</dt><dd id="limit-strategy">—</dd><dt>Maximum batch size</dt><dd id="limit-batch">—</dd><dt>Parallel tests for this project</dt><dd id="limit-lanes">—</dd><dt>Assignment timeout</dt><dd id="limit-timeout">—</dd><dt>Merge writer</dt><dd id="limit-writer">—</dd><dt>Code review</dt><dd id="limit-reviewer">—</dd><dt>Lead planner</dt><dd id="limit-planner">—</dd><dt>Lead follow-up</dt><dd id="limit-followup">—</dd><dt>Lead QA holds</dt><dd id="limit-leadqa">—</dd><dt>Browser QA limits</dt><dd id="limit-browser-qa">—</dd><dt>Test Runner slots per host</dt><dd id="limit-testslots">—</dd><dt>Project tests on this host</dt><dd id="limit-testlimit">—</dd></dl>
+<dl><dt>Release strategy</dt><dd id="limit-strategy">—</dd><dt>Maximum batch size</dt><dd id="limit-batch">—</dd><dt>Parallel tests for this project</dt><dd id="limit-lanes">—</dd><dt>Assignment timeout</dt><dd id="limit-timeout">—</dd><dt>Merge writer</dt><dd id="limit-writer">—</dd><dt>Code review</dt><dd id="limit-reviewer">—</dd><dt>Lead planner</dt><dd id="limit-planner">—</dd><dt>Lead follow-up</dt><dd id="limit-followup">—</dd><dt>Lead QA holds</dt><dd id="limit-leadqa">—</dd><dt>Browser QA limits</dt><dd id="limit-browser-qa">—</dd><dt>Test Runner slots per host</dt><dd id="limit-testslots">—</dd><dt>Project tests on this host</dt><dd id="limit-testlimit">—</dd><dt>Who runs tests</dt><dd id="limit-runner">—</dd></dl>
 <h3>Sessions, loop workers and machines</h3>
 <p>If tests run one at a time, check how <code>mw loop</code> starts. It starts with ten workers by default, or one per lane when you configure more than ten lanes. Check the <code>-workers</code> option. With <code>-workers 1</code>, only one task can run at a time. Two simultaneous tests need two free workers and two free test slots on eligible machines. This page cannot see the running worker count.</p>
 <p id="limit-machines">—</p>
@@ -245,7 +253,7 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
  <pre id="qa-snippet" class="copy"></pre>
 </div>
 <h3>Change a setting</h3>
-<p>Edit the project file on the Coordinator: <code>BuilderAccounts</code> and <code>ReviewAccounts</code> for pools, <code>ReleaseStrategy</code>, <code>MaxBatchSize</code> and <code>BatchGroups</code> for batching, <code>TestLanes</code> for the maximum number of changes testing or awaiting approval at once, <code>Seconds</code> for the timeout, <code>Machines</code> for host limits, <code>Planner</code> with <code>LeadFollowUp</code> for the Lead roles and <code>LeadQA</code> for automatic Lead investigation of blocked QA holds and <code>InteractiveSteps</code> with <code>InteractiveMinutes</code> for browser QA steps and time. These change the policy, so pause and drain first. <code>LeadQA</code> is the exception: it never changes a check, so restart each <code>mw loop</code> after changing it. The browser QA limits share that exception, so a run held at a limit can be retried after raising them. Run <code>mw lead-setup</code> to wire and check both Lead executables together and <code>mw qa-setup</code> to check browser QA. Configured sessions and credit come from the trusted adapter that writes the shared <code>Registry</code>. Run <code>mw agents</code> on the Coordinator for full records. This page changes nothing.</p>
+<p>Edit the project file on the Coordinator: <code>BuilderAccounts</code> and <code>ReviewAccounts</code> for pools, <code>ReleaseStrategy</code>, <code>MaxBatchSize</code> and <code>BatchGroups</code> for batching, <code>TestLanes</code> for the maximum number of changes testing or awaiting approval at once, <code>Seconds</code> for the timeout, <code>Machines</code> for host limits, <code>Planner</code> with <code>LeadFollowUp</code> for the Lead roles and <code>LeadQA</code> for automatic Lead investigation of blocked QA holds and <code>InteractiveSteps</code> with <code>InteractiveMinutes</code> for browser QA steps and time. These change the policy, so pause and drain first. <code>LeadQA</code> is the exception: it never changes a check, so restart each <code>mw loop</code> after changing it. The browser QA limits share that exception, so a run held at a limit can be retried after raising them. Run <code>mw lead-setup</code> to wire and check both Lead executables together and <code>mw qa-setup</code> to check browser QA. Configured sessions and credit come from the trusted adapter that writes the shared <code>Registry</code>. Run <code>mw agents</code> on the Coordinator for full records. Apart from the Build and Review switches on the operator dashboard, this page changes nothing.</p>
 </section></div>
 <section id="delivery" class="strip" aria-label="Delivery pipeline">
  <div class="line-head">
@@ -1168,15 +1176,59 @@ function showLimits(d){
  $('limit-builders').textContent=pool('Builder')
  $('limit-reviewers').textContent=pool('Code Reviewer')
  $('limit-total').textContent=(!rows.length?'Not tracked without account pools':!known.length?'Configured sessions unknown for every alias':used+' of '+slots+' configured sessions in use'+(unknown?' · '+plural(unknown)+' with unknown capacity not counted':''))+(elsewhere?' · '+elsewhere+' more in use where capacity is unknown':'')
+ const focusSwitch=document.activeElement?.dataset?.switch
  $('limit-sessions').replaceChildren(...(rows.length?rows.map(a=>{
   const li=el('li'),name=el('div')
   li.dataset.status=String(a.status).toLowerCase()
   name.append(el('b',a.alias),el('span',(a.roles||[]).join(' · ')||'No role','meta'))
   li.append(name,el('span',a.slots!=null?(a.occupied||0)+' of '+a.slots+' sessions in use':(a.occupied||0)+' in use · capacity unknown'),el('span',limitNote(a),'meta'))
+  if(Array.isArray(a.capabilities)&&a.capabilities.length)li.append(capabilityRow(a,d))
   return li
  }):[el('li','No Builder or Code Reviewer pools are configured.','quiet')]))
- $('settings-summary').textContent='Read only · '+(rows.length?plural(rows.length)+' configured':'no account pools')
+ if(focusSwitch)$('limit-sessions').querySelector('[data-switch="'+focusSwitch+'"]')?.focus({preventScroll:true})
+ $('settings-summary').textContent=(d.editable===true?'Build and Review switches available':'Read only')+' · '+(rows.length?plural(rows.length)+' configured':'no account pools')
  $('settings-summary').classList.remove('warn')
+}
+// Build, Review, Test and QA per alias: the configured setting beside what
+// dispatch would do now. Only the operator dashboard offers switches.
+function capabilityRow(a,d){
+ const box=el('div',null,'caps'),active=a.active||[]
+ box.append(el('span',active.length?'Current work '+active.map(id=>'#'+id).join(', '):'No current work','meta cap-work'))
+ for(const c of a.capabilities){
+  const cap=el('span',null,'cap'),setting=c.configured?(c.on?'On':'Off'):'Not set'
+  cap.dataset.effective=c.effective?'yes':'no'
+  if(d.editable===true&&c.editable===true&&c.key){
+   const b=el('button',c.role+' · '+setting,'cap-switch')
+   b.type='button'
+   b.setAttribute('role','switch')
+   b.setAttribute('aria-checked',String(c.on===true))
+   b.setAttribute('aria-label',c.role+' for '+a.alias)
+   b.dataset.switch=a.agent+':'+c.key
+   b.onclick=()=>setRole(a,c,d.role_revision,b)
+   cap.append(b)
+  }else cap.append(el('b',c.role+' · '+setting))
+  cap.append(el('span',(c.effective?'Takes work now':'Takes no new work')+' · '+c.reason+(c.action?' · '+c.action:''),'meta'))
+  box.append(cap)
+ }
+ return box
+}
+// One switch per request. The row only changes after the Coordinator reads it back.
+async function setRole(a,c,revision,button){
+ button.disabled=true
+ const note=$('roles-note')
+ note.classList.remove('warn')
+ note.textContent='Saving '+c.role+' for '+a.alias+'…'
+ try{
+  const r=await fetch('/api/agents/roles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:a.agent,alias:a.alias,role:c.key,enabled:!c.on,revision}),signal:AbortSignal.timeout(8000)})
+  const body=await r.json().catch(()=>({}))
+  if(!r.ok)throw Error(typeof body.error==='string'?body.error:'Unable to confirm change. Reload before retrying.')
+  note.textContent='Saved · '+c.role+' is '+(body.enabled?'on':'off')+' for '+a.alias+' in future assignments. Running work keeps its lease.'
+ }catch(e){
+  note.textContent=e.name==='TimeoutError'||e instanceof TypeError?'Unable to confirm change. Reload before retrying.':e.message
+  note.classList.add('warn')
+ }
+ cancel('/api/agents')
+ refresh()
 }
 function limitSpan(v){return v<60?v+' s':Math.floor(v/60)+' min'+(v%60?' '+v%60+' s':'')}
 function showSettings(s){
@@ -1192,6 +1244,9 @@ function showSettings(s){
  $('limit-planner').textContent=s.lead_planner===true?'Configured · mw goal and this view use the same planner. Run mw lead-setup on the Coordinator to check readiness.':'Not configured · mw goal needs the project Planner setting or MW_PLANNER.'
  $('limit-followup').textContent=s.lead_follow_up===true?'Configured · stalled work is reviewed between assignments and answered with retry or escalate.':'Not configured · stalled work waits for an operator instead of automatic Lead follow-up.'
  $('limit-machines').textContent=s.machines===true?'A shared machine file limits which stages each host runs and how many at once. Live host readings are under Machines.':'No machine file is configured, so stages are not limited per host.'
+ // Who runs tests and QA. Builders and Code Reviewers never do.
+ const qa=[s.visual_qa===true&&'screenshot review by the QA agent',s.interactive_qa===true&&'browser QA by the InteractiveQA wrapper'].filter(Boolean)
+ $('limit-runner').textContent='Test Runner · the TestRunner command '+(s.machines===true?'on hosts the Machines file allows':'on this Coordinator')+(s.nested_tests===true?', or the nested-worker test host when the trusted base policy asks for it':'')+' · Validator · '+(qa.length?'the Validate and Live commands with '+qa.join(' and '):'the Validate and Live commands')+' · never a Builder or Code Reviewer account'
  const slots=(s.test_slots>=1&&s.test_slots<=16)?s.test_slots:0
  if(slots){
   $('limit-testslots').textContent=slots+(slots===1?' slot':' slots')+' per host · '+slots+' concurrent test job'+(slots===1?'':'s')+' on one host account, shared by every project and both adapters'
@@ -1240,7 +1295,7 @@ function qaLimits(s){
  }
 }
 function settingsUnavailable(){
- for(const id of ['limit-strategy','limit-batch','limit-lanes','limit-timeout','limit-writer','limit-reviewer','limit-planner','limit-followup','limit-leadqa','limit-browser-qa','limit-testslots','limit-testlimit'])$(id).textContent='Unavailable'
+ for(const id of ['limit-strategy','limit-batch','limit-lanes','limit-timeout','limit-writer','limit-reviewer','limit-planner','limit-followup','limit-leadqa','limit-browser-qa','limit-testslots','limit-testlimit','limit-runner'])$(id).textContent='Unavailable'
  $('limit-machines').textContent='Machine settings unavailable. Retrying automatically.'
  $('limit-testwaits').textContent='Test Runner slot settings are unavailable. Retrying automatically.'
 }

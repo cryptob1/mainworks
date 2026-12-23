@@ -196,7 +196,7 @@ func TestAgentListAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(rec.Body.String(), "example") {
 		t.Fatal(err, rec.Body.String())
 	}
-	if len(got) != 4 || got["registry"] != true || got["health_readable"] != true {
+	if len(got) != 6 || got["registry"] != true || got["health_readable"] != true || got["editable"] != false || got["role_revision"] != 0.0 {
 		t.Fatal(got)
 	}
 	rows, _ := got["agents"].([]any)
@@ -204,7 +204,7 @@ func TestAgentListAPI(t *testing.T) {
 		t.Fatal(got)
 	}
 	row, _ := rows[0].(map[string]any)
-	allowed := map[string]bool{"alias": true, "roles": true, "status": true, "reason": true, "slots": true, "occupied": true, "active": true, "valid_until": true, "setup": true}
+	allowed := map[string]bool{"alias": true, "roles": true, "status": true, "reason": true, "slots": true, "occupied": true, "active": true, "valid_until": true, "setup": true, "agent": true, "capabilities": true}
 	for key := range row {
 		if !allowed[key] {
 			t.Fatal("unexpected field", key)
@@ -263,5 +263,72 @@ func TestUnavailableProbeDoesNotImplyRoleLoss(t *testing.T) {
 	}
 	if r := rows[1]; r.Status != "Unavailable" || r.Slots == nil || *r.Slots != 10 || r.Occupied != 1 || !strings.Contains(r.Reason, "assigned") {
 		t.Fatal(r)
+	}
+}
+
+// Each row lists Build, Review, Test and QA with the configured setting,
+// the effective availability and a plain reason. Only the operator view
+// offers switches, and Test and QA never belong to a coding account.
+func TestAgentCapabilities(t *testing.T) {
+	now := time.Now()
+	green := &AgentHealth{State: "available", Slots: 1, ValidUntil: now.Add(time.Hour), Admits: map[string]bool{"Builder": true, "Code Reviewer": true}, Setup: map[string]AgentSetup{"Builder": {Harness: "claude-code"}}}
+	blue := &AgentHealth{State: "available", Slots: 1, ValidUntil: now.Add(time.Hour), Admits: map[string]bool{"Builder": true}}
+	snap := AgentSnapshot{Registry: true, HealthOK: true, Editable: true, RoleRevision: 3, Agents: []AgentInput{
+		{Alias: "green", Roles: []string{"Builder", "Code Reviewer"}, Health: green, Disabled: map[string]bool{"Code Reviewer": true}},
+		{Alias: "blue", Roles: []string{"Builder", "Code Reviewer"}, Health: blue, Locked: map[string]string{"Builder": "Keep at least one Builder on"}},
+		{Alias: "gold", Roles: []string{"Code Reviewer"}},
+	}}
+	get := func(r AgentRow, role string) Capability {
+		t.Helper()
+		for _, c := range r.Capabilities {
+			if c.Role == role {
+				return c
+			}
+		}
+		t.Fatal("missing capability", role, r.Capabilities)
+		return Capability{}
+	}
+	rows := AgentRows(snap, now)
+	for i, r := range rows {
+		if r.Agent != i+1 || len(r.Capabilities) != 4 || r.Capabilities[0].Role != "Build" || r.Capabilities[1].Role != "Review" || r.Capabilities[2].Role != "Test" || r.Capabilities[3].Role != "QA" {
+			t.Fatal(r)
+		}
+		for _, role := range []string{"Test", "QA"} {
+			if c := get(r, role); c.Configured || c.On || c.Effective || c.Editable || !strings.Contains(c.Reason, "never on a coding account") || !strings.Contains(c.Action, "never receive test evidence credentials") {
+				t.Fatal(role, c)
+			}
+		}
+	}
+	if c := get(rows[0], "Build"); !c.On || !c.Effective || !c.Editable || c.Reason != "Takes new building work" {
+		t.Fatal(c)
+	}
+	if c := get(rows[0], "Review"); !c.Configured || c.On || c.Effective || !c.Editable || c.Reason != "Turned off in Factory Settings" {
+		t.Fatal(c)
+	}
+	if c := get(rows[1], "Build"); !c.Effective || c.Editable || c.Action != "Keep at least one Builder on" || !strings.Contains(c.Reason, "No launcher") {
+		t.Fatal(c)
+	}
+	if c := get(rows[1], "Review"); !c.On || c.Effective || !c.Editable || c.Reason != "Not enrolled for review on this Coordinator" {
+		t.Fatal(c)
+	}
+	if c := get(rows[2], "Build"); c.Configured || c.Editable || !strings.Contains(c.Action, "BuilderAccounts") {
+		t.Fatal(c)
+	}
+	if c := get(rows[2], "Review"); !c.On || c.Effective || c.Reason != "No health record. Enrollment cannot be confirmed" {
+		t.Fatal(c)
+	}
+	// The shared dashboard shows the same rows without any switch.
+	snap.Editable = false
+	for _, r := range AgentRows(snap, now) {
+		for _, c := range r.Capabilities {
+			if c.Editable || c.Action == "" {
+				t.Fatal("shared view offers a switch", r.Alias, c)
+			}
+		}
+	}
+	// Without a shared registry, a switched-on pool member takes work unchecked.
+	snap.Registry = false
+	if c := get(AgentRows(snap, now)[2], "Review"); !c.Effective || !strings.Contains(c.Reason, "health is not checked") {
+		t.Fatal(c)
 	}
 }

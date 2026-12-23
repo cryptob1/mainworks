@@ -111,6 +111,11 @@ type Project struct {
 	Doctor    string `json:",omitempty"`
 	DoctorDir string `json:"-"`
 	Workers   int    `json:"-"`
+
+	// RolesOff holds the Build and Review switches from Factory Settings,
+	// keyed by ledger.RoleKey. Dispatch reads them from the ledger for each
+	// reservation. Never read from the project file, never policy.
+	RolesOff map[string]bool `json:"-"`
 }
 
 func Load(path string) (Project, string, error) {
@@ -457,6 +462,15 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 		w, e := s.Preview(ctx, id)
 		if e != nil {
 			return ledger.Result{}, e
+		}
+		// Build and Review switches apply to every new reservation. mw loop,
+		// drain, step and run all reach reserve only through this path.
+		if len(p.BuilderAccounts)+len(p.ReviewAccounts) > 0 {
+			roles, e := s.Roles(ctx)
+			if e != nil {
+				return ledger.Result{}, e
+			}
+			p.RolesOff = roles.Off
 		}
 		if p.Machines != "" {
 			host, e := os.Hostname()

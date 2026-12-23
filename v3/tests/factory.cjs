@@ -722,6 +722,7 @@ const assert = require('node:assert/strict')
      await page.evaluate(()=>refresh())
      await page.locator('#limit-batch').getByText(/^Up to 4 items/).waitFor()
      assert.equal(await page.locator('#limit-lanes').textContent(),'Up to 3 changes can run tests at once')
+     assert.match(await page.locator('#limit-runner').textContent(),/^Test Runner · the TestRunner command on this Coordinator.*never a Builder or Code Reviewer account$/)
      assert.equal(await page.locator('#limit-timeout').textContent(),'15 min per command · lease expires after 15 min 30 s')
      assert.match(await page.locator('#limit-writer').textContent(),/One at a time/)
      assert.match(await page.locator('#limit-reviewer').textContent(),/Independent/)
@@ -815,7 +816,58 @@ const assert = require('node:assert/strict')
     assert.equal(await page.locator('#limit-testslots').textContent(),'Unavailable')
     assert.equal(await page.locator('#limit-testlimit').textContent(),'Unavailable')
     assert.equal(await page.locator('#limit-browser-qa').textContent(),'Unavailable')
+    assert.equal(await page.locator('#limit-runner').textContent(),'Unavailable')
     assert.match(await page.locator('#limit-testwaits').textContent(),/Test Runner slot settings are unavailable/)
+    // Build and Review switches: only the operator view offers them, each change
+    // is confirmed by the Coordinator's readback, and Test and QA never belong to
+    // a coding account.
+    await page.unroute('**/api/agents')
+    let buildOn=true,editable=true,posted=null
+    const caps=()=>[
+     {role:'Build',key:'build',configured:true,on:buildOn,effective:buildOn,editable,reason:buildOn?'Takes new building work':'Turned off in Factory Settings',action:editable?'':'Read only here. Use the operator dashboard to change it'},
+     {role:'Review',key:'review',configured:true,on:true,effective:true,editable:false,reason:'Takes new review work',action:editable?'Keep an independent Code Reviewer on for every Builder':'Read only here. Use the operator dashboard to change it'},
+     {role:'Test',key:'',configured:false,on:false,effective:false,editable:false,reason:'Tests run on the trusted Test Runner, never on a coding account',action:'Coding accounts never receive test evidence credentials'},
+     {role:'QA',key:'',configured:false,on:false,effective:false,editable:false,reason:'Validation and QA run on the trusted Validator, never on a coding account',action:'Coding accounts never receive test evidence credentials'}]
+    await page.route('**/api/agents',r=>r.fulfill({json:{...roster,editable,role_revision:buildOn?4:5,agents:[{...roster.agents[1],agent:2,capabilities:caps()}]}}))
+    await page.route('**/api/agents/roles',async r=>{
+     posted=r.request().postDataJSON()
+     buildOn=posted.enabled
+     await r.fulfill({json:{ok:true,enabled:posted.enabled,revision:5}})
+    })
+    for(const width of [1440,390]){
+     await page.setViewportSize({width,height:850})
+     buildOn=true,editable=true
+     await page.goto(new URL('/factory?tab=settings',process.env.MW_URL).href)
+     const toggle=page.getByRole('switch',{name:'Build for green'})
+     await toggle.waitFor()
+     assert.equal(await page.getByRole('switch').count(),1,'only enabled, unlocked switches')
+     assert.equal(await toggle.getAttribute('aria-checked'),'true')
+     const item=page.locator('#limit-sessions li').first()
+     assert.match(await item.textContent(),/Current work #7/)
+     assert.match(await item.textContent(),/Review · On.*Keep an independent Code Reviewer on/)
+     assert.match(await item.textContent(),/Test · Not set.*Takes no new work.*never on a coding account/)
+     await toggle.click()
+     await page.locator('#roles-note').getByText(/^Saved · Build is off for green/).waitFor()
+     assert.deepEqual(posted,{agent:2,alias:'green',role:'build',enabled:false,revision:4})
+     await page.waitForFunction(()=>document.querySelector('[role=switch]')?.getAttribute('aria-checked')==='false')
+     assert.match(await item.textContent(),/Build · Off.*Takes no new work.*Turned off in Factory Settings/)
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'switches overflow at '+width)
+     // The shared view shows the same rows without any switch.
+     editable=false
+     await page.waitForFunction(()=>!pending.has('/api/agents'))
+     await page.evaluate(()=>refresh())
+     await page.waitForFunction(()=>!document.querySelector('[role=switch]'))
+     assert.match(await item.textContent(),/Build · Off.*Read only here/)
+    }
+    // A stale change is refused and the row keeps the confirmed state.
+    await page.unroute('**/api/agents/roles')
+    await page.route('**/api/agents/roles',r=>r.fulfill({status:409,json:{error:'Settings changed since this page read them. Reload and try again.'}}))
+    buildOn=true,editable=true
+    await page.waitForFunction(()=>!pending.has('/api/agents'))
+    await page.evaluate(()=>refresh())
+    await page.getByRole('switch',{name:'Build for green'}).click()
+    await page.locator('#roles-note').getByText('Settings changed since this page read them. Reload and try again.').waitFor()
+    assert.equal(await page.getByRole('switch',{name:'Build for green'}).getAttribute('aria-checked'),'true')
     console.log('Factory passed stage counts, delayed telemetry, pause, rework, completed work, errors, activity summaries, evidence wording, agents, settings and five viewport widths')
   } finally { await browser.close() }
 })()

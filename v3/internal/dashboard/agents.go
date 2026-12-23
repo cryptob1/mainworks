@@ -81,6 +81,10 @@ type AgentHealth struct {
 
 	// Harness and model labels per configured role, keyed Builder or Code Reviewer.
 	Setup map[string]AgentSetup
+
+	// Admits says per configured role whether the record enrolls the alias
+	// for it on this Coordinator within a valid budget.
+	Admits map[string]bool
 }
 
 // AgentSetup is the registry's harness and model for one role.
@@ -92,6 +96,12 @@ type AgentInput struct {
 	Roles  []string
 	Health *AgentHealth
 	Active []int64
+
+	// Disabled marks roles an operator turned off in Factory Settings, keyed
+	// Builder or Code Reviewer. Locked gives a fixed reason a role's switch
+	// cannot change now. Neither is ever inferred from a login.
+	Disabled map[string]bool
+	Locked   map[string]string
 }
 
 // AgentSnapshot lists this project's configured aliases in pool order.
@@ -99,6 +109,11 @@ type AgentSnapshot struct {
 	Agents   []AgentInput
 	Registry bool
 	HealthOK bool
+
+	// Editable is true only on the private operator listener. RoleRevision
+	// is the switch history the rows were read at.
+	Editable     bool
+	RoleRevision int64
 }
 
 // AgentRow is the public projection of one alias. Status is one of
@@ -115,6 +130,11 @@ type AgentRow struct {
 
 	// Setup lists the harness and model per role. Empty means unknown.
 	Setup []RoleSetup `json:"setup"`
+
+	// Agent is the 1-based position in pool order, the handle a switch uses.
+	// Capabilities lists Build, Review, Test and QA in that order.
+	Agent        int          `json:"agent"`
+	Capabilities []Capability `json:"capabilities"`
 }
 
 // RoleSetup is one role's public harness and model labels.
@@ -122,6 +142,21 @@ type RoleSetup struct {
 	Role    string `json:"role"`
 	Harness string `json:"harness"`
 	Model   string `json:"model"`
+}
+
+// Capability is one role of an alias. Configured and On are the project
+// file and the Factory Settings switch. Effective says whether dispatch
+// would give the alias new work in that role now, with a plain Reason.
+// Editable and Action say whether the switch can change and why not.
+type Capability struct {
+	Role       string `json:"role"`
+	Key        string `json:"key"`
+	Configured bool   `json:"configured"`
+	On         bool   `json:"on"`
+	Effective  bool   `json:"effective"`
+	Editable   bool   `json:"editable"`
+	Reason     string `json:"reason"`
+	Action     string `json:"action"`
 }
 
 // Short plain aliases only. Emails, hosts, paths and tokens fail this test.
@@ -133,6 +168,10 @@ func publicAlias(alias string, n int) string {
 	}
 	return "Agent " + strconv.Itoa(n)
 }
+
+// PublicAlias is the label a row shows for the alias at 1-based position n.
+// The operator role switch compares it to refuse a changed list.
+func PublicAlias(alias string, n int) string { return publicAlias(alias, n) }
 
 // AgentRows derives each status from fixed rules. A missing, expired or
 // unreadable health record is Unknown. Occupied slots and active work
@@ -149,7 +188,7 @@ func AgentRows(snap AgentSnapshot, now time.Time) []AgentRow {
 	for i, a := range snap.Agents {
 		active := append([]int64{}, a.Active...)
 		slices.Sort(active)
-		row := AgentRow{Alias: publicAlias(a.Alias, i+1), Roles: []string{}, Occupied: len(active), Active: active}
+		row := AgentRow{Agent: i + 1, Alias: publicAlias(a.Alias, i+1), Roles: []string{}, Occupied: len(active), Active: active}
 		for _, role := range a.Roles {
 			if (role == "Builder" || role == "Code Reviewer") && !slices.Contains(row.Roles, role) {
 				row.Roles = append(row.Roles, role)
@@ -198,9 +237,65 @@ func AgentRows(snap AgentSnapshot, now time.Time) []AgentRow {
 			slots := h.Slots
 			row.Slots = &slots
 		}
+		row.Capabilities = capabilities(a, row, h, now, snap.Registry, snap.Editable, missing)
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// capabilities derives Build, Review, Test and QA for one row. A role is
+// configured only by the project pools and switched only by an operator,
+// never inferred from a login or from the roles a registry record lists.
+func capabilities(a AgentInput, row AgentRow, h *AgentHealth, now time.Time, registry, editable bool, missing string) []Capability {
+	caps := make([]Capability, 0, 4)
+	for _, s := range []struct{ label, role, key, pool, work string }{
+		{"Build", "Builder", ledger.RoleBuild, "BuilderAccounts", "building"},
+		{"Review", "Code Reviewer", ledger.RoleReview, "ReviewAccounts", "review"},
+	} {
+		c := Capability{Role: s.label, Key: s.key, Configured: slices.Contains(row.Roles, s.role)}
+		c.On = c.Configured && !a.Disabled[s.role]
+		switch {
+		case !c.Configured:
+			c.Reason = "Not in " + s.pool + " in the project file"
+		case !c.On:
+			c.Reason = "Turned off in Factory Settings"
+		case !registry:
+			c.Effective = true
+			c.Reason = "Takes new " + s.work + " work. Without a shared registry, health is not checked"
+		case h == nil:
+			c.Reason = missing + ". Enrollment cannot be confirmed"
+		case !h.Admits[s.role]:
+			c.Reason = "Not enrolled for " + s.work + " on this Coordinator"
+		case !now.Before(h.ValidUntil):
+			c.Reason = "Health record expired. Waiting for a fresh account check"
+		case row.Status == "Available" || row.Status == "Busy":
+			c.Effective = true
+			c.Reason = "Takes new " + s.work + " work"
+			if row.Status == "Busy" {
+				c.Reason += " when a slot frees"
+			}
+			if ledger.AgentLabel(h.Setup[s.role].Harness) == "" {
+				c.Reason += ". No launcher is recorded for this role"
+			}
+		default:
+			c.Reason = "On, but the account is " + strings.ToLower(row.Status)
+		}
+		switch {
+		case !editable:
+			c.Action = "Read only here. Use the operator dashboard to change it"
+		case !c.Configured:
+			c.Action = "Add the alias to " + s.pool + " in the project file"
+		case a.Locked[s.role] != "":
+			c.Action = a.Locked[s.role]
+		default:
+			c.Editable = true
+		}
+		caps = append(caps, c)
+	}
+	never := "Coding accounts never receive test evidence credentials"
+	return append(caps,
+		Capability{Role: "Test", Reason: "Tests run on the trusted Test Runner, never on a coding account", Action: never},
+		Capability{Role: "QA", Reason: "Validation and QA run on the trusted Validator, never on a coding account", Action: never})
 }
 
 // RegisterAgentList serves the Factory Agents tab. read reuses the mw agents
@@ -216,7 +311,9 @@ func RegisterAgentList(m *http.ServeMux, read func(context.Context) (AgentSnapsh
 				Registry       bool       `json:"registry"`
 				HealthReadable bool       `json:"health_readable"`
 				Agents         []AgentRow `json:"agents"`
-			}{now.UTC().Truncate(time.Second), snap.Registry, snap.Registry && snap.HealthOK, AgentRows(snap, now)})
+				Editable       bool       `json:"editable"`
+				RoleRevision   int64      `json:"role_revision"`
+			}{now.UTC().Truncate(time.Second), snap.Registry, snap.Registry && snap.HealthOK, AgentRows(snap, now), snap.Editable, snap.RoleRevision})
 		}
 		if err != nil {
 			w.Header().Set("Cache-Control", "no-store")
@@ -260,6 +357,10 @@ type Settings struct {
 	// outcomes while it is below MaxBatchSize, with one fixed reason.
 	EffectiveBatchSize int    `json:"effective_batch_size,omitempty"`
 	BatchReason        string `json:"batch_reason,omitempty"`
+	// Who runs tests and QA besides the Test Runner command: the
+	// nested-worker test host and the screenshot QA agent, never paths.
+	NestedTests bool `json:"nested_tests,omitempty"`
+	VisualQA    bool `json:"visual_qa,omitempty"`
 }
 
 // RegisterSettings serves fixed settings behind the Settings tab.

@@ -339,6 +339,8 @@ CREATE TABLE IF NOT EXISTS mw3_events (
 );
 CREATE TABLE IF NOT EXISTS mw3_batch_attempt(project text NOT NULL, grp text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(project,grp));
 CREATE TABLE IF NOT EXISTS mw3_batch(project text PRIMARY KEY, splits int NOT NULL DEFAULT 0, good int NOT NULL DEFAULT 0, size int NOT NULL, ceiling int NOT NULL, reason text NOT NULL DEFAULT '', at timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE TABLE IF NOT EXISTS mw3_role_settings(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, project text NOT NULL, alias text NOT NULL, role text NOT NULL CHECK (role IN ('build','review')), enabled boolean NOT NULL, note text NOT NULL DEFAULT '', actor text DEFAULT session_user, at timestamptz DEFAULT clock_timestamp());
+CREATE INDEX IF NOT EXISTS mw3_role_settings_latest ON mw3_role_settings(project,alias,role,id);
 DO $$ BEGIN
  IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='mw3_events' AND column_name='agent') THEN
   ALTER TABLE mw3_events ADD COLUMN agent jsonb;
@@ -525,6 +527,17 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			a.Harness, a.Model = AgentLabel(selected.Harness), AgentLabel(selected.Model)
 			if a.Account == "" || (step.active != "building" && step.active != "review") {
 				a.Harness, a.Model = "", ""
+			}
+			// Build and Review switches from Factory Settings, read under the
+			// dispatch lock so a switch and a claim never interleave.
+			if a.Account != "" && (step.active == "building" || step.active == "review") {
+				off, err := s.roleOff(ctx, tx, a.Account, step.active)
+				if err != nil {
+					return err
+				}
+				if off {
+					return ErrBusy
+				}
 			}
 			if a.Account != "" {
 				if step.active == "review" && slices.Contains(a.Builders, a.Account) {

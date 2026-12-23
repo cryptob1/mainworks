@@ -141,6 +141,10 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 	if len(pool) == 0 {
 		return "", nil, "", nil
 	}
+	// Factory Settings can turn a role off for an alias. Never infer one.
+	if pool = p.switchedOn(pool, role); len(pool) == 0 {
+		return "", nil, "Every account for this role is turned off in Factory Settings", nil
+	}
 	var accounts map[string]Account
 	if p.Registry != "" {
 		var err error
@@ -233,7 +237,7 @@ func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
 	}
 	names, withheld := prior, false
 	for _, name := range fresh {
-		if len(prior) > 0 && lastReviewer(p.ReviewAccounts, w.Builders, name) {
+		if len(prior) > 0 && lastReviewer(p.switchedOn(p.ReviewAccounts, "reviewer"), w.Builders, name) {
 			withheld = true
 			continue
 		}
@@ -247,6 +251,50 @@ func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
 func lastReviewer(reviewers, builders []string, name string) bool {
 	independent := slices.DeleteFunc(slices.Clone(reviewers), func(r string) bool { return slices.Contains(builders, r) })
 	return len(independent) == 1 && independent[0] == name
+}
+
+// switchedOn drops the aliases an operator turned off in Factory Settings
+// for this registry role, "worker" or "reviewer".
+func (p Project) switchedOn(pool []string, role string) []string {
+	key := ledger.RoleBuild
+	if role == "reviewer" {
+		key = ledger.RoleReview
+	}
+	on := make([]string, 0, len(pool))
+	for _, name := range pool {
+		if !p.RolesOff[ledger.RoleKey(name, key)] {
+			on = append(on, name)
+		}
+	}
+	return on
+}
+
+// Fixed reasons a set of Build and Review switches is refused.
+const (
+	NoBuilderLeft     = "Keep at least one Builder on"
+	NoReviewerLeft    = "Keep at least one Code Reviewer on"
+	NoIndependentLeft = "Keep an independent Code Reviewer on for every Builder"
+)
+
+// RoleProblems lists what the switches in off would break for this
+// project's pools, as fixed sentences that never name an alias.
+func (p Project) RoleProblems(off map[string]bool) []string {
+	q := p
+	q.RolesOff = off
+	builders, reviewers := q.switchedOn(p.BuilderAccounts, "worker"), q.switchedOn(p.ReviewAccounts, "reviewer")
+	problems := []string{}
+	if len(p.BuilderAccounts) > 0 && len(builders) == 0 {
+		problems = append(problems, NoBuilderLeft)
+	}
+	if len(p.ReviewAccounts) > 0 && len(reviewers) == 0 {
+		problems = append(problems, NoReviewerLeft)
+	}
+	if len(p.ReviewAccounts) > 0 && slices.ContainsFunc(builders, func(b string) bool {
+		return !slices.ContainsFunc(reviewers, func(r string) bool { return r != b })
+	}) {
+		problems = append(problems, NoIndependentLeft)
+	}
+	return problems
 }
 
 // Treat an atomic registry replacement as a new admission decision.

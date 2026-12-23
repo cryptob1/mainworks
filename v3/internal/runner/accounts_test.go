@@ -332,3 +332,44 @@ func TestRotateIndependentReviewers(t *testing.T) {
 		t.Fatal(name, next)
 	}
 }
+
+// Build and Review switches from Factory Settings remove an alias from new
+// reservations and from the last independent reviewer count.
+func TestRoleSwitches(t *testing.T) {
+	p := Project{BuilderAccounts: []string{"a", "b"}, ReviewAccounts: []string{"b", "r"}}
+	p.RolesOff = map[string]bool{ledger.RoleKey("a", ledger.RoleBuild): true}
+	for id := int64(1); id <= 4; id++ {
+		if name, _, wait, err := p.reserve(ledger.Work{ID: id, Stage: "ready"}); err != nil || name != "b" || wait != "" {
+			t.Fatal(id, name, wait, err)
+		}
+	}
+	p.RolesOff[ledger.RoleKey("b", ledger.RoleBuild)] = true
+	if name, _, wait, err := p.reserve(ledger.Work{Stage: "ready"}); err != nil || name != "" || !strings.Contains(wait, "turned off") {
+		t.Fatal(name, wait, err)
+	}
+	p.RolesOff = map[string]bool{ledger.RoleKey("r", ledger.RoleReview): true}
+	for id := int64(1); id <= 4; id++ {
+		if name, _, _, err := p.reserve(ledger.Work{ID: id, Stage: "review", Builders: []string{"a"}}); err != nil || name != "b" {
+			t.Fatal(id, name, err)
+		}
+	}
+	// With r off, b is the only independent reviewer of a's retry.
+	retry := ledger.Work{Stage: "rework", Builders: []string{"a"}}
+	if _, withheld := p.candidates(retry, p.BuilderAccounts); !withheld {
+		t.Fatal("switched-off reviewer counted as independent")
+	}
+	if got := p.RoleProblems(p.RolesOff); len(got) != 1 || got[0] != NoIndependentLeft {
+		t.Fatal(got)
+	}
+	p.RolesOff = nil
+	if _, withheld := p.candidates(retry, p.BuilderAccounts); withheld {
+		t.Fatal("withheld with two independent reviewers")
+	}
+	if got := p.RoleProblems(nil); len(got) != 0 {
+		t.Fatal(got)
+	}
+	off := map[string]bool{ledger.RoleKey("a", ledger.RoleBuild): true, ledger.RoleKey("b", ledger.RoleBuild): true, ledger.RoleKey("b", ledger.RoleReview): true, ledger.RoleKey("r", ledger.RoleReview): true}
+	if got := p.RoleProblems(off); len(got) != 2 || got[0] != NoBuilderLeft || got[1] != NoReviewerLeft {
+		t.Fatal(got)
+	}
+}

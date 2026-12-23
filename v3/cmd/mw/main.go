@@ -384,13 +384,24 @@ func run(args []string) error {
 		}
 		dashboard.RegisterDaily10(m, daily10File, time.Now)
 		// Agents tab: the mw agents aggregation reduced to sanitized rows for configured aliases.
+		// Both listeners reread the project file per request, so mw serve and
+		// mw operator always list the same configured aliases and pools.
+		project := func() runner.Project { return liveProject(os.Getenv("MW_PROJECT"), p) }
 		dashboard.RegisterAgentList(m, func(ctx context.Context) (dashboard.AgentSnapshot, error) {
 			work, err := s.FollowUp(ctx)
 			if err != nil {
 				return dashboard.AgentSnapshot{}, err
 			}
-			return agentSnapshot(p, work, time.Now()), nil
+			// Build and Review switches come from the ledger. Only the
+			// operator listener offers them as editable.
+			roles, err := s.Roles(ctx)
+			if err != nil {
+				return dashboard.AgentSnapshot{}, err
+			}
+			return agentSnapshotWith(project(), work, roles, args[0] == "operator", time.Now()), nil
 		})
+		// Build and Review switches: POST only on the private operator listener.
+		registerRoleSwitch(m, args[0] == "operator", s, project)
 		// Settings tab: effective delivery limits from the trusted project file,
 		// with the adapted batch size read from the ledger per request.
 		dashboard.RegisterLiveSettings(m, func(ctx context.Context) dashboard.Settings {
