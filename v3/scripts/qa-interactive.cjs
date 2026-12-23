@@ -9,7 +9,7 @@ const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { MW_QA_DIR, MW_REVISION, MW_OBSERVED_REVISION, MW_TITLE = '', MW_CRITERIA = '', MW_QA_VIDEO, MW_QA_STEP_MS, MW_QA_MAX_STEPS, MW_QA_RUN_MS,
+const { MW_QA_DIR, MW_REVISION, MW_OBSERVED_REVISION, MW_TITLE = '', MW_CRITERIA = '', MW_QA_VIDEO, MW_QA_STEP_MS, MW_QA_MAX_STEPS, MW_QA_RUN_MS, MW_QA_HOLDS,
   MW_ID = '', MW_TEST_EVIDENCE = '', MW_REQUIRED_ASSERTS = '[]' } = process.env
 
 const MAX_SHOT_BYTES = 8 << 20, MAX_REPLY = 16384, MAX_REASON = 1000, MAX_ACTIONS = 40, MAX_TEXT = 200, MAX_MESSAGES = 5
@@ -39,6 +39,44 @@ const MAX_PX = 4096 // Any model-supplied pixel offset must be a bounded integer
 const NOTES = 'In actions, expanded is the current disclosure state read from the page before this step: true means the control is open now, false means it is closed and null means unknown. It is read again after every click, tap, key press, scroll, viewport change, reload and restart. Clicking, tapping or pressing Enter or Space on a control whose expanded is true closes it. To see more of content that is already open, scroll instead.'
 
 class Stop extends Error {} // An expected reason to block the run.
+class Fail extends Error {} // A defect observed on screen: the verdict is fail, never pass.
+
+// Operator-selected loading holds: same-origin script and API request path prefixes held separately during the
+// first navigation, the widths of the loading tour and the panels that mark its state. See v3/docs/qa.md#hold-loading-states.
+const LOADING_VIEWPORTS = { 390: { width: 390, height: 844 }, 1440: { width: 1440, height: 900 } }
+const holdPath = value => typeof value === 'string' && value.startsWith('/') && value.length <= 300 &&
+  !value.includes('//') && !value.includes('?') && !value.includes('#') && !value.includes('\\') &&
+  !value.split('/').some(part => part === '..' || part === '.')
+function parseHolds(raw) {
+  if (!raw) return null
+  const fail = message => { throw new Stop(`Invalid hold configuration: ${message}`) }
+  let value
+  try { value = JSON.parse(raw) } catch { fail('it is not JSON') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('it must be an object')
+  // Each group is optional. An absent or empty group holds nothing, so a script-only or api-only hold works
+  // whether or not the wrapper sent the other key.
+  const groups = { script: [], api: [] }
+  for (const key of ['script', 'api']) {
+    const list = value[key]
+    if (list === undefined || (Array.isArray(list) && !list.length)) continue
+    if (!Array.isArray(list) || list.length > 16 || !list.every(holdPath)) fail(`${key} must list same-origin path prefixes starting with /`)
+    groups[key] = [...list]
+  }
+  if (!groups.script.length && !groups.api.length) fail('it must select script or api requests to hold')
+  if (!Array.isArray(value.widths) || !value.widths.length || value.widths.length > 4 ||
+    !value.widths.every(width => typeof width === 'number' && Object.hasOwn(LOADING_VIEWPORTS, width)) ||
+    new Set(value.widths).size !== value.widths.length) {
+    fail('widths must list 390 and 1440 without repeats')
+  }
+  for (const key of ['visible', 'hidden']) {
+    if (typeof value[key] !== 'string' || !value[key].trim() || value[key].length > 300) {
+      fail(`${key} must be a short CSS selector for a loading panel`)
+    }
+  }
+  return { ...groups, widths: [...value.widths], visible: value.visible, hidden: value.hidden }
+}
+// A hold prefix matches the path itself and everything under it, never a longer neighbour name.
+const heldMatch = (prefixes, pathname) => prefixes.some(prefix => pathname === prefix || pathname.startsWith(prefix.endsWith('/') ? prefix : prefix + '/'))
 
 // Automated Test Runner evidence for this work item and exact candidate, kept apart from the visible journey in
 // MW_CRITERIA. See v3/docs/qa.md#test-runner-evidence. The wrapper checked it already. The driver checks it again
@@ -458,18 +496,49 @@ async function run(target, model) {
   const asserts = requiredAsserts(), tests = testEvidence()
   if (!asserts) throw new Stop('The mapped fixture assertions are invalid')
   const start = new URL(target), base = start.origin
+  const holds = parseHolds(MW_QA_HOLDS)
+  // The loading tour spends the same step budget: each of its screenshots is a step, and a pass still needs an
+  // interactive step and a verdict step afterwards. A budget too small for both blocks before any browser starts.
+  const tour = holds ? holds.widths.length + 2 : 0
+  if (holds && tour + 2 > MAX_STEPS) throw new Stop(`Step limit of ${MAX_STEPS} is too small for a loading tour of ${tour} screenshots and interactive QA`)
   const deadline = Date.now() + RUN_MS
   const browser = await chromium.launch({ chromiumSandbox: true })
+  let context = null, recording = null
+  // Held requests are kept per kind, so script and API can be released separately. Each group holds from the
+  // start of the loading tour until its own release.
+  const held = { script: [], api: [] }, seen = new Set(), holding = { script: false, api: false }
+  // Always clean up: release any still-held routes, remove every route and flush the video on every exit path,
+  // including a blocked run, a loading-state failure and a Stop during the tour.
+  const finish = async () => {
+    const done = context
+    if (!done) return
+    context = null
+    holding.script = holding.api = false
+    await Promise.all([...held.script.splice(0), ...held.api.splice(0)].map(route => route.continue().catch(() => {})))
+    await done.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {})
+    await done.close().catch(() => {}) // Flush the final video frames before copying.
+    if (recording) await recording.saveAs(path.join(MW_QA_DIR, 'run.webm')).catch(() => {})
+  }
   try {
-    const video = MW_QA_VIDEO === '1' ? { recordVideo: { dir: process.cwd(), size: VIEWPORTS.desktop } } : {}
-    const context = await browser.newContext({ viewport: VIEWPORTS.desktop, hasTouch: true, serviceWorkers: 'block', acceptDownloads: false, ...video })
-    // Requests stay on the preview. The operator must still isolate the host network.
-    await context.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort('blockedbyclient'))
+    const video = MW_QA_VIDEO === '1' ? { recordVideo: { dir: process.cwd(), size: holds ? LOADING_VIEWPORTS[1440] : VIEWPORTS.desktop } } : {}
+    context = await browser.newContext({ viewport: VIEWPORTS.desktop, hasTouch: true, serviceWorkers: 'block', acceptDownloads: false, ...video })
+    // Requests stay on the preview. The operator must still isolate the host network. With holds, matching
+    // same-origin script and API requests wait separately until the loading tour releases their group.
+    await context.route('**/*', route => {
+      const request = route.request(), url = new URL(request.url())
+      if (url.origin !== base) return route.abort('blockedbyclient')
+      const type = request.resourceType()
+      const kind = type === 'script' && holding.script && heldMatch(holds.script, url.pathname) ? 'script'
+        : (type === 'xhr' || type === 'fetch') && holding.api && heldMatch(holds.api, url.pathname) ? 'api' : null
+      if (!kind) return route.continue()
+      seen.add(kind)
+      held[kind].push(route) // Held: the navigation shows its real loading state until the tour releases it.
+    })
     const page = await context.newPage()
     context.on('page', popup => popup.close().catch(() => {}))
     page.on('dialog', dialog => dialog.dismiss().catch(() => {}))
     page.setDefaultTimeout(15000)
-    const recording = page.video()
+    recording = page.video()
     async function observe() {
       const response = await page.request.get(base + '/api/version', { maxRedirects: 0, timeout: 15000 })
       const revision = response.ok() && (await response.json().catch(() => ({}))).revision
@@ -478,9 +547,100 @@ async function run(target, model) {
     }
 
     await observe()
-    const response = await page.goto(start.href)
-    if (!response?.ok() || new URL(page.url()).origin !== base) throw new Stop('Preview unavailable')
-    let shots = 0, interactions = 0, viewport = 'desktop', result, history = [], pending
+    let shots = 0, interactions = 0, viewport = 'desktop', result, history = [], pending, wrongPanel
+    if (holds) {
+      // Loading tour: a real navigation with the selected requests held, the loading panels observed at every
+      // configured width and on back and forward, then the release of both groups. Every wait is bounded by the run limit.
+      const timeLeft = ms => {
+        if (Date.now() >= deadline) throw new Stop(`Run time limit of ${Math.round(RUN_MS / 1000)} seconds reached after ${shots} steps`)
+        return Math.max(1, Math.min(ms, deadline - Date.now()))
+      }
+      const panels = async label => {
+        // Poll both panels: a visible hidden panel fails at once instead of waiting out a selector.
+        const until = Date.now() + timeLeft(15000)
+        for (;;) {
+          const state = await page.evaluate(([visible, hidden]) => {
+            const show = document.querySelector(visible), hide = document.querySelector(hidden)
+            return { show: !!show && show.checkVisibility() !== false, kept: !hide || hide.checkVisibility() === false }
+          }, [holds.visible, holds.hidden]).catch(() => { throw new Stop('The held page did not render the configured panels') })
+          if (!state.kept) { wrongPanel ||= `The configured hidden panel ${holds.hidden} was visible ${label}`; return }
+          if (state.show) return
+          if (Date.now() > until) throw new Stop(`The held page did not reach its loading state ${label}`)
+          await page.waitForTimeout(100)
+        }
+      }
+      // One numbered loading screenshot inside the step budget, with its revision, phase and viewport in the history.
+      const shoot = async action => {
+        if (shots >= MAX_STEPS) throw new Stop(`Step limit of ${MAX_STEPS} reached during the loading tour`)
+        timeLeft(1)
+        const screenshot = await page.screenshot({ path: path.join(MW_QA_DIR, ++shots + '.png') })
+        if (screenshot.length > MAX_SHOT_BYTES) throw new Stop('Screenshot too large')
+        history.push({ step: shots, path: new URL(page.url()).pathname, viewport, action, phase: 'loading', revision: MW_REVISION })
+        if (history.length > 24) history.splice(0, history.length - 24)
+      }
+      // Released API requests settle only when their response body completes: fetch and XHR never block the load event.
+      const settle = async requests => {
+        let timer
+        const limit = new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), timeLeft(15000)) })
+        const done = Promise.all(requests.map(request => request.response()
+          .then(response => response ? response.finished() : new Error('failed'))
+          .then(error => error ? 'failed' : 'finished', () => 'failed')))
+        const outcome = await Promise.race([done, limit])
+        clearTimeout(timer)
+        if (outcome === 'timeout') throw new Stop('Held requests did not settle')
+        if (outcome.includes('failed')) throw new Stop('A held request failed after its release')
+      }
+      const release = async () => {
+        // Missing requests cannot pass: every selected group must have matched at least once. Script is released
+        // first, because a held script often starts the API request itself, so the API request appears only then.
+        if (holds.script.length) {
+          if (!seen.has('script')) throw new Stop('No script request matched the hold configuration')
+          holding.script = false
+          await Promise.all(held.script.splice(0).map(route => route.continue().catch(() => {})))
+        }
+        if (holds.api.length) {
+          const until = Date.now() + timeLeft(15000)
+          while (!seen.has('api') && Date.now() <= until) await page.waitForTimeout(100)
+          if (!seen.has('api')) throw new Stop('No api request matched the hold configuration')
+          holding.api = false
+          const requests = held.api.map(route => route.request())
+          await Promise.all(held.api.splice(0).map(route => route.continue().catch(() => {})))
+          await settle(requests)
+        }
+        // Scripts block the load event, so the page must also finish loading once everything is released.
+        await page.waitForLoadState('load', { timeout: timeLeft(15000) }).catch(() => { throw new Stop('Held requests did not settle') })
+      }
+      holding.script = holds.script.length > 0
+      holding.api = holds.api.length > 0
+      const response = await page.goto(start.href, { waitUntil: 'commit', timeout: timeLeft(15000) }).catch(() => { throw new Stop('The held page did not start loading') })
+      if (!response?.ok() || new URL(page.url()).origin !== base) throw new Stop('Preview unavailable')
+      for (const width of holds.widths) {
+        viewport = width
+        await page.setViewportSize(LOADING_VIEWPORTS[width])
+        await page.waitForTimeout(250)
+        await panels(`during loading at ${width} px`)
+        await shoot('load')
+      }
+      // Back and forward on the held page: a same-page history entry makes both traversals real while the
+      // requests stay held, so the loading panels are observed on back and forward too.
+      await page.evaluate(() => { location.hash = 'loading-tour' })
+      await page.goBack({ waitUntil: 'commit', timeout: timeLeft(15000) }).catch(() => { throw new Stop('The held page did not go back') })
+      await panels('after going back')
+      await shoot('back')
+      await page.goForward({ waitUntil: 'commit', timeout: timeLeft(15000) }).catch(() => { throw new Stop('The held page did not go forward') })
+      await panels('after going forward')
+      await shoot('forward')
+      await release()
+      // A transient wrong panel is a defect even when the settled page is right.
+      if (wrongPanel) throw new Fail(wrongPanel.slice(0, MAX_REASON))
+      // The preview must still serve the assigned revision once the held requests settled.
+      await observe()
+      viewport = 'desktop'
+      await page.setViewportSize(VIEWPORTS.desktop)
+    } else {
+      const response = await page.goto(start.href)
+      if (!response?.ok() || new URL(page.url()).origin !== base) throw new Stop('Preview unavailable')
+    }
     // A download start is observed only inside the bounded window of the click being observed:
     // from the moment the page itself records the click's dispatch until a short grace expires,
     // always closed before the driver settles, takes the screenshot or waits for the model. Each
@@ -500,9 +660,11 @@ async function run(target, model) {
       await page.waitForTimeout(500) // Let the last action settle on screen.
       if (new URL(page.url()).origin !== base) throw new Stop('Left the preview')
       if (pending) { record(history, pending.step, page, viewport, pending.reply, pending.control, pending.download); pending = null }
+      // The loading tour and the interactive steps share one step budget; nothing is captured beyond it.
+      if (shots >= MAX_STEPS) throw new Stop(`Step limit of ${MAX_STEPS} reached without a verdict`)
       const screenshot = await page.screenshot({ path: path.join(MW_QA_DIR, ++shots + '.png') })
       if (screenshot.length > MAX_SHOT_BYTES) throw new Stop('Screenshot too large')
-      const last = shots === MAX_STEPS
+      const last = shots >= MAX_STEPS
       // Collect the exact element handles in the trusted driver. The model's JSON brief never holds them.
       let actions = []
       if (!last) {
@@ -519,7 +681,7 @@ async function run(target, model) {
       const choices = last ? VERDICTS : [...ACTIONS, ...VERDICTS]
       // Layout observations come from this same page, so no extra request, page or screenshot is made.
       const layout = await page.evaluate(observeLayout, viewport)
-      const brief = { title: MW_TITLE, criteria: MW_CRITERIA, step: shots, maxSteps: MAX_STEPS,
+      const brief = { title: MW_TITLE, criteria: MW_CRITERIA, revision: MW_REVISION, phase: 'live', step: shots, maxSteps: MAX_STEPS,
         secondsLeft: Math.max(0, Math.round((deadline - Date.now()) / 1000)), viewport,
         path: new URL(page.url()).pathname, choices,
         actions: actions.map(({ x, y, el, index, ...shown }, id) => ({ id, ...shown })),
@@ -564,10 +726,16 @@ async function run(target, model) {
       throw new Stop(`Automated proof is ${state} for mapped fixture assertions: ${gaps.map(a => `${a.flow} ${a.suite} ${a.assertion}`).join(', ')}`.slice(0, MAX_REASON))
     }
     const revision = await observe()
-    await context.close() // Flush the final video frames before copying.
-    if (recording) await recording.saveAs(path.join(MW_QA_DIR, 'run.webm'))
+    await finish() // Routes are removed, held requests released and the video flushed on every exit path.
     fs.writeFileSync(MW_OBSERVED_REVISION, revision)
     return result
+  } catch (error) {
+    // Every exit path cleans up routes, closes the context and flushes the video, including a Stop during the
+    // loading tour with requests still held.
+    await finish().catch(() => {})
+    // The loading tour found a defect: the verdict is fail, never pass, with the screenshots and video as evidence.
+    if (error instanceof Fail) return { verdict: 'fail', reason: error.message.slice(0, MAX_REASON) }
+    throw error
   } finally {
     await browser.close()
   }

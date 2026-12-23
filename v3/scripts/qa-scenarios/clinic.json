@@ -1,0 +1,24 @@
+{
+  "about": "Second application example: a clinic booking app. Synthetic records only. Adapt the start paths, hold prefixes and panel selectors to your own routes before copying.",
+  "version": 1,
+  "fixtures": ["clinic-sample"],
+  "scenarios": {
+    "booking": {
+      "fixture": "clinic-sample",
+      "path": "/bookings",
+      "holds": {
+        "script": ["/assets/bookings.js"],
+        "api": ["/api/bookings"],
+        "widths": [390, 1440],
+        "visible": "#skeleton",
+        "hidden": "#bookings"
+      }
+    },
+    "schedule": { "fixture": "clinic-sample", "path": "/schedule" }
+  },
+  "features": [
+    { "id": "booking-ux", "paths": ["web/bookings/", "src/api/bookings.ts"], "scenario": "booking" },
+    { "id": "schedule-ux", "paths": ["web/schedule/"], "scenario": "schedule" }
+  ],
+  "work": {}
+}

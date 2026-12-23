@@ -185,6 +185,37 @@ function trustedDirectory(dir, label, trees) {
 
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const named = (pattern, value) => typeof value === 'string' && pattern.test(value)
+// Operator-selected loading holds for a scenario. Same-origin only, never a project or work branch.
+const WIDTHS = { 390: true, 1440: true }
+const holdPath = value => typeof value === 'string' && value.startsWith('/') && value.length <= 300 &&
+  !value.includes('//') && !value.includes('?') && !value.includes('#') && !value.includes('\\') &&
+  !value.split('/').some(part => part === '..' || part === '.')
+function checkHolds(value) {
+  const fail = message => { throw new Error(`holds ${message}`) }
+  if (!plain(value)) fail('must be an object')
+  // Script and API are selected separately; each group is optional, but at least one must be set.
+  // Only the groups that are set travel to the driver, so a single-group hold stays single-group.
+  const groups = {}
+  for (const key of ['script', 'api']) {
+    const list = value[key]
+    if (list === undefined) continue
+    if (!Array.isArray(list) || !list.length || list.length > 16 || !list.every(holdPath)) {
+      fail(`${key} must list same-origin path prefixes starting with /`)
+    }
+    groups[key] = [...list]
+  }
+  if (!groups.script && !groups.api) fail('must select script or api requests to hold')
+  if (!Array.isArray(value.widths) || !value.widths.length || value.widths.length > 4 ||
+    !value.widths.every(width => typeof width === 'number' && Object.hasOwn(WIDTHS, width)) || new Set(value.widths).size !== value.widths.length) {
+    fail('widths must list 390 and 1440 without repeats')
+  }
+  for (const key of ['visible', 'hidden']) {
+    if (typeof value[key] !== 'string' || !value[key].trim() || value[key].length > 300) {
+      fail(`${key} must be a short CSS selector for a loading panel`)
+    }
+  }
+  return { ...groups, widths: [...value.widths], visible: value.visible, hidden: value.hidden }
+}
 const relative = value => typeof value === 'string' && value !== '' && !value.startsWith('/') &&
   !value.split('/').some(part => part === '..' || part === '.')
 
@@ -208,7 +239,9 @@ function checkScenarios(map) {
       new Set(asserts.map(a => `${a.flow} ${a.suite} ${a.assertion}`)).size !== asserts.length) {
       fail(`scenario ${name.slice(0, 64)} needs asserts with distinct flow, suite and assertion names`)
     }
-    scenarios[name] = { name, fixture: s.fixture, path: start, asserts: asserts.map(({ flow, suite, assertion }) => ({ flow, suite, assertion })) }
+    // Operator-selected loading holds travel with their scenario only. See v3/docs/qa.md#hold-loading-states.
+    const holds = s.holds === undefined ? {} : { holds: checkHolds(s.holds) }
+    scenarios[name] = { name, fixture: s.fixture, path: start, asserts: asserts.map(({ flow, suite, assertion }) => ({ flow, suite, assertion })), ...holds }
   }
   const known = name => typeof name === 'string' && Object.hasOwn(scenarios, name)
   if (map.work !== undefined && !plain(map.work)) fail('work must map work IDs to scenarios')
@@ -339,12 +372,13 @@ function origin(child, ms, fixture) {
 // Run the existing driver with a fixed environment. Video and numbered screenshots are always on.
 // The checked Test Runner evidence goes to a private file in the driver's directory, with the scenario's mapped
 // assertions and the validated work ID. See v3/docs/qa.md#test-runner-evidence.
-function drive(driver, target, model, env, dir, evidence, asserts) {
+function drive(driver, target, model, env, dir, evidence, asserts, holds) {
   const evidenceFile = path.join(dir, 'test-evidence.json')
   fs.writeFileSync(evidenceFile, JSON.stringify(evidence), { mode: 0o600 })
   const childEnv = { PATH: SAFE_PATH, HOME: dir, MW_QA_DIR: env.MW_QA_DIR, MW_REVISION: env.MW_REVISION,
     MW_OBSERVED_REVISION: env.MW_OBSERVED_REVISION, MW_TITLE: env.MW_TITLE || '', MW_CRITERIA: env.MW_CRITERIA || '', MW_QA_VIDEO: '1',
     MW_TEST_EVIDENCE: evidenceFile, MW_REQUIRED_ASSERTS: JSON.stringify(asserts) }
+  if (holds) childEnv.MW_QA_HOLDS = JSON.stringify(holds)
   if (WORK_ID.test(env.MW_ID || '')) childEnv.MW_ID = env.MW_ID
   for (const name of FORWARD) if (env[name]) childEnv[name] = env[name]
   const child = launch(process.execPath, [driver, target, model], dir, childEnv)
@@ -459,7 +493,7 @@ async function run(argv, env) {
   if (scenario) Object.assign(previewEnv, { MW_QA_SCENARIO: scenario.name, MW_QA_FIXTURE: scenario.fixture, MW_QA_FIXTURE_DIR: fixtureDir })
   const preview = launch(launcher, [], home, previewEnv)
   const base = await origin(preview, o.startSeconds * 1000, scenario?.fixture)
-  const result = verdict(await drive(driver, base + start, model, env, scratch, readEvidence(env), scenario?.asserts ?? []))
+  const result = verdict(await drive(driver, base + start, model, env, scratch, readEvidence(env), scenario?.asserts ?? [], scenario?.holds))
   if (result.verdict !== 'pass') return result
   const missing = missingEvidence(env)
   if (missing) return { verdict: 'blocked', reason: missing }
@@ -501,7 +535,7 @@ async function main() {
   if (!interrupted) report(result)
 }
 
-if (require.main !== module) module.exports = { checkScenarios, selectScenario, loadScenarios, fixtureFor, readEvidence }
+if (require.main !== module) module.exports = { checkScenarios, checkHolds, selectScenario, loadScenarios, fixtureFor, readEvidence }
 else if (process.argv[2] === GUARD && process.argv.length === 3) guard()
 else {
   // An interrupted run kills the preview, the driver and everything they started, and still records a blocked verdict.

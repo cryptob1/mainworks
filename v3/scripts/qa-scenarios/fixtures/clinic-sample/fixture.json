@@ -1,0 +1,16 @@
+{
+  "about": "Synthetic records for interactive QA of the clinic booking app. Nothing here comes from a real clinic or patient.",
+  "clinic": "qa-sample-clinic",
+  "practitioners": [
+    { "id": 1, "name": "Sample Practitioner", "role": "physiotherapist", "slots": ["09:00", "10:30"] },
+    { "id": 2, "name": "Sample Nurse", "role": "nurse", "slots": ["11:00"] }
+  ],
+  "bookings": [
+    { "id": 201, "patient": "synthetic-1", "practitioner": 1, "time": "09:00", "state": "confirmed" },
+    { "id": 202, "patient": "synthetic-2", "practitioner": 2, "time": "11:00", "state": "requested" }
+  ],
+  "work": [
+    { "id": 301, "title": "Booking list loading skeleton", "stage": "validation", "journeys": ["review-bookings"] },
+    { "id": 302, "title": "Schedule grid", "stage": "queued", "journeys": [] }
+  ]
+}

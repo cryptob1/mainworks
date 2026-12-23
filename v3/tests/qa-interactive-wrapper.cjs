@@ -369,6 +369,15 @@ module.exports = (async () => {
     assert.equal(run.result.verdict, 'pass', run.result.reason)
     assert.equal(readLog('preview').env.MW_QA_SCENARIO, 'lead')
     assert.match(readLog('passing').argv[0], /\/lead$/)
+    assert(!('MW_QA_HOLDS' in readLog('passing').env), 'a scenario without holds sends none to the driver')
+    await gone(readLog('preview').pids)
+    // Loading holds travel from the scenario to the driver exactly as configured, so a script-only hold stays script-only.
+    const holdFile = path.join(work, 'hold-scenarios.json'), scriptOnly = { script: ['/app.js'], widths: [390, 1440], visible: '#loading', hidden: '#data' }
+    fs.writeFileSync(holdFile, JSON.stringify({ version: 1, fixtures: ['synthetic'], default: 'held',
+      scenarios: { held: { fixture: 'synthetic', path: '/settings', holds: scriptOnly } } }))
+    run = await wrap(['--launcher', preview, '--model', model, '--driver', passing, '--scenarios', holdFile, '--fixtures', fixtures])
+    assert.equal(run.result.verdict, 'pass', run.result.reason)
+    assert.deepEqual(JSON.parse(readLog('passing').env.MW_QA_HOLDS), scriptOnly)
     await gone(readLog('preview').pids)
 
     // Missing setup and unknown fixtures are blocked before any preview or browser session starts.

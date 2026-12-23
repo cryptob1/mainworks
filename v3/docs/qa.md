@@ -294,6 +294,36 @@ In the brief, `criteria` stays the visible journey the model checks on screen. `
 
 **Test.** `node v3/tests/qa-interactive.cjs` checks the brief separation, a matched pass, an ordinary case only, one of two assertions reported, another journey, zero cases, stale and missing proof, another work item or revision, malformed proof, an invalid mapping, a visible defect, and that a recorded download start lands only on the click whose bounded window it fired in, with an inert click, a scroll-borne stray (whose firing is independently confirmed), a load-timer download during the model wait and a late download that really fires after every window has closed left silent, and missing or stale mapped proof left inconclusive. `node v3/tests/qa-interactive-wrapper.cjs` checks the `asserts` mapping, the evidence checks and the forwarded `MW_ID`, then runs the real wrapper and driver in a browser against the same cases. In Go, `TestSuiteAssertionReceipts` covers the receipts the flow check records, `TestValidationTestEvidence` what a validation claim loads, `TestInteractiveQA` the file the runner writes and `TestInteractiveRealBrowser` the Coordinator, shipped wrapper and real driver together against a browser fixture. That test needs node, Playwright and a Chromium, through `CHROMIUM` or Playwright's own, and skips without them.
 
+### Hold loading states
+
+A settled page hides the loading states an operator needs reviewed. A scenario can select same-origin script and API requests to hold while its first navigation runs, so the browser QA evidence shows the real loading state before the data arrives. Holds are scenario configuration only: no project, work ID or title changes them in the shared wrapper or driver, and scenarios without `holds` keep their behaviour exactly.
+
+```json
+"holds": {
+  "script": ["/assets/app.js"],
+  "api": ["/api/bookings"],
+  "widths": [390, 1440],
+  "visible": "#skeleton",
+  "hidden": "#bookings"
+}
+```
+
+- `script` and `api` list same-origin path prefixes and are selected separately. Each group is optional, but at least one must be set, and the wrapper passes the driver only the groups you set, so a script-only or API-only hold works. Script requests matching `script` and fetch or XHR requests matching `api` are held in their own group. A prefix matches the path itself and everything under it, never a longer neighbour name. Prefixes must start with `/` and cannot contain `..`, `//`, a backslash, a query or a fragment, so a hold can never point at another host. Requests to other origins stay aborted as always.
+- `widths` lists the viewport widths of the loading tour, `390` (390x844) and `1440` (1440x900), without repeats. The tour sets these exact pixel sizes.
+- `visible` is the selector of the panel that marks the loading state and must be visible. `hidden` is the selector of the panel that must stay hidden until the requests settle.
+
+With holds the driver navigates for real, waits only until the response starts, then records one screenshot at every configured width and after going back and forward. Each step checks the panels. After the tour it releases the script group first and the API group once its request has appeared, because a held script often starts the API request itself. It then waits until every released API response has completed and the page has loaded. Fetch and XHR never block the browser's load event, so the driver watches each released API request itself. Only then does it check `/api/version` again and start the independent interactive QA described above, unchanged.
+
+**Budget.** The tour spends the existing session budget. Every loading screenshot is one of the `MW_QA_MAX_STEPS` steps, and a pass still needs one interactive step and one verdict step afterwards, so two widths need at least six steps. A smaller limit blocks before any browser starts with `Step limit of N is too small for a loading tour`. Every wait is bounded by the run limit.
+
+**Verdicts.** If the panel that must stay hidden is visible at any point of the tour, the attempt **fails**, even when the settled page looks right, because a transient wrong panel is a defect. The attempt is blocked and cannot pass when a selected group never matches a request (`No script request matched` or `No api request matched`), when a released request never completes (`Held requests did not settle`) or fails, when the held page never reaches its loading state, or when a revision check before the run, after the release or after the run fails. Routes are always removed and held requests released on every exit path, and the video is flushed even on a failure.
+
+**Evidence.** The brief carries `revision`, the assigned revision, and `phase`, which is `live` once the interactive steps start. Each loading history entry carries `step`, `path`, `viewport` (`390` or `1440`), `action` (`load`, `back` or `forward`), `phase: "loading"` and `revision`. The numbered screenshots show each phase at each width in order, and `run.webm` records the whole held journey.
+
+**Second application example.** [qa-scenarios/clinic.json](../scripts/qa-scenarios/clinic.json) shows the setup for a clinic booking app. Its `booking` scenario holds the booking list script and API while the skeleton panel shows at 390 and 1440 and the booking list stays hidden, and its `schedule` scenario has no holds. Both share the synthetic fixture [clinic-sample](../scripts/qa-scenarios/fixtures/clinic-sample/fixture.json). Copy the file beside your scenario file, point the prefixes and selectors at your own routes and panels, keep the fixture synthetic and pass it with `--scenarios` as above. Install the release's `qa-interactive.cjs` and `qa-interactive-wrapper.cjs` together, because both check the holds.
+
+**Test.** `CHROMIUM=<chromium> NODE_PATH=<node_modules> node v3/tests/qa-holds.cjs` controls every held response through promises at real 390 and 1440 px and on back and forward. It proves that a transient wrong panel fails despite a correct settled page, that the fixed page passes with full and with script-only or API-only holds serialized by the wrapper, and that a missing request, a hung script, a hung API response, a cross-origin hold target, a step limit too small for the tour and a stale revision cannot pass. `node v3/tests/qa-holds-wrapper.cjs` checks the configuration rules and the clinic example without a browser, and `node v3/tests/qa-interactive-wrapper.cjs` checks that a script-only hold reaches the driver unchanged. The offline browser harness runs both after `v3/tests/qa-interactive-wrapper.cjs`.
+
 ### Outcomes
 
 - **Pass** continues to the Merge writer only with a reason, the assigned revision in both `MW_OBSERVED_REVISION` and the result, and valid screenshots.

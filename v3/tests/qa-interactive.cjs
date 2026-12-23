@@ -386,7 +386,7 @@ const garbled = fake('garbled', `process.stdout.write('Sure, looks good')`)
 // Reads expanded to follow a case row left open on desktop through a resize, a scroll, a close and a reopen.
 const discloser = fake('discloser', `const find = label => brief.actions.findIndex(action => action.label === label)
 const state = label => find(label) < 0 ? 'absent' : brief.actions[find(label)].expanded
-const fields = 'actions,asserts,choices,criteria,fixtureOnly,history,layout,maxSteps,messages,notes,path,screenshot,secondsLeft,step,tests,title,viewport'
+const fields = 'actions,asserts,choices,criteria,fixtureOnly,history,layout,maxSteps,messages,notes,path,phase,revision,screenshot,secondsLeft,step,tests,title,viewport'
 function decide() {
   const stop = why => ({ action: 'blocked', reason: 'Step ' + brief.step + ': ' + why })
   if (Object.keys(brief).sort().join() !== fields) return stop('unexpected brief fields ' + Object.keys(brief).sort().join())
