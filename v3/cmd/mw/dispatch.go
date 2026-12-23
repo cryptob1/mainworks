@@ -72,6 +72,15 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 			discoverLoop(stop, s, p, time.Minute)
 		}()
 	}
+	// Daily 10 runs only with its dedicated adapter. It asks at most once a
+	// day, beside the workers, and never blocks dispatch.
+	if args[0] == "loop" && os.Getenv("MW_DAILY10_ADAPTER") != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			daily10Loop(stop, s, p, time.Minute)
+		}()
+	}
 	// A drain is finished when all workers are idle at once. A single
 	// empty poll can mean another worker is still preparing a candidate.
 	var idle atomic.Int64

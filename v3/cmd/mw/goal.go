@@ -80,6 +80,13 @@ func launchPlanner(ctx context.Context, p runner.Project, base string, stdin io.
 	if !filepath.IsAbs(exe) {
 		return nil, "", errors.New("set MW_PLANNER to an absolute trusted planner executable or add Planner to the project file (see mw lead-setup)")
 	}
+	// Shared Lead decisions and handed goals, never the private conversation.
+	return runAdapter(ctx, p, exe, base, stdin, "Lead failed before creating work", append(append([]string{}, env...), p.LeadContextEnv()...)...)
+}
+
+// runAdapter runs a trusted executable on a fresh disposable checkout of base
+// with the guidance of that revision. It returns stdout and the revision.
+func runAdapter(ctx context.Context, p runner.Project, exe, base string, stdin io.Reader, failure string, env ...string) (*bytes.Buffer, string, error) {
 	dir, err := os.MkdirTemp("", "mw-goal-")
 	if err != nil {
 		return nil, "", err
@@ -107,8 +114,8 @@ func launchPlanner(ctx context.Context, p runner.Project, base string, stdin io.
 	cmd := exec.CommandContext(ctx, exe)
 	cmd.Dir = tree
 	cmd.Env = append(append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "MW_REVISION=" + base}, guide...), env...)
-	// Shared Lead decisions and handed goals, never the private conversation.
-	cmd.Env = append(cmd.Env, p.LeadContextEnv()...)
+	// A killed adapter cannot hold the run open through inherited pipes.
+	cmd.WaitDelay = 10 * time.Second
 	cmd.Stdin = stdin
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -117,7 +124,7 @@ func launchPlanner(ctx context.Context, p runner.Project, base string, stdin io.
 		err = ctx.Err()
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("Lead failed before creating work: %w", err)
+		return nil, "", fmt.Errorf("%s: %w", failure, err)
 	}
 	return &out, base, nil
 }

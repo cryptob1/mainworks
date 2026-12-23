@@ -1,0 +1,153 @@
+package dashboard
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Daily 10 questions as cached by mw loop. The file is private to the
+// Coordinator. Only Daily10View is served, never Recent or failure times.
+type Daily10Source struct {
+	Path string `json:"path"`
+	Line int    `json:"line,omitempty"`
+}
+
+type Daily10Question struct {
+	ID          string          `json:"id"`
+	Question    string          `json:"question"`
+	Options     []string        `json:"options"`
+	Answer      int             `json:"answer"`
+	Explanation string          `json:"explanation"`
+	Sources     []Daily10Source `json:"sources"`
+}
+
+type Daily10Set struct {
+	Day         string            `json:"day"`
+	Revision    string            `json:"revision"`
+	GeneratedAt string            `json:"generated_at"`
+	Questions   []Daily10Question `json:"questions"`
+}
+
+type Daily10Failure struct {
+	Day string `json:"day"`
+	At  string `json:"at"`
+}
+
+type Daily10File struct {
+	Set    *Daily10Set     `json:"set,omitempty"`
+	Failed *Daily10Failure `json:"failed,omitempty"`
+	Recent []string        `json:"recent,omitempty"`
+}
+
+// Daily10View is what the dashboard serves. Enabled means a cache path is
+// configured for this listener; Set is absent until the first set is made.
+type Daily10View struct {
+	Enabled   bool        `json:"enabled"`
+	Today     string      `json:"today,omitempty"`
+	Stale     bool        `json:"stale,omitempty"`
+	FailedDay string      `json:"failed_day,omitempty"`
+	Set       *Daily10Set `json:"set,omitempty"`
+}
+
+// ReadDaily10 reads the cache. A missing file has no set yet.
+func ReadDaily10(path string) (Daily10File, error) {
+	var f Daily10File
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return f, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &f)
+	}
+	return f, err
+}
+
+// Daily10Public dates the set. A set from an earlier day is stale.
+func Daily10Public(f Daily10File, now time.Time) Daily10View {
+	v := Daily10View{Enabled: true, Today: now.Format(time.DateOnly), Set: f.Set}
+	v.Stale = f.Set != nil && f.Set.Day != v.Today
+	if f.Failed != nil {
+		v.FailedDay = f.Failed.Day
+	}
+	return v
+}
+
+// Daily10Handler serves the cached set. It reads a file and never asks a
+// model or reads the repository. Without a path it reports disabled.
+func Daily10Handler(path string, now func() time.Time) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !filepath.IsAbs(path) {
+			write(w, "application/json", []byte(`{"enabled":false}`))
+			return
+		}
+		f, err := ReadDaily10(path)
+		var body []byte
+		if err == nil {
+			body, err = json.Marshal(Daily10Public(f, now()))
+		}
+		if err != nil {
+			http.Error(w, "Daily 10 unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		write(w, "application/json", body)
+	}
+}
+
+// RegisterDaily10 serves GET /api/daily10 for the dashboard listener.
+func RegisterDaily10(m *http.ServeMux, path string, now func() time.Time) {
+	m.HandleFunc("GET /api/daily10", Daily10Handler(path, now))
+}
+
+// daily10Tag loads the header control on a page served elsewhere.
+var daily10Tag = []byte(`<script defer src="/daily10.js"></script>`)
+
+// WithDaily10 adds the Daily 10 control to an HTML page from another
+// handler, such as the private Lead conversation, before its </head>.
+func WithDaily10(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		page := &capturedPage{header: w.Header()}
+		next(page, r)
+		if page.code == 0 {
+			page.code = http.StatusOK
+		}
+		body := page.body.Bytes()
+		kind := w.Header().Get("Content-Type")
+		if kind == "" {
+			kind = http.DetectContentType(body)
+		}
+		if page.code == http.StatusOK && strings.HasPrefix(kind, "text/html") && !bytes.Contains(body, []byte("/daily10.js")) {
+			body = bytes.Replace(body, []byte("</head>"), append(append([]byte{}, daily10Tag...), "</head>"...), 1)
+		}
+		w.Header().Del("Content-Length")
+		w.WriteHeader(page.code)
+		w.Write(body)
+	}
+}
+
+// capturedPage buffers one response so WithDaily10 can edit it.
+type capturedPage struct {
+	header http.Header
+	code   int
+	body   bytes.Buffer
+}
+
+func (c *capturedPage) Header() http.Header { return c.header }
+
+func (c *capturedPage) WriteHeader(code int) {
+	if c.code == 0 {
+		c.code = code
+	}
+}
+
+func (c *capturedPage) Write(p []byte) (int, error) {
+	if c.code == 0 {
+		c.code = http.StatusOK
+	}
+	return c.body.Write(p)
+}

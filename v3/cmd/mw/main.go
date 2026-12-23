@@ -214,6 +214,9 @@ func run(args []string) error {
 	case "discover":
 		// Private Lead proposals for the feature map. Accepting edits only MW_FEATURE_MAP.
 		return discoverCommand(ctx, s, p, os.Stdout, args[1:])
+	case "daily10":
+		// Daily 10 questions from the dedicated adapter. Never touches delivery.
+		return daily10Command(ctx, s, p, os.Stdout, args[1:])
 	case "add":
 		flags := flag.NewFlagSet("add", flag.ContinueOnError)
 		title := flags.String("title", "", "one outcome")
@@ -371,6 +374,13 @@ func run(args []string) error {
 		dashboard.RegisterGuide(m, projectGuide)
 		// Public header label and configured pool sizes only. Aliases and registry data stay in mw agents.
 		dashboard.RegisterAgents(m, dashboard.Agents{Name: dashboard.ProjectLabel(os.Getenv("MW_PROJECT_NAME"), p.Repo), Builders: len(p.BuilderAccounts), Reviewers: len(p.ReviewAccounts), Registry: p.Registry != ""})
+		// Daily 10 reads the private cache on the operator listener, and on the
+		// shared dashboard only with MW_SHARE_DAILY10=1. No model runs here.
+		daily10File := ""
+		if args[0] == "operator" || os.Getenv("MW_SHARE_DAILY10") == "1" {
+			daily10File = os.Getenv("MW_DAILY10_FILE")
+		}
+		dashboard.RegisterDaily10(m, daily10File, time.Now)
 		// Agents tab: the mw agents aggregation reduced to sanitized rows for configured aliases.
 		dashboard.RegisterAgentList(m, func(ctx context.Context) (dashboard.AgentSnapshot, error) {
 			work, err := s.FollowUp(ctx)
@@ -432,7 +442,7 @@ func run(args []string) error {
 			})
 			m.HandleFunc("POST /api/operator", operatorAction(s))
 			// Private Lead conversation. Never registered on the shared mw serve.
-			m.HandleFunc("GET /lead/conversation", leadPageHandler)
+			m.HandleFunc("GET /lead/conversation", dashboard.WithDaily10(leadPageHandler))
 			m.HandleFunc("GET /api/lead", leadState(s, p))
 			m.HandleFunc("POST /api/lead", leadAction(s, p))
 			return servePrivate(fmt.Sprintf("127.0.0.1:%d", *port), m)

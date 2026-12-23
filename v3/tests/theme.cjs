@@ -188,5 +188,7 @@ function tones(classes){
    await blocked.close()
    console.log('Theme toggle passed persistence, first paint, contrast, status colors and blocked storage at',width)
   }
+  // The Daily 10 header control at desktop and phone widths, with its own pass lines.
+  await require('./daily10.cjs').run(browser)
  }finally{await browser.close()}
 })()
