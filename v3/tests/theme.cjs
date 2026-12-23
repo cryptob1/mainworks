@@ -32,12 +32,25 @@ function roster(){
 async function agentsTab(page,label){
  await page.locator('header').getByRole('link',{name:'Agents',exact:true}).click()
  await page.waitForURL(u=>u.searchParams.get('tab')==='agents')
- await page.locator('.agent-row').nth(2).waitFor()
+ const table=page.getByRole('table',{name:'Agent roles and sessions'})
+ const rows=table.locator('.limit-row')
+ await rows.nth(2).waitFor()
+ assert.deepEqual(await rows.locator('.limit-status').allTextContents(),['Exhausted','Busy','Unknown'],label)
+ for(const alias of ['blue','green','gold'])await table.getByRole('button',{name:'Details for '+alias}).press('Enter')
+ assert.equal(await table.locator('.agent-facts:visible').count(),3,label+' expanded details')
  await page.locator('#agent-pools summary').click()
  const text=await page.locator('#agents').innerText()
- for(const want of ['Exhausted','Busy','Unknown','BuilderAccounts','ReviewAccounts','Registry','mw agents','mw attention'])assert(text.includes(want),label+' '+want)
- assert.equal(await page.locator('#agents').locator('input,select,textarea,form').count(),0,label+' read only')
- for(const [selector,ratio] of await page.evaluate(contrasts,['.agent-name b','.agent-name .meta','.agent-status b','.agent-status .meta','.agent-load span','.agent-seen','#agent-pools summary','#agent-pools dd','#agent-pools code']))assert(ratio>=4.5,label+' '+selector+' contrast '+ratio.toFixed(2))
+ for(const want of ['Exhausted','Busy','Unknown','Credit used up','Current work #7','Health expired','BuilderAccounts','ReviewAccounts','Registry','mw agents','mw attention'])assert(text.includes(want),label+' '+want)
+ assert.equal(await page.locator('#agents').locator('input,select,textarea,form,[role=switch]').count(),0,label+' read only')
+ const selectors=[
+  '#limit-sessions .limit-row b','#limit-sessions .session-count span:last-child','#limit-sessions .cap span:last-child',
+  ...['exhausted','busy','unknown'].map(status=>'#limit-sessions [data-status='+status+'] .limit-status'),
+  '.agent-facts div:first-child','.agent-facts div:nth-child(2)','.agent-facts .meta','.agent-facts a','.agent-seen',
+  '#agent-pools summary','#agent-pools dd','#agent-pools code'
+ ]
+ const readings=await page.evaluate(contrasts,selectors)
+ assert.deepEqual(readings.map(([selector])=>selector),selectors,label+' visible contrast targets')
+ for(const [selector,ratio] of readings)assert(ratio>=4.5,label+' '+selector+' contrast '+ratio.toFixed(2))
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),label+' fits')
  return text
 }

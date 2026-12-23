@@ -179,39 +179,49 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
  .work-view .ticket span:nth-child(3){grid-column:1/-1}
 }
 #agents .agents-head{margin-bottom:14px;gap:8px}
-.agent-list{list-style:none;margin:0;padding:0 20px}
-.agent-list li{padding:14px 0}
-.agent-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1fr);gap:6px 20px;align-items:start}
-.agent-name b{display:block;font:600 16px/1.4 var(--mono);overflow-wrap:anywhere}
-.agent-name .meta,.agent-status .meta,.agent-load span{display:block}
-.agent-name .agent-setup{font-size:13px;overflow-wrap:anywhere}
-.agent-status b{font:600 15px/1.4 var(--mono)}
-.agent-status .mark{display:inline-block;width:1.5em;font:600 15px/1.4 var(--mono)}
-.agent-row[data-status=exhausted] :is(.mark,.agent-status b){color:var(--b)}
-.agent-row[data-status=available] .mark{color:var(--a)}
+#agents .panel{padding:4px 20px 18px}
+#agents .panel p{font-size:14px;margin-top:10px}
 .agent-seen{font-size:13px;color:var(--muted)}
 #agent-pools{margin:0;padding:12px 20px 16px;border-top:1px solid var(--line)}
 #agent-pools dl{grid-template-columns:auto minmax(0,1fr);margin:12px 0}
 #agent-pools p{font-size:14px;margin-top:10px}
 #agent-pools code{font:13px var(--mono)}
 [data-theme=light] #agent-pools summary{color:var(--ink)}
-@media(max-width:760px){.agent-list{padding:0 14px}.agent-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px}.agent-status{text-align:right}.agent-load,.agent-seen{grid-column:1/-1}#agent-pools{padding:12px 14px 14px}}
+@media(max-width:760px){#agents .panel{padding:4px 12px 14px}#agent-pools{padding:12px 0}}
 #settings .settings-head{margin-bottom:14px;gap:8px}
-#settings .panel{padding:4px 20px 18px}
-#settings h3{margin:18px 0 6px}
-#settings dl{grid-template-columns:minmax(0,14em) minmax(0,1fr);margin:0}
-#settings p{font-size:14px;margin-top:10px}
+#manage-agents{display:inline-flex;align-items:center;gap:12px;padding:9px 16px;border:1px solid var(--a);background:color-mix(in srgb,var(--a) 10%,transparent);border-radius:8px;font-weight:650}
+#settings .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));margin-bottom:16px}
+#settings .panel{padding:18px;min-width:0;overflow:visible}
+#settings h3{font-size:17px;color:var(--ink);margin-bottom:14px}
+#settings dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin:0;padding:0;border:0;align-items:baseline;gap:10px}
+#settings dd{text-align:right;font:600 14px/1.4 system-ui}
+#settings p{font-size:13px;margin-top:10px}
 #settings code{font:13px var(--mono)}
-#settings summary{color:var(--ink);font-weight:600;padding:5px 0}
-#settings summary:hover,#settings #edit-access summary{color:var(--a)}
-#settings :is(summary,button):focus-visible{outline:2px solid var(--a);outline-offset:2px}
-#settings .settings-head p,#settings #roles-note:empty{margin:0}
-#settings .counters{grid-template-columns:1fr 1fr 1fr 1.5fr;padding:10px 0;gap:12px}
-#settings .counters dd{font:500 13px/1.4 system-ui;margin:2px 0 0}
-#settings .counters dt,.limit-head{font:12px/1.5 var(--mono);color:var(--muted)}
-#settings #edit-access{margin:6px 0;font-size:14px}
-#settings .guide{border-top:1px solid var(--line);padding-top:6px}
-#settings .guide summary{margin-bottom:5px}
+#settings summary,#edit-access summary{color:var(--a);font-weight:600;padding:5px 0}
+:is(#settings,#agents) :is(a,summary,button,input):focus-visible{outline:2px solid var(--a);outline-offset:2px}
+#settings .settings-head p,#agents #roles-note:empty{margin:0}
+.limit-head{font:12px/1.5 var(--mono);color:var(--muted)}
+#edit-access{margin:6px 0;font-size:14px}
+#settings .stat{font:600 22px/1.3 var(--mono);color:var(--ink);margin:6px 0}
+.usage,.segments{display:flex;gap:3px;min-width:0;margin:8px 0 16px}
+.usage:empty,.segments:empty{display:none}
+.usage,.segments i{height:12px;background:var(--line);border-radius:4px}
+.usage div,.segments i.filled{background:var(--a);border-radius:4px}
+.segments{flex-wrap:wrap}
+.segments i{flex:1 0 5px;min-width:0;max-width:100%}
+.route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:5px;align-items:center;text-align:center;color:var(--muted);font-size:12px;margin:12px 0}
+.route>div{min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px 2px}
+.route b{display:block;color:var(--ink);font:600 18px/1.5 var(--mono)}
+.route>span,.enabled{color:var(--a)}
+#settings .route .segments{margin:5px 6px 0;gap:2px}
+#settings .route i{height:5px;flex-basis:2px}
+#settings .route #lane-bars{flex-direction:column}
+#settings .route #lane-bars i{flex:none;height:3px}
+#qa-planner{margin-bottom:0;border-top:1px solid var(--line);padding-top:8px}
+#limit-qa-edit p:first-child{display:grid;grid-template-columns:1fr minmax(0,6em);gap:8px;align-items:center}
+#limit-qa-edit input{width:100%;padding:6px}
+#qa-reset{grid-column:1/-1;white-space:normal}
+#qa-snippet{font:12px/1.6 var(--mono);overflow-wrap:anywhere}
 .limit-list{list-style:none;margin:0;padding:0}
 .limit-list li{padding:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .limit-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,1fr) repeat(2,minmax(100px,1fr)) 36px;align-items:center;gap:12px;padding:4px 0}
@@ -237,8 +247,7 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 .agent-facts div+div{margin-top:4px}
 .mobile-label{display:none}
 @media(max-width:760px){
- #settings .panel{padding:4px 12px 14px}#settings dl{grid-template-columns:minmax(0,1fr);gap:2px 0}#settings dd{margin-bottom:8px}
- #settings .counters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ #settings .panel{padding:14px}
  .limit-head{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}
  .limit-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr) 34px;gap:2px 3px;padding:6px 0;font-size:13px}
  .limit-row b{grid-column:1/3}.limit-status{grid-column:3/5;justify-content:flex-end}
@@ -249,7 +258,7 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 }
 @media(max-width:365px){
  /* Put the chevron beside status so the second line has the full width. */
- #settings .panel{padding-inline:7px}
+ #agents .panel{padding-inline:7px}
  .limit-row{grid-template-columns:32% 31% minmax(0,1fr) 34px;grid-template-rows:minmax(34px,auto) minmax(32px,auto);padding-block:2px;gap:1px 3px}
  .limit-row b{grid-column:1/2}.limit-status{grid-column:2/4}
  .limit-row>:last-child{grid-area:1/4}
@@ -270,38 +279,52 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <nav class="subtabs" aria-label="Factory views"><a id="delivery-tab" href="/factory">Delivery</a><a id="work-tab" href="/factory?tab=work">Work</a><a id="machines-tab" href="/factory?tab=machines">Machines</a><a id="agents-tab" href="/factory?tab=agents">Agents</a><a id="settings-tab" href="/factory?tab=settings">Settings</a></nav>
 <div id="agents" hidden>
 <div class="row agents-head"><div><h2>Agents<mw-help label="About agent status">See which agents can take work. Unknown means the last health check expired or is missing. Busy slots count only this project. The list refreshes every 10 seconds while visible. Freezing the display leaves dispatch running.</mw-help></h2></div><p id="agent-summary" role="status">Reading agent status…</p></div>
-<section class="panel" aria-label="Configured agents"><ul id="agent-list" class="agent-list"></ul>
-<details id="agent-pools"><summary>Pools and setup</summary><dl><dt>Builder pool</dt><dd id="pool-builders">—</dd><dt>Reviewer pool</dt><dd id="pool-reviewers">—</dd><dt>Shared registry</dt><dd id="pool-registry">—</dd></dl>
-<p>Pools come from <code>BuilderAccounts</code> and <code>ReviewAccounts</code> in the project file. Health comes from the shared <code>Registry</code> file. Counts describe configuration, not availability. Without pools, Builders and Code Reviewers use the project’s single identity.</p>
-<p>Session totals, release strategy, batch size and timeouts are under <a id="agents-settings-link" href="/factory?tab=settings">Settings</a>.</p>
-<p>On the Coordinator, run <code>mw agents</code> for full health records and <code>mw attention</code> for account waits and parked items. Keep that output private. This tab is read only. Change these settings in the project file.</p></details></section>
-</div>
-<div id="settings" hidden>
-<div class="row settings-head"><div><h2>Effective limits<mw-help label="About effective limits">Check how many sessions can run at once. Account availability refreshes every 10 seconds. Delivery limits come from the settings loaded at startup. A value that cannot be read shows as unknown, never as an estimate.</mw-help></h2></div><p id="settings-summary" role="status">Reading limits…</p></div>
-<section class="panel" aria-label="Effective limits">
-<h3>Accounts and sessions</h3>
-<dl class="counters"><div><dt>Configured accounts</dt><dd id="limit-accounts">—</dd></div><div><dt>Builder pool</dt><dd id="limit-builders">—</dd></div><div><dt>Reviewer pool</dt><dd id="limit-reviewers">—</dd></div><div><dt>Sessions in use</dt><dd id="limit-total">—</dd></div></dl>
+<section class="panel" aria-label="Configured agents">
+<p id="operator-access" hidden>Operator · Changes apply to future assignments. Running work keeps its lease.</p>
 <details id="edit-access" hidden><summary>Read only · How to edit Build and Review</summary>
-<p>Run <code>mw operator</code> on the Coordinator. Open the private dashboard using its temporary login, then go to <b>Factory → Settings</b>.</p></details>
+<p>Run <code>mw operator</code> on the Coordinator. Open the private dashboard using its temporary login, then choose <b>Factory → Settings → Manage agents</b> or open <b>Agents</b> directly.</p></details>
 <p id="roles-note" role="status"></p>
 <div role="table" aria-label="Agent roles and sessions">
 <div class="limit-grid limit-head" role="row"><span role="columnheader">Agent</span><span role="columnheader">Status</span><span role="columnheader">Sessions</span><span role="columnheader">Build</span><span role="columnheader">Review</span><span role="columnheader" aria-label="Details"></span></div>
 <ul id="limit-sessions" class="limit-list" role="presentation"></ul></div>
 <p class="meta">On and Off show permissions. <b>On · wait</b> means temporarily unavailable. A dash means unassigned. Expand a row for details.</p>
 <p id="trusted-roles">Tests run on the trusted Test Runner and QA runs on the Validator, never on a coding account. Coding accounts never receive test evidence credentials.</p>
-<details class="guide"><summary>How roles and sessions work</summary>
-<p>Operator switches apply to aliases in the project pools. Turning a role on requires enrollment when a shared <code>Registry</code> is configured. Changes affect future assignments only. Running assignments keep their lease, at least one Builder and an independent Code Reviewer stay on, and spending, login and approval limits are unchanged.</p>
-<p>A session is one concurrent run an alias accepts, as its health record states. Sessions in use count this project’s unexpired assignments, so another project sharing an alias can hold the rest. Stale or missing records add no capacity. An exhausted or unavailable alias keeps its configured sessions but takes no new work.</p>
-</details>
-<details class="guide" id="delivery-limits"><summary>Delivery</summary>
-<dl><dt>Release strategy</dt><dd id="limit-strategy">—</dd><dt>Maximum batch size</dt><dd id="limit-batch">—</dd><dt>Parallel tests for this project</dt><dd id="limit-lanes">—</dd><dt>Assignment timeout</dt><dd id="limit-timeout">—</dd><dt>Merge writer</dt><dd id="limit-writer">—</dd><dt>Code review</dt><dd id="limit-reviewer">—</dd><dt>Lead planner</dt><dd id="limit-planner">—</dd><dt>Lead follow-up</dt><dd id="limit-followup">—</dd><dt>Lead QA holds</dt><dd id="limit-leadqa">—</dd><dt>Browser QA limits</dt><dd id="limit-browser-qa">—</dd><dt>Test Runner slots per host</dt><dd id="limit-testslots">—</dd><dt>Project tests on this host</dt><dd id="limit-testlimit">—</dd><dt>Who runs tests</dt><dd id="limit-runner">—</dd></dl>
-</details>
-<details class="guide" id="worker-limits"><summary>Sessions, loop workers and machines</summary>
-<p>If tests run one at a time, check how <code>mw loop</code> starts. It starts with ten workers by default, or one per lane when you configure more than ten lanes. Check the <code>-workers</code> option. With <code>-workers 1</code>, only one task can run at a time. Two simultaneous tests need two free workers and two free test slots on eligible machines. This page cannot see the running worker count.</p>
-<p id="limit-machines">—</p>
-<p id="limit-testwaits">—</p>
-</details>
-<details class="guide" id="qa-planner"><summary>Plan a browser QA limit</summary>
+<details id="agent-pools"><summary>Pools and setup</summary><dl><dt>Builder pool</dt><dd id="pool-builders">—</dd><dt>Reviewer pool</dt><dd id="pool-reviewers">—</dd><dt>Shared registry</dt><dd id="pool-registry">—</dd></dl>
+<p>Edit <code>BuilderAccounts</code> and <code>ReviewAccounts</code> in the project file. Without pools, both roles use the project’s single identity. A shared <code>Registry</code> requires enrollment to enable a role.</p>
+<p>Keep a Builder and an independent Code Reviewer enabled. Switches leave spending, login and approval limits unchanged.</p>
+<p>On the Coordinator, use <code>mw agents</code> for health and <code>mw attention</code> for waits. Keep the output private. See <a id="agents-settings-link" href="/factory?tab=settings">Settings</a> for capacity and delivery limits.</p>
+</details></section></div>
+<div id="settings" hidden>
+<div class="row settings-head"><h2>Effective limits<mw-help label="About effective limits">Readings refresh every 10 seconds while visible. Freeze display pauses updates only. Unknown values have no estimated fill.</mw-help></h2>
+<p id="settings-summary" role="status">Reading limits…</p><a id="manage-agents" href="/factory?tab=agents">Manage agents <span aria-hidden="true">→</span></a></div>
+<div class="grid">
+<section class="panel"><h3>Sessions in use<mw-help label="About sessions">Usage counts this project only. Other projects can share the same slots. Exhausted accounts retain capacity but cannot take new work.</mw-help></h3>
+<div class="stat" id="limit-total">—</div><div id="session-chart"></div>
+<p id="capacity-note" class="warn"></p><p id="limit-accounts">—</p></section>
+<section class="panel"><h3>Available now<mw-help label="About availability">Filled segments count Available aliases eligible for that role. Each segment represents one configured account in that pool.</mw-help></h3>
+<div class="row">Builders <b id="limit-builders">—</b></div><div class="segments" id="builder-bars" aria-hidden="true"></div>
+<div class="row">Code Reviewers <b id="limit-reviewers">—</b></div><div class="segments" id="reviewer-bars" aria-hidden="true"></div>
+<p class="meta">Available / configured · shared aliases appear in both pools.</p></section>
+<section class="panel" id="delivery-limits"><h3>Delivery<mw-help label="About delivery">Adaptive batches share a test run, merge and deployment. Each item keeps its own review and checks. TestLanes includes changes awaiting approval. One writer advances main per repository.</mw-help></h3>
+<div class="row"><span id="limit-strategy">—</span><span class="meta">Batch now / max</span></div>
+<div class="route">
+<div>Batch<b id="limit-batch">—</b><div class="segments" id="batch-bars" aria-hidden="true"></div></div><span aria-hidden="true">→</span>
+<div>Test lanes<b id="limit-lanes">—</b><div class="segments" id="lane-bars" aria-hidden="true"></div></div><span aria-hidden="true">→</span>
+<div>Merge writer<b id="limit-writer">—</b></div></div>
+<p id="batch-note" class="warn"></p>
+<dl><dt>Command timeout</dt><dd id="limit-timeout">—</dd><dt>Lease</dt><dd id="limit-lease">—</dd></dl></section>
+<section class="panel" id="worker-limits"><h3>Test Runner<mw-help label="About test workers">Each mw loop starts with ten workers by default, or one per lane when you configure more than ten lanes. Check <code>-workers</code> on the Coordinator. Running worker counts are unknown here. Slots are shared across projects and both adapters.</mw-help></h3>
+<dl><dt>Slots per host</dt><dd id="limit-testslots">—</dd><dt>Project max per host</dt><dd id="limit-testlimit">—</dd>
+<dt>Machines file</dt><dd id="limit-machines">—</dd><dt>TestRunner</dt><dd id="limit-runner">—</dd></dl>
+<p id="limit-testwaits">—</p></section>
+<section class="panel"><h3>Review &amp; Lead<mw-help label="About policies">Independent reviewers cannot review their own builds. Check Planner or MW_PLANNER with mw lead-setup. Follow-up can retry or escalate stalled work. LeadQA can investigate or request a repair, never approve work or skip checks.</mw-help></h3>
+<dl><dt>Code review</dt><dd id="limit-reviewer">—</dd><dt>Lead planner</dt><dd id="limit-planner">—</dd>
+<dt>Lead follow-up</dt><dd id="limit-followup">—</dd><dt>Lead QA holds</dt><dd id="limit-leadqa">—</dd></dl>
+<p id="policy-note" class="warn"></p></section>
+<section class="panel"><h3>Validator · QA<mw-help label="About validation">The Validator runs Validate and Live. Browser QA sends one screenshot per step to the model. The step limit bounds spend. Use mw qa-setup to check InteractiveQA and QAArchive.</mw-help></h3>
+<dl><dt>Screenshot review</dt><dd id="limit-visual">—</dd><dt>Browser QA</dt><dd id="limit-browser-qa">—</dd></dl>
+<div class="row" id="qa-values"><div>Steps per run<div class="stat" id="actual-steps">—</div></div><div>Minutes per run<div class="stat" id="actual-minutes">—</div></div></div>
+<details id="qa-planner"><summary>Plan a browser QA limit</summary>
 <p id="limit-qa-plan">—</p>
 <div id="limit-qa-edit" hidden>
  <p><label for="qa-steps">Steps per run</label> <input id="qa-steps" type="number" min="1" max="60" step="1" size="4"> <label for="qa-minutes">Minutes per run</label> <input id="qa-minutes" type="number" min="1" max="30" step="1" size="4"> <button id="qa-reset" type="button">Reset to actual values</button></p>
@@ -309,11 +332,11 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
  <p>Configuration for the project file on the Coordinator:</p>
  <pre id="qa-snippet" class="copy"></pre>
 </div>
-</details>
-<details class="guide"><summary>Change a setting</summary>
-<p>Edit the project file on the Coordinator: <code>BuilderAccounts</code> and <code>ReviewAccounts</code> for pools, <code>ReleaseStrategy</code>, <code>MaxBatchSize</code> and <code>BatchGroups</code> for batching, <code>TestLanes</code> for the maximum number of changes testing or awaiting approval at once, <code>Seconds</code> for the timeout, <code>Machines</code> for host limits, <code>Planner</code> with <code>LeadFollowUp</code> for the Lead roles and <code>LeadQA</code> for automatic Lead investigation of blocked QA holds and <code>InteractiveSteps</code> with <code>InteractiveMinutes</code> for browser QA steps and time. These change the policy, so pause and drain first. <code>LeadQA</code> is the exception: it never changes a check, so restart each <code>mw loop</code> after changing it. The browser QA limits share that exception, so a run held at a limit can be retried after raising them. Run <code>mw lead-setup</code> to wire and check both Lead executables together and <code>mw qa-setup</code> to check browser QA. Configured sessions and credit come from the trusted adapter that writes the shared <code>Registry</code>. Run <code>mw agents</code> on the Coordinator for full records. Apart from the Build and Review switches on the operator dashboard, this page changes nothing.</p>
-</details>
-</section></div>
+</details></section></div>
+<div class="panel"><strong>Before changing policy</strong><mw-help label="Project file settings">On the Coordinator, edit ReleaseStrategy, <code>MaxBatchSize</code> and BatchGroups for batching, TestLanes for parallelism, Seconds for timeouts and Machines for host limits.</mw-help>
+<p>Pause and drain first. For LeadQA or browser QA limits alone, restart each <code>mw loop</code> after editing. Retry held work with <code>mw qa-retry</code>.</p>
+<p>Test Runner and Validator use trusted accounts. Builders and Code Reviewers never receive test evidence credentials.</p></div>
+</div>
 <section id="delivery" class="strip" aria-label="Delivery pipeline">
  <div class="line-head">
   <h2>Delivery pipeline<mw-help label="How to read the pipeline">Select a stage to see each item and what it needs next. Testing includes changes waiting to start. Blocked items need help. Parked items need a retry decision. Live means the deployed check passed.</mw-help></h2>
@@ -1164,37 +1187,27 @@ function displayHistory(data){
  lastHistory=Date.now()
  if(jump){$('detail').scrollIntoView({block:'nearest'});jump=false}
 }
-const agentMarks={Available:'●',Busy:'◐',Exhausted:'✕',Unavailable:'–',Unknown:'?'}
 let agentsRead=0
 function agentSpan(ms){
  const m=Math.max(1,Math.round(ms/60000))
  return m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'
 }
-function agentRow(a,now){
- const row=el('li',null,'agent-row'),active=a.active||[]
- row.dataset.status=String(a.status).toLowerCase()
- const name=el('div',null,'agent-name')
- name.append(el('b',a.alias),el('span',(a.roles||[]).join(' · ')||'No role','meta'))
- for(const s of a.setup||[])name.append(el('span',s.role+' · '+agentSetup(s),'meta agent-setup'))
- const status=el('div',null,'agent-status'),mark=el('span',agentMarks[a.status]||'?','mark')
- mark.setAttribute('aria-hidden','true')
- status.append(mark,el('b',a.status),el('span',a.reason,'meta'))
- const load=el('div',null,'agent-load')
- load.append(el('span',a.slots!=null?a.occupied+' of '+a.slots+' slots occupied':a.occupied+' occupied · capacity unknown'))
+function agentDetails(facts,a,active){
+ for(const s of a.setup||[])facts.append(el('div',s.role+' · '+agentSetup(s),'meta agent-setup'))
  if(active.length){
-  const links=el('span','Active work ')
+  const links=el('div','Current work ')
   active.forEach((id,i)=>{
    const link=el('a','#'+id)
-   link.href='/factory?work='+id+'#detail'
+   link.href='/factory?work='+encodeURIComponent(id)+'#detail'
+   link.dataset.control='work-'+id
    links.append(i?', ':'',link)
   })
-  load.append(links)
- }else load.append(el('span','No active work','meta'))
- const until=Date.parse(a.valid_until)
+  facts.append(links)
+ }else facts.append(el('div','No current work','meta'))
+ const until=Date.parse(a.valid_until),now=Date.now()
  const seen=el('div',!until?'No health observation':until>now?'Health valid for '+agentSpan(until-now):'Health expired '+agentSpan(now-until)+' ago','agent-seen')
  if(until&&until<=now&&a.status!=='Unknown')seen.append(' · Status may be stale')
- row.append(name,status,load,seen)
- return row
+ facts.append(seen)
 }
 function showAgents(d){
  const rows=d.agents||[],now=Date.now(),count={}
@@ -1203,7 +1216,7 @@ function showAgents(d){
  const summary=$('agent-summary')
  summary.textContent=rows.length?rows.length+' configured · '+Object.entries(count).map(([s,n])=>n+' '+s).join(' · '):'No agent pools configured'
  summary.classList.remove('warn')
- $('agent-list').replaceChildren(...(rows.length?rows.map(a=>agentRow(a,now)):[el('li','No Builder or Code Reviewer pools are configured. Each role uses the project’s single identity.','quiet')]))
+ renderRoster(d,rows)
  const pool=role=>{
   const n=rows.filter(a=>(a.roles||[]).includes(role)).length
   return n?n+' alias'+(n===1?'':'es')+' configured':'None configured'
@@ -1220,21 +1233,58 @@ const limitNotes={
 }
 function limitNote(a){
  if(a.status==='Unknown')return limitNotes[a.reason]||'Unknown · capacity is not counted'
- if(a.status==='Exhausted')return 'Exhausted · no credit remains, so dispatch skips it until a fresh record shows credit'
- return a.status+' · '+a.reason
+ if(a.status==='Exhausted')return 'Exhausted · '+(a.reason||'No credit remains')
+ return [a.status||'Unknown',a.reason].filter(Boolean).join(' · ')
 }
+function segments(id,filled,total){
+ const bar=$(id)
+ bar.replaceChildren()
+ for(let i=0;i<total;i++)bar.append(el('i',null,i<filled?'filled':''))
+}
+const validUsage=n=>Number.isSafeInteger(n)&&n>=0
+const capacity=a=>validUsage(a.slots)&&a.status!=='Unknown'&&(!a.valid_until||Date.parse(a.valid_until)>Date.now())
 // Settings tab. Each alias counts once, even in both pools. Unknown capacity is never estimated.
 function showLimits(d){
  const rows=d.agents||[],plural=n=>n+' alias'+(n===1?'':'es')
- const pool=role=>{const cfg=rows.filter(a=>(a.roles||[]).includes(role)),ok=cfg.filter(a=>a.status==='Available').length;return cfg.length?plural(cfg.length)+' · '+ok+' available now':'None configured'}
+ function pool(role,key,id,bar){
+  const cfg=rows.filter(a=>(a.roles||[]).includes(role))
+  const ok=cfg.filter(a=>a.status==='Available'&&capacity(a)&&validUsage(a.occupied)&&a.occupied<a.slots&&
+   (!a.capabilities||a.capabilities.some(c=>c.role===key&&c.configured===true&&c.on===true&&c.effective===true))).length
+  $(id).textContent=cfg.length?ok+' / '+cfg.length:'None configured'
+  segments(bar,ok,cfg.length)
+ }
  const shared=rows.filter(a=>(a.roles||[]).length>1).length
- const known=rows.filter(a=>a.slots!=null),unknown=rows.length-known.length
- const used=known.reduce((n,a)=>n+(a.occupied||0),0),slots=known.reduce((n,a)=>n+a.slots,0)
- const elsewhere=rows.filter(a=>a.slots==null).reduce((n,a)=>n+(a.occupied||0),0)
+ const known=rows.filter(capacity),unknown=rows.length-known.length
+ const used=known.reduce((n,a)=>n+a.occupied,0),slots=known.reduce((n,a)=>n+a.slots,0)
+ const elsewhere=rows.filter(a=>!known.includes(a)).reduce((n,a)=>n+(validUsage(a.occupied)?a.occupied:0),0)
+ const valid=known.every(a=>validUsage(a.occupied))&&validUsage(used)&&validUsage(slots)
  $('limit-accounts').textContent=rows.length?rows.length+' unique '+(rows.length===1?'alias':'aliases')+(shared?' · '+shared+' in both pools, counted once':''):'None · each role uses the project’s single identity'
- $('limit-builders').textContent=pool('Builder')
- $('limit-reviewers').textContent=pool('Code Reviewer')
- $('limit-total').textContent=(!rows.length?'Not tracked without account pools':!known.length?'Configured sessions unknown for every alias':used+' of '+slots+' configured sessions in use'+(unknown?' · '+plural(unknown)+' with unknown capacity not counted':''))+(elsewhere?' · '+elsewhere+' more in use where capacity is unknown':'')
+ pool('Builder','Build','limit-builders','builder-bars')
+ pool('Code Reviewer','Review','limit-reviewers','reviewer-bars')
+ $('limit-total').textContent=!rows.length?'No pools':!known.length?'Capacity unknown':!valid?'Usage unknown':used+' / '+slots
+ const notes=[]
+ if(unknown)notes.push(plural(unknown)+' with unknown capacity excluded')
+ if(elsewhere)notes.push(elsewhere+' more in use on those accounts')
+ if(rows.some(a=>!validUsage(a.occupied)))notes.push('Incomplete usage data')
+ if(valid&&used>slots)notes.push('Usage exceeds reported capacity')
+ $('capacity-note').textContent=notes.join(' · ')
+ const chart=$('session-chart')
+ chart.replaceChildren()
+ if(valid&&slots>0&&used<=slots){
+  const meter=el('div',null,'usage'),fill=el('div')
+  meter.setAttribute('role','meter')
+  meter.setAttribute('aria-label','Sessions in use')
+  meter.setAttribute('aria-valuemin','0')
+  meter.setAttribute('aria-valuemax',slots)
+  meter.setAttribute('aria-valuenow',used)
+  meter.setAttribute('aria-valuetext',used+' of '+slots+' known sessions in use')
+  fill.style.width=100*used/slots+'%'
+  meter.append(fill);chart.append(meter)
+ }
+ $('settings-summary').textContent=d.editable===true?'Operator · Edit roles in Agents':'Read only'
+ $('settings-summary').classList.remove('warn')
+}
+function renderRoster(d,rows){
  const list=$('limit-sessions'),focused=document.activeElement
  const alias=focused.closest('#limit-sessions li')?.dataset.alias
  const opened=new Set(Array.from(list.querySelectorAll('[aria-expanded=true]'),b=>b.closest('li').dataset.alias))
@@ -1247,12 +1297,11 @@ function showLimits(d){
  list.replaceChildren(...items)
  if(alias){
   const item=items.find(li=>li.dataset.alias===alias)
-  const target=item&&Array.from(item.querySelectorAll('button')).find(b=>b.dataset.control===focused.dataset.control)
+  const target=item&&Array.from(item.querySelectorAll('[data-control]')).find(b=>b.dataset.control===focused.dataset.control)
   ;(target||item?.querySelector('.expand-agent'))?.focus({preventScroll:true})
  }
  $('edit-access').hidden=d.editable===true
- $('settings-summary').textContent=d.editable===true?'Operator · Changes apply to future assignments':''
- $('settings-summary').classList.remove('warn')
+ $('operator-access').hidden=d.editable!==true
 }
 function limitRow(a,d,index,open){
  const li=el('li'),row=el('div',null,'limit-grid limit-row'),details=el('div'),facts=el('div',null,'agent-facts')
@@ -1260,16 +1309,16 @@ function limitRow(a,d,index,open){
  row.role=details.role='row'
  details.id='agent-facts-'+index
  facts.role='cell';facts.setAttribute('aria-colspan','6')
- const active=a.active||[],used=a.occupied||0
+ const active=a.active||[],used=validUsage(a.occupied)?a.occupied:'?',slots=capacity(a)?a.slots:null
  const sessions=el('span',null,'session-count')
  function mobileLabel(text){
   const label=el('span',text,'mobile-label');label.setAttribute('aria-hidden','true');return label
  }
- sessions.append(mobileLabel('Sessions'),el('span',used+' / '+(a.slots??'?')))
+ sessions.append(mobileLabel('Sessions'),el('span',used+' / '+(slots??'?')))
  row.append(el('b',a.alias),el('span',a.status,'limit-status'),sessions)
  facts.append(el('div','Pools · '+((a.roles||[]).join(' · ')||'No role')),
-  el('div',used+(a.slots!=null?' of '+a.slots+' sessions in use':' in use · capacity unknown')+' · '+limitNote(a)),
-  el('div',active.length?'Current work '+active.map(id=>'#'+id).join(', '):'No current work'))
+  el('div',used+(slots!=null?' of '+slots+' sessions in use':' in use · capacity unknown')+' · '+limitNote(a)))
+ agentDetails(facts,a,active)
  for(const role of ['Build','Review']){
   const c=a.capabilities?.find(c=>c.role===role)
   const cap=el('span',null,'cap')
@@ -1333,41 +1382,52 @@ async function setRole(a,c,revision,button){
 }
 function limitSpan(v){return v<60?v+' s':Math.floor(v/60)+' min'+(v%60?' '+v%60+' s':'')}
 function showSettings(s){
- const count=v=>Number.isInteger(v)&&v>0
- $('limit-strategy').textContent=s.release_strategy==='adaptive'?'Adaptive · compatible queued items share one test run, merge and deployment. Each keeps its own review and checks.':'Individual · each item tests, merges and deploys alone'
- $('limit-batch').textContent=s.release_strategy==='adaptive'&&count(s.max_batch_size)&&s.max_batch_size>1?'Up to '+s.max_batch_size+' items per combined candidate':'1 · every item runs alone'
- if(s.release_strategy==='adaptive'&&count(s.effective_batch_size)&&count(s.max_batch_size)&&s.effective_batch_size<s.max_batch_size)$('limit-batch').textContent='Adapting · '+(s.effective_batch_size===1?'every item tests alone for now':'up to '+s.effective_batch_size+' items per combined candidate')+' · configured up to '+s.max_batch_size+(s.batch_reason?' · '+s.batch_reason:'')
- const lanes=count(s.test_lanes)&&s.test_lanes>=1?s.test_lanes:2
- $('limit-lanes').textContent=lanes===1?'1 change at a time':'Up to '+lanes+' changes can run tests at once'
- $('limit-timeout').textContent=count(s.assignment_seconds)?limitSpan(s.assignment_seconds)+' per command · lease expires after '+(count(s.lease_seconds)?limitSpan(s.lease_seconds):'an unknown time'):'Unknown'
- $('limit-writer').textContent=s.single_merge_writer===true?'One at a time · a single writer advances main for each repository':'Unknown'
- $('limit-reviewer').textContent=s.independent_review===true?'Independent · a Code Reviewer alias never reviews work it built':'No reviewer pool · review uses the project’s single identity, so independence between aliases is not checked'
- $('limit-planner').textContent=s.lead_planner===true?'Configured · mw goal and this view use the same planner. Run mw lead-setup on the Coordinator to check readiness.':'Not configured · mw goal needs the project Planner setting or MW_PLANNER.'
- $('limit-followup').textContent=s.lead_follow_up===true?'Configured · stalled work is reviewed between assignments and answered with retry or escalate.':'Not configured · stalled work waits for an operator instead of automatic Lead follow-up.'
- $('limit-machines').textContent=s.machines===true?'A shared machine file limits which stages each host runs and how many at once. Live host readings are under Machines.':'No machine file is configured, so stages are not limited per host.'
- // Who runs tests and QA. Builders and Code Reviewers never do.
- const qa=[s.visual_qa===true&&'screenshot review by the QA agent',s.interactive_qa===true&&'browser QA by the InteractiveQA wrapper'].filter(Boolean)
- $('limit-runner').textContent='Test Runner · the TestRunner command '+(s.machines===true?'on hosts the Machines file allows':'on this Coordinator')+(s.nested_tests===true?', or the nested-worker test host when the trusted base policy asks for it':'')+' · Validator · '+(qa.length?'the Validate and Live commands with '+qa.join(' and '):'the Validate and Live commands')+' · never a Builder or Code Reviewer account'
- const slots=(s.test_slots>=1&&s.test_slots<=16)?s.test_slots:0
- if(slots){
-  $('limit-testslots').textContent=slots+(slots===1?' slot':' slots')+' per host · '+slots+' concurrent test job'+(slots===1?'':'s')+' on one host account, shared by every project and both adapters'
-  $('limit-testlimit').textContent='Up to '+Math.min(lanes,slots)+' at once for this project when workers and slots are free.'
-  $('limit-testwaits').textContent='When all '+slots+' slot'+(slots===1?' is':'s are')+' busy, the runner tries the next configured host. If every host is only busy, the Coordinator waits one minute for a free slot without charging an attempt, then schedules a retry. Any other decline, such as an unreachable host or I/O pressure, schedules a retry.'
- }else{
-  $('limit-testslots').textContent='Check MW_TEST_SLOTS · the configured count is not an integer from 1 to 16, so the adapters admit no test jobs until it is fixed'
-  $('limit-testlimit').textContent='No tests can start until MW_TEST_SLOTS is fixed.'
-  $('limit-testwaits').textContent='MW_TEST_SLOTS on this Coordinator is neither empty nor an integer from 1 to 16. The adapters refuse every test job and report it as retryable; fix the value on the Coordinator and restart mw loop. It is never clamped to a default.'
+ const count=v=>Number.isSafeInteger(v)&&v>0
+ const bounded=v=>count(v)&&v<=16
+ const adaptive=s.release_strategy==='adaptive',individual=s.release_strategy==='individual'
+ const max=individual?1:adaptive&&bounded(s.max_batch_size)?s.max_batch_size:null
+ const current=individual||s.effective_batch_size===undefined?max:bounded(s.effective_batch_size)&&s.effective_batch_size<=max?s.effective_batch_size:null
+ $('limit-strategy').textContent=adaptive?'Adaptive':individual?'Individual':'Unknown'
+ $('limit-batch').textContent=max?(current??'?')+' / '+max:'Unknown'
+ segments('batch-bars',current,current?max:0)
+ $('batch-note').textContent=current&&current<max?'Adapting · '+(current===1?'Testing alone':'Smaller batches')+(typeof s.batch_reason==='string'&&s.batch_reason?' · '+s.batch_reason:''):''
+ const lanes=s.test_lanes===undefined&&max?2:bounded(s.test_lanes)?s.test_lanes:null
+ $('limit-lanes').textContent=lanes??'Unknown'
+ segments('lane-bars',lanes,lanes)
+ $('limit-writer').textContent=s.single_merge_writer===true?'1':'Unknown'
+ $('limit-timeout').textContent=count(s.assignment_seconds)?limitSpan(s.assignment_seconds):'Unknown'
+ $('limit-lease').textContent=count(s.lease_seconds)?limitSpan(s.lease_seconds):'Unknown'
+ function policy(id,value,yes='Configured',no='Not configured'){
+  $(id).textContent=value===true?'✓ '+yes:value===false?no:'Unknown'
+  $(id).classList.toggle('enabled',value===true)
  }
- $('limit-leadqa').textContent=s.lead_qa_investigation===true?'Automatic · the Coordinator asks the Lead about every blocked QA hold. The Lead can record a diagnosis or commission one linked repair, never approve work or skip a check.':'Not configured · blocked QA holds wait for the operator to run mw qa-retry. Set LeadQA to enable automatic Lead investigation.'
+ policy('limit-reviewer',s.independent_review,'Independent','Single identity')
+ policy('limit-planner',s.lead_planner)
+ policy('limit-followup',s.lead_follow_up)
+ policy('limit-leadqa',s.lead_qa_investigation,'Automatic','Manual')
+ policy('limit-machines',s.machines)
+ policy('limit-visual',s.visual_qa??false,'On','Off')
+ $('policy-note').textContent=[s.independent_review===false&&'Reviewer independence unchecked.',s.lead_qa_investigation===false&&'QA holds need operator retry.'].filter(Boolean).join(' ')
+ $('limit-runner').textContent=(s.machines===true?'Allowed hosts':s.machines===false?'Coordinator':'Unknown')+(s.nested_tests===true?' · Nested host by policy':'')
+ const slots=s.test_slots,valid=bounded(slots),fault=slots!=null&&!valid
+ $('limit-testslots').textContent=valid?slots:fault?'Invalid':'Unknown'
+ $('limit-testlimit').textContent=fault?'Blocked':valid&&lanes?Math.min(slots,lanes):'Unknown'
+ $('limit-testwaits').classList.toggle('warn',fault)
+ $('limit-testwaits').textContent=fault?'No tests can start. Set MW_TEST_SLOTS to an integer from 1 to 16 on the Coordinator and restart mw loop. No default applies.':valid?'Requires free workers and slots. If busy, try the next host. If all are busy, retry after one minute without charging an attempt. Other declines schedule a retry.':'Test slot count unknown.'
  qaLimits(s)
 }
 // Browser QA limits: the effective values stay read-only; the plan form below is a preview
 // only, it never saves anything and it always shows the exact project-file snippet to apply.
 function qaLimits(s){
- const count=v=>Number.isInteger(v)&&v>0
- const on=s.interactive_qa===true&&count(s.interactive_steps)&&count(s.interactive_minutes)
- $('limit-browser-qa').textContent=on?'Up to '+s.interactive_steps+' steps and '+s.interactive_minutes+' min per run · each step sends one screenshot to the model, so the step limit bounds spend. Change InteractiveSteps and InteractiveMinutes in the project file any time: they never change a check, so raise them and rerun mw qa-retry even while work is held, then restart mw loop.':'Not configured · no browser QA runs before merge. Run mw qa-setup on the Coordinator.'
- $('limit-qa-plan').textContent=on?'Try a limit below. This form is a preview only: it saves nothing and changes nothing. Apply the snippet to the project file on the Coordinator, restart each mw loop so future runs use it, and run mw qa-retry on a held item.':'Planning a limit needs browser QA: configure InteractiveQA and QAArchive first (mw qa-setup).'
+ const count=(v,max)=>Number.isInteger(v)&&v>0&&v<=max
+ const enabled=s.interactive_qa===true,off=s.interactive_qa===false
+ const stepsOK=count(s.interactive_steps,60),minutesOK=count(s.interactive_minutes,30)
+ const on=enabled&&stepsOK&&minutesOK
+ $('limit-browser-qa').textContent=on?'✓ On':off?'Not configured':enabled?'Check limits':'Unknown'
+ $('limit-browser-qa').classList.toggle('warn',enabled&&!on)
+ $('actual-steps').textContent=enabled&&stepsOK?s.interactive_steps:off?'—':'?'
+ $('actual-minutes').textContent=enabled&&minutesOK?s.interactive_minutes:off?'—':'?'
+ $('limit-qa-plan').textContent=on?'Preview only · nothing is saved.':off?'Configure InteractiveQA and QAArchive first (mw qa-setup).':'Check browser QA settings before planning limits.'
  const edit=$('limit-qa-edit')
  if(!on){edit.hidden=true;return}
  edit.hidden=false
@@ -1375,6 +1435,7 @@ function qaLimits(s){
  if(steps.dataset.actual!==String(s.interactive_steps)||minutes.dataset.actual!==String(s.interactive_minutes)){
   steps.dataset.actual=s.interactive_steps,minutes.dataset.actual=s.interactive_minutes
   steps.value=s.interactive_steps,minutes.value=s.interactive_minutes
+  if(steps.dataset.wired)steps.dispatchEvent(new Event('input'))
  }
  if(!steps.dataset.wired){
   steps.dataset.wired=minutes.dataset.wired='1'
@@ -1396,23 +1457,29 @@ function qaLimits(s){
  }
 }
 function settingsUnavailable(){
- for(const id of ['limit-strategy','limit-batch','limit-lanes','limit-timeout','limit-writer','limit-reviewer','limit-planner','limit-followup','limit-leadqa','limit-browser-qa','limit-testslots','limit-testlimit','limit-runner'])$(id).textContent='Unavailable'
- $('limit-machines').textContent='Machine settings unavailable. Retrying automatically.'
+ for(const id of ['limit-strategy','limit-batch','limit-lanes','limit-timeout','limit-lease','limit-writer','limit-reviewer','limit-planner','limit-followup','limit-leadqa','limit-browser-qa','limit-testslots','limit-testlimit','limit-runner','limit-machines','limit-visual','actual-steps','actual-minutes','limit-qa-plan']){
+  $(id).textContent='Unavailable'
+  $(id).classList.remove('enabled','warn')
+ }
+ for(const id of ['batch-bars','lane-bars','batch-note','policy-note'])$(id).replaceChildren()
+ $('limit-qa-edit').hidden=true
+ $('limit-testwaits').classList.add('warn')
  $('limit-testwaits').textContent='Test Runner slot settings are unavailable. Retrying automatically.'
 }
 function refresh(){
  if(paused||document.hidden||cursor!==null)return
  if(!$('settings').hidden){
-  sample('/api/settings',showSettings,settingsUnavailable)
-  return sample('/api/agents',d=>{
+  return Promise.all([sample('/api/settings',showSettings,settingsUnavailable),
+  sample('/api/agents',d=>{
    showLimits(d)
    $('status').textContent='Updated · '+new Date().toLocaleTimeString()
   },()=>{
    $('status').textContent='Update failed'
-   $('limit-total').textContent='Unavailable while agent status cannot be read'
+   for(const id of ['limit-total','limit-accounts','limit-builders','limit-reviewers'])$(id).textContent='Unavailable'
+   for(const id of ['session-chart','capacity-note','builder-bars','reviewer-bars'])$(id).replaceChildren()
    $('settings-summary').textContent='Agent status unavailable. Retrying automatically.'
    $('settings-summary').classList.add('warn')
-  })
+  })])
  }
  if(!$('agents').hidden)return sample('/api/agents',d=>{
   showAgents(d)
