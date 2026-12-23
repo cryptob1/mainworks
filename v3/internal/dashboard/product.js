@@ -905,9 +905,11 @@ async function loadArchive(host){
    if(c.Target)row.append(caseDefinition(c.Source))
    shown++
   }
-  function planBox(tests,withFlow){
+  function planBox(tests,withFlow,recorded){
+   const note='Declared tests (plan) · '+quantity(tests.length,'check')+' · current map, '+
+    (recorded?'the results below do not record these checks':'no recorded result')
    const box=el('div',null,'declared-tests')
-   box.append(el('p','Declared tests (plan) · '+quantity(tests.length,'check')+' · current map, no recorded result','meta'))
+   box.append(el('p',note,'meta'))
    for(const t of tests)box.append(el('p',(withFlow?t.flow+' · ':'')+t.level+' · '+t.path+' · '+t.scenario,'meta'))
    return box
   }
@@ -992,7 +994,7 @@ async function loadArchive(host){
      head.append(el('span',s.label+' · '+s.items.length))
      head.append(journeyLink(s.label,s.href))
      item.append(head)
-     if(s.tests.length)item.append(planBox(s.tests,mode==='feature'))
+     if(s.tests.length)item.append(planBox(s.tests,mode==='feature',!!s.items.length))
      const t=sectionTable('Imported results · '+s.label)
      for(const c of s.items)addCase(t,c,expanded)
      item.append(t)
