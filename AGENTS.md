@@ -2,6 +2,16 @@
 
 Keep it simple. Build the simplest thing that meets the criteria and gives users a good experience. Do not over-engineer: no defensive layers, extra gates, permission checks or tests for hypothetical cases. Prefer deleting code to adding it. Agents are capable: do not build process around corner cases.
 
+## Choosing a testing queue
+
+No queue is fastest for every workload. Keep a hybrid by default. Cheap checks before merge catch defects while they affect one change. Heavy checks there delay feedback and waste work when an earlier change fails. Moving everything after merge lets broken main disrupt every Builder.
+
+Test proposed changes in order, in parallel where possible. If B was tested on top of A and A lands unchanged, keep the results for that exact candidate. If A drops out, retest the affected combination. Isolate an unstable retry before stacking more work behind it. Larger batches save setup time but make failures harder to isolate.
+
+Keep required checks, independent review and QA intact. Run broad integration and end-to-end checks on the exact merged snapshot before deploying it. Let later verified changes merge while it deploys. If checks fail, hold the release, identify the cause and preserve unrelated merges. Missing evidence proves neither success nor a defect.
+
+Before changing this balance, identify the bottleneck. Compare similar workloads with both clean runs and failures. Track verified changes reaching live per hour, time from submission to verified live, queue waits, wasted retests, escaped bugs and recovery time. Record the trade-off and what would justify reversing the decision. A shorter queue alone can mean more work is parked.
+
 ## UX standard
 
 UX standard: write for the owner first. One plain sentence per idea. Show state, numbers and the one next action, not prose. Keep internal ids, jargon and agent-to-agent chatter out of the primary view; Details holds the rest. An error says what to do in one line and is never false. Show nothing twice. Every page works at 390 and 1280 px with no horizontal scroll.
