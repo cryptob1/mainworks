@@ -1159,7 +1159,7 @@ function limitNote(a){
 // Settings tab. Each alias counts once, even in both pools. Unknown capacity is never estimated.
 function showLimits(d){
  const rows=d.agents||[],plural=n=>n+' alias'+(n===1?'':'es')
- const pool=role=>{const n=rows.filter(a=>(a.roles||[]).includes(role)).length;return n?plural(n):'None configured'}
+ const pool=role=>{const cfg=rows.filter(a=>(a.roles||[]).includes(role)),ok=cfg.filter(a=>a.status==='Available').length;return cfg.length?plural(cfg.length)+' · '+ok+' available now':'None configured'}
  const shared=rows.filter(a=>(a.roles||[]).length>1).length
  const known=rows.filter(a=>a.slots!=null),unknown=rows.length-known.length
  const used=known.reduce((n,a)=>n+(a.occupied||0),0),slots=known.reduce((n,a)=>n+a.slots,0)

@@ -354,3 +354,62 @@ func ReviewerExtension(boundPath, nextPath string) (Project, string, string, []s
 	}
 	return next, key, nextKey, added, nil
 }
+
+// BuilderExtension loads the bound project and its proposed replacement with
+// Load and accepts only appended Builder aliases. Removing that suffix must
+// reproduce the bound policy key exactly, so reviewers, proofs, limits and
+// commands stay the same. Every added alias needs a fresh record in the shared
+// Registry that admits the worker role on this host, so an unknown,
+// unauthorized or unavailable adapter is refused before the policy changes.
+// Without a Registry no new account can be verified, so nothing is accepted.
+func BuilderExtension(boundPath, nextPath string) (Project, string, string, []string, error) {
+	bound, key, err := Load(boundPath)
+	if err != nil {
+		return Project{}, "", "", nil, fmt.Errorf("bound project: %w", err)
+	}
+	next, nextKey, err := Load(nextPath)
+	if err != nil {
+		return Project{}, "", "", nil, fmt.Errorf("new project: %w", err)
+	}
+	n := len(bound.BuilderAccounts)
+	if n == 0 {
+		return Project{}, "", "", nil, errors.New("only an existing nonempty BuilderAccounts pool can be extended")
+	}
+	if len(next.BuilderAccounts) <= n {
+		return Project{}, "", "", nil, errors.New("append at least one new alias to the end of BuilderAccounts")
+	}
+	added := slices.Clone(next.BuilderAccounts[n:])
+	for i, name := range added {
+		if slices.Contains(bound.BuilderAccounts, name) || slices.Contains(added[:i], name) {
+			return Project{}, "", "", nil, errors.New("new Builder aliases must be distinct")
+		}
+	}
+	trimmed := next
+	trimmed.BuilderAccounts = next.BuilderAccounts[:n]
+	if trimmed.policyKey() != key {
+		return Project{}, "", "", nil, errors.New("the new project changes more than appending BuilderAccounts")
+	}
+	if next.Registry == "" {
+		return Project{}, "", "", nil, errors.New("extend-builders needs a shared Registry to verify each new Builder account; without one no alias is accepted")
+	}
+	accounts, err := next.Accounts()
+	if err != nil {
+		return Project{}, "", "", nil, fmt.Errorf("read the account registry: %w", err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return Project{}, "", "", nil, fmt.Errorf("read this host name: %w", err)
+	}
+	for _, name := range added {
+		a, ok := accounts[name]
+		switch {
+		case !ok:
+			return Project{}, "", "", nil, fmt.Errorf("new Builder alias %s has no registry record", name)
+		case !a.Admits("worker", host):
+			return Project{}, "", "", nil, fmt.Errorf("new Builder alias %s is not eligible as a worker on this host", name)
+		case !a.available():
+			return Project{}, "", "", nil, fmt.Errorf("new Builder alias %s is not currently available", name)
+		}
+	}
+	return next, key, nextKey, added, nil
+}
