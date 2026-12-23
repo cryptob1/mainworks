@@ -108,6 +108,12 @@ footer{padding:8px 0 40px}
 #lead-chat[hidden]{display:none}
 #lead-chat code,#lead-chat a{color:var(--a);font-weight:600}
 #lead-chat p,#goals p{margin:5px 0}
+#lead-chat ol{flex:1 1 100%;margin:0;padding-left:20px;display:grid;gap:6px;overflow-wrap:anywhere;color:var(--ink)}
+#lead-chat code{user-select:all}
+#lead-chat .copy{margin-left:6px;padding:5px 10px;min-height:32px}
+#lead-chat output{display:block;color:var(--muted);font-size:14px}
+#lead-start:empty{display:none}
+@media(pointer:coarse){#lead-chat .copy{min-height:44px}}
 #goals summary{overflow-wrap:anywhere;line-height:1.6}
 #goals summary small{display:inline-block;margin-left:12px}
 #goals .entry a{flex:1 1 16rem;overflow-wrap:anywhere}
@@ -157,7 +163,12 @@ footer{padding:8px 0 40px}
  <p id="warning" role="alert" hidden></p>
  <section id="lead-chat" class="panel" hidden>
   <div><h2>Talk to your Lead</h2><p class="meta">Ask a question, set a priority or plan a new goal.</p></div>
-  <div id="lead-start">Run <code>mw lead</code> in the project terminal.</div>
+  <ol id="lead-herdr" aria-label="How to reach your Lead">
+   <li><strong>Existing agent tab.</strong> In Herdr, select this project’s workspace and return to its existing Lead tab. Older tabs may be named Mainworks master.</li>
+   <li><strong>No tab open?</strong> If the Mainworks Herdr plugin is configured, use its action Open the Mainworks project Lead.</li>
+   <li><strong>Private chat fallback.</strong> On a configured Coordinator terminal run <code id="lead-command">mw lead</code><button id="lead-copy" class="copy" type="button">Copy</button>. It opens the private Lead conversation, not the agent tab, and answers questions only with a configured planner.<output id="lead-copied" role="status"></output></li>
+  </ol>
+  <div id="lead-start"></div>
  </section>
  <section id="operator" class="panel" aria-label="Project controls" hidden>
   <div><small>Private operator</small><h2>Project controls<mw-help label="About project controls">Pause stops new assignments. Work already underway can finish. New items still go through the usual checks and approvals.</mw-help></h2></div>
@@ -201,6 +212,19 @@ if(isProduct)document.querySelector('#product-tabs a[href="'+location.pathname+'
 document.title='Mainworks · '+title+(isProduct?' · '+document.querySelector('#product-tabs [aria-current]').textContent:'')
 $('title').textContent=title
 $('lead-chat').hidden=page!=='lead'
+$('lead-copy').onclick=async()=>{
+ const code=$('lead-command'),out=$('lead-copied')
+ try{
+  await navigator.clipboard.writeText(code.textContent)
+  out.textContent='Copied mw lead.'
+ }catch{
+  const range=document.createRange(),selection=getSelection()
+  range.selectNodeContents(code)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  out.textContent='Clipboard unavailable. mw lead is selected, copy it manually.'
+ }
+}
 function help(label,text){
  const info=document.createElement('mw-help')
  info.setAttribute('label',label)

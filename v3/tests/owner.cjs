@@ -62,13 +62,51 @@ const assert=require('node:assert/strict')
    paused=false
    await go('/lead')
    await page.getByText(/No active goals/).waitFor()
-   assert.equal(await page.locator('#lead-start code').innerText(),'mw lead')
-   assert.equal(await page.locator('#goals details, #report .pair, #lead-start a').count(),0)
+   const herdr=await page.locator('#lead-herdr').innerText()
+   for(const text of [/In Herdr, select this project.s workspace/,/existing Lead tab/,/Mainworks master/,/Open the Mainworks project Lead/,/configured Coordinator terminal/,/private Lead conversation, not the agent tab/,/configured planner/])assert.match(herdr,text)
+   assert.equal(await page.locator('#lead-command').innerText(),'mw lead')
+   assert.equal(await page.locator('#lead-chat a, a[href="/lead/conversation"]').count(),0,'shared view has no private chat link')
+   assert.equal(await page.locator('#goals details, #report .pair').count(),0)
+   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:()=>Promise.reject(Error('denied'))}}))
+   await page.locator('#lead-copy').focus()
+   await page.keyboard.press('Enter')
+   await page.getByText(/copy it manually/).waitFor()
+   assert.equal(await page.evaluate(()=>getSelection().toString()),'mw lead')
+   const contrastFailures=()=>page.evaluate(()=>{
+    const rgb=s=>(s.match(/[\d.]+/g)||[]).map(Number)
+    const lum=c=>c.slice(0,3).map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0)
+    const failures=[]
+    for(const el of document.querySelectorAll('#lead-herdr li,#lead-herdr strong,#lead-command,#lead-copy,#lead-copied,#lead-start a')){
+     let bg=[255,255,255]
+     for(let n=el;n;n=n.parentElement){const c=rgb(getComputedStyle(n).backgroundColor);if(c.length===3||c[3]>0){bg=c;break}}
+     const [hi,lo]=[lum(rgb(getComputedStyle(el).color)),lum(bg)].sort((x,y)=>y-x)
+     if((hi+.05)/(lo+.05)<4.5)failures.push((el.id||el.tagName)+' '+((hi+.05)/(lo+.05)).toFixed(2))
+    }
+    return failures
+   })
+   const leadReadable=async view=>{
+    for(const theme of ['light','dark']){
+     await page.evaluate(t=>{document.documentElement.dataset.theme=t},theme)
+     for(const w of [320,390,1440]){
+      await page.setViewportSize({width:w,height:812})
+      assert.deepEqual(await contrastFailures(),[],view+' '+theme+' '+w+' contrast')
+      assert(await page.locator('#lead-chat').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().right<=innerWidth),view+' '+theme+' '+w+' fits')
+     }
+    }
+    await page.setViewportSize({width,height:812})
+   }
+   await leadReadable('shared')
    assert.equal(await page.locator('#goals a').innerText(),'9 open tasks outside goals · 11 total →')
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    await page.route('**/api/operator',r=>r.fulfill({json:{enabled:true}}))
    await page.reload()
    await page.locator('#lead-start a[href="/lead/conversation"]').waitFor()
+   assert.match(await page.locator('#lead-herdr').innerText(),/Mainworks master/)
+   assert.match(await page.locator('#lead-herdr').innerText(),/Open the Mainworks project Lead/)
+   assert.equal(await page.locator('#lead-command').innerText(),'mw lead')
+   assert(await page.locator('#lead-copy').isVisible())
+   await leadReadable('operator')
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    await page.unroute('**/api/operator')
    const beforeFactory=full
    await go('/factory')
