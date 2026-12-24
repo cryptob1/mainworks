@@ -210,13 +210,11 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 .segments{flex-wrap:wrap}
 .segments i{flex:1 0 5px;min-width:0;max-width:100%}
 .route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:5px;align-items:center;text-align:center;color:var(--muted);font-size:12px;margin:12px 0}
-.route>div{min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px 2px}
+.route>div{min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px 2px;overflow-wrap:anywhere}
 .route b{display:block;color:var(--ink);font:600 18px/1.5 var(--mono)}
 .route>span,.enabled{color:var(--a)}
-#settings .route .segments{margin:5px 6px 0;gap:2px}
-#settings .route i{height:5px;flex-basis:2px}
-#settings .route #lane-bars{flex-direction:column}
-#settings .route #lane-bars i{flex:none;height:3px}
+.route .unit{display:block;font-size:11px;line-height:1.35}
+.route .unit:empty{display:none}
 #qa-planner{margin-bottom:0;border-top:1px solid var(--line);padding-top:8px}
 #limit-qa-edit p:first-child{display:grid;grid-template-columns:1fr minmax(0,6em);gap:8px;align-items:center}
 #limit-qa-edit input{width:100%;padding:6px}
@@ -305,11 +303,11 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <div class="row">Builders <b id="limit-builders">—</b></div><div class="segments" id="builder-bars" aria-hidden="true"></div>
 <div class="row">Code Reviewers <b id="limit-reviewers">—</b></div><div class="segments" id="reviewer-bars" aria-hidden="true"></div>
 <p class="meta">Available / configured · shared aliases appear in both pools.</p></section>
-<section class="panel" id="delivery-limits"><h3>Delivery<mw-help label="About delivery">Adaptive batches share a test run, merge and deployment. Each item keeps its own review and checks. TestLanes includes changes awaiting approval. One writer advances main per repository.</mw-help></h3>
-<div class="row"><span id="limit-strategy">—</span><span class="meta">Batch now / max</span></div>
+<section class="panel" id="delivery-limits"><h3>Delivery<mw-help label="About delivery">These are configured limits, not current use. Adaptive batches share a test run, merge and deployment. Each item keeps its own review and checks. TestLanes includes changes awaiting approval. One writer advances main per repository.</mw-help></h3>
+<div class="row"><span id="limit-strategy">—</span><span class="meta">Limits, not current use</span></div>
 <div class="route">
-<div>Batch<b id="limit-batch">—</b><div class="segments" id="batch-bars" aria-hidden="true"></div></div><span aria-hidden="true">→</span>
-<div>Test lanes<b id="limit-lanes">—</b><div class="segments" id="lane-bars" aria-hidden="true"></div></div><span aria-hidden="true">→</span>
+<div>Batch size<b id="limit-batch">—</b><span class="unit" id="limit-batch-unit"></span><span class="unit" id="limit-batch-max"></span></div><span aria-hidden="true">→</span>
+<div>Max parallel tests<b id="limit-lanes">—</b></div><span aria-hidden="true">→</span>
 <div>Merge writer<b id="limit-writer">—</b></div></div>
 <p id="batch-note" class="warn"></p>
 <dl><dt>Command timeout</dt><dd id="limit-timeout">—</dd><dt>Lease</dt><dd id="limit-lease">—</dd></dl></section>
@@ -1388,12 +1386,13 @@ function showSettings(s){
  const max=individual?1:adaptive&&bounded(s.max_batch_size)?s.max_batch_size:null
  const current=individual||s.effective_batch_size===undefined?max:bounded(s.effective_batch_size)&&s.effective_batch_size<=max?s.effective_batch_size:null
  $('limit-strategy').textContent=adaptive?'Adaptive':individual?'Individual':'Unknown'
- $('limit-batch').textContent=max?(current??'?')+' / '+max:'Unknown'
- segments('batch-bars',current,current?max:0)
+ // Limits, never occupancy: no fill. A lowered adaptive limit shows the configured maximum separately.
+ $('limit-batch').textContent=max&&current?'Up to '+current:'Unknown'
+ $('limit-batch-unit').textContent=max&&current?(current===1?'item per batch':'items per batch'):''
+ $('limit-batch-max').textContent=max&&current!==max?'Configured max '+max:''
  $('batch-note').textContent=current&&current<max?'Adapting · '+(current===1?'Testing alone':'Smaller batches')+(typeof s.batch_reason==='string'&&s.batch_reason?' · '+s.batch_reason:''):''
  const lanes=s.test_lanes===undefined&&max?2:bounded(s.test_lanes)?s.test_lanes:null
  $('limit-lanes').textContent=lanes??'Unknown'
- segments('lane-bars',lanes,lanes)
  $('limit-writer').textContent=s.single_merge_writer===true?'1':'Unknown'
  $('limit-timeout').textContent=count(s.assignment_seconds)?limitSpan(s.assignment_seconds):'Unknown'
  $('limit-lease').textContent=count(s.lease_seconds)?limitSpan(s.lease_seconds):'Unknown'
@@ -1461,7 +1460,7 @@ function settingsUnavailable(){
   $(id).textContent='Unavailable'
   $(id).classList.remove('enabled','warn')
  }
- for(const id of ['batch-bars','lane-bars','batch-note','policy-note'])$(id).replaceChildren()
+ for(const id of ['limit-batch-unit','limit-batch-max','batch-note','policy-note'])$(id).replaceChildren()
  $('limit-qa-edit').hidden=true
  $('limit-testwaits').classList.add('warn')
  $('limit-testwaits').textContent='Test Runner slot settings are unavailable. Retrying automatically.'
