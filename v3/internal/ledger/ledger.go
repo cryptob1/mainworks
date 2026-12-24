@@ -47,6 +47,11 @@ type Work struct {
 	Harness          string   `json:"harness,omitempty"`
 	Model            string   `json:"model,omitempty"`
 	Builders         []string `json:"builders,omitempty"`
+	// RetryBuilders lists, oldest first, the Builder aliases whose latest
+	// launched attempt on this item ended in an infrastructure retry. Only
+	// Finish writes it from the trusted assignment. Any other Builder outcome
+	// clears it. Private, never shown in shared views.
+	RetryBuilders    []string `json:"retry_builders,omitempty"`
 	Waiting          string   `json:"waiting,omitempty"`
 	Attention        string   `json:"attention,omitempty"`
 
@@ -988,6 +993,18 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		default:
 			return errors.New("unknown outcome")
 		}
+		// Builder failover memory from the trusted assignment, never from
+		// provider output. An infrastructure retry moves the alias to the end
+		// of RetryBuilders. A release before launch changes nothing. Any
+		// verdict ends the streak so defect repair keeps its affinity.
+		if from == "building" && a.Account != "" && action != "waiting" {
+			w.RetryBuilders = slices.DeleteFunc(w.RetryBuilders, func(alias string) bool { return alias == a.Account })
+			if action == "retry" {
+				w.RetryBuilders = append(w.RetryBuilders, a.Account)
+			} else {
+				w.RetryBuilders = nil
+			}
+		}
 		if _, err = tx.Exec(ctx, "UPDATE mw3_work SET principal=NULL,expires=NULL WHERE id=$1", w.ID); err != nil {
 			return err
 		}
@@ -1060,7 +1077,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		}
 		rows, err := tx.Query(ctx, `SELECT CASE
  WHEN $3 AND body->>'stage'='live' THEN jsonb_build_object('id',id,'goal',body->>'goal','stage','live','title',body->>'title','feature',body->'feature','updated_at',body->'updated_at')
- WHEN $2 THEN body-'reason'-'builders'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
+ WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
 		if err != nil {
 			return err
 		}

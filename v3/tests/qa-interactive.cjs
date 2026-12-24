@@ -1,15 +1,115 @@
 // To run on its own with Playwright and its Chromium installed: node v3/tests/qa-interactive.cjs (records video).
 // When CHROMIUM is set, as in the offline browser harness, the test uses that browser and skips video.
 // The test drives qa-interactive.cjs against a local fixture with fake model executables.
+// Independent families of cases run in a small, bounded number of child processes of this file, each with its own
+// temporary directory, fixture servers, browsers and mutable fixture state. MW_QA_JOBS sets how many run at once,
+// MW_QA_SERIAL=1 runs one group at a time on constrained hosts, and MW_QA_INTERACTIVE_GROUP=<name> runs one group in
+// this process. MW_QA_INTERACTIVE_FAIL=<name> makes that group fail after its cases, to prove failures surface.
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
+// Each group and the number of driver runs it performs. Together they are the 56 runs of the former sequential file.
+const groups = { core: 15, swaps: 12, evidence: 12, refusals: 11, downloads: 6 }
+const SEQUENTIAL_DRIVES = 56
+const group = process.env.MW_QA_INTERACTIVE_GROUP
+if (group && !Object.hasOwn(groups, group)) throw Error('Unknown interactive QA group ' + group)
+
+// MW_QA_SERIAL=1 runs one group at a time. Otherwise at most four run at once, bounded by cores and memory.
+function jobCount() {
+  if (process.env.MW_QA_SERIAL === '1') return 1
+  const count = Object.keys(groups).length
+  if (process.env.MW_QA_JOBS) {
+    const requested = Number(process.env.MW_QA_JOBS)
+    if (!Number.isInteger(requested) || requested < 1) throw Error('MW_QA_JOBS must be a positive integer')
+    return Math.min(count, requested)
+  }
+  const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length
+  const memory = Math.floor(os.totalmem() / 2 ** 30)
+  return Math.max(1, Math.min(4, cores < 2 ? 1 : Math.max(2, Math.floor(cores / 2)), memory))
+}
+
+// Copies a child's output line by line with its group name, so interleaved groups stay readable.
+function prefix(stream, out, name) {
+  let rest = ''
+  stream.setEncoding('utf8')
+  stream.on('data', chunk => {
+    const lines = (rest + chunk).split('\n')
+    rest = lines.pop()
+    for (const line of lines) out.write(`[${name}] ${line}\n`)
+  })
+  stream.on('end', () => { if (rest) out.write(`[${name}] ${rest}\n`) })
+}
+
+// Runs every group in its own child process under one temporary root, awaits them all, reports each failure
+// and removes the root, including the work directory of a group that was killed.
+async function orchestrate() {
+  const names = Object.keys(groups), jobs = jobCount(), started = Date.now()
+  const limit = Number(process.env.MW_QA_INTERACTIVE_GROUP_MS) || 1200000
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mw-qa-interactive-groups-'))
+  const live = new Set()
+  const reap = () => { for (const child of live) child.kill('SIGKILL') }
+  process.on('exit', reap)
+  const runGroup = name => new Promise(resolve => {
+    const report = path.join(root, name + '.json'), begun = Date.now()
+    const env = { ...process.env, MW_QA_INTERACTIVE_GROUP: name, MW_QA_INTERACTIVE_ROOT: root, MW_QA_INTERACTIVE_REPORT: report }
+    const child = spawn(process.execPath, [__filename], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    live.add(child)
+    prefix(child.stdout, process.stdout, name)
+    prefix(child.stderr, process.stderr, name)
+    let settled = false, timedOut = false
+    const guard = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, limit)
+    const settle = problem => {
+      if (settled) return
+      settled = true
+      clearTimeout(guard)
+      live.delete(child)
+      let drives = null
+      try { drives = JSON.parse(fs.readFileSync(report, 'utf8')).drives } catch {}
+      if (!problem && drives !== groups[name]) problem = `ran ${drives ?? 'no'} driver runs instead of ${groups[name]}`
+      resolve({ name, problem, drives, seconds: (Date.now() - begun) / 1000 })
+    }
+    child.on('error', error => settle('could not start: ' + error.message))
+    child.on('close', (code, signal) => settle(timedOut ? `exceeded ${limit} ms` : code === 0 ? '' : `exited with ${signal || code}`))
+  })
+  const queue = [...names], results = []
+  const lane = async () => { while (queue.length) results.push(await runGroup(queue.shift())) }
+  console.log(`Interactive QA runs ${names.length} isolated groups, ${jobs} at a time`)
+  try {
+    await Promise.all(Array.from({ length: jobs }, lane))
+  } finally {
+    process.off('exit', reap)
+    reap()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+  for (const { name, problem, drives, seconds } of results) {
+    console.log(`Interactive QA group ${name} ${problem ? 'FAILED: ' + problem : 'passed ' + drives + ' driver runs'} in ${seconds.toFixed(1)} s`)
+  }
+  const failed = results.filter(result => result.problem)
+  if (failed.length) throw Error('Interactive QA groups failed: ' + failed.map(({ name, problem }) => `${name} (${problem})`).join(', '))
+  assert.equal(results.length, names.length, 'every group ran')
+  assert.equal(results.reduce((sum, result) => sum + result.drives, 0), SEQUENTIAL_DRIVES, 'the groups together run every case of the sequential suite')
+  console.log('Interactive QA passed changed screen, premature pass, bad reply, model timeout and wrong revision')
+  console.log('Interactive QA passed form journeys at 1280 and 390, hidden password and card fields, control replacement, disqualification and focus-redirect writes plus pointer-swap clicks stopped at both widths, key presses refused on password, card, one-time-code and unlisted controls, changed screen, history, restart, step limit, wrong control, premature pass, bad reply, reload-only refusal, model timeout and wrong revision')
+  console.log(`Interactive QA ran ${SEQUENTIAL_DRIVES} driver runs in ${names.length} groups, ${jobs} at a time, in ${((Date.now() - started) / 1000).toFixed(1)} s`)
+}
+
+if (!group) {
+  module.exports = orchestrate().catch(error => {
+    console.error(error)
+    process.exitCode = 1
+  })
+  // The rest of this file is the group worker. It runs in a child process, or alone for one named group.
+  return
+}
+
 const driver = path.join(__dirname, '../scripts/qa-interactive.cjs')
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mw-qa-interactive-'))
+const work = fs.mkdtempSync(path.join(process.env.MW_QA_INTERACTIVE_ROOT || os.tmpdir(), 'mw-qa-interactive-'))
 const system = process.env.CHROMIUM
+const want = name => group === name
+let drives = 0
 
 // The harness disables nested user namespaces, so Chromium's own sandbox cannot start there.
 // This preload checks that the driver still requests the sandbox, then launches the system Chromium without it.
@@ -473,6 +573,7 @@ setInterval(() => {}, 1000)`)
 const alive = pid => { try { return !/^\d+ \(.*\) Z /s.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')) } catch { return false } }
 
 function drive(model, { video = false, stepMs, maxSteps, start = '/settings', evidence, asserts = [], id = '7' } = {}) {
+  drives++
   const dir = fs.mkdtempSync(path.join(work, 'run-'))
   const evidenceFile = dir + '-evidence.json'
   if (evidence !== undefined) fs.writeFileSync(evidenceFile, typeof evidence === 'string' ? evidence : JSON.stringify(evidence))
@@ -499,6 +600,8 @@ module.exports = (async () => {
   origin = await listen(preview)
   outside = await listen(tracker)
   try {
+    // Each group body keeps its original indentation, so every case and assertion reads exactly as before.
+    if (want('core')) {
     const run = await drive(explorer, { video: !system })
     assert.equal(run.code, 0)
     assert.equal(run.result.verdict, 'pass')
@@ -530,6 +633,8 @@ module.exports = (async () => {
       assert.equal(form.files.includes('run.webm'), !system)
       assert.equal(fs.readFileSync(path.join(form.dir, 'observed'), 'utf8'), 'abc123')
     }
+    }
+    if (want('refusals')) {
     // A reload or a lone key never counts as interaction: reload then pass is still refused.
     const reloader = fake('reloader', `process.stdout.write(JSON.stringify(brief.step === 1 ? { action: 'reload' } : { action: 'pass', reason: 'Looks fine' }))`)
     const escaper = fake('escaper', `process.stdout.write(JSON.stringify(brief.step === 1 ? { action: 'press', key: 'Escape' } : { action: 'pass', reason: 'Looks fine' }))`)
@@ -543,6 +648,8 @@ module.exports = (async () => {
       assert.match(blocked.result.reason, reason)
       assert(!blocked.files.includes('observed'))
     }
+    }
+    if (want('swaps')) {
     // A DOM swap, a same-node disqualification or a focus redirect during the model's think time
     // must stop the write at both widths, never divert it to a field the driver would never offer.
     // A pointer swap between confirm and mousedown must stop the click.
@@ -572,6 +679,8 @@ module.exports = (async () => {
       assert.match(clicked.result.reason, /Open/)
       assert.equal(swapped, 0, 'the pointer-swap impostor was clicked at ' + (mobile ? 390 : 1280))
     }
+    }
+    if (want('refusals')) {
     // Keys never land on a control the driver would not list: an autofocused password, a focused
     // excluded card field, and an obscured unlisted button reached by Tab.
     const spacer = fake('spacer', `process.stdout.write(JSON.stringify({ action: 'press', key: 'Space' }))`)
@@ -601,6 +710,8 @@ module.exports = (async () => {
     assert.match(tabbed.result.reason, /Keys land only/)
     assert(leaked.includes('focus-pay'), 'the Tab press itself never happened')
     assert(!leaked.includes('pay-key'))
+    }
+    if (want('core')) {
     // Two full runs: each starts with a fresh history, navigates, switches both viewports,
     // returns to the starting screen and passes only after real interactions.
     for (let i = 0; i < 2; i++) {
@@ -647,6 +758,8 @@ module.exports = (async () => {
       assert.deepEqual(stale.result, { verdict: 'blocked', reason: 'Wrong version' })
       assert(!stale.files.includes('observed'))
     }
+    }
+    if (want('evidence')) {
     // Automated fixture assertions reach the brief apart from the visible criteria. Only the exact mapped assertions,
     // reported by the mapped suite in the mapped journey for this work item and revision, complete a pass.
     versions = ['abc123']
@@ -686,6 +799,8 @@ module.exports = (async () => {
     const failing = await drive(defect, { evidence: matched(receipts(all)), asserts: [outage, budget] })
     assert.equal(failing.code, 0)
     assert.deepEqual(failing.result, { verdict: 'fail', reason: 'The close button is clipped' })
+    }
+    if (want('downloads')) {
     // A click that starts a download: the next observation says download "started" on that click's own
     // entry, with its viewport, on the revision confirmed before and after the run. With acceptDownloads
     // still false the transfer is cancelled, so nothing is saved and the run directory keeps only the
@@ -739,9 +854,11 @@ module.exports = (async () => {
     assert.equal(hidden.result.verdict, 'blocked')
     assert.equal(hidden.result.reason, 'Tap point is covered')
     assert.deepEqual(fs.readdirSync(hidden.dir).filter(f => f.endsWith('.png')).sort(), ['1.png', '2.png', '3.png'])
+    }
     assert.equal(leaks, 0)
-    console.log('Interactive QA passed changed screen, premature pass, bad reply, model timeout and wrong revision')
-    console.log('Interactive QA passed form journeys at 1280 and 390, hidden password and card fields, control replacement, disqualification and focus-redirect writes plus pointer-swap clicks stopped at both widths, key presses refused on password, card, one-time-code and unlisted controls, changed screen, history, restart, step limit, wrong control, premature pass, bad reply, reload-only refusal, model timeout and wrong revision')
+    if (process.env.MW_QA_INTERACTIVE_FAIL === group) throw Error('Forced failure in interactive QA group ' + group)
+    if (process.env.MW_QA_INTERACTIVE_REPORT) fs.writeFileSync(process.env.MW_QA_INTERACTIVE_REPORT, JSON.stringify({ group, drives }))
+    console.log(`Interactive QA group ${group} passed ${drives} driver runs`)
   } finally {
     for (const server of [preview, tracker]) { server.closeAllConnections(); server.close() }
     fs.rmSync(work, { recursive: true, force: true })

@@ -217,8 +217,12 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 }
 
 // candidates orders the aliases to try. A Builder retry prefers aliases that
-// already built this item. While one of them stays configured, a new alias
-// that is the last independent Code Reviewer is withheld so review cannot starve.
+// already built this item, so defect repair keeps its context. Aliases whose
+// latest attempt ended in an infrastructure retry (Work.RetryBuilders, from
+// trusted assignment history) go last, oldest failure first, so another
+// eligible login is tried before the one that just failed. While any earlier
+// Builder stays configured, a new alias that is the last independent Code
+// Reviewer is withheld so review cannot starve.
 func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
 	rotated := make([]string, len(pool))
 	for i := range pool {
@@ -227,22 +231,31 @@ func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
 	if ledger.ActiveStage(w.Stage) != "building" {
 		return rotated, false
 	}
-	var prior, fresh []string
+	var prior, fresh, failed []string
+	for _, name := range w.RetryBuilders {
+		if slices.Contains(rotated, name) && slices.Contains(w.Builders, name) && !slices.Contains(failed, name) {
+			failed = append(failed, name)
+		}
+	}
 	for _, name := range rotated {
-		if slices.Contains(w.Builders, name) {
+		switch {
+		case slices.Contains(failed, name):
+		case slices.Contains(w.Builders, name):
 			prior = append(prior, name)
-		} else {
+		default:
 			fresh = append(fresh, name)
 		}
 	}
+	earlier := len(prior)+len(failed) > 0
 	names, withheld := prior, false
 	for _, name := range fresh {
-		if len(prior) > 0 && lastReviewer(p.switchedOn(p.ReviewAccounts, "reviewer"), w.Builders, name) {
+		if earlier && lastReviewer(p.switchedOn(p.ReviewAccounts, "reviewer"), w.Builders, name) {
 			withheld = true
 			continue
 		}
 		names = append(names, name)
 	}
+	names = append(names, failed...)
 	return names, withheld
 }
 

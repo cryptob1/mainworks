@@ -252,7 +252,7 @@ func (s *Store) Next(ctx context.Context, skip ...int64) (int64, error) {
 			return err
 		}
 		return tx.QueryRow(ctx, `WITH mw3_work AS MATERIALIZED (
- SELECT id, project, expires, body - ARRAY['reason','criteria','title','proofs','builders']::text[] AS body
+ SELECT id, project, expires, body - ARRAY['reason','criteria','title','proofs','builders','retry_builders']::text[] AS body
  FROM mw3_work WHERE project=$1
  ) SELECT id`+s.eligible()+`
 `+s.automaticFilter()+` AND id<>ALL(coalesce($2::bigint[],'{}')) ORDER BY

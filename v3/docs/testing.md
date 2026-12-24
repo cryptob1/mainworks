@@ -42,6 +42,52 @@ A campaign card on a dashboard shows its title, budget and an **Edit** action. O
 - Add the phone viewport and a long campaign title to the preconditions. Add "**Edit** is fully visible and can be selected" to the observable outcomes.
 - Visual QA can also catch the defect from a screenshot, both on the candidate and on the live revision. A screenshot review is a judgment, not a regression test, so keep the assertion.
 
+## Run the interactive QA regression suite
+
+`v3/tests/qa-interactive.cjs` drives the real interactive QA driver in real Chromium against local fixtures and fake models. Run it with `node v3/tests/qa-interactive.cjs`, or through `v3/tests/metrics.cjs`, which runs it after the Performance checks. Both entry points are unchanged.
+
+The suite splits its independent cases into five groups: `core`, `swaps`, `evidence`, `refusals` and `downloads`. Each group runs in its own child process with its own temporary directory, fixture servers, browsers and mutable fixture state, such as the served version answers and the leak counters. By default up to four groups run at once: one per two processor cores and at most one per GiB of memory, with at least two on a host with two or more cores. These settings change that:
+
+- `MW_QA_SERIAL=1` runs one group at a time, for constrained hosts. Each group is still isolated in its own process.
+- `MW_QA_JOBS=<n>` runs up to `n` groups at once.
+- `MW_QA_INTERACTIVE_GROUP=<name>` runs one group in the current process, for debugging.
+- `MW_QA_INTERACTIVE_GROUP_MS` stops a group that runs longer than this many milliseconds, 20 minutes by default, and counts it as failed.
+- `MW_QA_INTERACTIVE_FAIL=<name>` makes that group fail after its cases, to prove that failures surface.
+
+The parent waits for every group, even after one fails. It prints each group's result and duration, prefixes each output line with its group name, sets exit status 1 when any group fails, crashes, times out or performs the wrong number of driver runs, and removes its temporary root, including the directory of a killed group. Every case keeps its assertions, real browser, viewports, step limits, deadlines, interactions and evidence checks.
+
+### Prove identical coverage
+
+The former sequential file performed 56 driver runs. Each group reports how many it performed: `core` 15, `swaps` 12, `evidence` 12, `refusals` 11 and `downloads` 6. The parent fails unless every group reports its exact count and the total is 56. The group bodies keep their original indentation, so the change shows every case unchanged between the group markers.
+
+### Compare timing
+
+Compare with main on the same host, with nothing else running and the same `CHROMIUM` setting for every run. From the repository root:
+
+```sh
+git worktree add /tmp/mw-main origin/main
+ln -s "$PWD/node_modules" /tmp/mw-main/node_modules
+time_suite() { for i in 1 2 3; do /usr/bin/time -f '%e s' node v3/tests/qa-interactive.cjs > /dev/null; done; }
+(cd /tmp/mw-main && time_suite)
+time_suite
+MW_QA_SERIAL=1 time_suite
+```
+
+Take the median of each set of three. The target is a default run at least 30 percent shorter than main. Serial mode should stay close to main, plus a little process startup. The suite's last line also prints its wall time and how many groups ran at once. Remove the worktree with `git worktree remove --force /tmp/mw-main`.
+
+### Exercise a forced failure
+
+Use an isolated checkout, so a deliberate failure never reaches your working tree. You can also change one expected value in the worktree, such as `'Tap point is covered'`, to see a real assertion failure surface the same way.
+
+```sh
+git worktree add /tmp/mw-fail HEAD
+ln -s "$PWD/node_modules" /tmp/mw-fail/node_modules
+(cd /tmp/mw-fail && MW_QA_INTERACTIVE_FAIL=swaps node v3/tests/qa-interactive.cjs; echo "exit $?")
+git worktree remove --force /tmp/mw-fail
+```
+
+The other groups still run and pass, `swaps` is reported as `FAILED: exited with 1`, the final error names it, the command exits with status 1, and no `mw-qa-interactive-groups-` directory remains in the temporary directory.
+
 ## Where proof is recorded
 
 ### Candidate and live checks
