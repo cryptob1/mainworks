@@ -519,6 +519,11 @@ func (p Project) doctorRequest(ctx context.Context, s *ledger.Store, inc doctor.
 	if inc.Revision != "" {
 		req.Revision = inc.Revision
 	}
+	// A retry replaces Work.Reason. Keep both recorded outcomes for the
+	// acting item, which can differ from a Lead-owned primary.
+	if stop, ok := inc.RetryStops[acting.ID]; ok {
+		req.Summary = stop.Summary
+	}
 	if inc.Detail != "" {
 		req.Summary += "\nWait: " + doctor.ClampLine(inc.Detail, 300)
 	}

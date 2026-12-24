@@ -42,6 +42,19 @@ type Occurrence struct {
 	Trigger, Actor, Stage         string
 	Epoch                         int64
 	Host, Revision, Reason, Cause string
+	RetryStop                     *RetryStop
+}
+
+// RetryStop describes why one item stopped dispatching. Only recorded
+// identifiers, the retry role and the counter reach operator inspection.
+// The private summary stays out of the incident key and shared history.
+type RetryStop struct {
+	Task        int64  `json:"task"`
+	FailedEvent int64  `json:"failed_event,omitempty"`
+	RetryEvent  int64  `json:"retry_event"`
+	Actor       string `json:"actor"`
+	Retries     int    `json:"retries"`
+	Summary     string `json:"-"`
 }
 
 // Incident groups occurrences that share actor, stage and cause. Detail is
@@ -53,6 +66,7 @@ type Incident struct {
 	Detail                     string
 	Affected                   []int64
 	Primary                    ledger.Work
+	RetryStops                 map[int64]RetryStop `json:"-"`
 }
 
 // Triage flags work that needs investigation and groups it into incidents.
@@ -71,6 +85,12 @@ func Triage(state ledger.State, now time.Time, workers int) []Incident {
 			order = append(order, key)
 		}
 		g.Affected = append(g.Affected, o.Work.ID)
+		if o.RetryStop != nil {
+			if g.RetryStops == nil {
+				g.RetryStops = make(map[int64]RetryStop)
+			}
+			g.RetryStops[o.Work.ID] = *o.RetryStop
+		}
 		if g.Primary.ID == 0 || o.Work.ID < g.Primary.ID {
 			g.Primary, g.Epoch, g.Host = o.Work, o.Epoch, o.Host
 			if o.Revision != "" {
@@ -188,12 +208,18 @@ func occurrences(state ledger.State, now time.Time, workers int) []Occurrence {
 		case w.Parked():
 			// Parked work keeps the identity of its latest failing event even
 			// after newer supervisory events.
-			if fl, ok := lastFailed[w.ID]; ok {
-				occs = append(occs, failureOf(w, fl, failCtx[w.ID]))
-				continue
+			fl, hasFailure := lastFailed[w.ID]
+			if hasFailure {
+				base = failureOf(w, fl, failCtx[w.ID])
+			} else {
+				base.Trigger, base.Reason = TriggerRecurring, w.Reason
+				base.Cause, _ = classify(base.Actor, w.Reason)
 			}
-			base.Trigger, base.Reason = TriggerRecurring, w.Reason
-			base.Cause, _ = classify(base.Actor, w.Reason)
+			// A pass, new assignment or later verdict supersedes a retry.
+			// RetryAt is also set on the retry that exhausts the budget.
+			if last.Action == "retry" && w.Retries >= 3 {
+				base.RetryStop = retryStop(w, fl, last)
+			}
 			occs = append(occs, base)
 		case idle && w.Owner == "" && (w.Stage == "queued" || w.Stage == "ready") && queueStalled(queue[w.ID], w, done, now):
 			q := queue[w.ID]
@@ -202,6 +228,24 @@ func occurrences(state ledger.State, now time.Time, workers int) []Occurrence {
 		}
 	}
 	return occs
+}
+
+func retryStop(w ledger.Work, failed, retry ledger.Event) *RetryStop {
+	actor := retry.Actor
+	if actor == "" {
+		actor = ledger.StageActor(retry.Stage)
+	}
+	stop := &RetryStop{Task: w.ID, FailedEvent: failed.ID, RetryEvent: retry.ID, Actor: actor, Retries: w.Retries}
+	if failed.Action == "failed" {
+		stop.Summary = fmt.Sprintf("Authoritative failure (event %d, %s)\n%s\n",
+			failed.ID, clamp(failed.Actor, 60), diagnose.SummaryFor(failed.Actor, failed.Detail, 400))
+	}
+	stop.Summary += fmt.Sprintf("Parked after %d infrastructure retries. Latest retry (event %d, %s).",
+		w.Retries, retry.ID, clamp(actor, 60))
+	if fault := diagnose.Parse(actor, retry.Detail); fault.Kind == diagnose.Infrastructure {
+		stop.Summary += "\nInfrastructure: " + fault.Infrastructure
+	}
+	return stop
 }
 
 // failureOf builds the occurrence of the authoritative failing event: the

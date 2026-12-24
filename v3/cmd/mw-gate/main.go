@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 type selection struct {
@@ -420,7 +421,7 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 		output := &tail{}
 		cmd.Stdout, cmd.Stderr = output, output
 		if err = cmd.Run(); err != nil {
-			fmt.Fprintln(log, string(output.data))
+			fmt.Fprintln(log, output.report())
 			if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
 				return &failed{fmt.Errorf("FAIL %s", c.Check)}
 			}
@@ -461,12 +462,171 @@ func writeResults(path, revision string, suites []suiteResult) error {
 	return errors.Join(err, f.Close())
 }
 
-type tail struct{ data []byte }
+// tail bounds the private report of a failed check's output. data
+// always holds the final tailBudget bytes, so output without a
+// recognized failure keeps the previous tail-only report. A recognized
+// failure line (Go's `--- FAIL: `, the Node spec reporter's `✖ ` case,
+// or TAP's `not ok `, including the `not ok - <file>` that the bounded
+// Node runner appends) starts an excerpt of at most failBudget bytes,
+// beginning with up to diagBudget bytes of complete preceding lines.
+// Every marker is considered in output order, so the first failure's
+// case line wins even when its block and a later summary arrive in one
+// write. Once that excerpt is full, the next recognized line after it
+// starts a second excerpt, which keeps an assertion printed only in a
+// later failing-tests block. Writes are processed in bounded pieces, a
+// marker may be split across writes, and every cut lands on a UTF-8
+// rune boundary, so no retained buffer grows with long lines or writes.
+const (
+	tailBudget = 8192
+	failBudget = 2048
+	diagBudget = 512
+	// Largest piece of one write processed at a time.
+	writePiece  = 4096
+	maxExcerpts = 2
+	// A search reaches this far into the previous write, so a marker
+	// split across two writes is still found: the longest marker less one.
+	markerSeam = len("--- FAIL: ") - 1
+)
 
+var failMarkers = [][]byte{[]byte("--- FAIL: "), []byte("✖ "), []byte("not ok ")}
+
+// excerpt is a fixed-capacity copy of the output around one failure.
+// end is the output offset just past its last captured byte.
+type excerpt struct {
+	text []byte
+	end  int
+	open bool
+}
+
+type tail struct {
+	data  []byte // final tailBudget bytes at most, rune aligned
+	total int    // bytes written so far
+	found [maxExcerpts]excerpt
+	count int
+}
+
+// Write never fails and never retains more than the budgets.
 func (b *tail) Write(p []byte) (int, error) {
-	b.data = append(b.data, p...)
-	if len(b.data) > 8192 {
-		b.data = b.data[len(b.data)-8192:]
+	full := len(p)
+	for len(p) > 0 {
+		n := min(len(p), writePiece)
+		b.write(p[:n])
+		p = p[n:]
 	}
-	return len(p), nil
+	return full, nil
+}
+
+func (b *tail) write(p []byte) {
+	prev := len(b.data)
+	b.data = append(b.data, p...)
+	b.total += len(p)
+	if b.count > 0 && b.found[b.count-1].open {
+		e := &b.found[b.count-1]
+		n := min(len(p), failBudget-len(e.text))
+		e.text = append(e.text, p[:n]...)
+		e.end += n
+		e.open = len(e.text) < failBudget
+	}
+	// Search before trimming. The window overlaps the seam with the
+	// previous write without carrying or duplicating bytes.
+	b.scan(max(0, prev-markerSeam))
+	if over := len(b.data) - tailBudget; over > 0 {
+		b.data = b.data[:copy(b.data, trimStart(b.data[over:]))]
+	}
+}
+
+// scan starts excerpts at recognized markers in data[from:], in order,
+// never inside or before an earlier excerpt.
+func (b *tail) scan(from int) {
+	start := b.total - len(b.data)
+	for b.count < maxExcerpts {
+		if b.count > 0 {
+			last := b.found[b.count-1]
+			if last.open {
+				return
+			}
+			from = max(from, last.end-start)
+		}
+		if from >= len(b.data) {
+			return
+		}
+		at := nextFailure(b.data[from:])
+		if at < 0 {
+			return
+		}
+		b.begin(start, from+at)
+	}
+}
+
+// nextFailure returns the offset of the first recognized marker in s, or -1.
+func nextFailure(s []byte) int {
+	first := -1
+	for _, m := range failMarkers {
+		if i := bytes.Index(s, m); i >= 0 && (first < 0 || i < first) {
+			first = i
+		}
+	}
+	return first
+}
+
+// begin captures an excerpt for the marker at data[at], where data
+// starts at output offset start. Go prints an assertion before its
+// `--- FAIL: ` line, so up to diagBudget bytes of complete preceding
+// lines are kept, never reaching into an earlier excerpt.
+func (b *tail) begin(start, at int) {
+	from := max(at-diagBudget, 0)
+	if b.count > 0 {
+		from = max(from, b.found[b.count-1].end-start)
+	}
+	if from < at && ((from > 0 && b.data[from-1] != '\n') || (from == 0 && start > 0)) {
+		if nl := bytes.IndexByte(b.data[from:at], '\n'); nl >= 0 {
+			from += nl + 1
+		} else {
+			from = at
+		}
+	}
+	end := min(len(b.data), from+failBudget)
+	text := append(make([]byte, 0, failBudget), trimStart(b.data[from:end])...)
+	b.found[b.count] = excerpt{text, start + end, end == len(b.data) && len(text) < failBudget}
+	b.count++
+}
+
+// report returns at most tailBudget bytes: each failure excerpt, then
+// the final output after the last excerpt as context. Without a
+// recognized failure it is the final output, as before.
+func (b *tail) report() string {
+	if b.count == 0 {
+		return string(b.data)
+	}
+	const sep = "\n…\n"
+	var out []byte
+	for _, e := range b.found[:b.count] {
+		out = append(append(out, trimEnd(e.text)...), sep...)
+	}
+	start := b.total - len(b.data)
+	context := b.data[min(len(b.data), max(0, b.found[b.count-1].end-start)):]
+	if room := max(0, tailBudget-len(out)); room < len(context) {
+		context = context[len(context)-room:]
+	}
+	return string(append(out, trimStart(context)...))
+}
+
+// trimStart drops partial runes from the head of a cut buffer.
+func trimStart(s []byte) []byte {
+	for len(s) > 0 && s[0]&0xC0 == 0x80 {
+		s = s[1:]
+	}
+	return s
+}
+
+// trimEnd drops a rune cut in half at the tail of a bounded buffer.
+func trimEnd(s []byte) []byte {
+	for len(s) > 0 {
+		r, size := utf8.DecodeLastRune(s)
+		if r != utf8.RuneError || size != 1 {
+			break
+		}
+		s = s[:len(s)-1]
+	}
+	return s
 }

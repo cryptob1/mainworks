@@ -6,6 +6,7 @@
 <script src="/theme.js"></script>
 <script defer src="/agents.js"></script>
 <script defer src="/daily10.js"></script>
+<script defer src="/pipeline.js"></script>
 <style>
 #catalog button:not(mw-help button,.pager button){font:inherit;color:var(--ink);background:#12242e;border:1px solid var(--line);border-radius:7px;padding:8px;max-width:100%;min-width:0}
 #current-cases{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed}
@@ -196,6 +197,8 @@ footer{padding:8px 0 40px}
 <script>
 'use strict'
 const $=id=>document.getElementById(id)
+// The top bar pipeline reads this page's state refresh, never its own.
+window.mwStateFeed=true
 const page=location.pathname.slice(1)||'overview'
 const isProduct=!!$('product-tabs')
 const [title,description]={
@@ -875,6 +878,7 @@ async function readState(){
   const response=await fetch(['overview','lead','product/architecture'].includes(page)?'/api/state?overview':'/api/state',{signal:AbortSignal.timeout(8000)})
   if(!response.ok)throw Error('Ledger unavailable')
   const {work,events,paused,qa_enabled,queue}=await response.json()
+  shareState({work:work||[],queue,paused,qa_enabled})
   await version
   setQA(qa_enabled)
   snapshot=[work||[],events||[],paused,queue]
@@ -887,6 +891,7 @@ async function readState(){
   $('warning').hidden=true
  }catch{
   pausedState=undefined
+  shareState(null)
   $('warning').hidden=false
   $('warning').textContent='Could not refresh this report. Previously loaded readings may be stale.'
   $('sync').textContent='Offline'

@@ -51,6 +51,14 @@ function qaResult(box,id,title,r,prefix,prominent){
  if(links.childElementCount)box.append(links)
  box.append(...media)
 }
+// The top bar pipeline (pipeline.js) shows each state reading the page
+// already makes. Pages that call this set window.mwStateFeed in their own
+// script, so the strip only reads when the page goes quiet.
+function shareState(data){
+ const detail=data?{data,at:Date.now()}:{failed:true,at:Date.now()}
+ window.mwLastState=detail
+ dispatchEvent(new CustomEvent('mw:state',{detail}))
+}
 const stageLabel=s=>s==='verifying'?'Testing':s.charAt(0).toUpperCase()+s.slice(1)
 // Blocked work waits for a person to resolve a hold. Parked work waits for
 // the Lead or an operator to authorize another attempt. Neither is runnable,

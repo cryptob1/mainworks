@@ -437,7 +437,13 @@ func Sentence(actor, action, stage, detail string) string {
 // investigating a hold. The diagnosis and its category come first, so a
 // tight limit keeps the cause. Quoted QA text is redacted.
 func Summary(reason string, limit int) string {
-	f := Parse("", reason)
+	return SummaryFor("", reason, limit)
+}
+
+// SummaryFor uses the recorded actor when available so a quoted role
+// header cannot change the check or the classification of a verdict.
+func SummaryFor(actor, reason string, limit int) string {
+	f := Parse(actor, reason)
 	var b strings.Builder
 	b.WriteString("Failure summary\n")
 	check := "not reported"

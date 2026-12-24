@@ -160,8 +160,7 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 	if role == "reviewer" {
 		var eligible []string
 		for _, name := range pool {
-			a := accounts[name]
-			if !slices.Contains(w.Builders, name) && (p.Registry == "" || a.Admits(role, host) && a.available()) {
+			if !slices.Contains(w.Builders, name) && p.reviewReady(accounts, host, name) {
 				eligible = append(eligible, name)
 			}
 		}
@@ -170,7 +169,7 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 			pool = eligible
 		}
 	}
-	names, withheld := p.candidates(w, pool)
+	names, withheld := p.rankCandidates(w, pool, accounts, host)
 	for _, name := range names {
 		// Every stage dispatch maps to the Code Reviewer role excludes the
 		// item's Builders, so no account ever reviews its own work.
@@ -216,6 +215,17 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 	return "", nil, wait, nil
 }
 
+// reviewReady reports whether the registry currently lets name review on
+// host: the reviewer role is admitted here and the record is available
+// (state, slot limit, expiry, credit and budget). Transient slot occupancy is
+// deliberately ignored, because a busy reviewer frees up on its own while an
+// exhausted or ineligible one may not. Without a Registry every configured
+// alias counts. No probe or reservation is made.
+func (p Project) reviewReady(accounts map[string]Account, host, name string) bool {
+	a := accounts[name]
+	return p.Registry == "" || a.Admits("reviewer", host) && a.available()
+}
+
 // candidates orders the aliases to try. A Builder retry prefers aliases that
 // already built this item, so defect repair keeps its context. Aliases whose
 // latest attempt ended in an infrastructure retry (Work.RetryBuilders, from
@@ -224,6 +234,21 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 // Builder stays configured, a new alias that is the last independent Code
 // Reviewer is withheld so review cannot starve.
 func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
+	return p.rankCandidates(w, pool, nil, "")
+}
+
+// rankCandidates is candidates with the registry snapshot reserve already
+// read. The last independent reviewer is judged twice: among the configured,
+// switched on reviewers, and among those the registry currently reports as
+// eligible and available (reviewReady). The second check covers a configured
+// third reviewer that is exhausted or not eligible on this host: spending the
+// only available independent reviewer on a failover would leave review with
+// no eligible account. Tradeoff: the retry then goes back to the earlier
+// Builder, even if its last attempt just failed on infrastructure, until
+// another independent reviewer is available again or the normal retry limit
+// ends the attempts. A reviewer that is only busy (all slots taken) still
+// counts, so transient load never blocks ordinary failover.
+func (p Project) rankCandidates(w ledger.Work, pool []string, accounts map[string]Account, host string) ([]string, bool) {
 	rotated := make([]string, len(pool))
 	for i := range pool {
 		rotated[i] = pool[(w.ID+int64(w.Retries+i))%int64(len(pool))]
@@ -248,8 +273,10 @@ func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
 	}
 	earlier := len(prior)+len(failed) > 0
 	names, withheld := prior, false
+	reviewers := p.switchedOn(p.ReviewAccounts, "reviewer")
+	ready := slices.DeleteFunc(slices.Clone(reviewers), func(r string) bool { return !p.reviewReady(accounts, host, r) })
 	for _, name := range fresh {
-		if earlier && lastReviewer(p.switchedOn(p.ReviewAccounts, "reviewer"), w.Builders, name) {
+		if earlier && (lastReviewer(reviewers, w.Builders, name) || lastReviewer(ready, w.Builders, name)) {
 			withheld = true
 			continue
 		}

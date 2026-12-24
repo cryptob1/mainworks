@@ -23,6 +23,18 @@ again, and a fully occupied loop is never a stall). Doctor markers, hold
 linkage and escalation events are supervision bookkeeping and never displace
 the failing event detection.
 
+When three infrastructure retries park work, `mw doctor inspect` shows
+`retry_stops` keyed by work ID. Each entry gives the latest retry event,
+its actor, the recorded retry count and the preceding failure event when
+available. The failure still determines the incident actor, stage and cause.
+For example, a Test Runner failure can remain the incident while three
+Builder retries explain why dispatch stopped. The private Doctor request
+summarizes both events for the item under investigation. Inspection omits
+the private summary, and shared history stays unchanged.
+
+Normal retry backoff and live leases stay quiet. A later assignment, pass
+or verdict supersedes the retry stop. Inspection makes no Doctor call.
+
 ## Deduplication and protocol
 
 Same actor, stage and cause is one incident; infrastructure causes are scoped

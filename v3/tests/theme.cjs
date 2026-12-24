@@ -122,7 +122,8 @@ function tones(classes){
    await engine.waitFor()
    assert.match(await engine.textContent(),/^v3\.1\.0-dev \u00b7 0123456 \u00b7 Binary date \S/,'version line at '+width)
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'header fits at '+width)
-   if(width===1440)assert((await page.locator('header').boundingBox()).height<100,'compact header at 1440')
+   // The second row holds the compact delivery pipeline strip.
+   if(width===1440)assert((await page.locator('header').boundingBox()).height<140,'compact header at 1440')
    assert(await engine.evaluate(n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);return n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight+1&&s.textOverflow!=='ellipsis'&&r.left>=0&&r.right<=innerWidth}),'version line clipped at '+width)
    const setup=await agentsTab(page,'light '+width)
    for(const want of ['2 aliases configured','Configured','Health expired'])assert(setup.includes(want),want)
@@ -203,5 +204,7 @@ function tones(classes){
   }
   // The Daily 10 header control at desktop and phone widths, with its own pass lines.
   await require('./daily10.cjs').run(browser)
+  // The top bar delivery pipeline on every dashboard page, at 1280 and 390.
+  await require('./pipeline.cjs').run(browser)
  }finally{await browser.close()}
 })()

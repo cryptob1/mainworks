@@ -46,6 +46,9 @@ var herdrStyles []byte
 //go:embed daily10.js
 var daily10Script []byte
 
+//go:embed pipeline.js
+var pipelineScript []byte
+
 func Register(m *http.ServeMux, features template.HTML) {
 	product := bytes.Replace(reports, []byte("<!--project-features-->"), []byte(features), 1)
 	for _, path := range []string{"/product", "/product/architecture", "/product/quality", "/product/guide", "/releases"} {
@@ -69,6 +72,7 @@ func Register(m *http.ServeMux, features template.HTML) {
 	m.HandleFunc("GET /herdr.js", func(w http.ResponseWriter, r *http.Request) { write(w, "text/javascript", herdrScript) })
 	m.HandleFunc("GET /herdr.css", func(w http.ResponseWriter, r *http.Request) { write(w, "text/css", herdrStyles) })
 	m.HandleFunc("GET /daily10.js", func(w http.ResponseWriter, r *http.Request) { write(w, "text/javascript", daily10Script) })
+	m.HandleFunc("GET /pipeline.js", func(w http.ResponseWriter, r *http.Request) { write(w, "text/javascript", pipelineScript) })
 	m.HandleFunc("GET /dashboard.css", func(w http.ResponseWriter, r *http.Request) {
 		write(w, "text/css", styles)
 	})

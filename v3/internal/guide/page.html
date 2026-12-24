@@ -8,6 +8,7 @@
 <script src="/theme.js"></script>
 <script defer src="/agents.js"></script>
 <script defer src="/daily10.js"></script>
+<script defer src="/pipeline.js"></script>
 <style>
 .bar{display:flex;align-items:center;gap:12px}
 .badge{border-radius:6px;font:600 12px/1.7 var(--mono);padding:1px 7px}
@@ -271,6 +272,12 @@ select(selected)
 
 <script>
 const input=document.querySelector('.bar input'),scope=document.querySelector('.bar select'),cards=[...document.querySelectorAll('#decisions article')]
+// The top bar pipeline reads this page's state refresh, never its own.
+window.mwStateFeed=true
+function shareState(data){
+ window.mwLastState=data?{data,at:Date.now()}:{failed:true,at:Date.now()}
+ dispatchEvent(new CustomEvent('mw:state',{detail:window.mwLastState}))
+}
 function filter(){
  for(const c of cards)c.hidden=!!((scope.value&&c.dataset.scope!==scope.value)||!c.textContent.toLowerCase().includes(input.value.trim().toLowerCase()))
  const matches=cards.filter(c=>!c.hidden).length
@@ -296,7 +303,8 @@ async function refreshLinks(){
  try{
   const response=await fetch('/api/state?overview',{signal:AbortSignal.timeout(8000)})
   if(!response.ok)throw Error()
-  const {work}=await response.json()
+  const data=await response.json(),{work}=data
+  shareState(data)
   const focused=document.activeElement.closest('.related a')?.href
   const links=new Map()
   for(const item of work){
@@ -313,6 +321,7 @@ async function refreshLinks(){
   if(focused)Array.from(document.querySelectorAll('.related a')).find(a=>a.href===focused)?.focus({preventScroll:true})
   status.textContent=''
  }catch{
+  shareState(null)
   status.textContent=document.querySelector('.related a')?'Work links may be stale. Retrying.':'Work links unavailable. Retrying.'
  }finally{reading=false}
 }

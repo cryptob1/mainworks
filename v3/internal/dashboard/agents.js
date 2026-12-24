@@ -14,6 +14,12 @@
    .catch(()=>null)
  }
  function mount(){
+  // The top bar pipeline. Pages that link it in their head skip this.
+  if(!document.querySelector('script[src="/pipeline.js"]')){
+   const pipe=el('script')
+   pipe.src='/pipeline.js'
+   document.head.append(pipe)
+  }
   if(document.getElementById('agents')){
    const css=el('link'),script=el('script')
    css.rel='stylesheet';css.href='/herdr.css'

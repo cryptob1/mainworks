@@ -85,6 +85,78 @@ func TestCandidatesRetryFailover(t *testing.T) {
 	slot.Close()
 }
 
+// A configured third reviewer that is exhausted or ineligible does not count
+// as independent review capacity. Failover then reuses the earlier eligible
+// Builder and keeps the only available independent reviewer for review. A
+// healthy or merely busy third reviewer still lets failover move on.
+func TestFailoverKeepsLastAvailableReviewer(t *testing.T) {
+	p := Project{BuilderAccounts: []string{"a", "b"}, ReviewAccounts: []string{"a", "b", "c"}}
+	p.Registry = filepath.Join(t.TempDir(), "accounts.json")
+	host, _ := os.Hostname()
+	fresh := Account{Host: host, Roles: []string{"worker", "reviewer"}, State: "available", Slots: 1, ValidUntil: time.Now().Add(time.Hour)}
+	spent := fresh
+	spent.State = "exhausted"
+	away := fresh
+	away.Host = host + "-elsewhere"
+	publish := func(a, c Account) {
+		t.Helper()
+		data, err := json.Marshal(map[string]Account{"a": a, "b": fresh, "c": c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.Registry, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := ledger.Work{ID: 1, Stage: "rework", Retries: 1, Builders: []string{"a"}, RetryBuilders: []string{"a"}}
+	expect := func(label string, w ledger.Work, want string) {
+		t.Helper()
+		name, slot, wait, err := p.reserve(w)
+		if slot != nil {
+			slot.Close()
+		}
+		if err != nil || slot == nil || name != want {
+			t.Fatalf("%s: got %q %q %v, want %q", label, name, wait, err, want)
+		}
+	}
+
+	// Reproduction: c is exhausted, so b is the only available independent
+	// reviewer. The retry reuses a and review still has b.
+	publish(fresh, spent)
+	expect("exhausted third reviewer", w, "a")
+	expect("review after reuse", ledger.Work{ID: 1, Stage: "review", Builders: []string{"a"}}, "b")
+
+	// A third reviewer that is not eligible on this host does not count either.
+	publish(fresh, away)
+	expect("ineligible third reviewer", w, "a")
+
+	// A healthy third reviewer remains, so failover prefers the other Builder.
+	publish(fresh, fresh)
+	expect("healthy third reviewer", w, "b")
+
+	// Busy slots are transient and do not block failover.
+	hold, err := reserveSlot(filepath.Dir(p.Registry), "c", 1)
+	if err != nil || hold == nil {
+		t.Fatal("hold c slot", err)
+	}
+	expect("busy third reviewer", w, "b")
+	hold.Close()
+
+	// The earlier Builder is unavailable too: wait instead of spending b.
+	publish(spent, spent)
+	name, slot, wait, err := p.reserve(w)
+	if slot != nil {
+		slot.Close()
+	}
+	if err != nil || slot != nil || !strings.Contains(wait, "withheld") {
+		t.Fatal("spent the last available reviewer", name, wait, err)
+	}
+
+	// Without failover history a healthy third reviewer keeps normal affinity.
+	publish(fresh, fresh)
+	expect("normal repair", ledger.Work{ID: 1, Stage: "rework", Retries: 1, Builders: []string{"a"}}, "a")
+}
+
 // A fake first Builder fails with an infrastructure exit. The next retry goes
 // to the healthy alternate, which resumes the saved edits. An independent
 // reviewer reviews, a normal defect repair keeps prior Builder affinity and
