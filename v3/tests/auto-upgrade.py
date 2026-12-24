@@ -187,7 +187,8 @@ def expect(condition, label, r):
 def cases(port):
     for local, target in (("3.0.0", "3.1.0"), ("3.1.0", "3.1.1"), ("3.0.0-dev", "3.0.1-dev"), ("3.1.2-dev", "3.1.3-dev"), ("3.1.7-dev", "3.1.8-dev"), ("3.1.8-dev", "3.1.9-dev"), ("3.1.9-dev", "3.1.10-dev"), ("3.1.10-dev", "3.1.11-dev"), ("3.1.11-dev", "3.1.12-dev"), ("3.1.12-dev", "3.1.13-dev"), ("3.1.13-dev", "3.1.14-dev"), ("3.1.14-dev", "3.1.15-dev"), ("3.1.15-dev", "3.1.16-dev"), ("3.1.16-dev", "3.1.17-dev"), ("3.1.17-dev", "3.1.18-dev"), ("3.1.18-dev", "3.1.19-dev"), ("3.1.19-dev", "3.1.20-dev"), ("3.1.20-dev", "3.1.21-dev"), ("3.1.21-dev", "3.1.22-dev"), ("3.1.22-dev", "3.1.23-dev"), ("3.1.23-dev", "3.1.24-dev"), ("3.1.24-dev", "3.1.25-dev"), ("3.1.25-dev", "3.1.26-dev"), ("3.1.26-dev", "3.1.27-dev"), ("3.1.27-dev", "3.1.28-dev"), ("3.1.28-dev", "3.1.29-dev"), ("3.1.29-dev", "3.1.30-dev"), ("3.1.30-dev", "3.1.31-dev"), ("3.1.31-dev", "3.1.32-dev"), ("3.1.32-dev", "3.1.33-dev"),
                           ("3.1.33-dev", "3.1.34-dev"), ("3.1.34-dev", "3.1.35-dev"),
-                          ("3.1.35-dev", "3.1.36-dev")):
+                          ("3.1.35-dev", "3.1.36-dev"),
+                          ("3.1.36-dev", "3.1.37-dev")):
         r = attempt(port, local, target)
         calls = upgrades(r)
         expect(r.code == 0 and f"upgraded {local}" in r.out and len(calls) == 1, target, r)
@@ -227,6 +228,10 @@ def cases(port):
         ("3.1.36-dev", "3.1.35-dev", "older"),
         ("3.1.36-dev", "3.1.36", "channels"),
         ("3.1.36-dev", "4.0.0-dev", "major"),
+        ("3.1.37-dev", "3.1.37-dev", "up to date"),
+        ("3.1.37-dev", "3.1.36-dev", "older"),
+        ("3.1.37-dev", "3.1.37", "channels"),
+        ("3.1.37-dev", "4.0.0-dev", "major"),
     )
     for local, target, reason in refusals:
         r = attempt(port, local, target)
