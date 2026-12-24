@@ -188,6 +188,33 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 #agent-pools code{font:13px var(--mono)}
 [data-theme=light] #agent-pools summary{color:var(--ink)}
 @media(max-width:760px){#agents .panel{padding:4px 12px 14px}#agent-pools{padding:12px 0}}
+#agents #live-activity{margin:0 0 14px;padding:12px 20px 16px}
+#agents #live-activity:focus{outline:none}
+#live-activity .live-head{gap:4px 12px;flex-wrap:wrap;align-items:baseline}
+#live-activity h3{font-size:16px;color:var(--ink);margin:0}
+#agents #live-summary,#agents #live-capacity{font-size:13px;margin:4px 0 0}
+.live-tiles{list-style:none;margin:10px 0 6px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:10px}
+.live-tiles>li,.live-tiles>li:last-child{display:grid;gap:4px;align-content:start;min-width:0;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--a);border-radius:8px;background:color-mix(in srgb,var(--a) 4%,transparent);overflow-wrap:anywhere}
+.live-tiles>li[data-kind=check]{border-left-color:#88caff;background:color-mix(in srgb,#88caff 6%,transparent)}
+[data-theme=light] .live-tiles>li[data-kind=check]{border-left-color:#1d63a8}
+.live-tiles>li.live-idle{grid-column:1/-1;border-left-color:var(--line);background:none;color:var(--muted);font-size:14px}
+.live-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;min-width:0}
+.live-name{font:600 14px/1.4 var(--mono);min-width:0}
+.live-kind{font:11px/1.4 var(--mono);letter-spacing:.5px;text-transform:uppercase;color:#88caff}
+[data-theme=light] .live-kind{color:#1d63a8}
+.live-tiles a{font-size:14px;font-weight:600}
+.live-recent{list-style:none;margin:0;padding:0;font-size:12px;color:var(--muted)}
+.live-recent li{padding:1px 0;border:0}
+.live-tiles .live-open{justify-self:start;padding:4px 10px;font-size:11px;min-height:32px}
+#live-view{padding:0;border:0;background:transparent;color:var(--ink);width:min(94vw,640px);max-width:94vw}
+#live-view::backdrop{background:#000a}
+#agents #live-view>.panel{padding:16px 18px;max-height:86vh;overflow:auto;overflow-wrap:anywhere}
+#live-view .row{gap:8px;flex-wrap:wrap}
+#live-view h3{font-size:17px;color:var(--ink);margin:0;min-width:0}
+#live-view h4{font-size:13px;color:var(--muted);margin:14px 0 0}
+#live-view dl{grid-template-columns:auto minmax(0,1fr);margin:10px 0}
+#live-view ul{list-style:none;padding:0;margin:6px 0 0}
+@media(max-width:760px){#agents #live-activity{padding:10px 12px 14px}#agents #live-view>.panel{padding:14px}}
 #settings .settings-head{margin-bottom:14px;gap:8px}
 #manage-agents{display:inline-flex;align-items:center;gap:12px;padding:9px 16px;border:1px solid var(--a);background:color-mix(in srgb,var(--a) 10%,transparent);border-radius:8px;font-weight:650}
 #settings .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));margin-bottom:16px}
@@ -277,6 +304,13 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <nav class="subtabs" aria-label="Factory views"><a id="delivery-tab" href="/factory">Delivery</a><a id="work-tab" href="/factory?tab=work">Work</a><a id="machines-tab" href="/factory?tab=machines">Machines</a><a id="agents-tab" href="/factory?tab=agents">Agents</a><a id="settings-tab" href="/factory?tab=settings">Settings</a></nav>
 <div id="agents" hidden>
 <div class="row agents-head"><div><h2>Agents<mw-help label="About agent status">See which agents can take work. Unknown means the last health check expired or is missing. Busy slots count only this project. The list refreshes every 10 seconds while visible. Freezing the display leaves dispatch running.</mw-help></h2></div><p id="agent-summary" role="status">Reading agent status…</p></div>
+<section id="live-activity" class="panel" aria-labelledby="live-title" tabindex="-1">
+<div class="row live-head"><h3 id="live-title">Live activity</h3><p id="live-summary" role="status">Reading live activity…</p></div>
+<p id="live-capacity" class="meta"></p>
+<ul id="live-tiles" class="live-tiles" aria-label="Active assignments"></ul>
+<p class="meta">One tile per active assignment, read only. Activity uses public ledger events, never logs or terminals.</p>
+</section>
+<div id="herdr-live"></div>
 <section class="panel" aria-label="Configured agents">
 <p id="operator-access" hidden>Operator · Changes apply to future assignments. Running work keeps its lease.</p>
 <details id="edit-access" hidden><summary>Read only · How to edit Build and Review</summary>
@@ -291,7 +325,8 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <p>Edit <code>BuilderAccounts</code> and <code>ReviewAccounts</code> in the project file. Without pools, both roles use the project’s single identity. A shared <code>Registry</code> requires enrollment to enable a role.</p>
 <p>Keep a Builder and an independent Code Reviewer enabled. Switches leave spending, login and approval limits unchanged.</p>
 <p>On the Coordinator, use <code>mw agents</code> for health and <code>mw attention</code> for waits. Keep the output private. See <a id="agents-settings-link" href="/factory?tab=settings">Settings</a> for capacity and delivery limits.</p>
-</details></section></div>
+</details></section>
+<dialog id="live-view" aria-labelledby="live-view-title"><div class="panel"><div class="row"><h3 id="live-view-title">Live activity</h3><button id="live-close" type="button">Close</button></div><div id="live-view-body"></div></div></dialog></div>
 <div id="settings" hidden>
 <div class="row settings-head"><h2>Effective limits<mw-help label="About effective limits">Readings refresh every 10 seconds while visible. Freeze display pauses updates only. Unknown values have no estimated fill.</mw-help></h2>
 <p id="settings-summary" role="status">Reading limits…</p><a id="manage-agents" href="/factory?tab=agents">Manage agents <span aria-hidden="true">→</span></a></div>
@@ -1073,6 +1108,7 @@ function updateTabs(){
  $('telemetry').hidden=active!=='machines'
  $('agents').hidden=active!=='agents'
  $('settings').hidden=active!=='settings'
+ if($('agents').hidden&&$('live-view').open)$('live-view').close()
  $('scope').textContent=active==='machines'?'Pilot · All projects':'Pilot · This project'
  for(const view of ['delivery','work','machines','agents','settings']){
   const url=new URL(location.href)
@@ -1108,6 +1144,8 @@ function openLocation(){
   history.replaceState(null,'','/factory?'+params)
  }
  updateTabs()
+ // A live activity read belongs to Agents. Let Delivery start its own read.
+ if($('agents').hidden&&liveController&&pending.get(full)===liveController)cancel(full)
  if(!$('telemetry').hidden||!$('agents').hidden||!$('settings').hidden){refresh();return}
  displayed=0
  const id=params.get('work')
@@ -1182,10 +1220,13 @@ function displayHistory(data){
  $('warning').hidden=cursor!==null||!new URLSearchParams(location.search).has('event')
  $('warning').textContent='Replay event unavailable. Showing current work.'
  inspectWork()
+ liveState={work,events}
+ liveStateFailed=false
  lastHistory=Date.now()
  if(jump){$('detail').scrollIntoView({block:'nearest'});jump=false}
 }
 let agentsRead=0
+let agentData=null,liveState=null,liveController=null,liveAgentsFailed=false,liveStateFailed=false,liveOpen=''
 function agentSpan(ms){
  const m=Math.max(1,Math.round(ms/60000))
  return m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'
@@ -1222,7 +1263,148 @@ function showAgents(d){
  $('pool-builders').textContent=pool('Builder')
  $('pool-reviewers').textContent=pool('Code Reviewer')
  $('pool-registry').textContent=!d.registry?'Not configured':d.health_readable?'Configured':'Configured · unreadable now, so health shows Unknown'
+ agentData=d;liveAgentsFailed=false
+ renderLive()
 }
+// Live activity. One tile per active assignment: aliases from the Active IDs
+// in /api/agents, unowned system checks from unexpired leases in /api/state.
+// Every line is fixed page wording over public ledger fields, never a log.
+const checkRoles={'Test Runner':'Test Runner','Validator':'QA · Validator','Merge writer':'Merge writer','Deployer':'Deployer'}
+function liveTiles(now){
+ const tiles=[],covered=new Set(),items=liveState?.work||[]
+ const byID=new Map(items.map(w=>[String(w.id),w]))
+ for(const a of agentData?.agents||[])for(const id of a.active||[]){
+  const w=byID.get(String(id))
+  // A lease the ledger already ended or expired is no longer active work.
+  if(w&&(!w.owner||!w.expires||!(Date.parse(w.expires)>now)))continue
+  covered.add(String(id))
+  tiles.push({key:'a:'+a.alias+':'+id,kind:'agent',name:a.alias,id,w,status:a.status})
+ }
+ for(const w of items){
+  if(w.stage==='archived'||covered.has(String(w.id))||!w.owner||!(Date.parse(w.expires)>now))continue
+  const role=w.owner==='Verifier'?'Test Runner':Object.hasOwn(checkRoles,w.owner)?w.owner:assignedRole(w.owner)||w.owner
+  const check=Object.hasOwn(checkRoles,role)
+  tiles.push({key:'s:'+w.id,kind:check?'check':'agent',name:check?checkRoles[role]:role,id:w.id,w,role})
+ }
+ return tiles
+}
+function liveEvents(id){return (liveState?.events||[]).filter(e=>String(e.work_id)===String(id))}
+// The start is the open assignment recorded for the tile's role, never a guess.
+function liveStart(t){
+ const open=new Map()
+ for(const e of liveEvents(t.id)){
+  if(['assigned','recovered'].includes(e.action))open.set(e.actor,e)
+  else if(['passed','failed','retry','base-moved','attention','isolate','conflict','waiting'].includes(e.action))open.delete(e.actor)
+ }
+ const role=t.role||stageRole[t.w?.stage]
+ return role?open.get(role):[...open.values()].sort((a,b)=>stamp(b.at)-stamp(a.at))[0]
+}
+const liveStage=w=>w?label(w.stage)+(w.hold?' · '+capital(w.hold):''):'Stage unknown'
+const liveElapsed=(start,now)=>start&&stamp(start.at)?'Running '+span(Math.max(0,now-stamp(start.at))):'Start time not recorded'
+function liveTile(t,now){
+ const li=el('li',null,'live-tile'),top=el('div',null,'live-top'),w=t.w,start=liveStart(t)
+ li.dataset.kind=t.kind
+ li.dataset.key=t.key
+ top.append(el('b',t.name,'live-name'),el('span',liveStage(w),'badge '+(w?.stage||'')))
+ li.append(top)
+ if(t.kind==='check')li.append(el('span','System check','live-kind'))
+ else if(t.status==='Unknown')li.append(el('span','Health unknown','live-kind'))
+ const link=el('a','#'+t.id+(w?.title?' · '+w.title:''))
+ link.href='/factory?work='+encodeURIComponent(t.id)+'#detail'
+ link.dataset.control='work'
+ const since=start&&stamp(start.at)?' · since '+new Date(start.at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):''
+ const recent=el('ul',null,'live-recent'),lines=liveEvents(t.id).slice(-2).reverse()
+ for(const e of lines)recent.append(el('li',[headline(e),age(e.at,now)].filter(Boolean).join(' · ')))
+ if(!lines.length)recent.append(el('li',liveState?'No recorded activity yet':liveStateFailed?'Activity unavailable':'Reading activity…'))
+ const open=el('button','Expand','live-open')
+ open.type='button'
+ open.dataset.control='open'
+ open.setAttribute('aria-haspopup','dialog')
+ open.setAttribute('aria-label','Expand '+t.name+' · #'+t.id)
+ open.onclick=()=>{
+  liveOpen=t.key
+  fillLiveView(Date.now())
+  if(!$('live-view').open)$('live-view').showModal()
+  $('live-close').focus()
+ }
+ li.append(link,el('div',liveElapsed(start,now)+since,'meta live-elapsed'),recent,open)
+ return li
+}
+function fillLiveView(now){
+ const t=liveTiles(now).find(t=>t.key===liveOpen),body=$('live-view-body'),inside=body.contains(document.activeElement)
+ if(!t){
+  $('live-view-title').textContent='Assignment ended'
+  body.replaceChildren(el('p','This assignment is no longer active. Its history stays in Factory → Work.'))
+ }else{
+  const w=t.w,start=liveStart(t),facts=el('dl'),link=el('a','#'+t.id+(w?.title?' · '+w.title:'')+' →')
+  const add=(name,value)=>facts.append(el('dt',name),el('dd',value))
+  $('live-view-title').textContent=t.name+' · #'+t.id
+  link.href='/factory?work='+encodeURIComponent(t.id)+'#detail'
+  add('Kind',t.kind==='check'?'System check':'Agent assignment')
+  add('Stage',liveStage(w))
+  add('Elapsed',liveElapsed(start,now))
+  if(start&&stamp(start.at))add('Started',date(start.at))
+  if(t.status)add('Health',t.status)
+  if(stamp(w?.expires))add('Lease until',date(w.expires))
+  body.replaceChildren(link,facts)
+  if(w?.note)body.append(el('p',w.note,'meta'))
+  const list=el('ul'),recent=liveEvents(t.id).slice(-8).reverse()
+  for(const e of recent){
+   const item=el('li')
+   item.append(el('b',headline(e)),el('div',[date(e.at),handoff(e)].filter(Boolean).join(' · '),'meta'))
+   list.append(item)
+  }
+  if(!recent.length)list.append(el('li',liveState?'No recorded activity yet':'Activity unavailable','meta'))
+  body.append(el('h4','Recent activity'),list)
+ }
+ if(inside)$('live-close').focus({preventScroll:true})
+}
+function showLiveState(data){
+ const events=(data.events||[]).map(e=>e.actor==='Verifier'?{...e,actor:'Test Runner'}:e)
+ liveState={work:data.work||[],events:events.sort((a,b)=>stamp(a.at)-stamp(b.at)||a.id-b.id)}
+ liveStateFailed=false
+ renderLive()
+}
+// Reads the same public state as Delivery. pending keeps reads from overlapping.
+function liveSample(){
+ const read=sample(full,showLiveState,()=>{liveStateFailed=true;renderLive()})
+ liveController=pending.get(full)
+ return read
+}
+function renderLive(){
+ const box=$('live-tiles'),summary=$('live-summary'),now=Date.now(),focused=document.activeElement
+ const had=box.contains(focused),key=had&&focused.closest('li[data-key]')?.dataset.key,control=had&&focused.dataset.control
+ summary.classList.toggle('warn',liveAgentsFailed||liveStateFailed)
+ if(!agentData&&!liveAgentsFailed){summary.textContent='Reading live activity…';return}
+ const tiles=liveTiles(now),rows=agentData?.agents||[],items=tiles.map(t=>liveTile(t,now))
+ const unknown=!agentData||(rows.length>0&&rows.every(a=>a.status==='Unknown'))
+ if(!tiles.length){
+  items.push(el('li',unknown?'No active assignments recorded. Agent health is unknown, so idle cannot be confirmed.':'No active assignments right now. Agents and system checks are idle.','live-idle'))
+ }
+ box.replaceChildren(...items)
+ const checks=tiles.filter(t=>t.kind==='check').length,plural=(n,word)=>n+' '+word+(n===1?'':'s')
+ const notes=[tiles.length?tiles.length+' active · '+plural(tiles.length-checks,'agent')+' · '+plural(checks,'system check'):unknown?'Activity unknown':'Idle']
+ if(liveAgentsFailed)notes.push(agentsRead?'Agents as read at '+new Date(agentsRead).toLocaleTimeString():'Agent assignments unavailable')
+ if(liveStateFailed)notes.push('Titles and activity unavailable')
+ summary.textContent=notes.join(' · ')
+ const known=rows.filter(capacity),slots=known.reduce((n,a)=>n+a.slots,0)
+ const free=known.filter(a=>a.status==='Available'&&validUsage(a.occupied)).reduce((n,a)=>n+Math.max(0,a.slots-a.occupied),0)
+ $('live-capacity').textContent=(known.length?'Capacity · '+free+' free of '+slots+' known sessions':'Capacity unknown')+'. Free sessions are capacity, not active work.'
+ if(had){
+  const next=key&&Array.from(box.children).find(li=>li.dataset.key===key)
+  const target=next&&(Array.from(next.querySelectorAll('[data-control]')).find(n=>n.dataset.control===control)||next.querySelector('.live-open'))
+  ;(target||$('live-activity')).focus({preventScroll:true})
+ }
+ if($('live-view').open)fillLiveView(now)
+}
+$('live-close').onclick=()=>$('live-view').close()
+$('live-view').addEventListener('close',()=>{
+ const key=liveOpen
+ liveOpen=''
+ if($('agents').hidden)return
+ const tile=Array.from($('live-tiles').children).find(li=>li.dataset.key===key)
+ ;(tile?.querySelector('.live-open')||$('live-activity')).focus({preventScroll:true})
+})
 const limitNotes={
  'Health record expired':'Stale · the health record expired, so its sessions are not counted until the trusted adapter publishes a fresh one',
  'No health record':'Missing · the registry has no record for this alias, so it adds no capacity',
@@ -1480,14 +1662,16 @@ function refresh(){
    $('settings-summary').classList.add('warn')
   })])
  }
- if(!$('agents').hidden)return sample('/api/agents',d=>{
+ if(!$('agents').hidden)return Promise.all([sample('/api/agents',d=>{
   showAgents(d)
   $('status').textContent='Updated · '+new Date().toLocaleTimeString()
  },()=>{
   $('status').textContent='Update failed'
   $('agent-summary').textContent=agentsRead?'Agent status unavailable. Showing the reading from '+new Date(agentsRead).toLocaleTimeString()+'.':'Agent status unavailable. Retrying automatically.'
   $('agent-summary').classList.add('warn')
- })
+  liveAgentsFailed=true
+  renderLive()
+ }),liveSample()])
  if(!$('telemetry').hidden)return sample('/api/fleet',hosts=>{
   render(hosts)
   const sample=hosts.find(h=>!h.Offline&&stamp(h.At))

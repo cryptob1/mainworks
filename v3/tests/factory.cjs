@@ -1028,6 +1028,126 @@ const assert = require('node:assert/strict')
     await page.getByRole('switch',{name:'Build for green'}).click()
     await page.locator('#roles-note').getByText('Settings changed since this page read them. Reload and try again.').waitFor()
     assert.equal(await page.getByRole('switch',{name:'Build for green'}).getAttribute('aria-checked'),'true')
+    // Live activity: one tile per active assignment above the roster, two jobs on one alias
+    // included. System checks stand apart, expired leases never show and only fixed public
+    // wording appears. The Herdr mount sits between Live activity and the roster and stays hidden or empty when unconfigured.
+    await page.unroute('**/api/agents')
+    await page.unroute('**/api/state')
+    const startedAt=at(-5),soon=at(10)
+    const liveAgents={checked_at:at(0),registry:true,health_readable:true,editable:false,role_revision:1,agents:[
+     {alias:'green',roles:['Builder','Code Reviewer'],status:'Busy',reason:'Every slot in use by this project',slots:2,occupied:2,active:[7,8],valid_until:at(60),setup:[]},
+     {alias:'blue',roles:['Builder'],status:'Available',reason:'Healthy with a free slot',slots:1,occupied:0,active:[11],valid_until:at(60),setup:[]},
+     {alias:'gold',roles:['Code Reviewer'],status:'Unknown',reason:'Health record expired',occupied:0,active:[],valid_until:at(-10),setup:[]}]}
+    const liveData={queue:[],work:[
+     {id:7,title:'Live tiles',stage:'building',owner:'Builder',expires:soon,updated_at:startedAt},
+     {id:8,title:'Second job',stage:'review',owner:'Code Reviewer',expires:soon,updated_at:startedAt},
+     {id:9,title:'Tests now',stage:'verifying',owner:'Test Runner',expires:soon,updated_at:startedAt},
+     {id:10,title:'QA now',stage:'validation',owner:'Validator',expires:soon,updated_at:startedAt},
+     {id:11,title:'Expired lease',stage:'building',owner:'Builder',expires:at(-10),updated_at:startedAt}],events:[
+     {id:201,work_id:7,actor:'Builder',action:'assigned',stage:'building',at:startedAt,detail:'RAW LOG /srv/secret'},
+     {id:202,work_id:8,actor:'Code Reviewer',action:'assigned',stage:'review',at:startedAt},
+     {id:203,work_id:9,actor:'Test Runner',action:'assigned',stage:'verifying',at:startedAt},
+     {id:204,work_id:10,actor:'Validator',action:'assigned',stage:'validation',at:startedAt}]}
+    let stateCalls=0,stateGate=null
+    await page.route('**/api/agents',r=>r.fulfill({json:liveAgents}))
+    await page.route('**/api/state',async r=>{stateCalls++;if(stateGate)await stateGate;await r.fulfill({json:liveData})})
+    const tiles=page.locator('#live-tiles .live-tile')
+    const liveNames=names=>page.waitForFunction(n=>[...document.querySelectorAll('#live-tiles .live-name')].map(x=>x.textContent).join('|')===n,names.join('|'))
+    const liveRefresh=async()=>{await page.waitForFunction(()=>!pending.has('/api/agents')&&!pending.has('/api/state'));await page.evaluate(()=>refresh())}
+    for(const width of [1440,390,320]){
+     await page.setViewportSize({width,height:850})
+     await page.goto(new URL('/factory?tab=agents',process.env.MW_URL).href)
+     await liveNames(['green','green','Test Runner','QA · Validator'])
+     assert.deepEqual(await tiles.evaluateAll(ns=>ns.map(n=>n.dataset.kind)),['agent','agent','check','check'])
+     const first=await tiles.nth(0).innerText(),second=await tiles.nth(1).innerText()
+     for(const text of ['Building','#7 · Live tiles','Builder started building'])assert(first.includes(text),text)
+     assert.match(first,/Running 5m/)
+     assert.match(second,/Review[\s\S]*#8 · Second job/)
+     assert.match(await tiles.nth(2).innerText(),/System check[\s\S]*#9 · Tests now[\s\S]*Test Runner started testing/i)
+     assert.match(await tiles.nth(3).innerText(),/System check[\s\S]*#10 · QA now[\s\S]*Candidate validation started/i)
+     assert.equal(await tiles.nth(0).locator('a').getAttribute('href'),'/factory?work=7#detail')
+     assert.doesNotMatch(await page.locator('#live-activity').innerText(),/RAW LOG|secret|Expired lease|#11/)
+     assert.equal(await page.locator('#live-summary').textContent(),'4 active · 2 agents · 2 system checks')
+     assert.match(await page.locator('#live-capacity').textContent(),/1 free of 3 known sessions.*not active work/)
+     assert.equal(await page.locator('#live-activity').locator('input,select,textarea,form,[role=switch]').count(),0)
+     assert(await page.evaluate(()=>{
+      const agents=$('agents'),herdr=$('herdr-live'),table=agents.querySelector('[role=table]')
+      if(!agents||!herdr||!table)return false
+      const before=(a,b)=>!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)
+      const hidden=el=>el.hidden||getComputedStyle(el).display==='none'||getComputedStyle(el).visibility==='hidden'||(el.childNodes.length>0&&[...el.childNodes].every(quietNode))
+      const quietNode=n=>n.nodeType===Node.ELEMENT_NODE?hidden(n):n.nodeType!==Node.TEXT_NODE||!n.textContent.trim()
+      const quiet=hidden(herdr)||[...herdr.childNodes].every(quietNode)
+      return agents.contains(herdr)&&quiet&&before($('live-activity'),herdr)&&before(herdr,table)
+     }),'Herdr mount sits between Live activity and the roster and stays hidden or empty when unconfigured')
+     const boxes=await tiles.evaluateAll(ns=>ns.map(n=>{const r=n.getBoundingClientRect();return {top:Math.round(r.top),left:r.left,right:r.right}}))
+     if(width===1440)assert.equal(boxes[0].top,boxes[1].top,'tiles share a row on desktop')
+     else assert(boxes.every((b,i)=>!i||b.top>boxes[i-1].top),'one tile per row at '+width)
+     for(const theme of ['light','dark']){
+      await page.evaluate(t=>document.documentElement.dataset.theme=t,theme)
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('#live-tiles li')].every(n=>n.getBoundingClientRect().right<=innerWidth)),'live overflow '+theme+' '+width)
+     }
+    }
+    for(const width of [320,1440]){
+     await page.setViewportSize({width,height:850})
+     const opener=tiles.nth(1).getByRole('button',{name:'Expand green · #8'})
+     await opener.focus()
+     await page.keyboard.press('Enter')
+     const view=page.getByRole('dialog',{name:'green · #8'})
+     await view.waitFor()
+     const text=await view.innerText()
+     assert.match(text,/Second job[\s\S]*Agent assignment[\s\S]*Review[\s\S]*Code Reviewer started code review/)
+     assert.doesNotMatch(text,/RAW LOG|secret/)
+     assert.equal(await view.locator('input,select,textarea,form').count(),0)
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'expanded view overflow at '+width)
+     await liveRefresh()
+     assert(await page.locator('#live-close').evaluate(n=>n===document.activeElement),'refresh keeps focus in the expanded view')
+     await view.getByRole('button',{name:'Close'}).press('Enter')
+     await view.waitFor({state:'hidden'})
+     await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Expand green · #8')
+    }
+    await tiles.nth(2).locator('a').focus()
+    await liveRefresh()
+    assert(await tiles.nth(2).locator('a').evaluate(n=>n===document.activeElement),'refresh keeps focus on a tile link')
+    // A transition: the Builder hands #7 to the Test Runner while its tile is expanded.
+    await tiles.nth(0).getByRole('button',{name:'Expand green · #7'}).click()
+    await page.getByRole('dialog',{name:'green · #7'}).waitFor()
+    liveAgents.agents[0].active=[8]
+    liveData.work[0]={...liveData.work[0],stage:'verifying',owner:'Test Runner',expires:at(10)}
+    liveData.events.push({id:205,work_id:7,actor:'Builder',action:'passed',stage:'queued',at:at(-1)},{id:206,work_id:7,actor:'Test Runner',action:'assigned',stage:'verifying',at:at(0)})
+    await liveRefresh()
+    await page.getByRole('dialog',{name:'Assignment ended'}).waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog').waitFor({state:'hidden'})
+    await page.waitForFunction(()=>document.activeElement?.id==='live-activity')
+    await liveNames(['green','Test Runner','Test Runner','QA · Validator'])
+    assert.match(await tiles.nth(1).innerText(),/#7 · Live tiles[\s\S]*Running \d+s[\s\S]*Test Runner started testing[\s\S]*Builder submitted a change/)
+    let openState
+    stateGate=new Promise(resolve=>openState=resolve)
+    await page.waitForFunction(()=>!pending.has('/api/agents')&&!pending.has('/api/state'))
+    const reads=stateCalls
+    await page.evaluate(()=>{refresh();refresh();refresh()})
+    for(let i=0;i<50&&stateCalls===reads;i++)await page.waitForTimeout(50)
+    await page.waitForTimeout(300)
+    assert.equal(stateCalls,reads+1,'live activity reads never overlap')
+    openState()
+    stateGate=null
+    await page.waitForFunction(()=>!pending.has('/api/state'))
+    // Idle and unknown read plainly. Capacity is never counted as active work.
+    for(const a of liveAgents.agents){a.active=[];a.occupied=0}
+    for(const w of liveData.work){delete w.owner;delete w.expires}
+    await liveRefresh()
+    await page.locator('#live-tiles').getByText(/Agents and system checks are idle/).waitFor()
+    assert.equal(await tiles.count(),0)
+    assert.equal(await page.locator('#live-summary').textContent(),'Idle')
+    for(const a of liveAgents.agents){a.status='Unknown';delete a.slots}
+    await liveRefresh()
+    await page.locator('#live-tiles').getByText(/idle cannot be confirmed/).waitFor()
+    assert.equal(await page.locator('#live-summary').textContent(),'Activity unknown')
+    assert.match(await page.locator('#live-capacity').textContent(),/^Capacity unknown.*not active work/)
+    for(const width of [320,390]){
+     await page.setViewportSize({width,height:850})
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'idle overflow at '+width)
+    }
     console.log('Factory passed stage counts, delayed telemetry, pause, rework, completed work, errors, activity summaries, evidence wording, agents and shared/operator settings at widths '+roleWidths.join(', '))
   } finally { await browser.close() }
 })()
