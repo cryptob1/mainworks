@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,12 +23,14 @@ DECK = ["index.html", "manual.jpg", "poster.jpg", "story.mp4", "story.vtt", "sto
 FILM = ["architecture.mp4", "architecture.vtt", "architecture.txt"]
 ENV = "MW_DATABASE_URL=postgres://mw:secret@127.0.0.1/mw\nMW_PROJECT=/srv/project.json\nMW_HELP_DECK=/old/deck\n"
 UNITS = ["mw3-prod-demo.service", "mw3-coordinator-demo.service"]
+CURRENT = []
 SYSTEMCTL = r"""#!/bin/bash
 set -eu
 [[ $1 == --user ]] || exit 9
 cmd=$2 unit=$3
 case $unit in mw3-prod-demo.service|mw3-coordinator-demo.service) ;; *) exit 1;; esac
 echo "$cmd $unit" >> "$FAKE/log"
+if [[ ${FAKE_KILL_BEFORE:-} == "$cmd $unit" ]]; then kill -9 $PPID; exit 1; fi
 case $cmd in
 show)
     state=inactive exe=$FAKE_HERE/mw args=loop
@@ -40,11 +43,12 @@ show)
     echo "EnvironmentFiles=$FAKE_HERE/dashboard.env (ignore_errors=no)";;
 stop) rm -f "$FAKE/$unit";;
 start)
-    if grep -q broken "$FAKE_HERE/mw"; then exit 1; fi
+    if [[ -e $FAKE/nostart ]] || grep -q broken "$FAKE_HERE/mw"; then exit 1; fi
     touch "$FAKE/$unit"
     if [[ $unit == mw3-prod-* ]]; then cp "$FAKE_HERE/mw" "$FAKE/served"; cp "$FAKE_HERE/dashboard.env" "$FAKE/env"; fi;;
 *) exit 9;;
 esac
+if [[ ${FAKE_KILL_AFTER:-} == "$cmd $unit" ]]; then kill -9 $PPID; fi
 """
 
 
@@ -56,7 +60,11 @@ class Dashboard(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         status, body = 503, b""
-        if (FAKE / UNITS[0]).exists():
+        if self.path == "/help/deck/architecture.txt" and (FAKE / "kill-on-deck").exists():
+            (FAKE / "kill-on-deck").unlink()
+            os.kill(CURRENT[0].pid, signal.SIGKILL)
+            return
+        if (FAKE / UNITS[0]).exists() and "unhealthy" not in (FAKE / "served").read_text():
             status = 404
             if self.path == "/api/version":
                 revision = re.search(r'"revision":"(\w+)"', (FAKE / "served").read_text())[1]
@@ -132,7 +140,10 @@ def run(mode, source=None, digest=None, revision=NEW, port=None, project="demo",
     if source:
         command += ["--bundle", str(source), "--manifest", str(source / "SHA256SUMS"), "--manifest-sha256", digest, "--revision", revision]
     environment = dict(os.environ, PATH=f"{BIN}:/usr/bin:/bin", FAKE=str(FAKE), FAKE_HERE=str(HERE), FAKE_PORT=str(PORT), **env)
-    return subprocess.run(command, cwd=HERE, env=environment, capture_output=True, text=True)
+    process = subprocess.Popen(command, cwd=HERE, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    CURRENT[:] = [process]
+    stdout, stderr = process.communicate()
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def expect(result, code):
@@ -163,6 +174,58 @@ def symlinked(source):
     outside.write_bytes(poster.read_bytes())
     poster.unlink()
     poster.symlink_to(outside)
+
+
+STATE = HERE / ".mw-upgrade"
+PENDING, LAST = STATE / "pending.json", STATE / "last.json"
+
+
+def quiet(mode, code, **options):
+    """Run mode and require that it neither stops nor starts a unit."""
+    (FAKE / "log").unlink(missing_ok=True)
+    result = run(mode, **options)
+    expect(result, code)
+    log = (FAKE / "log").read_text() if (FAKE / "log").exists() else ""
+    assert not re.search(r"^(stop|start) ", log, re.M), log
+    return result
+
+
+def interrupted(note="", deck_kill=False, **env):
+    """Kill apply at a fake systemctl or dashboard step and check the pending record."""
+    reset()
+    source, digest = bundle(note=note)
+    if deck_kill:
+        (FAKE / "kill-on-deck").touch()
+    expect(run("apply", source, digest, **env), -signal.SIGKILL)
+    assert PENDING.exists() and not LAST.exists()
+    assert PENDING.stat().st_mode & 0o777 == 0o600
+    assert list(STATE.glob("stage-*")), "a killed apply leaves its stage"
+    record = json.loads(PENDING.read_text())
+    assert (record["project"], record["port"], record["revision"], record["previous_revision"]) == ("demo", PORT, NEW, OLD), record
+    result = quiet("apply", 1, source=source, digest=digest)
+    assert "recover" in result.stderr, result.stderr
+    assert not list(STATE.glob("stage-*")), "the next run removes a stale stage"
+    quiet("plan", 1, source=source, digest=digest)
+    quiet("rollback", 1)
+
+
+def recovered(disrupt=True):
+    """Recover, check the previous files and services, then refuse to repeat."""
+    if disrupt:
+        expect(run("recover"), 0)
+    else:
+        quiet("recover", 0)
+    assert (HERE / "mw").read_text() == binary(OLD)
+    assert (HERE / "mw").stat().st_mode & 0o777 == 0o755
+    assert (HERE / "dashboard.env").read_text() == ENV
+    assert (FAKE / "served").read_text() == binary(OLD)
+    assert all((FAKE / unit).exists() for unit in UNITS)
+    assert json.loads((FAKE / "state.json").read_text())["paused"] is True
+    assert not PENDING.exists() and not LAST.exists()
+    backup, = STATE.glob("backup-*")
+    assert (backup / "recovered.json").exists()
+    assert not list(STATE.glob("stage-*"))
+    quiet("recover", 1)
 
 
 def checks():
@@ -204,6 +267,8 @@ def checks():
     assert (backup / "dashboard.env").stat().st_mode & 0o777 == 0o600
     assert all((FAKE / unit).exists() for unit in UNITS)
     assert json.loads((FAKE / "state.json").read_text())["paused"] is True
+    assert LAST.exists() and not PENDING.exists()
+    quiet("recover", 1)
 
     state(paused=False)
     expect(run("rollback"), 1)
@@ -231,6 +296,102 @@ def checks():
     assert (HERE / "dashboard.env").read_text() == ENV
     assert all((FAKE / unit).exists() for unit in UNITS)
     assert not (HERE / ".mw-upgrade" / "last.json").exists()
+    assert not PENDING.exists()
+    backup, = STATE.glob("backup-*")
+    assert (backup / "failed.json").exists()
+    quiet("recover", 1)
+
+    # Killed before the first stop: the previous service runs, so recovery checks it and stops nothing.
+    interrupted(FAKE_KILL_BEFORE="stop mw3-coordinator-demo.service")
+    assert (HERE / "mw").read_text() == binary(OLD)
+    assert all((FAKE / unit).exists() for unit in UNITS)
+    state(paused=False)
+    quiet("recover", 1)
+    state(busy=True)
+    quiet("recover", 1)
+    state()
+    (FAKE / "served").write_text(binary(OLD, " # unhealthy"))
+    quiet("recover", 1)
+    (FAKE / "served").write_text(binary(OLD))
+    assert PENDING.exists()
+    recovered(disrupt=False)
+
+    # Only the Coordinator stopped: the previous dashboard must still report paused and idle.
+    interrupted(FAKE_KILL_AFTER="stop mw3-coordinator-demo.service")
+    assert (FAKE / UNITS[0]).exists() and not (FAKE / UNITS[1]).exists()
+    state(paused=False)
+    quiet("recover", 1)
+    state(busy=True)
+    quiet("recover", 1)
+    state()
+    recovered()
+
+    interrupted(FAKE_KILL_AFTER="stop mw3-prod-demo.service")
+    assert (HERE / "mw").read_text() == binary(OLD)
+    assert not any((FAKE / unit).exists() for unit in UNITS)
+    recovered()
+
+    interrupted(FAKE_KILL_BEFORE="start mw3-prod-demo.service")
+    assert (HERE / "mw").read_text() == binary(NEW)
+    assert f"MW_HELP_DECK={HERE / 'help-decks' / NEW}\n" in (HERE / "dashboard.env").read_text()
+    assert not any((FAKE / unit).exists() for unit in UNITS)
+    recovered()
+
+    # The new dashboard answers, so it must report paused and idle too.
+    interrupted(FAKE_KILL_AFTER="start mw3-prod-demo.service")
+    assert (FAKE / UNITS[0]).exists() and not (FAKE / UNITS[1]).exists()
+    state(paused=False)
+    quiet("recover", 1)
+    state()
+    recovered()
+
+    # Both new units run but the dashboard never answers, so rollback cannot check it.
+    interrupted(note=" # unhealthy", FAKE_KILL_AFTER="start mw3-coordinator-demo.service")
+    assert all((FAKE / unit).exists() for unit in UNITS)
+    assert (FAKE / "served").read_text() == binary(NEW, " # unhealthy")
+    recovered()
+
+    # Verified, but killed before the pending record became last.json.
+    interrupted(deck_kill=True)
+    assert (FAKE / "served").read_text() == binary(NEW)
+    recovered()
+
+    # Unexpected files, a changed backup or another installation refuse without restarting.
+    interrupted(FAKE_KILL_BEFORE="start mw3-prod-demo.service")
+    installed = (HERE / "dashboard.env").read_text()
+    (HERE / "dashboard.env").write_text(installed + "EXTRA=1\n")
+    quiet("recover", 1)
+    (HERE / "dashboard.env").write_text(installed)
+    (HERE / "mw").write_text(binary(NEW, " # edited"))
+    quiet("recover", 1)
+    (HERE / "mw").write_text(binary(NEW))
+    backup, = STATE.glob("backup-*")
+    (backup / "mw").write_text(binary(OLD, " # edited"))
+    quiet("recover", 1)
+    (backup / "mw").write_text(binary(OLD))
+    quiet("recover", 1, port=PORT + 1)
+    quiet("recover", 1, project="other")
+    quiet("recover", 1, FAKE_OTHER="1")
+    assert PENDING.exists()
+    recovered()
+
+    # An interrupted recovery is finished by running recover again.
+    interrupted(FAKE_KILL_AFTER="start mw3-coordinator-demo.service")
+    expect(run("recover", FAKE_KILL_BEFORE="start mw3-prod-demo.service"), -signal.SIGKILL)
+    assert PENDING.exists() and (HERE / "mw").read_text() == binary(OLD)
+    recovered()
+
+    # Restoration itself failed: apply exits 3 and keeps the pending record.
+    reset()
+    source, digest = bundle()
+    (FAKE / "nostart").touch()
+    result = run("apply", source, digest)
+    expect(result, 3)
+    assert "recover" in result.stderr, result.stderr
+    assert PENDING.exists() and not LAST.exists()
+    quiet("rollback", 1)
+    (FAKE / "nostart").unlink()
+    recovered()
 
 
 try:

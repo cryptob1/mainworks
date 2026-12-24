@@ -139,12 +139,13 @@ The plan checks that the directory is private, both units are loaded and active 
 
 Repeat the command with `apply` in place of `plan`. After the same checks the script
 
-1. saves `./mw` and `./dashboard.env` under `.mw-upgrade/backup-TIME-ID/` (mode 0700),
+1. saves `./mw` and `./dashboard.env` under `.mw-upgrade/backup-TIME-ID/` (mode 0700) and atomically writes the private pending record `.mw-upgrade/pending.json` before anything is stopped,
 2. stops the Coordinator unit, then the dashboard unit,
 3. atomically replaces `./mw` with the checked copy and, for a deck, moves it to the private `help-decks/REVISION/` and sets only `MW_HELP_DECK` in `./dashboard.env`,
-4. starts both units and waits until both are active, `/api/version` reports the new revision, `/api/state` is still paused and idle and `/help/deck/` serves the supplied deck.
+4. starts both units and waits until both are active, `/api/version` reports the new revision, `/api/state` is still paused and idle and `/help/deck/` serves the supplied deck,
+5. renames the pending record to `.mw-upgrade/last.json`, which marks the upgrade complete.
 
-Every other line of `./dashboard.env`, the project file, credentials and the paused state are preserved. If any step fails, the script restores both files, restarts both units, verifies the previous revision and exits 1. Exit 3 means restoration also failed. Then inspect `systemctl --user status` and restore from `.mw-upgrade/backup-*` by hand.
+Every other line of `./dashboard.env`, the project file, credentials and the paused state are preserved. If any step fails, the script restores both files, restarts both units, verifies the previous revision, files the pending record as `failed.json` in the backup and exits 1. Exit 3 means restoration also failed. The pending record and backup stay in place. Inspect `systemctl --user status`, fix the cause and run `recover` as in section 7.
 
 ## 5. Verify
 
@@ -169,9 +170,30 @@ cd /srv/mainworks/PROJECT
 
 Rollback requires the files installed by the last `apply` to be unchanged and the dashboard to serve that revision. It stops both units, restores the saved `./mw` and `./dashboard.env`, starts both units and verifies the previous revision and the paused state. Edits to `dashboard.env` made after the upgrade block rollback. Reapply them afterwards. Backups and `help-decks/` stay in place until you remove them. If the schema changed, do not rely on rollback alone. Follow the rehearsed database restore.
 
+## 7. Recover an interrupted upgrade
+
+If `apply` was killed, lost its session, the host restarted during it, or it exited 3, `.mw-upgrade/pending.json` remains. Its presence means the upgrade did not finish. A finished upgrade leaves only `last.json`. While the pending record exists, `plan`, `apply` and `rollback` refuse. Do not resume the project. The units may be stopped, half started or running a new dashboard that does not answer, so recovery never needs the new dashboard to answer. Run
+
+```sh
+cd /srv/mainworks/PROJECT
+/opt/mainworks/bin/mw-upgrade recover --project PROJECT --port 18754
+```
+
+Recovery takes no bundle. Before it stops or starts anything it checks that
+
+- the record names this project and port, and the backup is a private directory whose files still match the recorded digests,
+- `./mw` and `./dashboard.env` each match either the saved or the installed digest,
+- both units exist and run `./mw` from here, and each is active, inactive or failed rather than changing state,
+- when the dashboard unit is active and answers `/api/state`, the project is paused with no item holding an owner or lease and nothing in `merged` or `released`, and the dashboard serves the saved or the installed revision,
+- when the dashboard does not answer, the Coordinator is not running the saved `./mw`, because its work could not be checked. A new dashboard that cannot start does not block recovery: its Coordinator started from the installed `./mw` under the same paused ledger.
+
+Any failed check exits 1 and changes nothing. Pause and drain as in section 2, or inspect the files by hand, then run `recover` again. If the saved files already run in both active units and the dashboard reports paused and idle, for example because `apply` was killed before its first stop or an earlier recovery finished its restart, recovery stops nothing and only files the record as `backup-*/recovered.json`. Otherwise it stops both units, restores the exact saved `./mw` and `./dashboard.env` with their modes, starts both units, verifies the previous revision and the paused, idle state and then files the record. A repeated `recover` refuses because nothing is pending. If recovery itself is interrupted or exits 3, fix the cause and run it again: it accepts files it already restored. It never resumes work or changes the pause, never touches the database, runs no daemon and leaves `help-decks/` in place. If the new revision may have changed the schema, follow the rehearsed database restore as for rollback.
+
+A killed `apply` can also leave a private `.mw-upgrade/stage-*` directory with the unpacked bundle. The next `plan`, `apply` or `recover` removes it while holding the lock.
+
 ## Test the script
 
-From `v3/`, run the disposable check. It uses a fake `systemctl` and a local fake dashboard and touches no real unit.
+From `v3/`, run the disposable check. It uses a fake `systemctl` and a local fake dashboard and touches no real unit. It also kills `apply` and `recover` around each stop, file swap, start and record publication, uses a new dashboard that never answers, checks that recovery refuses an unpaused or busy project and an unanswerable previous Coordinator without stopping anything, retires a record without disruption when the saved files already run, restores the saved files otherwise, refuses mismatched files and another installation, removes stale stage directories and refuses a repeated run. It prints `mw-upgrade checks passed` on success.
 
 ```sh
 python3 tests/mw-upgrade.py

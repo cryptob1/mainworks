@@ -1,8 +1,9 @@
 #!/usr/bin/python3
 """Upgrade a paused legacy V3 transfer directory holding ./mw and ./dashboard.env.
 
-Plan by default. "apply" installs a verified local bundle and "rollback"
-restores the files saved by the last apply. The script never resumes work,
+Plan by default. "apply" installs a verified local bundle, "rollback"
+restores the files saved by the last completed apply and "recover" restores
+the files saved by an interrupted apply. The script never resumes work,
 switches writers, deploys an application, changes project policy or downloads
 anything. Run it from the transfer directory as the owner of both units.
 """
@@ -30,6 +31,7 @@ PROJECT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,62}[A-Za-z0-9])?")
 SAFE = re.compile(r"/[A-Za-z0-9/._-]+")
 BACKUP = re.compile(r"backup-\d{8}T\d{6}-\w+")
 PUBLISHING = {"merged", "released"}
+PENDING, LAST = "pending.json", "last.json"
 
 
 class Refused(Exception):
@@ -134,6 +136,7 @@ class Install:
         if not 0 < args.port < 65536 or args.timeout <= 0:
             refuse("expected a TCP port and a positive timeout")
         self.port, self.timeout = args.port, args.timeout
+        self.project = args.project
         self.here = Path(os.getcwd())
         info = os.lstat(self.here)
         if info.st_uid != os.getuid() or info.st_mode & 0o022:
@@ -173,8 +176,11 @@ def served_port(argv):
     return "18749"
 
 
-def check_units(ix):
-    """Accept only the two project units, both active and running ./mw from here."""
+def check_units(ix, active=True):
+    """Accept only the two project units running ./mw from here, by default both active.
+
+    Return the ActiveState of each unit."""
+    states = {}
     for unit in (ix.prod, ix.coordinator):
         fields, envs = {}, []
         output = systemctl("show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "ExecStart", "-p", "EnvironmentFiles")
@@ -187,11 +193,13 @@ def check_units(ix):
         starts = re.findall(r"path=(\S+) ; argv\[\]=([^;]*) ;", fields.get("ExecStart", ""))
         if fields.get("LoadState") != "loaded" or len(starts) != 1 or starts[0][0] != str(ix.mw):
             refuse(f"{unit} must exist and run only {ix.mw}")
-        if fields.get("ActiveState") != "active":
+        if active and fields.get("ActiveState") != "active":
             refuse(f"{unit} is not active")
+        states[unit] = fields.get("ActiveState")
         argv = starts[0][1].split()
         if unit == ix.prod and ("serve" not in argv or served_port(argv) != str(ix.port) or str(ix.env) not in envs):
             refuse(f"{unit} must serve port {ix.port} with {ix.env}")
+    return states
 
 
 def get(ix, path, limit):
@@ -216,8 +224,9 @@ def served_revision(ix):
     return found if isinstance(found, str) and SHA.fullmatch(found) else None
 
 
-def check_paused(ix):
-    state = json.loads(get(ix, "/api/state", 64 << 20))
+def check_paused(ix, state=None):
+    if state is None:
+        state = json.loads(get(ix, "/api/state", 64 << 20))
     if not isinstance(state, dict) or state.get("paused") is not True:
         refuse("the project is not paused")
     busy = []
@@ -324,6 +333,9 @@ def set_deck(env, deck):
 
 def upgrade(ix, args, apply):
     ix.lock()
+    clean_stages(ix)
+    if os.path.lexists(ix.state / PENDING):
+        refuse(f"an interrupted upgrade is recorded in {ix.state / PENDING}. Run mw-upgrade recover first")
     stage = Path(tempfile.mkdtemp(prefix="stage-", dir=ix.state))
     try:
         deck, film = read_bundle(args, stage)
@@ -372,8 +384,14 @@ def activate(ix, revision, stage, previous, deck_dir, film):
         "installed_mw": digest(stage / "mw"),
         "installed_env": hashlib.sha256(new_env).hexdigest(),
         "help_deck": str(deck_dir) if deck_dir else None,
+        "project": ix.project,
+        "port": ix.port,
     }
-    write_file(backup / "record.json", json.dumps(record, indent=1).encode(), 0o600)
+    data = json.dumps(record, indent=1).encode()
+    write_file(backup / "record.json", data, 0o600)
+    # Published before the first disruptive step and renamed to last.json only
+    # after verification, so its presence means an apply did not finish.
+    write_file(ix.state / PENDING, data, 0o600)
     try:
         stop(ix)
         os.chmod(stage / "mw", record["mw_mode"])
@@ -387,10 +405,41 @@ def activate(ix, revision, stage, previous, deck_dir, film):
         try:
             restore(ix, backup, record)
         except Exception as again:
-            raise Broken(f"activation failed ({e}) and restoration failed ({again}). Backup kept in {backup}") from again
+            raise Broken(f"activation failed ({e}) and restoration failed ({again}). Backup {backup} and {ix.state / PENDING} kept. Fix the cause, then run mw-upgrade recover") from again
+        retire(ix, backup, "failed.json")
         refuse(f"activation failed, previous files and services were restored: {e}")
-    write_file(ix.state / "last.json", json.dumps(record, indent=1).encode(), 0o600)
+    os.replace(ix.state / PENDING, ix.state / LAST)
+    sync_dir(ix.state)
     print(f"Installed {revision}. Both units are active and the project is still paused. Backup: {backup}")
+
+
+def retire(ix, backup, name):
+    """Move the pending record into its backup once the previous files run again."""
+    os.replace(ix.state / PENDING, backup / name)
+    sync_dir(backup)
+    sync_dir(ix.state)
+
+
+def clean_stages(ix):
+    """Remove stage directories left by a killed apply. Call with the lock held."""
+    for entry in os.scandir(ix.state):
+        if entry.name.startswith("stage-") and entry.is_dir(follow_symlinks=False):
+            shutil.rmtree(ix.state / entry.name)
+
+
+def probe(ix):
+    """Return /api/state if the dashboard answers it, else None."""
+    try:
+        return json.loads(get(ix, "/api/state", 64 << 20))
+    except (OSError, HTTPException, ValueError, Refused):
+        return None
+
+
+def answered_revision(ix):
+    try:
+        return served_revision(ix)
+    except (OSError, HTTPException, ValueError):
+        return None
 
 
 def restore(ix, backup, record):
@@ -401,21 +450,45 @@ def restore(ix, backup, record):
     verify(ix, record["previous_revision"])
 
 
-def rollback(ix):
-    ix.lock()
-    try:
-        record = json.loads(read(ix.state / "last.json"))
-    except FileNotFoundError:
-        refuse("no recorded upgrade to roll back")
-    if not isinstance(record, dict) or not BACKUP.fullmatch(str(record.get("backup"))):
-        refuse("invalid upgrade record")
+def load_record(ix, path, pending=False):
+    """Read an upgrade record and check its backup against the recorded digests."""
+    record = json.loads(read(path))
+    if not isinstance(record, dict):
+        refuse(f"invalid upgrade record {path}")
+    previous = record.get("previous_revision")
+    valid = (
+        BACKUP.fullmatch(str(record.get("backup")))
+        and all(isinstance(record.get(k), str) and DIGEST.fullmatch(record[k]) for k in ("previous_mw", "previous_env", "installed_mw", "installed_env"))
+        and all(type(record.get(k)) is int and 0 <= record[k] <= 0o7777 for k in ("mw_mode", "env_mode"))
+        and isinstance(record.get("revision"), str) and SHA.fullmatch(record["revision"])
+        and (previous is None or isinstance(previous, str) and SHA.fullmatch(previous))
+    )
+    if not valid:
+        refuse(f"invalid upgrade record {path}")
+    for key, value in (("project", ix.project), ("port", ix.port)):
+        if (pending or key in record) and record.get(key) != value:
+            refuse(f"{path} records {key} {record.get(key)!r}, not {value!r}")
     backup = ix.state / record["backup"]
-    if not os.path.isdir(backup) or os.path.islink(backup):
+    try:
+        info = os.lstat(backup)
+    except FileNotFoundError:
         refuse(f"missing backup {backup}")
-    if digest(ix.mw) != record["installed_mw"] or digest(ix.env) != record["installed_env"]:
-        refuse("./mw or ./dashboard.env changed after the upgrade")
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        refuse(f"{backup} must be a private directory owned by this user")
     if digest(backup / "mw") != record["previous_mw"] or digest(backup / "dashboard.env") != record["previous_env"]:
         refuse("the saved files no longer match their record")
+    return backup, record
+
+
+def rollback(ix):
+    ix.lock()
+    if os.path.lexists(ix.state / PENDING):
+        refuse(f"an interrupted upgrade is recorded in {ix.state / PENDING}. Run mw-upgrade recover instead")
+    if not os.path.lexists(ix.state / LAST):
+        refuse("no recorded upgrade to roll back")
+    backup, record = load_record(ix, ix.state / LAST)
+    if digest(ix.mw) != record["installed_mw"] or digest(ix.env) != record["installed_env"]:
+        refuse("./mw or ./dashboard.env changed after the upgrade")
     check_units(ix)
     check_paused(ix)
     if served_revision(ix) != record["revision"]:
@@ -424,14 +497,56 @@ def rollback(ix):
         restore(ix, backup, record)
     except Exception as e:
         raise Broken(f"rollback failed: {e}. Backup kept in {backup}") from e
-    os.replace(ix.state / "last.json", backup / "rolled-back.json")
+    os.replace(ix.state / LAST, backup / "rolled-back.json")
     sync_dir(ix.state)
     print(f"Restored {record['previous_revision'] or 'the previous binary'} from {backup}. The project is still paused.")
 
 
+def recover(ix):
+    """Restore the files saved by an interrupted apply without trusting its new dashboard.
+
+    Pause and drain are checked through the dashboard when it answers, before
+    anything is stopped. A Coordinator running the saved ./mw while the dashboard
+    does not answer is refused, because its work cannot be checked."""
+    ix.lock()
+    clean_stages(ix)
+    pending = ix.state / PENDING
+    if not os.path.lexists(pending):
+        refuse("no interrupted upgrade to recover")
+    backup, record = load_record(ix, pending, pending=True)
+    mw, env = digest(ix.mw), digest(ix.env)
+    if mw not in (record["previous_mw"], record["installed_mw"]) or env not in (record["previous_env"], record["installed_env"]):
+        refuse("./mw or ./dashboard.env match neither the saved nor the installed files. Inspect them by hand")
+    states = check_units(ix, active=False)
+    odd = [unit for unit, value in states.items() if value not in ("active", "inactive", "failed")]
+    if odd:
+        refuse(f"{', '.join(odd)} is changing state. Nothing was stopped. Wait, then run recover again")
+    running = {unit: value == "active" for unit, value in states.items()}
+    state = probe(ix) if running[ix.prod] else None
+    if state is not None:
+        check_paused(ix, state)
+        found = answered_revision(ix)
+        if found is not None and found not in (record["revision"], record["previous_revision"]):
+            refuse(f"the dashboard serves {found}, neither the saved nor the installed revision. Nothing was stopped")
+    elif running[ix.coordinator] and mw != record["installed_mw"]:
+        refuse(f"{ix.coordinator} runs the saved ./mw but the dashboard does not answer, so pause and drain cannot be checked. Nothing was stopped")
+    if state is not None and all(running.values()) and mw == record["previous_mw"] and env == record["previous_env"]:
+        if record["previous_revision"] and found != record["previous_revision"]:
+            refuse(f"the saved files are in place but the dashboard serves {found}. Nothing was stopped")
+        retire(ix, backup, "recovered.json")
+        print(f"The saved files of {record['previous_revision'] or 'the previous binary'} already run and the project is paused and idle. Nothing was stopped. Record filed in {backup}")
+        return
+    try:
+        restore(ix, backup, record)
+    except Exception as e:
+        raise Broken(f"recovery failed: {e}. {pending} and {backup} are kept. Fix the cause, then run mw-upgrade recover again") from e
+    retire(ix, backup, "recovered.json")
+    print(f"Recovered {record['previous_revision'] or 'the previous binary'} from {backup} after an interrupted upgrade to {record['revision']}. The project is still paused.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", nargs="?", default="plan", choices=("plan", "apply", "rollback"))
+    parser.add_argument("mode", nargs="?", default="plan", choices=("plan", "apply", "rollback", "recover"))
     parser.add_argument("--project", required=True)
     parser.add_argument("--port", type=int, required=True, help="loopback port of the dashboard unit")
     parser.add_argument("--bundle", help="absolute path of the trusted local bundle")
@@ -443,12 +558,14 @@ def main():
     os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     try:
         ix = Install(args)
-        if args.mode != "rollback":
+        if args.mode in ("plan", "apply"):
             upgrade(ix, args, args.mode == "apply")
         elif args.bundle or args.manifest or args.manifest_sha256 or args.revision:
-            refuse("rollback restores the recorded backup and takes no bundle")
-        else:
+            refuse(f"{args.mode} restores the recorded backup and takes no bundle")
+        elif args.mode == "rollback":
             rollback(ix)
+        else:
+            recover(ix)
     except Broken as e:
         print(f"mw-upgrade: {e}", file=sys.stderr)
         sys.exit(3)
