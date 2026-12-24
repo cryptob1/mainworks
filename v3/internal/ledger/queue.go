@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -26,6 +27,47 @@ const inFlight = ` AND r.body->>'stage' IN ('verifying','review','validation','a
  AND coalesce((r.body->>'retries')::int,0)<3
  AND coalesce((r.body->>'recoveries')::int,0)<3
  AND coalesce((r.body->>'conflicts')::int,0)<3`
+
+// stalledReview bounds a reviewer wait. Until then a review waiting for a
+// reviewer keeps its unchanged candidate, its lane and every descendant
+// bound to that candidate, so a wait that ends on the identical revision
+// repeats no check. Descendants never publish past it, see laneWriter. Then
+// the lane is freed and the descendants are requeued once, so unrelated
+// work cannot starve behind a stalled reviewer.
+const stalledReview = 10 * time.Minute
+
+// retainsWait reports whether a waiting review still holds its lane.
+func (s *Store) retainsWait(w Work, now time.Time) bool {
+	return s.lanes > 1 && w.Stage == "review" && w.Candidate != "" && w.Attention == "" && !w.Parked() &&
+		w.WaitingSince != nil && now.Sub(*w.WaitingSince) < stalledReview
+}
+
+func waitDetail(id int64) string {
+	return fmt.Sprintf("Predecessor work %d is still waiting for a reviewer. Requeued for verification on the new base; not a defect.", id)
+}
+
+// dropsDescendants is the one place that separates an actual candidate
+// loss from a temporary retained review wait. A loss, failure, conflict,
+// base change, isolation, attention hold or withdrawn slot requeues every
+// descendant. A reviewer wait does so only once it no longer holds its lane.
+func dropsDescendants(from string, r Result, w Work) bool {
+	switch from {
+	case "verifying", "review", "validation", "approved":
+	default:
+		// Deployment and live checks run after publication. A failure
+		// there does not change the commit already on main.
+		return false
+	}
+	switch r.Outcome {
+	case "failed", "conflict", "base-moved", "isolate", "attention", "slot":
+		return true
+	case "retry":
+		return from == "verifying" || w.Retries >= 3
+	case "waiting":
+		return !w.HoldReviewLane
+	}
+	return false
+}
 
 // Rehearsals, migration checks and live repairs must use actual main.
 const requiresMain = `(coalesce(body->>'rehearsal_base','')<>'' OR coalesce(body->>'resumed_from','')<>''
@@ -225,6 +267,7 @@ func (s *Store) requeueCandidate(ctx context.Context, tx pgx.Tx, d Work, detail 
 	}
 	d.Group, d.HoldReviewLane = "", false
 	d.Account, d.Machine, d.Harness, d.Model, d.Waiting = "", "", "", "", ""
+	d.WaitingSince = nil
 	d.Stage, d.Candidate, d.QueueAfter, d.QueueBase, d.Lane, d.Reason, d.Owner = "queued", "", 0, "", 0, detail, ""
 	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&d.Updated); err != nil {
 		return err

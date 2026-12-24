@@ -275,10 +275,23 @@ func TestReservedLaneLosesPredecessorReviewer(t *testing.T) {
 	if _, err = s.ClaimReserved(ctx, first, time.Minute, true); !errors.Is(err, ErrBusy) {
 		t.Fatal(err)
 	}
+	// A temporary wait keeps the dependent test on the exact candidate.
+	follower, err := s.Preview(ctx, ids[1])
+	must(err)
+	if follower.Stage != "verifying" || follower.QueueBase != cand || follower.Owner == "" {
+		t.Fatal("temporary reviewer wait discarded dependent test", follower.Stage)
+	}
+	stallReviewWait(t, s, ids[0])
+	first, err = s.Preview(ctx, ids[0])
+	must(err)
+	first.Waiting = "No reviewer available"
+	if _, err = s.ClaimReserved(ctx, first, time.Minute, true); !errors.Is(err, ErrBusy) {
+		t.Fatal(err)
+	}
 	if err = s.PrepareCandidates(ctx, []Assignment{b}, cand, sha(t, "late")); !errors.Is(err, ErrStale) {
 		t.Fatalf("a lost lease must let the worker continue, got %v", err)
 	}
-	follower, err := s.Preview(ctx, ids[1])
+	follower, err = s.Preview(ctx, ids[1])
 	must(err)
 	if follower.Stage != "queued" || follower.QueueBase != "" || follower.Owner != "" {
 		t.Fatal("dependent test still held", follower.Stage)
@@ -434,7 +447,7 @@ func TestFinishApprovedBeforeStartingMoreTests(t *testing.T) {
 }
 
 func TestOrderedBusyReview(t *testing.T) {
-	for _, outcome := range []string{"available", "timeout", "unavailable"} {
+	for _, outcome := range []string{"available", "unavailable", "stalled"} {
 		t.Run(outcome, func(t *testing.T) {
 			s, ids, must := laneStore(t, 2, 2)
 			ctx := t.Context()
@@ -468,13 +481,19 @@ func TestOrderedBusyReview(t *testing.T) {
 				must(s.Finish(ctx, follower, Result{Outcome: "passed", Base: parent, Candidate: sha(t, "next")}))
 				return
 			}
-			if outcome == "timeout" {
-				_, err = s.db.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{updated_at}',to_jsonb(clock_timestamp()-interval '65 seconds')) WHERE id=$1`, ids[0])
-				must(err)
-				wait("All eligible sessions busy")
-			} else {
+			if outcome == "unavailable" {
+				// Another recoverable reason keeps the same candidate.
 				wait("No eligible account with current credit and health information")
+				current, err = s.Preview(ctx, ids[1])
+				must(err)
+				if current.Stage != "verifying" || current.QueueBase != parent {
+					t.Fatal("temporary unavailable reviewer discarded running test", current.Stage)
+				}
+				must(s.Finish(ctx, follower, Result{Outcome: "passed", Base: parent, Candidate: sha(t, "next")}))
+				return
 			}
+			stallReviewWait(t, s, ids[0])
+			wait("All eligible sessions busy")
 			current, err = s.Preview(ctx, ids[1])
 			must(err)
 			if current.Stage != "queued" || current.QueueBase != "" || current.Failures != 0 {
@@ -667,7 +686,12 @@ func TestReviewReservationHandoff(t *testing.T) {
 	ctx := t.Context()
 	first := passVerify(t, s, ids[0], "m1")
 	second := passVerify(t, s, ids[1], first)
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
+		if i == 2 {
+			// Repeated releases count from the first wait, so a broken
+			// launcher cannot hold the lane past stalledReview.
+			stallReviewWait(t, s, ids[0])
+		}
 		w, err := s.Preview(ctx, ids[0])
 		must(err)
 		w.Account, w.Waiting = "independent", ""
@@ -676,11 +700,11 @@ func TestReviewReservationHandoff(t *testing.T) {
 		must(s.Finish(ctx, a, Result{Outcome: "waiting"}))
 		next, err := s.Preview(ctx, ids[1])
 		must(err)
-		if i == 0 && (next.Stage != "review" || next.Candidate != second || next.QueueBase != first) {
+		if i < 2 && (next.Stage != "review" || next.Candidate != second || next.QueueBase != first) {
 			t.Fatalf("reviewer handoff discarded unchanged follower: %s", next.Stage)
 		}
-		if i == 1 && (next.Stage != "queued" || next.Candidate != "") {
-			t.Fatal("repeated launch failure should release followers")
+		if i == 2 && (next.Stage != "queued" || next.Candidate != "") {
+			t.Fatal("stalled launch failures should release followers")
 		}
 	}
 }

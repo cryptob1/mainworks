@@ -107,7 +107,27 @@ Factory → Settings shows the configured maximum. While the effective size is l
 
 ## Failures and recovery
 
-If all eligible reviewers are busy, Mainworks preserves the running tests behind that review for one minute. The Coordinator continues looking for a free session. If the wait continues, the next poll frees the lane and requeues dependent work. An unavailable account releases the lane immediately.
+If no eligible reviewer can take a review in a project with two or more lanes, for example because every session is busy, no account has current credit or health information, or a launch was released before it started, the review keeps its unchanged candidate and its lane for up to ten minutes. The Coordinator keeps looking for a reviewer. Tests, reviews and validations bound to that exact candidate keep running and keep their results, so a wait that ends on the identical revision repeats no check. Those later candidates can be approved but never publish before the waiting change. Once the wait reaches ten minutes, counted from its first start across reasons and released launches, the next poll or release frees the lane and requeues the dependent work once, without a defect. A failure, conflict, base change, isolation, attention hold, lost slot or exhausted retry still requeues every dependent at once, and a parked or held review never keeps its lane.
+
+Tradeoff: a waiting review occupies its lane. With every lane busy, unrelated work can start up to ten minutes later, where it previously waited one minute for busy sessions and not at all for an unavailable account. In return the dependent chain runs each check once when the reviewer frees up. When the waiting change later fails, the dependent runs made during the wait are discarded, the same checks the earlier release would have repeated. `TestReviewWaitKeepsChainOnIdenticalRevision`, `TestReviewWaitRealFailureInvalidatesDescendants` and `TestStalledReviewWaitFreesLane` in `internal/ledger` check this on disposable PostgreSQL and log repeated checks, requeues and elapsed time with and without a failure: `go test ./internal/ledger -run 'ReviewWait' -v`.
+
+To measure it on a live ledger, compare a week before and after an upgrade for project `$1`:
+
+```sql
+-- Requeues by cause. "still waiting for a reviewer" is the stall escape,
+-- "Predecessor waiting for review" the earlier one-minute release.
+SELECT e.detail LIKE '%waiting for a reviewer%' OR e.detail LIKE 'Predecessor waiting for review%' AS reviewer_wait, count(*)
+FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+WHERE w.project=$1 AND e.action='requeued' AND e.at>now()-interval '7 days' GROUP BY 1;
+-- Repeated checks per delivered item and delivery time from creation to the passed live check.
+SELECT e.work_id,
+ count(*) FILTER (WHERE e.actor='Test Runner' AND e.stage='verifying' AND e.action IN ('assigned','recovered'))-1 AS repeated_checks,
+ max(e.at) FILTER (WHERE e.actor='Validator' AND e.action='passed' AND e.stage='live')-min(e.at) FILTER (WHERE e.action='created') AS delivery
+FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+WHERE w.project=$1 AND w.body->>'stage'='live' GROUP BY e.work_id;
+```
+
+Coordinator `waiting` events mark each wait start or reason change. The time from one to the next Code Reviewer `assigned` event on the same item shows how long reviews wait.
 
 After the merge, a deployment or live check failure keeps the release safeguards in place. Changes tested on the commit that reached main keep their results while that commit remains their base.
 

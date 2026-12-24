@@ -56,6 +56,10 @@ type Work struct {
 	Waiting          string   `json:"waiting,omitempty"`
 	Attention        string   `json:"attention,omitempty"`
 
+	// WaitingSince marks when the current reviewer wait began. It bounds how
+	// long a waiting review keeps its lane and descendants, see retainsWait.
+	WaitingSince *time.Time `json:"waiting_since,omitempty"`
+
 	// LeadPlan is the Lead's repair plan for parked Builder rework. The next
 	// Builder receives it beside the original failure. It stays private.
 	LeadPlan *LeadPlan `json:"lead_plan,omitempty"`
@@ -229,6 +233,10 @@ type Assignment struct {
 	principal       string
 	reservedStage   string
 	newBuilder      bool
+
+	// previousWaitingSince carries a reviewer wait across a reserved claim,
+	// so a release before launch keeps counting toward the stall bound.
+	previousWaitingSince *time.Time
 }
 type Evidence struct {
 	Revision    string            `json:"revision"`
@@ -507,20 +515,25 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 				return ErrBusy
 			}
 			if selected.Waiting != "" {
-				// A busy but healthy reviewer can free up while the next test
-				// runs. Keep that work for one minute, retrying reservation
-				// on each poll. Never renew the hold on repeated polls.
+				// A recoverable reviewer wait keeps the unchanged candidate,
+				// its lane and the work bound to it until stalledReview,
+				// retrying reservation on each poll. Repeated polls record
+				// nothing until the reason changes or the wait stalls.
 				var now time.Time
 				if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 					return err
 				}
-				if a.Waiting == selected.Waiting && (!a.HoldReviewLane || now.Sub(a.Updated) < time.Minute) {
+				started := a.Waiting != "" && a.WaitingSince != nil
+				if !started {
+					a.WaitingSince = &now
+				}
+				hold := s.retainsWait(a.Work, now)
+				if started && a.Waiting == selected.Waiting && a.HoldReviewLane == hold {
 					return ErrBusy
 				}
-				a.HoldReviewLane = s.lanes > 1 && a.Stage == "review" && a.Candidate != "" &&
-					a.Waiting == "" && selected.Waiting == SessionsBusy
-				if a.Stage == "review" && a.Candidate != "" && !a.HoldReviewLane {
-					if err := s.invalidateDescendants(ctx, tx, a.Work, a.Candidate, "Predecessor waiting for review. Requeued for verification on the new base; not a defect."); err != nil {
+				a.HoldReviewLane = hold
+				if a.Stage == "review" && a.Candidate != "" && !hold {
+					if err := s.invalidateDescendants(ctx, tx, a.Work, a.Candidate, waitDetail(a.ID)); err != nil {
 						return err
 					}
 				}
@@ -531,6 +544,9 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			}
 			a.previousFailures, a.previousRetries, a.previousRecoveries, a.previousConflicts = a.Failures, a.Retries, a.Recoveries, a.Conflicts
 			a.previouslyWaiting = a.Waiting != ""
+			if a.Waiting != "" {
+				a.previousWaitingSince = a.WaitingSince
+			}
 			a.reservedStage = a.Stage
 			a.Machine = selected.Machine
 			a.Account = selected.Account
@@ -561,6 +577,7 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			}
 		}
 		a.Waiting, a.HoldReviewLane = "", false
+		a.WaitingSince = nil
 		if selected == nil {
 			a.Machine = ""
 			a.Harness, a.Model = "", ""
@@ -792,9 +809,14 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			w.Failures, w.Retries, w.Recoveries, w.Conflicts = a.previousFailures, a.previousRetries, a.previousRecoveries, a.previousConflicts
 			w.Reason = a.Reason
 			// A reviewer can lose eligibility between reservation and launch.
-			// Keep the unchanged candidate for one handoff. A second release
-			// must free the lane so a broken launcher cannot block the queue.
-			w.HoldReviewLane = s.lanes > 1 && w.Stage == "review" && w.Candidate != "" && !a.previouslyWaiting && !w.Parked()
+			// The wait keeps counting from its first start, so repeated
+			// releases from a broken launcher free the lane at stalledReview.
+			w.WaitingSince = a.previousWaitingSince
+			if w.WaitingSince == nil {
+				since := w.Updated
+				w.WaitingSince = &since
+			}
+			w.HoldReviewLane = s.retainsWait(w, w.Updated)
 			r.Detail = "Reservation released before launch"
 		case "checked":
 			if !checking || actor != "Test Runner" {
@@ -1025,12 +1047,13 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		// and reservations released, never charged as a defect. The rebuilt
 		// candidates are rechecked from verification. It runs after this
 		// outcome is recorded so the event log keeps the causal order.
-		lostCandidate := r.Outcome == "slot" || (r.Outcome == "retry" && (from == "verifying" || w.Retries >= 3))
-		// Deployment and live checks run after publication. A failure
-		// there does not change the commit already on main.
-		preMerge := from == "verifying" || from == "review" || from == "validation" || from == "approved"
-		if preMerge && (r.Outcome == "failed" || r.Outcome == "conflict" || lostCandidate || r.Outcome == "base-moved" || r.Outcome == "isolate" || r.Outcome == "attention" || (r.Outcome == "waiting" && !w.HoldReviewLane)) {
-			if err = s.invalidateDescendants(ctx, tx, w, discarded, fmt.Sprintf("Expected predecessor work %d did not land. Requeued for verification on the new base; not a defect.", w.ID)); err != nil {
+		// See dropsDescendants for what counts as a lost candidate.
+		if dropsDescendants(from, r, w) {
+			detail := fmt.Sprintf("Expected predecessor work %d did not land. Requeued for verification on the new base; not a defect.", w.ID)
+			if r.Outcome == "waiting" {
+				detail = waitDetail(w.ID)
+			}
+			if err = s.invalidateDescendants(ctx, tx, w, discarded, detail); err != nil {
 				return err
 			}
 		}

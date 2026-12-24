@@ -49,9 +49,11 @@ tests/a.test.ts}"`)
 
 func nestedFixture(t *testing.T) string {
 	t.Helper()
-	base := nestedBase(t, `{"suites":["^tests/nested\\.test\\.ts$"],"checks":[]}`)
+	nestedBase(t, `{"suites":["^tests/nested\\.test\\.ts$"],"checks":[]}`)
+	// The nested fixture is already tracked on the base, so the gate's
+	// newly-added-test rule never selects it for an unrelated candidate.
 	write(t, "tests/nested.test.ts", "echo \"bwrap worker\" >> actual\n")
-	return base
+	return commit(t)
 }
 
 func expectNested(t *testing.T, err error, want string) {

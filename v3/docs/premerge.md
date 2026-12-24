@@ -17,6 +17,20 @@ To see where these checks fit among unit, integration and end-to-end responsibil
 
 For large selections, set `MAINWORKS_GATE_FAIL_FAST=1` in the isolated test environment. When a file fails or times out, the bounded Node runner lets active files finish and reports how many files never started. The run fails. The next attempt must pass the entire selection. By default the runner continues through all files.
 
+### When the change touches selection logic
+
+The selection command comes from `mainworks.json` on `MW_BASE`, but the script it names lives in the candidate. A candidate that edits it could choose its own coverage. So `mw-gate` never runs the candidate selector, and runs every committed file matching the base pattern, when a changed path is:
+
+- a file the base selection command names, such as `scripts/ci-tests.mjs`,
+- any other file in the directory of such a file, such as anything under `scripts/`,
+- a dependency manifest: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` or `tsconfig.json`.
+
+The report then shows `SELECT test · trusted full selection: …` with the path. Other changes keep normal affected selection. A newly added test that matches the pattern always runs beside the selector's answer, and a removed test can never be listed. The answer must still be one `affected: ` or `full: ` line followed by distinct committed test paths, at most 1 MiB. Missing, empty, malformed, repeated, removed, untracked, non-test or oversized output returns 75 and runs no check.
+
+Limits: imports from outside the named directory, and installed modules not described by the manifests, are not detected, so keep the selector's own code in its directory. This changes only `mw-gate`. It does not change `mainworks.json`, the live V2 adapter, the wrappers, nested-worker routing or any other policy.
+
+To deploy, rebuild from `v3/` with `go build -o bin/mw-gate ./cmd/mw-gate`, run `go test ./cmd/mw-gate -run 'TestSelectorTrust|TestSelectorOutputRefused|TestRequiredCoverage|TestNoFalsePass|TestGateNeedsNestedHost'`, and once current work finishes replace the binary at the operator-controlled path the `TestRunner` command names, directly or through `scripts/mw-gate-isolated` or `scripts/mw-gate-nested`. The configured command is unchanged, so the ledger identity is too. Rollback is restoring the previous binary.
+
 ## Required suites for a journey
 
 A test planner can select only the suite a patch edits. It can then leave out sibling suites that the same user journey needs. The operator closes that gap with `TestFlows` in the project file. Each flow names the suite IDs its journey requires. `Paths` lists optional repository file or directory prefixes. A flow without `Paths` applies to every candidate.

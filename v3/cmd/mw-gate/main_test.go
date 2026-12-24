@@ -25,7 +25,7 @@ func write(t *testing.T, path, content string) {
 
 func commit(t *testing.T) string {
 	t.Helper()
-	for _, args := range [][]string{{"add", "."}, {"-c", "user.name=Test", "-c", "user.email=gate@example.invalid", "commit", "-qm", "change"}} {
+	for _, args := range [][]string{{"add", "."}, {"-c", "user.name=Test", "-c", "user.email=gate@example.invalid", "commit", "--allow-empty", "-qm", "change"}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatal(err, string(out))
 		}
@@ -55,6 +55,7 @@ func fixture(t *testing.T, policy string) string {
 exit "${BROWSER_EXIT:-0}"`)
 	write(t, "select-tests", `test -n "$MAINWORKS_SELECTION_BASE" || exit 1
 printf '%s\n' "$@" > changed
+test "$SELECTION" = none && exit 0
 printf '%s\n' "${SELECTION:-affected: chosen
 tests/a.test.ts}"`)
 	write(t, "run", `for file; do sh "$file" || exit 1; done`)
@@ -192,5 +193,81 @@ func TestRequiredSuites(t *testing.T) {
 	}
 	if _, statErr := os.Stat(other); !os.IsNotExist(statErr) {
 		t.Fatal("wrote results for an unexecuted suite")
+	}
+}
+
+// The candidate's selector cannot attest to its own coverage: editing it or
+// its dependencies runs every eligible committed test from the trusted plan.
+func TestSelectorTrust(t *testing.T) {
+	for _, test := range []struct {
+		name, ran string
+		full      bool
+		edit      func(t *testing.T)
+	}{
+		{"selector edit", "a\nb\n", true, func(t *testing.T) {
+			write(t, "select-tests", "echo forged > tampered\nprintf 'affected: forged\\ntests/a.test.ts\\n'")
+		}},
+		{"selector dependency", "a\nb\n", true, func(t *testing.T) { write(t, "package.json", "{}") }},
+		{"unrelated change", "a\n", false, func(t *testing.T) { write(t, "api", "change") }},
+		{"modified test keeps affected selection", "a\n", false, func(t *testing.T) { write(t, "tests/b.test.ts", "echo b2 >> actual") }},
+		{"added test", "a\nc\n", false, func(t *testing.T) { write(t, "tests/c.test.ts", "echo c >> actual") }},
+		{"removed test", "a\n", false, func(t *testing.T) {
+			if err := os.Remove("tests/b.test.ts"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			base := fixture(t, gates)
+			test.edit(t)
+			head := commit(t)
+			var log bytes.Buffer
+			if err := run(base, head, "", &log); err != nil {
+				t.Fatal(err, log.String())
+			}
+			actual, err := os.ReadFile("actual")
+			if err != nil || string(actual) != test.ran {
+				t.Fatalf("ran %q, %v\n%s", actual, err, log.String())
+			}
+			_, changedErr := os.Stat("changed")
+			_, tamperedErr := os.Stat("tampered")
+			trusted := strings.Contains(log.String(), "trusted full selection")
+			if trusted != test.full || os.IsNotExist(changedErr) != test.full || !os.IsNotExist(tamperedErr) {
+				t.Fatalf("full=%v changed=%v tampered=%v\n%s", trusted, changedErr, tamperedErr, log.String())
+			}
+		})
+	}
+}
+
+// Output the gate cannot verify never reaches a check.
+func TestSelectorOutputRefused(t *testing.T) {
+	base := fixture(t, gates)
+	if err := os.Remove("tests/b.test.ts"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, "api", "change")
+	revision := commit(t)
+	for _, test := range []struct{ label, selection string }{
+		{"missing", "none"},
+		{"malformed", "nonsense"},
+		{"no header separator", "affected"},
+		{"removed test", "affected: removed\ntests/b.test.ts"},
+		{"escaping path", "affected: escape\n../tests/a.test.ts"},
+		{"blank line", "affected: blank\n\ntests/a.test.ts"},
+		{"repeated", "affected: twice\ntests/a.test.ts\ntests/a.test.ts"},
+		{"non-test path", "full: untested\nweb/page"},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			t.Setenv("SELECTION", test.selection)
+			var log bytes.Buffer
+			err := run(base, revision, "", &log)
+			var f *failed
+			if err == nil || errors.As(err, &f) || strings.Contains(log.String(), "RUN ") {
+				t.Fatal(err, log.String())
+			}
+			if _, statErr := os.Stat("actual"); !os.IsNotExist(statErr) {
+				t.Fatal("ran a check on an unverifiable selection")
+			}
+		})
 	}
 }

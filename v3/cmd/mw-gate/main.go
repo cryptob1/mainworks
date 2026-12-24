@@ -185,6 +185,53 @@ func plan(base, proofs string, required, paths []string, log io.Writer) ([]check
 	return selected, nested, nil
 }
 
+// selectorManifests are dependency declarations every Node selector loads.
+var selectorManifests = map[string]bool{
+	"package.json": true, "package-lock.json": true, "npm-shrinkwrap.json": true,
+	".npmrc": true, "tsconfig.json": true,
+}
+
+// selectorChange names the first changed path that belongs to the selection
+// logic: a file the trusted base command names, anything in a named file's
+// directory, or a dependency manifest. The command comes from the base
+// policy, so the candidate cannot narrow this list.
+func selectorChange(s selection, paths []string) string {
+	for _, path := range paths {
+		if selectorManifests[path] {
+			return fmt.Sprintf("selector dependency %q changed", path)
+		}
+		for _, token := range strings.Fields(s.Command) {
+			token = strings.TrimPrefix(token, "./")
+			dir := ""
+			if i := strings.LastIndex(token, "/"); i > 0 {
+				dir = token[:i+1]
+			}
+			if path == token || dir != "" && strings.HasPrefix(path, dir) {
+				return fmt.Sprintf("selector input %q changed", path)
+			}
+		}
+	}
+	return ""
+}
+
+// maxSelection bounds the selector's answer; larger output is refused.
+const maxSelection = 1 << 20
+
+// capped keeps at most maxSelection bytes and records any overflow.
+type capped struct {
+	data []byte
+	over bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if c.over || len(c.data)+len(p) > maxSelection {
+		c.over = true
+		return len(p), nil
+	}
+	c.data = append(c.data, p...)
+	return len(p), nil
+}
+
 func selectTests(s selection, base, revision string, paths []string) ([]string, error) {
 	pattern, err := regexp.Compile(s.Pattern)
 	if err != nil || s.Pattern == "" {
@@ -193,20 +240,6 @@ func selectTests(s selection, base, revision string, paths []string) ([]string, 
 	cmd, err := command(s.Command, paths)
 	if err != nil {
 		return nil, err
-	}
-	cmd.Env = append(os.Environ(), "MAINWORKS_SELECTION_BASE="+base)
-	output, err := cmd.Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return nil, fmt.Errorf("selector failed: %w: %.2048s", err, exit.Stderr)
-		}
-		return nil, fmt.Errorf("selector failed: %w", err)
-	}
-	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
-	mode, _, ok := strings.Cut(lines[0], ": ")
-	if !ok || mode != "affected" && mode != "full" {
-		return nil, errors.New("expected affected or full selection")
 	}
 	tree, err := git("ls-tree", "-r", "--name-only", "-z", revision)
 	if err != nil {
@@ -223,6 +256,26 @@ func selectTests(s selection, base, revision string, paths []string) ([]string, 
 	if len(all) == 0 {
 		return nil, errors.New("no committed tests match selection pattern")
 	}
+	// Selection logic and its dependencies are code. When the candidate
+	// changes them, its answer cannot attest to its own coverage, so the
+	// gate runs every eligible committed test without consulting it.
+	if selectorChange(s, paths) != "" {
+		return all, nil
+	}
+	cmd.Env = append(os.Environ(), "MAINWORKS_SELECTION_BASE="+base)
+	output, stderr := &capped{}, &tail{}
+	cmd.Stdout, cmd.Stderr = output, stderr
+	if err = cmd.Run(); err != nil {
+		return nil, fmt.Errorf("selector failed: %w: %.2048s", err, stderr.data)
+	}
+	if output.over {
+		return nil, fmt.Errorf("selector output exceeds %d bytes", maxSelection)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(output.data), "\n"), "\n")
+	mode, _, ok := strings.Cut(lines[0], ": ")
+	if !ok || mode != "affected" && mode != "full" {
+		return nil, errors.New("expected affected or full selection")
+	}
 	for _, file := range lines[1:] {
 		if !tracked[file] {
 			return nil, fmt.Errorf("invalid or repeated selected test %q", file)
@@ -234,7 +287,20 @@ func selectTests(s selection, base, revision string, paths []string) ([]string, 
 	if mode == "full" || len(lines) == 1 {
 		return all, nil
 	}
-	return lines[1:], nil
+	// Newly tracked eligible tests always run beside the selector's
+	// answer, so an old selector cannot leave a new test out.
+	added, err := git("diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", base, revision, "--")
+	if err != nil {
+		return nil, err
+	}
+	selected := lines[1:]
+	for _, file := range strings.Split(added, "\x00") {
+		if tracked[file] {
+			selected = append(selected, file)
+			delete(tracked, file)
+		}
+	}
+	return selected, nil
 }
 
 func run(base, revision, proofs string, log io.Writer) error {
@@ -316,6 +382,9 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 	for i, c := range checks {
 		if c.Selection == nil {
 			continue
+		}
+		if reason := selectorChange(*c.Selection, paths); reason != "" {
+			fmt.Fprintf(log, "SELECT %s · trusted full selection: %s\n", c.Check, reason)
 		}
 		if files[i], err = selectTests(*c.Selection, base, revision, paths); err != nil {
 			return fmt.Errorf("%s: %w", c.Check, err)
