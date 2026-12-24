@@ -1,0 +1,16 @@
+#herdr-live{margin-bottom:28px}
+#herdr-live[hidden],#herdr-live [hidden]{display:none}
+#herdr-live .herdr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin-top:12px;align-items:start}
+#herdr-live .herdr-card{min-width:0;padding:16px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+#herdr-live .herdr-card>span{margin-left:12px;color:var(--muted);font:13px var(--mono)}
+#herdr-live button{margin:8px 6px 0 0;padding:8px 10px}
+#herdr-live .herdr-card>button:first-of-type{display:block}
+#herdr-live .herdr-card>button[hidden]{display:none}
+#herdr-live pre{background:#09141c;color:#dce9ea;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:20rem;font:13px/1.5 var(--mono);margin-top:10px}
+#herdr-live dialog{box-sizing:border-box;position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;border:0;padding:16px;background:#09141c;color:#dce9ea}
+#herdr-live dialog[open]{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+#herdr-live dialog pre{flex:1;width:100%;box-sizing:border-box;max-height:none;min-height:0}
+#herdr-live form{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:baseline}
+#herdr-live input{min-width:0;flex:1 1 12rem;padding:10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink)}
+#herdr-live p{font-size:14px;margin-top:8px}
+#herdr-live p:empty{display:none}

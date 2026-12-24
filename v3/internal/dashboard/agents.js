@@ -14,6 +14,12 @@
    .catch(()=>null)
  }
  function mount(){
+  if(document.getElementById('agents')){
+   const css=el('link'),script=el('script')
+   css.rel='stylesheet';css.href='/herdr.css'
+   script.src='/herdr.js'
+   document.head.append(css,script)
+  }
   const brand=document.querySelector('header .brand'),help=document.querySelector('header .help-link')
   if(!brand||!help||document.getElementById('project-name'))return
   const name=el('span','','project-name')

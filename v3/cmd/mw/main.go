@@ -408,6 +408,7 @@ func run(args []string) error {
 		})
 		// Build and Review switches: POST only on the private operator listener.
 		registerRoleSwitch(m, args[0] == "operator", s, project)
+		registerHerdr(m, os.Getenv("MW_HERDR_CONFIG"), s.BoundRepo(), args[0] == "operator")
 		// Settings tab: effective delivery limits from the trusted project file,
 		// with the adapted batch size read from the ledger per request.
 		dashboard.RegisterLiveSettings(m, func(ctx context.Context) dashboard.Settings {
