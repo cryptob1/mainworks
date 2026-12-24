@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -1117,10 +1119,9 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			// Fixed wording and a validated count reach the dashboard. The CLI
 			// audit trail keeps its raw output; the additive tests and private_qa
 			// fields only appear on shared dashboard views.
-			if shared {
-				e.Summary = diagnose.Sentence(e.Actor, e.Action, e.Stage, e.Detail)
-				e.Detail = ""
-			}
+			// Shared views derive the summary and drop the detail after the
+			// read transaction ends, see summarize. The raw detail never
+			// leaves this function.
 			if shared && !s.ShareQA {
 				e.PrivateQA = len(e.QARecord.Files) > 0 || e.QARecord.Verdict != "" || e.QARecord.Reason != "" || e.Interactive != nil
 				e.QARecord = QARecord{}
@@ -1148,7 +1149,81 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		}
 		return rows.Err()
 	})
+	if shared {
+		// Always runs, even on error, so no raw detail can leave a shared read.
+		summarize(state.Events, min(summaryWorkers, runtime.NumCPU()))
+	}
 	return state, tag, err
+}
+
+// summaryWorkers bounds the goroutines one shared snapshot uses to derive
+// public failure summaries. Large histories hold thousands of failed and
+// retried attempts with megabytes of runner output, and diagnose.Sentence
+// over all of them serially outlasted the dashboard read timeout.
+const summaryWorkers = 6
+
+// summarize sets the fixed public sentence on every failed or retried event
+// and clears every detail, exactly as a serial diagnose.Sentence per event
+// would. It runs outside the read transaction. Identical inputs are
+// diagnosed once, and distinct ones are spread over at most workers
+// goroutines. Event order never changes and nothing is cached across calls.
+func summarize(events []Event, workers int) {
+	type key struct{ actor, action, stage, detail string }
+	index := map[key]int{}
+	var jobs []key
+	owners := make([]int, len(events))
+	for i := range events {
+		e := &events[i]
+		owners[i] = -1
+		if e.Action != "failed" && e.Action != "retry" {
+			// Sentence returns nothing for other actions.
+			e.Summary = ""
+			continue
+		}
+		k := key{e.Actor, e.Action, e.Stage, e.Detail}
+		j, ok := index[k]
+		if !ok {
+			j = len(jobs)
+			index[k] = j
+			jobs = append(jobs, k)
+		}
+		owners[i] = j
+	}
+	results := make([]string, len(jobs))
+	workers = min(workers, len(jobs))
+	if workers <= 1 {
+		for j, k := range jobs {
+			results[j] = diagnose.Sentence(k.actor, k.action, k.stage, k.detail)
+		}
+	} else {
+		var mu sync.Mutex
+		next := 0
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					mu.Lock()
+					j := next
+					next++
+					mu.Unlock()
+					if j >= len(jobs) {
+						return
+					}
+					k := jobs[j]
+					results[j] = diagnose.Sentence(k.actor, k.action, k.stage, k.detail)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	for i := range events {
+		if owners[i] >= 0 {
+			events[i].Summary = results[owners[i]]
+		}
+		events[i].Detail = ""
+	}
 }
 
 // QAPath only resolves files attached to a completed attempt in this project.

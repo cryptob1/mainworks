@@ -67,6 +67,12 @@ Benchmark runs, such as the [hard math benchmark](benchmark.md), use a separate 
 
 Performance counts work items, not suites. Suite time lives in each Test Runner and Validator result. With `TestFlows` the Test Runner records every required suite it executed with its cases, reported seconds, suite digest and runner identity, plus the time of the whole command. With `ReuseSuites` the Validator result lists the suites it executed apart from the suites it reused, and each reuse names the Test Runner event it came from. The private log shows the same lines, such as `Suite qa-wrapper reused from Test Runner event 812` and `Validator command 21.400s`. Compare the Validator command time for the same candidate before and after enabling reuse. See [Reusing Test Runner suites in validation](premerge.md#reusing-test-runner-suites-in-validation).
 
+## Large histories
+
+Every range reads the full shared `/api/state`. Each failed or retried attempt there carries a fixed public sentence derived from its private runner output, which is then dropped. On long histories (thousands of failures and retries with megabytes of output) deriving those sentences one by one took longer than the dashboard's state read timeout, and every range stayed blank.
+
+The ledger now derives them after the read transaction closes, diagnosing identical outputs once and spreading the rest over at most six workers per snapshot, bounded by the host's CPUs. The sentences, event order, evidence, privacy rules and ETag are unchanged, each request reads fresh data, and no private output is cached. The CLI and `mw state` keep the full audit trail. `go test ./internal/ledger -run Summarize` checks parity with the serial wording and that no raw detail reaches shared events.
+
 ## Verification
 
 `go test ./internal/dashboard -run Performance` checks the configuration and endpoint. With Playwright installed, `MW_URL=http://127.0.0.1:PORT node tests/metrics.cjs` serves synthetic history and checks windows, duplicates, benchmark separation, retry causes, operator holds, drill-down links, the empty state, both themes and desktop and mobile widths.
