@@ -46,6 +46,9 @@ func run(args []string) error {
 			return usage
 		}
 		return runner.NewMirror(args[1], args[2])
+	case "promote-relay":
+		// Relay-side production decision signer. No project, database or network.
+		return promoteRelay(os.Stdin, os.Stdout, args[1:])
 	case "guide-apply":
 		// Packaged consumer for an approved guide proposal. Copies the
 		// operator's private digest-named draft over AGENTS.md in the
@@ -209,6 +212,9 @@ func run(args []string) error {
 		// Private interactive Lead. It starts no loop and creates work only from
 		// an explicit goal, through the same path as mw goal.
 		return leadCommand(ctx, s, p, args[1:], os.Stdin, os.Stdout)
+	case "promote":
+		// Coordinator-owned production promotion. See docs/promotion.md.
+		return promoteCommand(ctx, s, p, os.Stdin, os.Stdout, args[1:])
 	case "release-drift":
 		return releaseDrift(ctx, s, os.Stdout, args[1:])
 	case "flow-audit":

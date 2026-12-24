@@ -285,6 +285,9 @@ Known mappings from a read-only audit, to be confirmed by each operator:
 
 OHuck is handled by its own operator and is outside this rollout.
 
+Promotion of an exact staging-Live revision to production is a separate,
+Coordinator-owned step. See [Promote a staging-Live revision to production](promotion.md).
+
 ## Upgrade a paused legacy installation
 
 A transfer directory with a regular `./mw` and `./dashboard.env` run by the
