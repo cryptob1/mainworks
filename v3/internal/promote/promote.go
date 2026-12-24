@@ -47,6 +47,7 @@ const (
 
 var (
 	ErrDisabled     = errors.New("production promotion is disabled: the operator sets Enabled only after the owner approves this installation")
+	ErrNoRelays     = errors.New("no relay is enrolled: enroll an owner-authorized relay before approving, baselining or promoting (docs/promotion.md)")
 	ErrInconclusive = errors.New("production outcome is inconclusive")
 	ErrFailed       = errors.New("production promotion failed")
 	ErrNotDeployed  = errors.New("production deployment did not take effect")
@@ -156,6 +157,9 @@ func blocking(p ledger.Promotion) bool {
 // Approve authenticates one relayed owner decision and records it bound to
 // this project, target and exact revision.
 func (r *Runner) Approve(ctx context.Context, data []byte, now time.Time) (Decision, error) {
+	if len(r.Config.Relays) == 0 {
+		return Decision{}, ErrNoRelays
+	}
 	d, err := Authenticate(r.Config, data, now)
 	if err != nil {
 		return Decision{}, err
@@ -227,6 +231,9 @@ func plan(st *ledger.ProductionState, c Config, rev string, descends func(string
 
 // Run promotes rev, or resumes its existing record with the same revision.
 func (r *Runner) Run(ctx context.Context, rev string) error {
+	if len(r.Config.Relays) == 0 {
+		return ErrNoRelays
+	}
 	if !r.Config.Enabled {
 		return ErrDisabled
 	}
@@ -409,6 +416,9 @@ func (r *Runner) note(ctx context.Context, rev, action, detail string) error {
 // an empty MW_LEDGER_LIVE. The revision need not have passed staging, so a
 // legacy production revision can be bound. Staging is never consulted.
 func (r *Runner) Baseline(ctx context.Context, rev string) error {
+	if len(r.Config.Relays) == 0 {
+		return ErrNoRelays
+	}
 	if !Revision.MatchString(rev) {
 		return errors.New("expected one exact full revision")
 	}
@@ -461,16 +471,17 @@ func (r *Runner) Baseline(ctx context.Context, rev string) error {
 
 // Status is the production record of one target.
 type Status struct {
-	Enabled    bool                       `json:"enabled"`
-	Target     string                     `json:"target"`
-	Verified   string                     `json:"verified_production"`
-	Promotions []ledger.Promotion         `json:"promotions"`
-	Approvals  []ledger.PromotionApproval `json:"approvals"`
-	Events     []ledger.PromotionEvent    `json:"events"`
+	Enabled        bool                       `json:"enabled"`
+	EnrolledRelays int                        `json:"enrolled_relays"`
+	Target         string                     `json:"target"`
+	Verified       string                     `json:"verified_production"`
+	Promotions     []ledger.Promotion         `json:"promotions"`
+	Approvals      []ledger.PromotionApproval `json:"approvals"`
+	Events         []ledger.PromotionEvent    `json:"events"`
 }
 
 func (r *Runner) Status(ctx context.Context) (Status, error) {
-	out := Status{Enabled: r.Config.Enabled, Target: r.Config.Target}
+	out := Status{Enabled: r.Config.Enabled, EnrolledRelays: len(r.Config.Relays), Target: r.Config.Target}
 	err := r.tx(ctx, "", func(st *ledger.ProductionState) error {
 		out.Verified = verified(st)
 		out.Promotions, out.Approvals, out.Events = st.Promotions, st.Approvals, st.Events

@@ -562,3 +562,144 @@ func TestInterruptedDeploymentIsObservedNotRedeployed(t *testing.T) {
 		t.Fatal("an interrupted deployment was redeployed")
 	}
 }
+
+func TestDisabledConfigAllowsZeroRelaysAndReportsStatus(t *testing.T) {
+	f := newFixture(t)
+	c := f.r.Config
+	c.Enabled = false
+	c.Relays = map[string]RelayKey{}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("disabled config with zero relays should validate: %v", err)
+	}
+	rawCfg, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "promotion.json")
+	if err := os.WriteFile(cfgPath, rawCfg, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfig rejected disabled zero-relay file: %v", err)
+	}
+	if loaded.Enabled || len(loaded.Relays) != 0 {
+		t.Fatalf("unexpected loaded config: %+v", loaded)
+	}
+
+	enabledNoRelays := c
+	enabledNoRelays.Enabled = true
+	if enabledNoRelays.Validate() == nil {
+		t.Fatal("accepted Enabled:true with zero relays")
+	}
+
+	badFingerprint := c
+	pinned := f.r.Config.Relays["claude-b"]
+	pinned.Fingerprint = strings.Repeat("0", 64)
+	badFingerprint.Relays = map[string]RelayKey{"claude-b": pinned}
+	if badFingerprint.Validate() == nil {
+		t.Fatal("accepted disabled config with mismatched relay fingerprint")
+	}
+
+	noOwners := c
+	noOwners.Owners = nil
+	if noOwners.Validate() == nil {
+		t.Fatal("accepted disabled config with no owners")
+	}
+	noDeploy := c
+	noDeploy.Deploy = ""
+	if noDeploy.Validate() == nil {
+		t.Fatal("accepted disabled config with missing Deploy adapter")
+	}
+
+	f.r.Config = c
+	st, err := f.r.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Enabled || st.EnrolledRelays != 0 || st.Target != "production" {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+	out, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out, []byte(`"enabled":false`)) || !bytes.Contains(out, []byte(`"enrolled_relays":0`)) {
+		t.Fatalf("status JSON did not explicitly report disabled and zero enrolled relays: %s", out)
+	}
+	if len(f.lines("deploy.log")) != 0 || len(f.lines("observe.log")) != 0 || len(f.lines("rollback.log")) != 0 {
+		t.Fatal("status executed a production adapter")
+	}
+}
+
+func TestZeroRelaysRefusesMutatingCommandsEvenWithPreviousDecisions(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	f.approve("baseline", rev0)
+	eventsBefore := len(f.led.events)
+	f.r.Config.Enabled = false
+	f.r.Config.Relays = map[string]RelayKey{}
+	if _, err := f.r.Approve(ctx, f.seal("promote", rev1, nil), time.Now()); !errors.Is(err, ErrNoRelays) {
+		t.Fatalf("Approve without enrolled relay: got %v, want %v", err, ErrNoRelays)
+	}
+	if err := f.r.Baseline(ctx, rev0); !errors.Is(err, ErrNoRelays) {
+		t.Fatalf("Baseline without enrolled relay: got %v, want %v", err, ErrNoRelays)
+	}
+	if err := f.r.Run(ctx, rev1); !errors.Is(err, ErrNoRelays) {
+		t.Fatalf("Run (disabled) without enrolled relay: got %v, want %v", err, ErrNoRelays)
+	}
+	if len(f.lines("deploy.log")) != 0 || len(f.lines("observe.log")) != 0 || len(f.lines("rollback.log")) != 0 || len(f.led.promotions) != 0 || len(f.led.events) != eventsBefore {
+		t.Fatal("mutating command without enrolled relay reached an adapter or mutated the ledger")
+	}
+
+	f2 := newFixture(t)
+	f2.bind()
+	f2.approve("promote", rev1)
+	obsBefore, evBefore := len(f2.lines("observe.log")), len(f2.led.events)
+	f2.r.Config.Relays = map[string]RelayKey{}
+	if err := f2.r.Run(ctx, rev1); !errors.Is(err, ErrNoRelays) {
+		t.Fatalf("Run (enabled) without enrolled relay: got %v, want %v", err, ErrNoRelays)
+	}
+	if len(f2.lines("deploy.log")) != 0 || len(f2.lines("observe.log")) != obsBefore || len(f2.lines("rollback.log")) != 0 || len(f2.led.events) != evBefore {
+		t.Fatal("Run without enrolled relay reached an adapter or mutated the ledger")
+	}
+	if f2.led.approvals[len(f2.led.approvals)-1].Used {
+		t.Fatal("Run without enrolled relay consumed the owner decision")
+	}
+}
+
+func TestDisabledBaselineOnboardingWorksWithEnrolledRelay(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	pubHex := f.r.Config.Relays["claude-b"].PublicKey
+	f.r.Config.Enabled = false
+	if err := f.r.Config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	f.approve("baseline", rev0)
+	if err := f.r.Baseline(ctx, rev0); err != nil {
+		t.Fatalf("approved read-only baseline onboarding failed while disabled: %v", err)
+	}
+	if obs := f.lines("observe.log"); len(obs) != 1 || obs[0] != rev0+"|" {
+		t.Fatalf("baseline was not a read-only observation with empty MW_LEDGER_LIVE: %q", obs)
+	}
+	if len(f.lines("deploy.log")) != 0 || len(f.lines("rollback.log")) != 0 {
+		t.Fatal("baseline onboarding ran deploy or rollback")
+	}
+	st, err := f.r.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Enabled || st.EnrolledRelays != 1 || st.Verified != rev0 {
+		t.Fatalf("unexpected status after baseline onboarding: %+v", st)
+	}
+	out, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte(pubHex)) {
+		t.Fatal("status JSON exposed relay public key")
+	}
+	f.approve("promote", rev1)
+	f.run(rev1, ErrDisabled, "")
+}

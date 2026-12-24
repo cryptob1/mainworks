@@ -114,8 +114,11 @@ func (c Config) Validate() error {
 	if !filepath.IsAbs(c.Repo) {
 		return errors.New("Repo must be the project's absolute bare repository")
 	}
-	if len(c.Owners) == 0 || len(c.Relays) == 0 {
-		return errors.New("name at least one owner and one enrolled relay; enroll a relay only after the owner authorizes it (docs/promotion.md)")
+	if len(c.Owners) == 0 {
+		return errors.New("name at least one owner (docs/promotion.md)")
+	}
+	if c.Enabled && len(c.Relays) == 0 {
+		return errors.New("cannot enable production promotion without an enrolled relay; enroll a relay only after the owner authorizes it (docs/promotion.md)")
 	}
 	for i, owner := range c.Owners {
 		if !label.MatchString(owner) || slices.Contains(c.Owners[:i], owner) {
@@ -257,6 +260,9 @@ func SignFile(path string, decision []byte) ([]byte, error) {
 // and scope, naming one exact revision within the accepted time window.
 // Anything else, including a key carried by the request, is untrusted.
 func Authenticate(c Config, data []byte, now time.Time) (Decision, error) {
+	if len(c.Relays) == 0 {
+		return Decision{}, ErrNoRelays
+	}
 	var e Envelope
 	if len(data) > maxDecision || strict(data, &e) != nil || len(e.Decision) == 0 {
 		return Decision{}, errors.New(`expected {"decision":{...},"signature":"BASE64"} from an authorized relay`)

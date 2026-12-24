@@ -16,6 +16,25 @@ outside every checkout (regular file, not writable by group or others). It is
 not project policy, so it never changes the project binding or any gate. The
 file holds no secret: it pins each relay's public verification key.
 
+Before any relay is enrolled, install the file disabled with an empty `Relays`
+map (never use a dummy key):
+
+```json
+{"Enabled": false, "Project": "example", "Repo": "/srv/example/repo.git", "Target": "production",
+ "Owners": ["owner"],
+ "Relays": {},
+ "Deploy": "exec /srv/example/production/deploy",
+ "Observe": "exec /srv/example/production/observe",
+ "Rollback": "exec /srv/example/production/rollback-production",
+ "Seconds": 2100}
+```
+
+With this disabled configuration, `mw promote status` explicitly reports
+`"enabled": false` and `"enrolled_relays": 0` without running any adapter or
+exposing keys, while `approve`, `baseline` and `run` are refused before any
+adapter. Once the owner authorizes a relay and its fingerprint is confirmed
+out of band, pin it under `Relays`:
+
 ```json
 {"Enabled": false, "Project": "example", "Repo": "/srv/example/repo.git", "Target": "production",
  "Owners": ["owner"],
@@ -35,9 +54,12 @@ file holds no secret: it pins each relay's public verification key.
   `/bin/sh -ec`; use `exec` and an absolute wrapper path outside every checkout.
 - `Relays` names each enrolled relay with its pinned Ed25519 public key
   (32 bytes, lowercase hex) and its fingerprint (lowercase hex SHA-256 of the
-  raw key). A mismatched fingerprint refuses the whole file. A relay is never
-  an owner. Until a relay is enrolled (see below), `mw promote` refuses every
-  command, including the baseline.
+  raw key). A mismatched fingerprint refuses the whole file, even while
+  `Enabled` is false. A relay is never an owner. `Enabled: true` is refused
+  with no enrolled relays. Until a relay is enrolled (see below), `mw promote
+  status` reports disabled with zero enrolled relays, and every mutating
+  command (`approve`, `baseline` and `run`) is refused before any adapter,
+  even if decisions were recorded earlier.
 
 Adapters receive a fresh `HOME`, a short `PATH`, `MW_ENVIRONMENT=production`,
 `MW_TARGET`, `MW_REVISION` (one full commit ID), `MW_OBSERVED_REVISION` (a fresh
@@ -219,9 +241,10 @@ runtime gates. The operator:
 
 1. Installs the reviewed `rollback-production` wrapper beside the existing
    production adapters and records the checksums of every adapter wrapper.
-2. Writes the promotion file with `Enabled` false, `Seconds` 2100 and the
-   existing production deploy and observe adapters, then upgrades and restarts
-   quietly.
+2. Writes the promotion file with `Enabled` false, `Relays` empty (`{}`),
+   `Seconds` 2100 and the existing production deploy and observe adapters,
+   upgrades and restarts quietly, then checks `mw promote status` to confirm
+   `enabled: false` and `enrolled_relays: 0`.
 3. Onboards the claude-b relay only after the owner authorizes it, as above.
 4. Records a `baseline` decision, then runs `mw promote baseline` for what
    production serves now.
