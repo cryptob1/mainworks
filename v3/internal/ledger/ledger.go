@@ -31,6 +31,7 @@ type Work struct {
 	Solo             bool     `json:"solo,omitempty"`
 	NeedsTestedBase  bool     `json:"needs_tested_base,omitempty"`
 	Isolated         bool     `json:"isolated,omitempty"`
+	Suspect          string   `json:"suspect,omitempty"`
 	NoBatchCredit    bool     `json:"no_batch_credit,omitempty"`
 	Group            string   `json:"group,omitempty"`
 	LeadReviewed     bool     `json:"lead_reviewed,omitempty"`
@@ -821,6 +822,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.Head, w.Base, w.Candidate = r.Head, r.Base, ""
 				w.Isolated, w.NeedsTestedBase = false, false
 				w.NoBatchCredit = false
+				w.Suspect = ""
 			}
 			if w.Stage == "verifying" {
 				if r.Candidate == "" || r.Base == "" {
@@ -828,6 +830,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				}
 				w.NeedsTestedBase, w.RetestFirst = false, false
 				w.Candidate, w.Base = r.Candidate, r.Base
+				w.Suspect = ""
 			}
 			if from == "approved" && s.lanes > 1 {
 				if err = s.recordPublication(ctx, tx, &w); err != nil {
@@ -870,6 +873,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			case "building", "verifying", "review", "validation":
 				w.Stage = "rework"
 				w.Candidate = ""
+				w.Suspect = ""
 				// A rebuilt candidate verifies fresh: keep no binding to the
 				// failed predecessor, or queue ordering would exclude the row
 				// while that predecessor is in flight.
@@ -971,6 +975,11 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			// uncounted once no member is left.
 			if err = s.isolateAttempt(ctx, tx, w, r.Split); err != nil {
 				return err
+			}
+			// Members of a failed shared test stay suspects until each verifies
+			// alone. See suspectClear in queue.go.
+			if r.Split {
+				w.Suspect = w.Group
 			}
 			w.Stage, w.Candidate, w.Group, w.Isolated = "queued", "", "", true
 		case "conflict":

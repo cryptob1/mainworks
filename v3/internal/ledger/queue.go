@@ -89,8 +89,17 @@ func (s *Store) automaticFilter() string {
 	if s.lanes <= 1 {
 		return automatic
 	}
-	return automaticBase + orderedGate(s.lanes) + laneWriter
+	return automaticBase + orderedGate(s.lanes) + suspectClear + laneWriter
 }
+
+// suspectClear holds automatic entry of a queued item while a suspect, a
+// member isolated from a failed shared test, is still verifying: the entrant
+// would build on that suspect's candidate and fall with a culprit. Suspects
+// themselves still enter and retest side by side within the lane count.
+// Parked, waiting and held suspects never hold the queue.
+const suspectClear = ` AND (w.body->>'stage'<>'queued' OR coalesce(w.body->>'suspect','')<>'' OR NOT EXISTS
+ (SELECT FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id AND r.body->>'stage'='verifying'
+  AND coalesce(r.body->>'suspect','')<>''` + inFlight + `))`
 
 // automaticBase carries the defect bounds shared by both gates. The lane
 // count never changes how failures, retries or backoff park work.

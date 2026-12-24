@@ -55,7 +55,7 @@ func TestBatchMembership(t *testing.T) {
 	}
 	must(s.Finish(ctx, members[0], Result{Outcome: "isolate", Detail: "conflict"}))
 	w, err := s.Preview(ctx, ids[3])
-	if err != nil || w.Stage != "queued" || !w.Isolated || w.Group != "" || w.Failures != 0 {
+	if err != nil || w.Stage != "queued" || !w.Isolated || w.Group != "" || w.Failures != 0 || w.Suspect != "" {
 		t.Fatal(w, err)
 	}
 	must(s.Finish(ctx, lead, Result{Outcome: "retry"}))
@@ -99,6 +99,68 @@ func TestGroupFailureIsolatesMembers(t *testing.T) {
 		if err != nil || w.Stage != "queued" || !w.Isolated || w.Group != "" || w.Candidate != "" || w.Failures != 0 {
 			t.Fatal("expected isolation without blame", w, err)
 		}
+	}
+}
+
+// A failed shared test leaves its members as suspects. They retest alone
+// side by side, but unrelated queued work never stacks on a suspect that is
+// still verifying, so the culprit cannot invalidate fresh work a second
+// time. Once the suspects leave testing, unrelated work enters at once on
+// the member that passed, and only the culprit is charged.
+func TestSuspectsHoldOnlyDependentWork(t *testing.T) {
+	s, ids, must := queuedStore(t, false, false, false)
+	s.SetLanes(4)
+	ctx := t.Context()
+	lead, err := s.ClaimAutomatic(ctx, ids[0], time.Minute)
+	must(err)
+	members, err := s.JoinBatch(ctx, lead, time.Minute, 2)
+	if err != nil || len(members) != 1 || members[0].ID != ids[1] {
+		t.Fatal(members, err)
+	}
+	split := Result{Outcome: "isolate", Split: true, Detail: "shared candidate failed"}
+	must(s.Finish(ctx, lead, split))
+	must(s.Finish(ctx, members[0], split))
+	for _, id := range ids[:2] {
+		if w, err := s.Preview(ctx, id); err != nil || w.Suspect == "" || !w.Isolated || w.Failures != 0 {
+			t.Fatal("expected a blameless suspect", w, err)
+		}
+	}
+	verify := func(id int64, base, candidate string) Assignment {
+		t.Helper()
+		a, err := s.ClaimAutomatic(ctx, id, time.Minute)
+		must(err)
+		must(s.PrepareCandidates(ctx, []Assignment{a}, base, candidate))
+		a.Base, a.Candidate = base, candidate
+		return a
+	}
+	// Suspects test side by side, the second on the first one's candidate.
+	first := verify(ids[0], "base", "c1")
+	second := verify(ids[1], "c1", "c2")
+	if second.QueueBase != "c1" {
+		t.Fatal("suspects did not test side by side", second.Work)
+	}
+	held := func(why string) {
+		t.Helper()
+		if _, err := s.ClaimAutomatic(ctx, ids[2], time.Minute); !errors.Is(err, ErrBusy) {
+			t.Fatal(why, err)
+		}
+	}
+	held("unrelated work stacked on suspects still testing")
+	must(s.Finish(ctx, first, Result{Outcome: "passed", Base: "base", Candidate: "c1"}))
+	if w, err := s.Preview(ctx, ids[0]); err != nil || w.Stage != "review" || w.Suspect != "" {
+		t.Fatal("a passed suspect still holds the queue", w, err)
+	}
+	held("unrelated work stacked on the suspect still testing")
+	must(s.Finish(ctx, second, Result{Outcome: "failed", Detail: "broken"}))
+	if w, err := s.Preview(ctx, ids[1]); err != nil || w.Stage != "rework" || w.Failures != 1 || w.Suspect != "" {
+		t.Fatal("expected only the culprit charged", w, err)
+	}
+	fresh, err := s.ClaimAutomatic(ctx, ids[2], time.Minute)
+	if err != nil || fresh.QueueBase != "c1" || fresh.Suspect != "" {
+		t.Fatal("unrelated work did not resume on the healthy member", fresh.Work, err)
+	}
+	if w, err := s.Preview(ctx, ids[0]); err != nil || w.Stage != "review" || w.Failures != 0 {
+		t.Fatal("the healthy member was charged or requeued", w, err)
 	}
 }
 

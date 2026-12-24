@@ -512,4 +512,298 @@ first = edge.payload()
 assert first == {"task": "t", "file_reads": {"new": "y"}}, first
 assert edge.payload() == first, "the call right after a shed succeeds with no new reads"
 
+# --- Reread-loop supervision (#6012) -------------------------------------
+LoopWatch = helper["LoopWatch"]
+env_doctor = helper["env_doctor"]
+valid_doctor_response = helper["valid_doctor_response"]
+COOPERATIVE_NOTICE = helper["COOPERATIVE_NOTICE"]
+DOCTOR_RESPONSE_KEYS = helper["DOCTOR_RESPONSE_KEYS"]
+
+calls_before_incident = []
+
+def recorded_loop_model(payload):
+    """The recorded #6012 behavior: reread the same source, produce nothing."""
+    calls_before_incident.append(payload)
+    context.add_read("src/ledger.go", "same content")
+    return {}
+
+# The recorded installation logged 280+ consecutive read responses; the
+# reread bound (20) sits far below that, and the model-call budget here is
+# deliberately LARGER than the reread bound to prove detection never imposes
+# a turn cap and never interrupts live work: the session keeps running
+# across the incident.
+context = LauncherContext({"task": "t", "revision": "rev"}, watch=LoopWatch("task-7", 3, stage="builder", revision="rev"))
+context.add_read("src/ledger.go", "same content")
+sent = []
+session = LaunchSession(context, recorded_loop_model, "builder", GATES,
+                        max_model_calls=40, doctor=lambda incident: sent.append(incident) or None)
+try:
+    session.run()
+    raise AssertionError("the loop model never finishes, so the budget must end it")
+except BudgetExhausted:
+    pass
+assert len(calls_before_incident) == 40, "detection never caps turns"
+assert len(session.incidents) == 1, "exactly one incident per task and epoch"
+incident = session.incidents[0]
+# The #6082 Doctor stdin schema: identifiers, stage and counts only.
+assert set(incident) == {
+    "task", "stage", "epoch", "revision", "attempts", "failures", "retries",
+    "recoveries", "trigger", "incident", "actor", "cause", "related",
+    "summary", "evidence", "prior"}, sorted(incident)
+assert incident["trigger"] == "reread-loop" and incident["actor"] == "launcher"
+assert incident["evidence"] == {"rereads": 20, "evictions": 0,
+                                "reread_limit": 20, "eviction_limit": 12}
+assert incident["stage"] == "builder" and incident["revision"] == "rev"
+assert len(sent) == 1 and sent[0] is incident, "the doctor saw exactly the private incident"
+assert COOPERATIVE_NOTICE in context.notices, "the cooperative request is served through the launcher"
+assert context.notices.count(COOPERATIVE_NOTICE) == 1, "the notice is never duplicated"
+assert COOPERATIVE_NOTICE in calls_before_incident[-1]["notices"], "the model saw the cooperative request"
+assert "src/ledger.go" not in json.dumps(incident), "the incident never names private paths"
+assert session.gates_passed(), "detection never bypasses or relaxes the gates"
+
+def never_doctor(incident):
+    raise AssertionError("the doctor must not be called without an incident")
+
+# Evictions are observed through the context too: rereading one large source
+# that cannot fit beside the mandatory context evicts it again and again
+# while both counts climb.
+watch = LoopWatch("task-8", 1)
+context = LauncherContext({"task": "t", "criteria": "c" * 400000, "revision": "rev"}, watch=watch)
+context.add_read("src/big.go", "r" * 190000)
+context.payload()  # The first read already evicts; later ones are rereads.
+for index in range(13):
+    context.add_read("src/big.go", "r" * 190000)  # Reread; it cannot fit beside the mandatory context.
+    context.payload()
+assert watch.evictions >= 13 and watch.rereads >= 13, (watch.evictions, watch.rereads)
+assert watch.sustained(), "sustained rereads with evictions are detected"
+incident = watch.incident()
+assert incident["evidence"]["evictions"] >= 12, "the eviction signal feeds the same incident"
+
+# False-positive guard: fresh distinct reads that force evictions with zero
+# rereads never fire, even though each payload evicts the read it just
+# brought in - every newly distinct read clears the counts.
+watch = LoopWatch("task-fp", 1)
+context = LauncherContext({"task": "t", "criteria": "c" * 400000, "revision": "rev"}, watch=watch)
+for index in range(14):
+    context.add_read(f"src/fresh{index}.go", "r" * 190000)  # Every read is newly distinct.
+    context.payload()
+assert watch.rereads == 0 and watch.incident() is None, "evictions without rereads never fire"
+watch.evictions = 30
+assert not watch.sustained(), "evictions past the bound still need at least one reread"
+watch.rereads = 1
+assert watch.sustained(), "one reread beside sustained evictions confirms a loop"
+watch.clear_counts()
+assert not watch.sustained() and watch.evictions == 0
+
+# A healthy large exploration: many distinct large reads legitimately evict
+# context, but each new read and each interim finding is progress, so no
+# incident is ever surfaced.
+context = LauncherContext({"task": "t", "revision": "rev"}, watch=LoopWatch("task-9", 2))
+explorations = [0]
+
+def healthy_model(payload):
+    explorations[0] += 1
+    context.add_read(f"src/file{explorations[0]}.go", "r" * 190000)  # Distinct reads evict the oldest.
+    return {"findings": [f"checked module {explorations[0]}"]}
+
+try:
+    LaunchSession(context, healthy_model, "builder", GATES,
+                  max_model_calls=30, doctor=never_doctor).run()
+    raise AssertionError("the exploration never finishes, so the budget must end it")
+except BudgetExhausted:
+    pass
+assert explorations[0] == 30
+assert len(context.notices) >= 1, "the exploration still needed evictions"
+assert ("task-9", 2) not in context.watch.notified, "no incident recorded for healthy work"
+
+# A normal long test: small reads, occasional findings, no evictions - no
+# incident across a session longer than the reread bound.
+context = LauncherContext({"task": "t", "revision": "rev"}, watch=LoopWatch("task-10", 5))
+normal = [0]
+
+def normal_model(payload):
+    normal[0] += 1
+    context.add_read(f"src/unit{normal[0]}.go", "small")
+    if normal[0] % 5 == 0:
+        return {"findings": "progress noted"}
+    return {}
+
+try:
+    LaunchSession(context, normal_model, "builder", GATES,
+                  max_model_calls=30, doctor=never_doctor).run()
+    raise AssertionError("the normal session never finishes, so the budget must end it")
+except BudgetExhausted:
+    pass
+assert normal[0] == 30
+assert context.watch.incident() is None, "a normal long session never surfaces an incident"
+
+# Stale epoch: epochs only move forward. An incident recorded for one epoch
+# does not follow the item to the next; the counts clear on the epoch change
+# while the dedup record stays, and a stale epoch is refused outright.
+watch = LoopWatch("task-11", 7)
+for index in range(25):
+    watch.observe_read("src/same.go")
+assert watch.incident()["epoch"] == 7
+try:
+    watch.set_epoch(6)
+    raise AssertionError("a stale epoch must be refused")
+except ValueError:
+    pass
+assert watch.epoch == 7 and watch.incident() is None, "a refused stale epoch leaves the dedup intact"
+watch.set_epoch(8)
+assert watch.rereads == 0 and watch.evictions == 0, "an epoch change clears the counts"
+assert watch.incident() is None, "cleared counts never fire on age alone"
+for index in range(25):
+    watch.observe_read("src/other.go")
+second = watch.incident()
+assert second["epoch"] == 8 and second["evidence"]["rereads"] == 24, second
+assert watch.incident() is None, "still exactly one incident per task and epoch"
+
+# Deduplication within one epoch: threshold, progress, threshold again -
+# still only the first incident.
+watch = LoopWatch("task-12", 2)
+for index in range(25):
+    watch.observe_read("src/a.go")
+first = watch.incident()
+watch.clear_counts()  # Progress happened.
+for index in range(25):
+    watch.observe_read("src/a.go")
+assert watch.incident() is None and first["evidence"]["rereads"] == 24, "one incident per task and epoch"
+
+# Restart and recovery: the dedup record survives a restart through the
+# snapshot, so a recovered launcher cannot re-notify for the same epoch; a
+# later epoch notifies exactly once on the recovered watch.
+watch = LoopWatch("task-13", 4)
+for index in range(25):
+    watch.observe_read("src/same.go")
+assert watch.incident() is not None
+state = watch.snapshot()
+recovered = LoopWatch.restore(state)
+for index in range(25):
+    recovered.observe_read("src/same.go")
+assert recovered.incident() is None, "a restarted launcher never re-notifies the same epoch"
+recovered.set_epoch(5)
+for index in range(25):
+    recovered.observe_read("src/same.go")
+assert recovered.incident()["epoch"] == 5
+
+# A snapshot never breaks on mixed epoch types in the dedup record (a
+# restored watch may carry a None epoch next to int or str epochs).
+watch = LoopWatch("task-mixed", None)
+watch.notified.add(("a", None))
+watch.notified.add(("b", 2))
+watch.notified.add(("c", "three"))
+assert watch.snapshot()["notified"] == [("a", None), ("b", 2), ("c", "three")]
+
+# Doctor fallback: with no MW_DOCTOR the launcher records the incident
+# privately and keeps working; a failing doctor never fails the launch.
+assert env_doctor({}) is None, "no MW_DOCTOR means no doctor notifier"
+assert env_doctor({"MW_DOCTOR": "relative-doctor"}) is None, "a PATH-resolved command is refused"
+session = LaunchSession(context_with_three_reads(), lambda p: {}, "builder", GATES,
+                        doctor=lambda incident: "the doctor reported a failure")
+session.watch = LoopWatch("task-14", 1)
+session.watch.rereads = 25
+session._surface_loop_incident()
+assert len(session.incidents) == 1 and len(session.doctor_errors) == 1
+assert session.doctor_errors[0] == "the doctor reported a failure"
+
+# env_doctor subprocess coverage: a real doctor probe over stdin/stdout.
+import os
+import subprocess
+import tempfile
+
+temp = tempfile.mkdtemp(prefix="doctor-test-")
+GOOD = os.path.join(temp, "good-doctor.sh")
+with open(GOOD, "w") as handle:
+    handle.write('#!/bin/sh\nread -r payload\ncat <<"EOF"\n'
+                 '{"code":"reread-loop-noted","diagnosis":"d","suggested_fix":"s",'
+                 '"regression_check":"r","action":"feedback"}\nEOF\n')
+os.chmod(GOOD, 0o755)
+SPACED = os.path.join(temp, "spaced dir")
+os.makedirs(SPACED, exist_ok=True)
+SPACED_DOCTOR = os.path.join(SPACED, "doctor.sh")
+with open(SPACED_DOCTOR, "w") as handle:
+    handle.write('#!/bin/sh\nread -r payload\ncat <<"EOF"\n'
+                 '{"code":"ok","diagnosis":"d","suggested_fix":"s",'
+                 '"regression_check":"r","action":"none"}\nEOF\n')
+os.chmod(SPACED_DOCTOR, 0o755)
+FAILING = os.path.join(temp, "failing-doctor.sh")
+with open(FAILING, "w") as handle:
+    handle.write("#!/bin/sh\nexit 3\n")
+os.chmod(FAILING, 0o755)
+SLOW = os.path.join(temp, "slow-doctor.sh")
+with open(SLOW, "w") as handle:
+    handle.write("#!/bin/sh\nsleep 5\n")
+os.chmod(SLOW, 0o755)
+BAD = os.path.join(temp, "bad-doctor.sh")
+with open(BAD, "w") as handle:
+    handle.write('#!/bin/sh\nread -r payload\ncat <<"EOF"\n'
+                 '{"code":"ok"}\nEOF\n')
+os.chmod(BAD, 0o755)
+try:
+    doctor = env_doctor({"MW_DOCTOR": GOOD})
+    assert doctor({"task": "t", "epoch": 1}) is None, "a valid doctor response succeeds"
+    assert env_doctor({"MW_DOCTOR": SPACED_DOCTOR})({"task": "t"}) is None, \
+        "an absolute path with spaces is accepted"
+    error = env_doctor({"MW_DOCTOR": FAILING})({"task": "t"})
+    assert error == "the doctor reported a failure", error
+    error = env_doctor({"MW_DOCTOR": SLOW}, timeout=1)({"task": "t"})
+    assert "could not be run" in error, error
+    error = env_doctor({"MW_DOCTOR": BAD})({"task": "t"})
+    assert "missing keys" in error, error
+    assert "diagnosis" in error and "action" in error, error
+    assert isinstance(valid_doctor_response("not json"), str), "non-JSON output is a failure"
+    assert isinstance(valid_doctor_response('{"code":"Bad Code","action":"nope",'
+                                           '"diagnosis":"d","suggested_fix":"s",'
+                                           '"regression_check":"r"}'), str), \
+        "a bad code or action is a failure"
+finally:
+    subprocess.run(["rm", "-rf", temp], check=False)
+
+# --- Runner progress reporting and the per-epoch notice (#6012, #6103) ----
+progress_writer = helper["progress_writer"]
+assert progress_writer({}) is None, "no runner progress file means no reporting"
+assert progress_writer({"MW_LOOP_PROGRESS": "relative.jsonl"}) is None
+progress_dir = tempfile.mkdtemp(prefix="loop-progress-")
+progress_path = os.path.join(progress_dir, "progress.jsonl")
+try:
+    watch = LoopWatch("task-15", 1, progress=progress_writer({"MW_LOOP_PROGRESS": progress_path}))
+    context = LauncherContext({"task": "t", "revision": "rev"}, watch=watch)
+    context.add_read("src/secret.go", "x")
+    context.add_read("src/secret.go", "x")
+    watch.observe_eviction()
+    watch.observe_answer({"findings": "checked"})
+    watch.observe_answer({"done": True})
+    with open(progress_path) as handle:
+        raw = handle.read()
+    events = [json.loads(line) for line in raw.splitlines()]
+    assert len(events) == 5, events
+    assert events[0] == events[1] and set(events[0]) == {"read"}, events
+    assert events[2:] == [{"evict": 1}, {"findings": True}, {"done": True}], events
+    assert "secret" not in raw, "the progress file never names private paths"
+finally:
+    subprocess.run(["rm", "-rf", progress_dir], check=False)
+# Under runner supervision the launcher never asks the doctor itself, so the
+# doctor is asked exactly once per task and epoch.
+assert env_doctor({"MW_LOOP_PROGRESS": progress_path, "MW_DOCTOR": "/opt/doctor"}) is None
+
+# The cooperative notice is served once per epoch, without touching private
+# state: the same epoch keeps it served, a newer epoch asks again once.
+watch = LoopWatch("task-16", 1)
+for index in range(25):
+    watch.observe_read("src/same.go")
+assert watch.serve_notice() and not watch.serve_notice()
+watch.set_epoch(1)
+assert not watch.serve_notice(), "the same epoch keeps the notice served"
+try:
+    watch.set_epoch(0.5)
+    raise AssertionError("a stale float epoch must be refused")
+except ValueError:
+    pass
+watch.set_epoch(2)
+for index in range(25):
+    watch.observe_read("src/same.go")
+assert watch.serve_notice(), "a new epoch asks cooperatively again, exactly once"
+assert not watch.serve_notice()
+
 print("mw-launcher-context checks passed")

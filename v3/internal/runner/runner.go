@@ -23,6 +23,7 @@ import (
 	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/job"
 	"mainworks.local/v3/internal/ledger"
+	"mainworks.local/v3/internal/loopwatch"
 )
 
 var accountAlias = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
@@ -895,6 +896,19 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	if slots := os.Getenv("MW_TEST_SLOTS"); slots != "" {
 		cmd.Env = append(cmd.Env, "MW_TEST_SLOTS="+slots)
 	}
+	// The Factory Doctor (#6082) is operator configuration: the project's
+	// Doctor setting, else an absolute MW_DOCTOR on the runner process.
+	// Forward it so a standalone launcher can notify the doctor about a
+	// sustained reread loop (#6012). Candidates cannot set it; unset keeps
+	// the fallback, where an incident stays recorded privately.
+	if probe := p.loopDoctor(); probe != "" {
+		cmd.Env = append(cmd.Env, loopwatch.DoctorEnv+"="+probe)
+	}
+	// The runner supervises reread loops itself: the launcher appends count
+	// events to this private per-job file, the runner tails it while the
+	// command runs, and the epoch keys the launcher's own notice.
+	progress := filepath.Join(home, "loop-progress.jsonl")
+	cmd.Env = append(cmd.Env, loopwatch.ProgressEnv+"="+progress, fmt.Sprintf("%s=%d", loopwatch.EpochEnv, a.Epoch))
 	if a.Stage == "review" {
 		report := filepath.Join(home, "test-report")
 		if err = os.WriteFile(report, []byte(a.TestReport), 0600); err != nil {
@@ -1084,6 +1098,7 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		// cleanly. Charge the attempt and keep the alias recorded as a Builder.
 		launched = true
 		started := time.Now()
+		loop := p.superviseLoop(ctx, a, revision, progress)
 		err = job.Run(cmd)
 		// GY-6042: the gate asked for the nested-worker profile with exit 79
 		// before running any check. Route the whole gate — same candidate,
@@ -1107,6 +1122,7 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 				flows.runner = ""
 			}
 		}
+		r.Detail += loop.Stop()
 		elapsed = time.Since(started)
 		if cmd.Process != nil && a.Account != "" {
 			r.Detail = "Account " + a.Account + "\n" + r.Detail
@@ -1412,6 +1428,11 @@ func (p Project) snapshotCheck(ctx context.Context, a ledger.Assignment, r *ledg
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + root, "MW_REVISION=" + rev, "MW_BASE=" + r.Base, fmt.Sprintf("MW_ID=%d", a.ID), "MW_PHASE=" + phase}
 	if slots := os.Getenv("MW_TEST_SLOTS"); slots != "" {
 		cmd.Env = append(cmd.Env, "MW_TEST_SLOTS="+slots)
+	}
+	// Forward the optional Factory Doctor probe to the check scripts too;
+	// see the launcher env above. Unset keeps the private-only fallback.
+	if doctor := os.Getenv(loopwatch.DoctorEnv); doctor != "" {
+		cmd.Env = append(cmd.Env, loopwatch.DoctorEnv+"="+doctor)
 	}
 	var out logBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out

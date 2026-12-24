@@ -180,6 +180,96 @@ every gate, including any installation-specific extras present in `gates`. The
 model callable receives the bounded payload (mandatory context, notices,
 `file_reads`) and must not be given credentials.
 
+## Reread-loop supervision
+
+Mainworks #6012 recorded one installation whose builder logged 280+
+consecutive read responses in 53 minutes, repeatedly rereading the same
+sources and evicting them while the assignment's lease stayed valid. The
+optional `LoopWatch` (Python, in the shared launcher helper) and the shared
+V3 package `internal/loopwatch` (Go) detect that loop from counts and
+progress signals, never age alone:
+
+- A **reread** is a read of a path the session already read; an **eviction**
+  is one trim the bound forces. Both are counted **since the last progress
+  signal**: a newly distinct read, an answer carrying findings (`findings` or
+  `summary` content) or completion clears the counts. Age and elapsed time
+  are never used, so a slow but healthy session is never flagged. Detection
+  also needs rereading: evictions past their bound fire only beside at least
+  one reread, so one large fresh read that forces many trims never fires.
+- Defaults are `REREAD_LIMIT = 20` and `EVICTION_LIMIT = 12`, both far below
+  the recorded 280. Each launcher can pass lower or higher bounds through
+  `LoopWatch(task, epoch, reread_limit=..., eviction_limit=...)` or
+  `loopwatch.NewWatchLimits`. The bounds are counts of read responses and
+  evictions, never a cap on turns - the model-call budget of `LaunchSession`
+  is unchanged and independent.
+- At most **one private incident per task and epoch** is surfaced, even while
+  the assignment still holds its lease and even after repeated threshold
+  crossings. The incident is the fixed #6082 Doctor object (identifiers,
+  stage and counts); it never quotes content and never names private paths.
+- The session records the incident privately (`session.incidents`), adds the
+  fixed cooperative notice asking the model to **summarize its findings or
+  narrow its reads**, and notifies the Factory Doctor when one is configured:
+  pass a callable as `LaunchSession(..., doctor=...)` (Go:
+  `loopwatch.EnvDoctor`), or set `MW_DOCTOR` to one absolute executable path
+  that receives the incident as one JSON object on stdin and answers with one
+  JSON object carrying exactly the keys `code` (lowercase-hyphenated),
+  `diagnosis`, `suggested_fix`, `regression_check` and `action` (one of
+  `none`, `feedback`, `resume`, `repair`, `escalate`). Relative or
+  PATH-resolved commands are refused. The runner forwards an
+  operator-configured `MW_DOCTOR` to every launcher it starts, so the
+  configuration reaches the deployed launchers without per-launcher setup.
+  For an active assignment the doctor is **advice only**: it never cancels
+  work, never supersedes the lease and there is no implicit verified flag.
+- **Fallback when Doctor is absent:** with no `MW_DOCTOR` and no callable,
+  the incident stays recorded privately and the session continues; a failing
+  doctor (missing binary, nonzero exit, timeout, invalid response) is
+  recorded in `session.doctor_errors` (Go: returned as an error for the
+  launcher to record) and never fails the launch.
+- Detection **never interrupts live work**, never requeues or duplicates the
+  assignment, never imposes a turn cap, never publishes private paths and
+  never bypasses the launch gates. In `LaunchSession` the cooperative notice
+  rides in `notices`, which the bound may shed near the limit like any notice
+  (counted in `shed.notices`); `review-launcher` appends it to the served
+  file text instead, so it is never shed there.
+- Counts **clear on progress, completion or an epoch change**
+  (`watch.set_epoch` / `Watch.SetEpoch`); stale (older) epochs are refused
+  across every numeric shape, the dedup record survives a restart and
+  recovery via `watch.snapshot()` / `LoopWatch.restore(state)` (Go:
+  `Watch.Snapshot()` / `loopwatch.Restore`, which rejects corrupt state with
+  an error instead of panicking), so a restarted launcher cannot re-notify
+  for the same task and epoch.
+- **Runner supervision (#6103).** For every launcher it starts the runner
+  sets `MW_LOOP_PROGRESS` to a private per-job file and `MW_EPOCH` to the
+  assignment's epoch. A `LoopWatch(..., progress=helper["progress_writer"]())`
+  appends one JSON line per read (`{"read": "<hash>"}`, a short hash, never
+  the path), eviction, findings or completion. The runner tails the file
+  while the command runs (`loopwatch.Tail`, bounded, symlinks refused),
+  feeds `loopwatch.Watch` and on the first sustained loop of a task and epoch
+  records one private incident in the assignment's log and asks the Factory
+  Doctor through `internal/doctor.Call` with the shared `doctor.Request`
+  (clean environment, bounded output, 60 second timeout). Only the verdict's
+  code and action are logged; it is advice only. The doctor is the project's
+  `Doctor` setting, else an absolute `MW_DOCTOR` on the runner; without one
+  the runner logs "No Factory Doctor is configured" and the work continues.
+  The dedup record lives in `DoctorDir/loopwatch/<task>.json` (else beside
+  the recovery checkpoint), so a restarted runner never notifies the same
+  epoch twice and a stale epoch is never supervised. Under the runner
+  `env_doctor()` returns None, so the doctor is asked exactly once; a newer
+  epoch lets the launcher serve the cooperative notice once more.
+- **Review launcher.** `scripts/review-launcher` loads
+  `scripts/mw-launcher-context` optionally: installations that ship only
+  `review-launcher` and `review_reply.py` keep reviewing exactly as before,
+  unsupervised. Copy `mw-launcher-context` beside them to enable it.
+
+```python
+watch = helper["LoopWatch"](task_id, epoch)
+context = helper["LauncherContext"](mandatory, watch=watch)
+session = helper["LaunchSession"](context, model, "builder", gates,
+                                  doctor=helper["env_doctor"]())
+# After the run: watch.snapshot() persisted by the launcher keeps the dedup
+# across restarts; session.incidents is the private record.
+```
+
 ## Test
 
 Run `python3 tests/mw-launcher-context.py` from `v3/`. It covers the exact
@@ -199,7 +289,20 @@ surviving eviction), shedding of optional metadata and notices before any
 eviction of a near-limit newest source, and count-only auditing without
 private contents are exercised, including a long read sequence against a
 near-limit source with forced evictions, and an idempotent second
-`payload()` call after notices were shed. The tests use disposable in-memory
+`payload()` call after notices were shed. The reread-loop supervision is
+covered offline too:
+the recorded #6012 loop (280+ rereads, one incident, one doctor call, the
+cooperative notice served without interruption or a turn cap), a healthy
+large exploration with real evictions, evictions without rereads, a normal
+long test, a stale epoch, deduplication across repeated threshold crossings,
+restart and recovery through the snapshot, and the Doctor protocol end to
+end including the fallback when the Doctor is absent, failing or slow.
+The Go supervision runs `go test ./internal/loopwatch/ ./internal/runner/`:
+the watch and the bounded progress tail, and in `internal/runner` the
+recorded loop reaching a fake Doctor once through `doctor.Call`, a healthy
+large exploration, a normal long test, a stale epoch, restart and recovery,
+the fallback without a Doctor and the end-to-end launcher path.
+The tests use disposable in-memory
 fixtures and fake models only; nothing touches a live installation or a
 downstream application.
 

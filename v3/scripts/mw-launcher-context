@@ -28,6 +28,23 @@ The rule is simple and auditable:
   optional metadata (replacement notes, the recent path history) and even
   notices are shed from the payload first, with the shed counts kept for
   audit; the mandatory assignment and the newest source never yield to them.
+- Sustained rereading is supervised (#6012): one installation logged 280+
+  consecutive read responses that reread the same sources and evicted them
+  again and again without new findings. An optional LoopWatch counts rereads
+  and evictions since the last progress signal - a newly distinct read, an
+  answer carrying findings, or completion - and never uses age alone. One
+  private incident per task and epoch is surfaced even while the assignment
+  is leased: the session records it, adds a fixed cooperative notice asking
+  the model to summarize findings or narrow its reads, and notifies the
+  Factory Doctor when MW_DOCTOR is configured, using the shared Doctor
+  protocol (one bounded incident object on stdin, one response object with
+  code/diagnosis/suggested_fix/regression_check/action). Without a doctor
+  the incident stays recorded privately and the session continues. Detection
+  never interrupts live work, never requeues or duplicates the assignment,
+  never imposes a turn cap (the model-call budget is unchanged) and never
+  bypasses gates. Dedup survives restarts through LoopWatch.snapshot()
+  and restore(), and an epoch change clears the counts while keeping the
+  dedup record; stale epochs are refused.
 - A count-only audit (context.audit() / session.audit()) reports reads,
   evictions, notes, notices and shed counts as plain numbers, never file or
   note contents.
@@ -51,7 +68,11 @@ Run python3 tests/mw-launcher-context.py from v3/ for the checks. The tests
 use disposable fixtures and fake models only; nothing here touches a live
 installation or a downstream application.
 """
+import hashlib
 import json
+import os
+import re
+import subprocess
 
 LIMIT = 550000
 MAX_TRIM_CYCLES = 16
@@ -69,6 +90,313 @@ MAX_REPLACEMENT_NOTES = 8
 MAX_RECENT_PATHS = 16
 # Every retained launch check must be present and passed before any model call.
 REQUIRED_GATES = ("path", "isolation", "review", "cost", "proof")
+# Reread-loop supervision (#6012): one installation logged 280+ consecutive
+# read responses that reread the same sources and evicted context again and
+# again without producing findings. Detection uses counts of repeated reads
+# and evictions measured since the last progress signal - never age or wall
+# clock time alone - so a slow but healthy session is never flagged.
+REREAD_LIMIT = 20
+EVICTION_LIMIT = 12
+DOCTOR_ENV = "MW_DOCTOR"
+# Set by the runner (#6103): the private per-job file this launcher appends
+# count events to (reads as short hashes, evictions, findings, completion).
+# When it is set the runner owns the incident and the doctor call, so the
+# launcher never asks the doctor itself and the doctor is asked once.
+PROGRESS_ENV = "MW_LOOP_PROGRESS"
+EPOCH_ENV = "MW_EPOCH"
+MAX_DOCTOR_OUTPUT = 65536
+COOPERATIVE_NOTICE = (NOTICE + " This session has reread the same sources and"
+    " evicted context repeatedly without new findings. In your next answer,"
+    " either summarize the findings you have so far, or narrow your reads to"
+    " fewer, smaller files.")
+# The Factory Doctor protocol (#6082): the notifier pipes one bounded private
+# incident object on stdin and reads one JSON response. The response must
+# carry exactly these keys; `code` is lowercase-hyphenated and `action` is
+# one of the five advisory actions. For an active assignment the doctor is
+# advice only: it never cancels work or supersedes the lease.
+DOCTOR_RESPONSE_KEYS = ("code", "diagnosis", "suggested_fix",
+                        "regression_check", "action")
+DOCTOR_ACTIONS = ("none", "feedback", "resume", "repair", "escalate")
+DOCTOR_CODE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+
+def has_findings(answer):
+    """True when an answer carries new findings content (never a bare verdict)."""
+    if not isinstance(answer, dict):
+        return False
+    for key in ("findings", "summary"):
+        value = answer.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+        if isinstance(value, list) and value:
+            return True
+    return False
+
+
+def _numeric(value):
+    """True for int and float epochs, never for bool."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def read_hash(path):
+    """The opaque progress identity of a read: a short hash, never the path."""
+    return hashlib.sha256(str(path).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def progress_writer(environ=None):
+    """A reporter appending one count event per line to MW_LOOP_PROGRESS, or None.
+
+    The runner tails this private per-job file and supervises the loop
+    itself (#6103). Writing is best effort: a failure never fails a launch."""
+    env = os.environ if environ is None else environ
+    path = env.get(PROGRESS_ENV, "").strip()
+    if not path or not os.path.isabs(path):
+        return None
+
+    def report(event):
+        try:
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event, sort_keys=True) + "\n")
+        except OSError:
+            pass
+    return report
+
+
+class LoopWatch:
+    """Detect sustained rereads and evictions without new findings.
+
+    All signals are counts: rereads and evictions since the last progress
+    signal. Progress is a newly distinct read, an answer carrying findings,
+    or completion; any of it clears the counts. Detection never uses age or
+    elapsed time alone, and it never imposes a turn cap: the model-call
+    budget of LaunchSession stays unchanged and independent.
+
+    A sustained signal needs rereading: rereads alone past the bound fire,
+    and evictions past their bound fire only when they accompany at least
+    one reread. A single large fresh read that forces many evictions with
+    no reread at all is never a loop.
+
+    One private incident is surfaced per (task, epoch), even while the
+    assignment still holds its lease. The incident is the fixed #6082 Doctor
+    object: identifiers, stage and counts only; it never quotes content and
+    never names private paths. `notified` survives restarts through
+    snapshot()/restore(), so a restarted launcher cannot re-notify for the
+    same task and epoch. An epoch change clears the counts but never the
+    dedup record; a stale (older) epoch is refused.
+    """
+
+    def __init__(self, task="", epoch=None, reread_limit=REREAD_LIMIT,
+                 eviction_limit=EVICTION_LIMIT, notified=None,
+                 stage="", revision="", progress=None):
+        if reread_limit < 1 or eviction_limit < 1:
+            raise ValueError("the reread and eviction bounds must be at least 1")
+        self.task = task
+        self.epoch = epoch
+        self.stage = stage
+        self.revision = revision
+        self.reread_limit = reread_limit
+        self.eviction_limit = eviction_limit
+        self.notified = set(notified or ())
+        self.paths = set()
+        self.rereads = 0
+        self.evictions = 0
+        self.notice_seen = False
+        # Optional runner progress reporter (progress_writer()).
+        self.progress = progress
+
+    def _report(self, event):
+        if self.progress is not None:
+            self.progress(event)
+
+    def observe_read(self, path):
+        """One read response. A newly distinct path is progress."""
+        self._report({"read": read_hash(path)})
+        if path in self.paths:
+            self.rereads += 1
+        else:
+            self.paths.add(path)
+            self.clear_counts()
+
+    def observe_eviction(self):
+        self._report({"evict": 1})
+        self.evictions += 1
+
+    def observe_answer(self, answer):
+        """One model answer. Findings are progress; completion clears for good."""
+        if isinstance(answer, dict) and answer.get("done") is True:
+            self._report({"done": True})
+            self.clear_counts()
+            return
+        if has_findings(answer):
+            self._report({"findings": True})
+            self.clear_counts()
+
+    def clear_counts(self):
+        """Progress or completion clears the sustained counts, never the dedup."""
+        self.rereads = 0
+        self.evictions = 0
+
+    def set_epoch(self, epoch):
+        """Move to a newer epoch: detection state and the notice reset, the dedup stays.
+
+        A stale (older numeric) epoch is refused: the item moved forward, so
+        an older epoch can only be a replay and must not reset supervision.
+        The same epoch keeps everything, so a restarted launcher resumes; a
+        newer epoch may ask the model cooperatively again, exactly once.
+        """
+        if _numeric(self.epoch) and _numeric(epoch) and epoch < self.epoch:
+            raise ValueError(
+                f"stale epoch {epoch}: the watch is already at {self.epoch}; "
+                "epochs only move forward"
+            )
+        if epoch == self.epoch:
+            return
+        self.epoch = epoch
+        self.paths = set()
+        self.notice_seen = False
+        self.clear_counts()
+
+    def sustained(self):
+        """True only on sustained rereading, never on evictions alone."""
+        return (self.rereads >= self.reread_limit
+                or (self.evictions >= self.eviction_limit and self.rereads > 0))
+
+    def incident(self):
+        """The private #6082 Doctor incident for this task and epoch, or None.
+
+        Exactly one incident per (task, epoch), even while the assignment is
+        leased, even after repeated threshold crossings and across restarts.
+        The fixed object carries identifiers, stage and counts; it never
+        quotes content and never names private paths.
+        """
+        if not self.sustained():
+            return None
+        key = (self.task, self.epoch)
+        if key in self.notified:
+            return None
+        self.notified.add(key)
+        return {
+            "task": self.task,
+            "stage": self.stage,
+            "epoch": self.epoch,
+            "revision": self.revision,
+            "attempts": 0,
+            "failures": 0,
+            "retries": 0,
+            "recoveries": 0,
+            "trigger": "reread-loop",
+            "incident": "reread-loop",
+            "actor": "launcher",
+            "cause": (f"{self.rereads} repeated reads and {self.evictions} evictions "
+                      "since the last progress signal"),
+            "related": [],
+            "summary": "sustained rereading without new findings during an active assignment",
+            "evidence": {"rereads": self.rereads, "evictions": self.evictions,
+                         "reread_limit": self.reread_limit,
+                         "eviction_limit": self.eviction_limit},
+            "prior": None,
+        }
+
+    def snapshot(self):
+        """The durable detection state for restart and recovery."""
+        # key=repr keeps the sort total when epochs mix types (None, int, str).
+        return {"task": self.task, "epoch": self.epoch, "stage": self.stage,
+                "revision": self.revision,
+                "reread_limit": self.reread_limit, "eviction_limit": self.eviction_limit,
+                "paths": sorted(self.paths), "rereads": self.rereads,
+                "evictions": self.evictions,
+                "notified": sorted(self.notified, key=repr),
+                "notice_seen": self.notice_seen}
+
+    @classmethod
+    def restore(cls, state):
+        watch = cls(state.get("task", ""), state.get("epoch"),
+                    state.get("reread_limit", REREAD_LIMIT),
+                    state.get("eviction_limit", EVICTION_LIMIT),
+                    set(tuple(key) for key in state.get("notified", [])),
+                    state.get("stage", ""), state.get("revision", ""))
+        watch.paths = set(state.get("paths", []))
+        watch.rereads = state.get("rereads", 0)
+        watch.evictions = state.get("evictions", 0)
+        watch.notice_seen = bool(state.get("notice_seen", False))
+        return watch
+
+    def serve_notice(self):
+        """True once per epoch when the fixed cooperative notice is due.
+
+        Mirrors the Go ServeNotice: when a sustained loop has been detected
+        and the fixed cooperative notice has not been added for this epoch
+        yet, report True and record it as served, so the launcher appends
+        COOPERATIVE_NOTICE to the next payload exactly once. Never true
+        before an incident, and never duplicated within an epoch.
+        """
+        if not self.sustained() or self.notice_seen:
+            return False
+        self.notice_seen = True
+        return True
+
+
+def valid_doctor_response(text):
+    """The parsed Doctor response, or a string describing why it is invalid.
+
+    The shared #6082 protocol: one JSON object with exactly the code,
+    diagnosis, suggested_fix, regression_check and action keys; code is
+    lowercase-hyphenated and action is one of the five advisory actions.
+    """
+    try:
+        response = json.loads(text)
+    except (ValueError, TypeError) as error:
+        return f"the doctor response is not JSON: {error}"
+    if not isinstance(response, dict):
+        return "the doctor response is not a JSON object"
+    missing = [key for key in DOCTOR_RESPONSE_KEYS if key not in response]
+    if missing:
+        return "the doctor response is missing keys: " + ", ".join(missing)
+    code = response["code"]
+    if not isinstance(code, str) or not DOCTOR_CODE.match(code):
+        return "the doctor response code must be lowercase-hyphenated"
+    action = response["action"]
+    if action not in DOCTOR_ACTIONS:
+        return "the doctor response action must be one of " + ", ".join(DOCTOR_ACTIONS)
+    return response
+
+
+def env_doctor(environ=None, timeout=10):
+    """A doctor notifier built from MW_DOCTOR, or None when it is absent.
+
+    MW_DOCTOR names one absolute executable path (the Factory Doctor probe).
+    The incident is piped to it as one JSON object on stdin (#6082); the
+    response on stdout is parsed and validated against the protocol keys
+    (code, diagnosis, suggested_fix, regression_check, action). Any failure -
+    missing binary, nonzero exit, timeout, invalid response - is returned as
+    a string result and never fails the launch: the incident stays recorded
+    privately and the session continues either way.
+    """
+    env = os.environ if environ is None else environ
+    if env.get(PROGRESS_ENV, "").strip():
+        # The runner supervises this launch and asks the doctor exactly once.
+        return None
+    command = env.get(DOCTOR_ENV, "").strip()
+    if not command:
+        return None
+    if not os.path.isabs(command):
+        return None
+    def doctor(incident):
+        try:
+            done = subprocess.run(
+                [command], input=json.dumps(incident),
+                capture_output=True, text=True, timeout=timeout,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return f"the doctor could not be run: {error}"
+        if done.returncode != 0:
+            return "the doctor reported a failure"
+        if len(done.stdout) > MAX_DOCTOR_OUTPUT:
+            return "the doctor printed more than the output bound"
+        response = valid_doctor_response(done.stdout)
+        return response if isinstance(response, str) else None
+    return doctor
 
 
 class ContextTooLarge(Exception):
@@ -87,7 +415,8 @@ def serialized_length(context):
 class LauncherContext:
     """Ordered mandatory context, file reads and notices under one bound."""
 
-    def __init__(self, mandatory, limit=LIMIT, max_trim_cycles=MAX_TRIM_CYCLES):
+    def __init__(self, mandatory, limit=LIMIT, max_trim_cycles=MAX_TRIM_CYCLES,
+                 watch=None):
         if limit < 1:
             raise ValueError("the context bound must be positive")
         if max_trim_cycles < 1:
@@ -117,6 +446,10 @@ class LauncherContext:
         # counted once, so repeated payload() calls never inflate the counts.
         self.shed = {"notices": 0, "replacement_notes": 0, "recent_paths": 0}
         self._shed_counted = {"notices": set(), "replacement_notes": set(), "recent_paths": set()}
+        # Optional reread-loop supervision (#6012). When a LoopWatch is
+        # attached, every read response and every eviction is observed so
+        # sustained rereading without findings can be surfaced once privately.
+        self.watch = watch
 
     def add_read(self, path, content, note=None):
         """Record one whole file read. A deliberate reread supersedes the older copy.
@@ -128,6 +461,8 @@ class LauncherContext:
         MAX_NOTE_CHARACTERS characters; only the newest MAX_REPLACEMENT_NOTES
         notes survive, so repeated reads cannot grow the context unbounded.
         """
+        if self.watch is not None:
+            self.watch.observe_read(path)
         if note is not None:
             trimmed = " ".join(str(note).split())
             if trimmed:
@@ -231,6 +566,8 @@ class LauncherContext:
             dropped = self.reads.pop(0)  # Permanent eviction from session state.
             omitted.clear()  # Optional metadata returns once a read made room.
             self.evictions += 1
+            if self.watch is not None:
+                self.watch.observe_eviction()
             self.notices.append(
                 f"{NOTICE} dropped the oldest file read {dropped['path']} "
                 f"({dropped['characters']} characters) to fit the {self.limit}-character model context bound."
@@ -250,9 +587,19 @@ class LaunchSession:
     regardless of its answer. This helper never coerces a truthy value into an
     approval and never sets an approval of its own. A session that exhausts
     its model-call budget ends without approval.
+
+    An optional LoopWatch (the context's or an explicit one) supervises for
+    a sustained reread loop (#6012). On one incident per task and epoch the
+    session records the incident privately, adds the fixed cooperative
+    notice asking the model to summarize findings or narrow its reads, and
+    notifies the optional doctor callable with the #6082 protocol. The
+    session never interrupts live work, never requeues or duplicates the
+    assignment and never bypasses gates; the doctor's failures are recorded
+    and never fail the launch.
     """
 
-    def __init__(self, context, model, role, gates, max_model_calls=MAX_MODEL_CALLS):
+    def __init__(self, context, model, role, gates, max_model_calls=MAX_MODEL_CALLS,
+                 doctor=None, watch=None):
         if role not in ROLES:
             raise ValueError(f"role must be one of {ROLES}")
         if max_model_calls < 1:
@@ -267,6 +614,12 @@ class LaunchSession:
         self.calls = 0
         self.answers = []
         self.notices = list(context.notices)
+        # Reread-loop supervision (#6012). The watch defaults to the one
+        # attached to the context; both stay None in unwatched sessions.
+        self.watch = watch if watch is not None else getattr(context, "watch", None)
+        self.doctor = doctor
+        self.incidents = []
+        self.doctor_errors = []
 
     def gates_passed(self):
         """True only when every required and caller-supplied gate is exactly True."""
@@ -303,6 +656,9 @@ class LaunchSession:
             self.calls += 1
             self.answers.append(answer)
             self.notices = list(self.context.notices)
+            if self.watch is not None:
+                self.watch.observe_answer(answer)
+                self._surface_loop_incident()
             if isinstance(answer, dict) and answer.get("done") is True:
                 # Reviewer independence: only a reviewer session can ever
                 # carry an approval, and only with the exact candidate
@@ -319,3 +675,27 @@ class LaunchSession:
         """Count-only audit for the session: numbers only, never private contents."""
         return {"role": self.role, "calls": self.calls, "answers": len(self.answers),
                 "max_model_calls": self.max_model_calls, **self.context.audit()}
+
+    def _surface_loop_incident(self):
+        """Record one private incident, ask cooperatively, notify the doctor.
+
+        The incident never interrupts the run: the notice reaches the model
+        only on the next payload, the counts stay private and the doctor is
+        best effort. The notice is added once per epoch even if a restored
+        watch fires again, so notices are never duplicated.
+        """
+        incident = self.watch.incident()
+        if incident is None:
+            return
+        self.incidents.append(incident)
+        # Once per epoch through the watch; a newer epoch may ask again.
+        if self.watch.serve_notice() and COOPERATIVE_NOTICE not in self.context.notices:
+            self.context.notices.append(COOPERATIVE_NOTICE)
+        self.notices = list(self.context.notices)
+        if self.doctor is not None:
+            try:
+                error = self.doctor(incident)
+            except Exception as error:  # A doctor failure never fails a launch.
+                error = str(error)
+            if error:
+                self.doctor_errors.append(str(error))

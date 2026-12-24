@@ -1326,4 +1326,69 @@ expect("shared ledger exhausted by unproven failures", done, count, 75,
        calls=0, reason="could not cover one more request")
 assert json.loads(ledger2.read_text())["spent"] == 88
 
+# --- Reread-loop supervision (#6012, #6103) in the launcher's read path ----
+import runpy
+import shutil
+
+launcher_module = runpy.run_path(str(LAUNCHER))
+supervised_read_files = launcher_module["supervised_read_files"]
+loop_helper = launcher_module["helper"]
+assert loop_helper is not None, "the shared helper ships beside the launcher"
+LoopWatch = loop_helper["LoopWatch"]
+COOPERATIVE_NOTICE = loop_helper["COOPERATIVE_NOTICE"]
+logs = []
+
+# The recorded loop: one incident, the notice served once in the read text.
+watch = LoopWatch(7, 3, stage="review", revision=REVISION)
+incidents = []
+served = [supervised_read_files(["src/ledger.go"], watch=watch, doctor=incidents.append,
+                                log=logs.append, read_files=lambda paths: "contents")
+          for _ in range(25)]
+assert len(incidents) == 1 and incidents[0]["epoch"] == 3, incidents
+assert "src/ledger.go" not in json.dumps(incidents[0])
+assert [i for i, text in enumerate(served) if COOPERATIVE_NOTICE in text] == [20]
+
+# A healthy exploration never fires; a failing doctor never fails the read.
+healthy = LoopWatch(7, 4)
+for index in range(40):
+    assert supervised_read_files([f"src/f{index}.go"], watch=healthy, doctor=None,
+                                 log=logs.append, read_files=lambda paths: "x") == "x"
+assert healthy.incident() is None
+failing = LoopWatch(7, 5)
+for _ in range(25):
+    assert supervised_read_files(["src/a.go"], watch=failing, doctor=lambda i: "down",
+                                 log=logs.append, read_files=lambda paths: "x") is not None
+assert any("factory doctor could not be notified: down" in line for line in logs)
+
+# Under runner supervision reads are reported as short hashes and the
+# launcher never asks the doctor itself.
+progress_dir = Path(tempfile.mkdtemp(prefix="mw-loop-progress-"))
+progress = progress_dir / "progress.jsonl"
+supervised_env = {"MW_LOOP_PROGRESS": str(progress), "MW_DOCTOR": "/opt/doctor"}
+assert loop_helper["env_doctor"](supervised_env) is None
+reported = LoopWatch(7, 6, progress=loop_helper["progress_writer"](supervised_env))
+for _ in range(3):
+    supervised_read_files(["src/ledger.go"], watch=reported, doctor=None,
+                          log=logs.append, read_files=lambda paths: "x")
+events = [json.loads(line) for line in progress.read_text().splitlines()]
+assert len(events) == 3 and events[0] == events[2] and set(events[0]) == {"read"}, events
+assert "ledger" not in progress.read_text()
+
+# The documented install ships only review-launcher and review_reply.py:
+# without mw-launcher-context the launcher still reviews, unsupervised.
+bare = Path(tempfile.mkdtemp(prefix="mw-bare-launcher-"))
+shutil.copy2(LAUNCHER, bare / "review-launcher")
+shutil.copy2(HERE.parent / "scripts" / "review_reply.py", bare / "review_reply.py")
+installed = LAUNCHER
+LAUNCHER = bare / "review-launcher"
+try:
+    done, count = run("approve")
+finally:
+    LAUNCHER = installed
+expect("launcher without the shared helper", done, count, 0, calls=1)
+assert runpy.run_path(str(bare / "review-launcher"))["helper"] is None
+done, count = run("approve", env_extra={"MW_LOOP_PROGRESS": str(progress_dir / "launch.jsonl"),
+                                        "MW_EPOCH": "4", "MW_ID": "7"})
+expect("supervised launch", done, count, 0, calls=1)
+
 print("All review launcher tests passed")

@@ -17,6 +17,14 @@ Environment, mostly provided by the Coordinator:
 - MW_TIME_BUDGET_SECONDS  optional launcher-side deadline for the whole
                    launch, including a format repair. The Coordinator's
                    command timeout stays in force regardless.
+- MW_LOOP_PROGRESS, MW_EPOCH  optional reread-loop supervision (#6012), set
+                   by the runner: each requested path is reported as a short
+                   hash (never the path) and the runner asks the Factory
+                   Doctor once per task and epoch. MW_DOCTOR is used only
+                   when the launcher runs without MW_LOOP_PROGRESS. The
+                   supervision needs scripts/mw-launcher-context beside this
+                   launcher; without it the launcher reviews exactly as
+                   before, unsupervised, and never fails for its absence.
 - REVIEWER_ADAPTER required. One command string, run through /bin/sh -c.
 - REVIEW_REPLY_LEGACY  optional opt-out to the explicit compatible legacy
                    mode: the reviewer is asked for the legacy three-key
@@ -76,6 +84,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_reply  # noqa: E402
+
+
+def load_helper():
+    """The shared launcher helper (reread-loop supervision, #6012), or None.
+
+    Documented installs may ship only review-launcher and review_reply.py:
+    the supervision is optional and its absence never fails a launch.
+    """
+    path = Path(__file__).resolve().parent / "mw-launcher-context"
+    if not path.is_file():
+        return None
+    try:
+        import runpy
+        return runpy.run_path(str(path))
+    except Exception:  # A broken helper never fails a review.
+        return None
+
+
+helper = load_helper()
 
 MAX_ADAPTER_STDOUT = 1 << 20
 
@@ -269,6 +296,68 @@ def read_files(paths):
     return "".join(blocks)
 
 
+def supervised_read_files(paths, *, watch, doctor, log, read_files):
+    """read_files with reread-loop supervision (#6012).
+
+    Every requested path is one read response on the watch: a repeated path
+    is a reread, a newly distinct path is progress that clears the counts.
+    Age is never used, so a slow careful review is never flagged. When
+    sustained rereading without progress fires, exactly one private incident
+    per task and epoch is surfaced: the fixed cooperative notice is appended
+    once to the served contents (asking the reviewer to summarize its
+    findings or narrow its reads), and the optional Factory Doctor probe is
+    notified through the #6082 protocol. The doctor is advice only - it
+    never interrupts the launch, never substitutes a verdict, and any doctor
+    failure is only logged and never fails the launch. Without a doctor the
+    incident stays recorded on the watch and the launch continues.
+    """
+    for path in paths:
+        watch.observe_read(path)
+    files = read_files(paths)
+    if files is None:
+        return None
+    incident = watch.incident()
+    if incident is not None:
+        if watch.serve_notice():
+            log("reviewer keeps rereading the same files; asking it once to "
+                "summarize findings or narrow its reads")
+            files += "\n" + helper["COOPERATIVE_NOTICE"] + "\n"
+        if doctor is not None:
+            try:
+                error = doctor(incident)
+            except Exception as failure:  # A doctor failure never fails a launch.
+                error = str(failure)
+            if error:
+                log("factory doctor could not be notified: " + str(error))
+    return files
+
+
+def env_int(name):
+    """A nonnegative integer from the trusted environment, or None."""
+    value = os.environ.get(name, "").strip()
+    return int(value) if value.isascii() and value.isdigit() else None
+
+
+def supervised_reads(revision, log):
+    """read_files, supervised for reread loops when the shared helper exists.
+
+    The watch is keyed by the work item (MW_ID) and its epoch (MW_EPOCH),
+    both from the runner. Under runner supervision (MW_LOOP_PROGRESS) every
+    requested path is reported as a short hash and the runner asks the
+    doctor; standalone, env_doctor() notifies MW_DOCTOR itself.
+    """
+    if helper is None:
+        return read_files
+    task = env_int("MW_ID")
+    watch = helper["LoopWatch"]("review" if task is None else task,
+                                env_int("MW_EPOCH"), stage="review",
+                                revision=revision,
+                                progress=helper["progress_writer"]())
+    doctor = helper["env_doctor"]()
+    return lambda paths: supervised_read_files(
+        paths, watch=watch, doctor=doctor, log=log, read_files=read_files)
+
+
 def bounded_text(path, limit=MAX_READ_FILE_BYTES):
     """A regular file's contents, bounded, or None. Never fails."""
     try:
@@ -343,7 +432,7 @@ def main():
     return review_reply.review(ask, revision, build_task(),
                                budget=budget, deadline=deadline, log=log,
                                structured=not legacy(),
-                               read_files=read_files)
+                               read_files=supervised_reads(revision, log))
 
 
 if __name__ == "__main__":
