@@ -339,13 +339,22 @@ func (r *Runner) resume(ctx context.Context, p ledger.Promotion, started bool) e
 		case Deployed, Inconclusive:
 			verdict, observed, detail := r.observe(ctx, p.Revision, p.Prior)
 			next := map[string]string{passed: Live, failed: Failed, noVerdict: Inconclusive}[verdict]
-			if !p.Confirmed && verdict == failed && observed != "" && observed != p.Revision {
-				// The deployment was never confirmed. Production serving the
-				// prior revision means it did not take effect; any other
-				// revision is drift. Neither justifies a rollback.
-				next = Inconclusive
-				if observed == p.Prior {
+			if !p.Confirmed && verdict == failed {
+				// The deployment was never confirmed, so a failure is only
+				// attributed to this revision when the observation names it.
+				switch observed {
+				case p.Revision:
+					// The candidate serves and fails real checks: keep the
+					// guarded recovery.
+				case "":
+					next = Inconclusive
+					detail = "no valid observed revision after an unconfirmed deployment; the failure is not attributed to " + p.Revision + " and nothing is rolled back\n" + detail
+				case p.Prior:
 					next = NotDeployed
+					detail = "production still serves the prior verified revision " + p.Prior + "; the unconfirmed deployment did not take effect\n" + detail
+				default:
+					next = Inconclusive
+					detail = "drift: production serves " + observed + ", neither " + p.Revision + " nor the prior verified revision " + p.Prior + "; nothing is rolled back\n" + detail
 				}
 			}
 			if p, err = r.move(ctx, p.Revision, []string{Deployed, Inconclusive}, next, "observe "+detail, nil); err != nil {

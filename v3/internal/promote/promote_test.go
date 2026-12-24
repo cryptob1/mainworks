@@ -127,6 +127,8 @@ case "$mode" in
 75) exit 75 ;;
 noreceipt) exit 0 ;;
 1) cp %[4]q "$MW_OBSERVED_REVISION"; exit 1 ;;
+1-noreceipt) exit 1 ;;
+1-malformed) printf 'abc1234 not a revision\n' > "$MW_OBSERVED_REVISION"; exit 1 ;;
 esac
 cur=$(cat %[4]q)
 printf '%%s\n' "$cur" > "$MW_OBSERVED_REVISION"
@@ -702,4 +704,132 @@ func TestDisabledBaselineOnboardingWorksWithEnrolledRelay(t *testing.T) {
 	}
 	f.approve("promote", rev1)
 	f.run(rev1, ErrDisabled, "")
+}
+
+// unconfirmed lists both ways a deployment of rev1 ends without a verdict
+// after production switched to rev1: deploy exit 75 and an interrupted run.
+var unconfirmed = []struct {
+	name    string
+	deploys int
+	begin   func(*fixture)
+}{
+	{"deploy exit 75", 1, func(f *fixture) {
+		f.approve("promote", rev1)
+		f.write("deploy-mode", "uncertain")
+		f.run(rev1, ErrInconclusive, Inconclusive)
+		f.remove("deploy-mode")
+	}},
+	{"interrupted", 0, func(f *fixture) {
+		f.approve("promote", rev1)
+		a := &f.led.approvals[len(f.led.approvals)-1]
+		a.Used = true
+		f.led.promotions = append(f.led.promotions, ledger.Promotion{ID: 100, Kind: "promote", Revision: rev1, Prior: rev0, State: Deploying, Approval: a.ID, Attempts: 1})
+		f.write("current", rev1+"\n")
+	}},
+}
+
+func (f *fixture) adapters(deploys, rollbacks int) {
+	f.t.Helper()
+	if d, r := len(f.lines("deploy.log")), len(f.lines("rollback.log")); d != deploys || r != rollbacks {
+		f.t.Fatalf("%d deploys and %d rollbacks, expected %d and %d", d, r, deploys, rollbacks)
+	}
+}
+
+func TestUnconfirmedDeployObserveExit1WithoutValidReceiptStaysInconclusive(t *testing.T) {
+	for _, s := range unconfirmed {
+		for _, mode := range []string{"1-noreceipt", "1-malformed"} {
+			t.Run(s.name+" "+mode, func(t *testing.T) {
+				f := newFixture(t)
+				f.bind()
+				s.begin(f)
+				f.write("observe-mode", mode)
+				f.run(rev1, ErrInconclusive, Inconclusive)
+				f.run(rev1, ErrInconclusive, Inconclusive)
+				f.adapters(s.deploys, 0)
+				if p := f.record(rev1); p.Confirmed || p.Attempts != 1 || f.current() != rev1 || f.logged(Failed) || f.logged(RollingBack) {
+					t.Fatalf("missing evidence was attributed as a failure: %+v, serving %s", p, f.current())
+				}
+				f.remove("observe-mode")
+				f.run(rev1, nil, Live)
+				f.adapters(s.deploys, 0)
+			})
+		}
+	}
+}
+
+func TestUnconfirmedDeployObservingPriorIsNotDeployed(t *testing.T) {
+	for _, s := range unconfirmed {
+		t.Run(s.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.bind()
+			s.begin(f)
+			f.write("current", rev0+"\n") // production never changed
+			f.write("observe-mode", "1")  // a valid exit 1 naming the prior revision
+			f.run(rev1, ErrNotDeployed, NotDeployed)
+			f.adapters(s.deploys, 0)
+			f.run(rev1, errAny, NotDeployed) // no blind retry: a new decision is needed
+			f.adapters(s.deploys, 0)
+			if f.current() != rev0 || f.logged(Failed) || f.logged(RollingBack) {
+				t.Fatal("a deployment that never took effect was attributed as a failure")
+			}
+			f.remove("observe-mode")
+			f.approve("promote", rev1)
+			f.run(rev1, nil, Live)
+			f.adapters(s.deploys+1, 0)
+			if p := f.record(rev1); p.Attempts != 2 || !p.Confirmed {
+				t.Fatalf("%+v", p)
+			}
+		})
+	}
+}
+
+func TestUnconfirmedDeployObservingAThirdRevisionIsDrift(t *testing.T) {
+	for _, s := range unconfirmed {
+		t.Run(s.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.bind()
+			s.begin(f)
+			f.write("current", rev3+"\n") // another release took over
+			f.run(rev1, ErrInconclusive, Inconclusive)
+			f.write("observe-mode", "1")
+			f.run(rev1, ErrInconclusive, Inconclusive)
+			f.adapters(s.deploys, 0)
+			if f.current() != rev3 || f.logged(Failed) || f.logged(RollingBack) || f.record(rev1).Confirmed {
+				t.Fatal("drift was attributed as a failure or overwritten", f.current())
+			}
+			f.approve("promote", rev2)
+			f.run(rev2, errAny, "") // unresolved drift blocks newer promotions
+			f.adapters(s.deploys, 0)
+		})
+	}
+}
+
+func TestUnconfirmedDeployVerifiedCandidateFailureKeepsGuardedRecovery(t *testing.T) {
+	for _, s := range unconfirmed {
+		t.Run(s.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.bind()
+			s.begin(f)
+			f.write("observe-mode", "1") // rev1 serves and fails real checks
+			f.run(rev1, ErrFailed, RolledBack)
+			f.adapters(s.deploys, 1)
+			if r := f.lines("rollback.log"); r[0] != rev1+" "+rev0+" "+rev0 || f.current() != rev0 || !f.logged(Failed) {
+				t.Fatalf("expected one guarded rollback to %s: %q", rev0, r)
+			}
+			f.run(rev1, ErrFailed, RolledBack) // fenced: never redeployed
+			f.adapters(s.deploys, 1)
+		})
+	}
+}
+
+func TestConfirmedDeployObserveExit1StillRollsBack(t *testing.T) {
+	f := newFixture(t)
+	f.bind()
+	f.approve("promote", rev1)
+	f.write("observe-mode", "1-noreceipt") // confirmed deploy, then a real failure
+	f.run(rev1, ErrFailed, RolledBack)
+	f.adapters(1, 1)
+	if !f.record(rev1).Confirmed || f.current() != rev0 {
+		t.Fatal(f.current(), f.lines("rollback.log"))
+	}
 }

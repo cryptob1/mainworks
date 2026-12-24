@@ -77,16 +77,28 @@ checks unchanged.
 | Adapter | Exit 0 | Exit 1 | Exit 75, timeout or missing receipt |
 |---|---|---|---|
 | Deploy | Passes only with the exact `MW_REVISION` in the receipt. Records `deployed`, then observes. | A real failure. Records `failed` and runs the guarded rollback. | No verdict: production may or may not have changed (including refused for contention or drift). Records `inconclusive`. Later runs only observe. Never retried, never rolled back. |
-| Observe | Exact `MW_REVISION` in the receipt: `live`. A different full revision fails. | `failed`, then the guarded rollback. | `inconclusive`: nothing is rolled back, rerun to observe again. |
+| Observe | Exact `MW_REVISION` in the receipt: `live`. A different full revision fails. | A real negative observation. Before exiting 1 it writes the full revision production actually serves, validated by its own read, to the receipt. After a confirmed deploy: `failed`, then the guarded rollback. After an unconfirmed deploy: see below. | `inconclusive`: nothing is rolled back, rerun to observe again. |
 | Rollback | Exact prior verified revision in the receipt: `rolled-back`. | Not restored. | Not restored. |
 
 Observation follows the [observation contract](rollout.md#classify-release-observations).
-After a deployment without an exact receipt, the Coordinator only observes.
-An observation that reads the prior verified production revision records
-`not-deployed`: production was never changed, nothing is rolled back and
-another attempt needs a fresh owner decision. An observation of any other
-revision stays `inconclusive` as drift. Exit 75 never leads to a deploy retry
-or a rollback.
+An Observe adapter that exits 1 must first write the full revision production
+actually serves to `MW_OBSERVED_REVISION`, validated by its own read, so a
+mismatch names what it saw. After a deployment without an exact receipt (deploy
+exit 75, a timeout or an interrupted `deploying` record) the Coordinator only
+observes, and an Observe exit 1 is attributed by that receipt:
+
+- A missing or malformed receipt stays `inconclusive`: without a valid observed
+  revision the failure is not attributed to the candidate, and nothing is
+  deployed or rolled back. Rerun to observe again.
+- The prior verified production revision records `not-deployed`: production
+  was never changed, nothing is rolled back and another attempt needs a fresh
+  owner decision.
+- Any third revision stays `inconclusive` as drift and is never rolled back.
+- The exact candidate revision with real negative checks records `failed` and
+  keeps the guarded rollback.
+
+After a confirmed deploy, Observe exit 1 still records `failed` and runs the
+guarded rollback. Exit 75 never leads to a deploy retry or a rollback.
 
 ### Rollback wrapper
 
@@ -199,11 +211,13 @@ separate event. Rerun `run` with the same revision to continue:
 
 - Deploy exit 75 or an interrupted `deploying` record becomes `inconclusive`
   and is only observed, never redeployed or rolled back.
-- An observation of the exact revision settles `live`. An observation of the
-  prior verified revision after an unconfirmed deploy settles `not-deployed`,
-  which needs a fresh owner decision. Anything else stays `inconclusive`.
-- Deploy exit 1 or a failed observation records `failed`, and `failed` and
-  `rollback-failed` retry the guarded rollback.
+- An observation of the exact revision settles `live`. After an unconfirmed
+  deploy, an Observe exit 1 needs a valid observed revision: the prior verified
+  revision settles `not-deployed`, which needs a fresh owner decision; a third
+  revision or a missing or malformed receipt stays `inconclusive`; only the
+  exact candidate revision records `failed`.
+- Deploy exit 1 or a failed observation after a confirmed deploy records
+  `failed`, and `failed` and `rollback-failed` retry the guarded rollback.
 
 A record that is not the latest is never changed. `live`, `rolled-back` and
 `not-deployed` are settled; `rolled-back` stays fenced.
@@ -224,8 +238,11 @@ bound read-only with `MW_LEDGER_LIVE` from production history rather than
 staging, drift and missing receipts failing closed, deploy exit 75 observed
 only without retry or rollback, a refused deploy recorded `not-deployed`,
 deploy exit 1 and failed Live with the guarded rollback, a rollback that never
-overwrites a newer release, inconclusive observation and an interrupted
-deployment. For a manual rehearsal, point a disposable promotion file at fake
+overwrites a newer release, inconclusive observation, an interrupted
+deployment, and Observe exit 1 after deploy exit 75 or an interrupted
+deployment with a missing or malformed receipt, the prior revision, a third
+revision or the failing candidate, each with exact deploy and rollback counts.
+For a manual rehearsal, point a disposable promotion file at fake
 adapters like those in `internal/promote/promote_test.go`, enroll a disposable
 relay key made with `mw promote-relay keygen`, record synthetic decisions and
 run: a drift case (the fake observe reports another revision: exit 1 or 75,
