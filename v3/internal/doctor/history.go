@@ -95,6 +95,10 @@ const (
 	OutcomeOperator      = "operator-resolved"
 )
 
+// OutcomeUnavailable: no approved agent was available, so the doctor was
+// not started and no attempt was spent.
+const OutcomeUnavailable = "agent-unavailable"
+
 // closed outcomes stay closed while the occurrence is unchanged.
 var closed = map[string]bool{OutcomeEscalated: true, OutcomeOperator: true}
 

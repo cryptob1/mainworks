@@ -353,7 +353,9 @@ li .copy{font-size:14px;margin-top:6px;max-height:16em;overflow:auto}
 <p id="limit-testwaits">—</p></section>
 <section class="panel"><h3>Review &amp; Lead<mw-help label="About policies">Independent reviewers cannot review their own builds. Check Planner or MW_PLANNER with mw lead-setup. Follow-up can retry or escalate stalled work. LeadQA can investigate or request a repair, never approve work or skip checks.</mw-help></h3>
 <dl><dt>Code review</dt><dd id="limit-reviewer">—</dd><dt>Lead planner</dt><dd id="limit-planner">—</dd>
-<dt>Lead follow-up</dt><dd id="limit-followup">—</dd><dt>Lead QA holds</dt><dd id="limit-leadqa">—</dd></dl>
+<dt>Lead follow-up</dt><dd id="limit-followup">—</dd><dt>Lead QA holds</dt><dd id="limit-leadqa">—</dd>
+<dt>Factory Doctor</dt><dd id="limit-doctor">—</dd></dl>
+<p id="doctor-note"></p>
 <p id="policy-note" class="warn"></p></section>
 <section class="panel"><h3>Validator · QA<mw-help label="About validation">The Validator runs Validate and Live. Browser QA sends one screenshot per step to the model. The step limit bounds spend. Use mw qa-setup to check InteractiveQA and QAArchive.</mw-help></h3>
 <dl><dt>Screenshot review</dt><dd id="limit-visual">—</dd><dt>Browser QA</dt><dd id="limit-browser-qa">—</dd></dl>
@@ -1590,6 +1592,7 @@ function showSettings(s){
  policy('limit-planner',s.lead_planner)
  policy('limit-followup',s.lead_follow_up)
  policy('limit-leadqa',s.lead_qa_investigation,'Automatic','Manual')
+ doctorSetting(s)
  policy('limit-machines',s.machines)
  policy('limit-visual',s.visual_qa??false,'On','Off')
  $('policy-note').textContent=[s.independent_review===false&&'Reviewer independence unchecked.',s.lead_qa_investigation===false&&'QA holds need operator retry.'].filter(Boolean).join(' ')
@@ -1600,6 +1603,17 @@ function showSettings(s){
  $('limit-testwaits').classList.toggle('warn',fault)
  $('limit-testwaits').textContent=fault?'No tests can start. Set MW_TEST_SLOTS to an integer from 1 to 16 on the Coordinator and restart mw loop. No default applies.':valid?'Requires free workers and slots. If busy, try the next host. If all are busy, retry after one minute without charging an attempt. Other declines schedule a retry.':'Test slot count unknown.'
  qaLimits(s)
+}
+// Factory Doctor row: the effective setup and the latest outcome as a fixed phrase. Never a diagnosis, alias, path or work item.
+const doctorWords={investigating:'Investigating','repair-commissioned':'Repair commissioned · one linked repair passes every gate',resumed:'Resumed after ledger-verified remediation',escalated:'Escalated to the Lead and the operator',observed:'Diagnosed · no action taken',refused:'Reply refused or adapter unavailable · nothing changed','operator-resolved':'Closed by the operator','agent-unavailable':'No approved agent available · the adapter was not started'}
+function doctorSetting(s){
+ const on=s.doctor===true,n=Number.isInteger(s.doctor_agents)&&s.doctor_agents>0?s.doctor_agents:0
+ $('limit-doctor').textContent=on?'✓ Configured':'Not configured'
+ $('limit-doctor').classList.toggle('enabled',on)
+ if(!on){$('doctor-note').textContent='Factory Doctor · Set Doctor to the reference adapter wrapper and restart mw loop. See docs/doctor.md.';return}
+ const agents=n?'Runs on '+n+' approved Code Reviewer alias'+(n===1?'':'es')+(s.doctor_registry===true?' with registry health, limits and sessions':' without a shared registry, so health and limits are not checked'):'Runs under the Coordinator’s single identity'
+ const last=doctorWords[s.doctor_outcome],at=Date.parse(s.doctor_at)
+ $('doctor-note').textContent='Factory Doctor · '+agents+' · 60 s per call · Last outcome: '+(last&&at?last+' · '+new Date(at).toLocaleString():'none recorded')
 }
 // Browser QA limits: the effective values stay read-only; the plan form below is a preview
 // only, it never saves anything and it always shows the exact project-file snippet to apply.
@@ -1642,11 +1656,11 @@ function qaLimits(s){
  }
 }
 function settingsUnavailable(){
- for(const id of ['limit-strategy','limit-batch','limit-lanes','limit-timeout','limit-lease','limit-writer','limit-reviewer','limit-planner','limit-followup','limit-leadqa','limit-browser-qa','limit-testslots','limit-testlimit','limit-runner','limit-machines','limit-visual','actual-steps','actual-minutes','limit-qa-plan']){
+ for(const id of ['limit-strategy','limit-batch','limit-lanes','limit-timeout','limit-lease','limit-writer','limit-reviewer','limit-planner','limit-followup','limit-leadqa','limit-doctor','limit-browser-qa','limit-testslots','limit-testlimit','limit-runner','limit-machines','limit-visual','actual-steps','actual-minutes','limit-qa-plan']){
   $(id).textContent='Unavailable'
   $(id).classList.remove('enabled','warn')
  }
- for(const id of ['limit-batch-unit','limit-batch-max','batch-note','policy-note'])$(id).replaceChildren()
+ for(const id of ['limit-batch-unit','limit-batch-max','batch-note','policy-note','doctor-note'])$(id).replaceChildren()
  $('limit-qa-edit').hidden=true
  $('limit-testwaits').classList.add('warn')
  $('limit-testwaits').textContent='Test Runner slot settings are unavailable. Retrying automatically.'

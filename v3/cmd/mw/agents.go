@@ -76,6 +76,21 @@ func projectSettings(p runner.Project) dashboard.Settings {
 		// project file with MW_PLANNER as the compatibility fallback.
 		LeadPlanner: p.PlannerPath(os.Getenv("MW_PLANNER")) != "", LeadFollowUp: p.LeadFollowUp != "",
 		LeadQA: p.LeadQA != "", NestedTests: p.TestRunnerNested != "", VisualQA: p.QAAgent != ""}
+	// Factory Doctor: whether Doctor is set, the approved Code Reviewer
+	// aliases it may run on, whether a shared registry enforces their
+	// health and limits, and the latest recorded outcome word with its
+	// time. Never a path, alias, diagnosis or work item.
+	if p.Doctor != "" {
+		s.Doctor, s.DoctorAgents, s.DoctorRegistry = true, len(p.ReviewAccounts), p.Registry != ""
+		if history, err := p.DoctorHistory(); err == nil {
+			for _, r := range history {
+				if s.DoctorAt == nil || r.LastSeen.After(*s.DoctorAt) {
+					at := r.LastSeen
+					s.DoctorOutcome, s.DoctorAt = r.Outcome, &at
+				}
+			}
+		}
+	}
 	// Browser QA limits, the same values the Validator passes to the wrapper. Never the wrapper path.
 	if p.InteractiveQA != "" {
 		steps, run := p.InteractiveLimits()

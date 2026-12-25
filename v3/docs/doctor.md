@@ -115,3 +115,129 @@ still in progress, or live after the latest failure, keeps its link.
 Queue stalls must be seen on every pass: a pause of more than five minutes
 between sightings, a restart or a stall that cleared and came back restarts
 the ten-minute confirmation window.
+
+## Reference adapter
+
+Mainworks ships [mw-doctor](../scripts/mw-doctor), a working `Doctor`
+executable for exactly this protocol. It reads the `Request` the Coordinator
+sends through `doctor.Call` and prints exactly the `Verdict` that
+`DecodeVerdict` accepts, with no other field. It tolerates request fields a
+newer Coordinator adds and refuses any request whose `task`, `epoch`,
+`stage` or `incident` differs from `MW_DOCTOR_TASK`, `MW_DOCTOR_EPOCH`,
+`MW_DOCTOR_STAGE` and `MW_DOCTOR_INCIDENT`. It asks one operator-controlled
+model executable under a fixed incident protocol and prints one verdict: a
+lowercase hyphenated `code`; an `action` of `none`, `feedback`, `resume`,
+`repair` or `escalate` (there is no `wait`); a short `diagnosis` of the form
+`… Evidence: … Regression check: …` that cites evidence only by reference
+(`summary`, `prior` or an entry of the request's `evidence`); the
+`regression_check`; for `feedback` a `suggested_fix`; for `repair` a title
+and criteria that end with the regression check, so the repair's own gates
+must meet it; and for `resume` the model's explicit `verified` claim, never
+implied. The Coordinator still needs ledger-verified remediation before it
+retries anything. For work with an active assignment a verdict is advice
+only: the adapter never approves, cancels or supersedes a lease, changes
+evidence or runs anything. Only the Coordinator acts, through the paths
+above.
+
+**Approved agents.** With `ReviewAccounts`, the Coordinator reserves one
+configured Code Reviewer alias for each call through the same reservation
+as code review: Factory Settings switches, registry health, host, role,
+credit, spending limit and session slot, never an alias that built the
+work. It holds the slot while the doctor runs and passes `MW_ACCOUNT`,
+`MW_HARNESS`, `MW_MODEL` and, with a spending limit, `MW_MAX_CENTS`. If no
+alias is available the doctor is not started: the incident records
+`agent-unavailable` with the reason, spends no attempt and retries after
+the usual backoff. Without account pools the doctor runs under the
+Coordinator's single identity. Mainworks never creates an account, raises a
+limit or supplies credentials.
+
+**Model contract.** `--model` names an operator-controlled executable
+outside the repository. It runs in its own process group with an empty
+scratch directory as working directory and `HOME`, and receives only
+`PATH`, the four `MW_DOCTOR_*` variables and the account labels above, so
+it reaches a provider only through credentials its own wrapper names
+explicitly. It reads the request fields with `mode` set to `doctor`, the
+`protocol` and the `output` contract on stdin and must print one JSON object
+of at most 16 KiB within `--timeout` seconds (default 45, at most 55, inside
+the Coordinator's 60-second limit). The reply is the verdict shape bound to
+the request's `task` and `epoch`, with the `evidence` it relied on, and no
+other field:
+
+```json
+{"task":12,"epoch":3,"code":"wrapper-namespace","diagnosis":"build-1 cannot create user namespaces","action":"repair","evidence":["summary","events:work/12"],"regression_check":"The nested wrapper test starts on build-1","repair_title":"Enable namespaces on build-1","repair_criteria":"The nested wrapper starts on build-1"}
+```
+
+Exit status 65 marks a request or reply for another item or epoch (a stale
+reply), 75 a model that cannot start, fails or misses its limit, 2 an
+unusable reply such as an unknown field, a `wait` action, a bad code,
+evidence outside the request or extra output, and 64 a usage error. Each is
+recorded as `refused` with no action, backs off and is never reported as
+success.
+
+**Preflight.** Run from `v3`. Nothing here touches a live project, account
+or credential:
+
+- `python3 -I tests/mw-doctor.py -v` checks the adapter with deterministic
+  local model stubs.
+- `MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -v ./internal/runner -run 'TestReferenceAdapter|TestReferenceDoctor|TestDoctorAgent'`
+  runs the adapter through the Coordinator's own `Call` with the request a
+  Validation QA hold sends (every action, a full request, a stale reply, a
+  `wait` or out-of-shape reply and a failing model, which must reach the
+  model and report 75), runs the stand-alone suite above, and runs a real
+  disposable loop against a fresh Git repository and PostgreSQL database
+  with the stub model: an upgraded project with existing work opts in, a
+  healthy idle item is never asked about, a recurring failure is diagnosed
+  once across competing loops, its repair verifies live and the work
+  resumes, a stale reply and an unavailable model change nothing, a
+  competing Lead keeps its work, the adapter runs on the approved alias the
+  shared registry admits with its harness and model, and an unreadable
+  registry or an exhausted alias never starts the adapter.
+- These tests live in `internal/runner/zz_doctor_reference_test.go`, so the
+  whole-package runs (`scripts/verify-v3` in gate mode and the trusted Test
+  Runner's direct `go test -v ./internal/runner`) select them with no
+  allowlist and print their `--- PASS` lines after the rest of the
+  package's sequential tests. A skip or missing capability is not a pass.
+- Point a copy of the wrapper, `/opt/mainworks/doctor/run-stub`, at a stub
+  model that prints a fixed reply, never the live one, and feed it a
+  synthetic request: `printf '{"task":1,"epoch":1,"stage":"verifying","incident":"d-test","summary":"s"}' | MW_DOCTOR_TASK=1 MW_DOCTOR_EPOCH=1 MW_DOCTOR_STAGE=verifying MW_DOCTOR_INCIDENT=d-test /opt/mainworks/doctor/run-stub`
+  must print one verdict.
+- `mw agents` lists the Code Reviewer aliases as healthy on this
+  Coordinator, and `mw doctor inspect` shows what would be investigated.
+
+**Opt in**, on a fresh install or after an upgrade:
+
+1. Copy `v3/scripts/mw-doctor` from the release to
+   `/opt/mainworks/doctor/mw-doctor`, outside the repository.
+2. Write the model executable, for example `/opt/mainworks/doctor/model`,
+   with the contract above and a dedicated, approved account.
+3. Write the operator wrapper `/opt/mainworks/doctor/run` and make it
+   executable:
+
+```sh
+#!/bin/sh
+exec python3 -I /opt/mainworks/doctor/mw-doctor --model /opt/mainworks/doctor/model --timeout 45
+```
+
+4. Run the preflight, set `"Doctor": "/opt/mainworks/doctor/run"` in the
+   project file and restart every `mw loop` and `mw drain`. `Doctor` is not
+   project policy, so an upgraded project with unfinished, held or parked
+   work keeps its binding and the first pass picks up existing incidents.
+
+**Settings.** Factory → Settings → Review & Lead shows a **Factory Doctor**
+row: Configured or Not configured, and below it how many approved Code
+Reviewer aliases the doctor runs on, whether a shared registry enforces
+their health and limits, the 60-second limit, and the latest outcome from
+the history as a fixed phrase with its time (investigating, repair
+commissioned, resumed, escalated, diagnosed, refused, closed by the
+operator or no approved agent). It never shows a diagnosis, cause, alias,
+path or work item.
+
+**Upgrade.** Replace `mw-doctor` with the copy from the same release as
+`mw`, rerun the preflight and restart the loops. The history in
+`MW_DOCTOR_DIR` and the cross-host markers carry over.
+
+**Rollback.** Remove `Doctor`, or point it at the previous executable, and
+restart every `mw loop` and `mw drain`. The policy key does not change, so
+work stays bound and the Lead paths and `mw qa-retry` keep working.
+Commissioned repairs stay ordinary work that continues through every gate
+or can be archived, and the private history stays in `MW_DOCTOR_DIR`.

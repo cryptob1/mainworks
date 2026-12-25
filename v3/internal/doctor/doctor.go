@@ -174,6 +174,17 @@ func (b *outBuffer) Write(data []byte) (int, error) {
 // timeout and a caller cancellation is returned as the context error, not
 // a doctor fault.
 func Call(ctx context.Context, execPath string, req Request) (Verdict, error) {
+	return CallWith(ctx, execPath, req, nil)
+}
+
+// agentVars are the labels of the approved account the Coordinator
+// reserved for one call. They name an identity, never a credential.
+var agentVars = map[string]bool{"MW_ACCOUNT": true, "MW_HARNESS": true, "MW_MODEL": true, "MW_MAX_CENTS": true}
+
+// CallWith is Call with the labels of the approved account the
+// Coordinator reserved and holds for this call. Any other variable in
+// agent is dropped, so nothing else reaches the doctor's environment.
+func CallWith(ctx context.Context, execPath string, req Request, agent []string) (Verdict, error) {
 	if !filepath.IsAbs(execPath) {
 		return Verdict{}, errors.New("Doctor must name an absolute executable path")
 	}
@@ -187,6 +198,11 @@ func Call(ctx context.Context, execPath string, req Request) (Verdict, error) {
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin",
 		fmt.Sprintf("MW_DOCTOR_TASK=%d", req.Task), fmt.Sprintf("MW_DOCTOR_EPOCH=%d", req.Epoch),
 		"MW_DOCTOR_STAGE=" + req.Stage, "MW_DOCTOR_INCIDENT=" + req.Incident}
+	for _, kv := range agent {
+		if name, value, ok := strings.Cut(kv, "="); ok && agentVars[name] && value != "" && !strings.ContainsAny(value, "\n\x00") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
 	cmd.Stdin = bytes.NewReader(data)
 	out := &outBuffer{}
 	cmd.Stdout = out

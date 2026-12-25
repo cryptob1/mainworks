@@ -755,6 +755,8 @@ const assert = require('node:assert/strict')
      for(const id of ['limit-planner','limit-followup'])assert.equal(await page.locator('#'+id).textContent(),'✓ Configured')
      assert.equal(await page.locator('#limit-machines').textContent(),'Not configured')
      assert.equal(await page.locator('#limit-visual').textContent(),'Off')
+     assert.equal(await page.locator('#limit-doctor').textContent(),'Not configured')
+     assert.match(await page.locator('#doctor-note').textContent(),/Set Doctor to the reference adapter wrapper.*docs\/doctor\.md/)
      assert.equal(await page.locator('#actual-steps').textContent(),'20')
      assert.equal(await page.locator('#actual-minutes').textContent(),'15')
      await page.locator('#qa-planner summary').press('Enter')
@@ -797,6 +799,24 @@ const assert = require('node:assert/strict')
      assert.equal(await page.locator('#settings').locator('input').count(),2)
      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'settings overflow at '+width)
     }
+    // An opted-in project shows its effective Doctor setup and the latest outcome as fixed words, never a path, alias or diagnosis.
+    for(const [doctor,note] of [
+     [{doctor:true,doctor_agents:2,doctor_registry:true,doctor_outcome:'resumed',doctor_at:'2026-12-20T10:00:00Z'},/^Factory Doctor · Runs on 2 approved Code Reviewer aliases with registry health, limits and sessions · 60 s per call · Last outcome: Resumed after ledger-verified remediation · /],
+     [{doctor:true,doctor_outcome:'agent-unavailable',doctor_at:'2026-12-20T10:00:00Z'},/^Factory Doctor · Runs under the Coordinator’s single identity · 60 s per call · Last outcome: No approved agent available · the adapter was not started · /],
+     [{doctor:true,doctor_outcome:'/srv/private exited 3',doctor_at:'2026-12-20T10:00:00Z'},/Last outcome: none recorded$/]]){
+     await page.unroute('**/api/settings')
+     await page.route('**/api/settings',r=>r.fulfill({json:{...limits,...doctor}}))
+     await page.waitForFunction(()=>!pending.has('/api/settings'))
+     await page.evaluate(()=>refresh())
+     await page.waitForFunction(()=>document.getElementById('limit-doctor').textContent==='✓ Configured')
+     assert.match(await page.locator('#doctor-note').textContent(),note)
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'doctor overflow')
+    }
+    await page.unroute('**/api/settings')
+    await page.route('**/api/settings',r=>r.fulfill({json:limits}))
+    await page.waitForFunction(()=>!pending.has('/api/settings'))
+    await page.evaluate(()=>refresh())
+    await page.waitForFunction(()=>document.getElementById('limit-doctor').textContent==='Not configured')
     // A fresh Available Builder counts as available now in its pool, never in the reviewer pool.
     const enrolled={...roster,agents:[...roster.agents,{alias:'red',roles:['Builder'],status:'Available',reason:'Accepts work',slots:1,occupied:0,active:[],valid_until:at(60),setup:[{role:'Builder',harness:'codex',model:'gpt-5'}]}]}
     await page.unroute('**/api/agents')
@@ -886,6 +906,7 @@ const assert = require('node:assert/strict')
     assert.equal(await page.locator('#limit-browser-qa').textContent(),'Unavailable')
     assert.equal(await page.locator('#limit-visual').textContent(),'Unavailable')
     assert.equal(await page.locator('#limit-runner').textContent(),'Unavailable')
+    assert.equal(await page.locator('#limit-doctor').textContent(),'Unavailable')
     assert.match(await page.locator('#limit-testwaits').textContent(),/Test Runner slot settings are unavailable/)
     assert(await page.locator('#limit-qa-edit').isHidden())
     assert.equal(await page.locator('#actual-steps').textContent(),'Unavailable')

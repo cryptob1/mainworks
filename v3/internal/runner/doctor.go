@@ -56,6 +56,9 @@ var (
 	ErrDoctorSkip      = errors.New("skipped")
 	errDoctorDuplicate = errors.New("duplicate repair verdict")
 	errDoctorNoResume  = errors.New("resume has no authorized path")
+	// errDoctorNoAgent: no approved agent was available, so the doctor was
+	// not started and no attempt was spent.
+	errDoctorNoAgent   = errors.New("no approved agent is available")
 )
 
 // doctorPreview is the read seam for a linked repair's state. ErrBusy means
@@ -372,7 +375,19 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 	if err != nil {
 		return err
 	}
-	verdict, err := doctor.Call(ctx, p.Doctor, req)
+	// The doctor runs only on an approved, available agent with its existing
+	// identity, health, spending limit and session slot. Without one it is
+	// not started, no attempt is spent and the outcome says why.
+	agent, release, wait, err := p.doctorAgent(acting)
+	if err != nil {
+		return err
+	}
+	if wait != "" {
+		record.Mark("", record.Code, doctor.OutcomeUnavailable, doctor.ClampLine(wait, 300), now)
+		return errors.Join(fmt.Errorf("doctor incident %s: %w: %s", record.ID, errDoctorNoAgent, wait), p.publishDoctor(ctx, s, acting.ID, code, record, now))
+	}
+	verdict, err := doctor.CallWith(ctx, p.Doctor, req, agent)
+	release()
 	if ctx.Err() != nil {
 		// A shutdown is not a doctor fault and records nothing.
 		return ctx.Err()
@@ -933,4 +948,47 @@ func DoctorHome(project string) string {
 		return ""
 	}
 	return abs
+}
+
+// doctorAgent reserves the approved agent one doctor call runs on. With
+// ReviewAccounts it is a configured Code Reviewer alias that did not build
+// the work, admitted through the same reservation as code review: Factory
+// Settings switches, registry health, host, role, credit, spending limit
+// and session slot. The slot stays held until release. Only identity
+// labels are returned, never a credential. Without account pools the
+// doctor keeps the Coordinator's single identity. A non-empty wait means
+// no approved agent is available now.
+func (p Project) doctorAgent(w ledger.Work) ([]string, func(), string, error) {
+	none := func() {}
+	if len(p.ReviewAccounts) == 0 {
+		return nil, none, "", nil
+	}
+	alias, slot, wait, err := p.reserve(ledger.Work{ID: w.ID, Retries: w.Retries, Stage: "review", Builders: w.Builders})
+	if err != nil {
+		return nil, none, "", err
+	}
+	if wait == "" && alias == "" {
+		wait = "No approved Code Reviewer alias is available"
+	}
+	if wait != "" {
+		if slot != nil {
+			slot.Close()
+		}
+		return nil, none, wait, nil
+	}
+	env := []string{"MW_ACCOUNT=" + alias}
+	if slot == nil {
+		return env, none, "", nil
+	}
+	harness, model := slot.snapshot.Setup("reviewer")
+	if harness != "" {
+		env = append(env, "MW_HARNESS="+harness)
+	}
+	if model != "" {
+		env = append(env, "MW_MODEL="+model)
+	}
+	if slot.snapshot.MaxCents > 0 {
+		env = append(env, fmt.Sprintf("MW_MAX_CENTS=%d", slot.snapshot.MaxCents))
+	}
+	return env, func() { slot.Close() }, "", nil
 }

@@ -361,6 +361,15 @@ type Settings struct {
 	// nested-worker test host and the screenshot QA agent, never paths.
 	NestedTests bool `json:"nested_tests,omitempty"`
 	VisualQA    bool `json:"visual_qa,omitempty"`
+
+	// Factory Doctor: configured, the approved Code Reviewer aliases it
+	// may run on, whether a shared registry enforces their health and
+	// limits, and the latest outcome as one fixed word with its time.
+	Doctor         bool       `json:"doctor,omitempty"`
+	DoctorAgents   int        `json:"doctor_agents,omitempty"`
+	DoctorRegistry bool       `json:"doctor_registry,omitempty"`
+	DoctorOutcome  string     `json:"doctor_outcome,omitempty"`
+	DoctorAt       *time.Time `json:"doctor_at,omitempty"`
 }
 
 // RegisterSettings serves fixed settings behind the Settings tab.
@@ -405,6 +414,22 @@ func normalizeSettings(s Settings) Settings {
 	}
 	if s.BatchReason != ledger.BatchSplitReason && s.BatchReason != ledger.BatchRecoveryReason {
 		s.BatchReason = ""
+	}
+	// The Doctor row publishes only fixed outcome words and a time.
+	if !s.Doctor {
+		s.DoctorAgents, s.DoctorRegistry, s.DoctorOutcome, s.DoctorAt = 0, false, "", nil
+	}
+	s.DoctorAgents = max(s.DoctorAgents, 0)
+	switch s.DoctorOutcome {
+	case "investigating", "repair-commissioned", "resumed", "escalated", "observed", "refused", "operator-resolved", "agent-unavailable":
+	default:
+		s.DoctorOutcome = ""
+	}
+	if s.DoctorOutcome == "" || s.DoctorAt == nil || s.DoctorAt.IsZero() {
+		s.DoctorOutcome, s.DoctorAt = "", nil
+	} else {
+		at := s.DoctorAt.UTC().Truncate(time.Second)
+		s.DoctorAt = &at
 	}
 	return s
 }
