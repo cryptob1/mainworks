@@ -444,6 +444,30 @@ func fileLock(path string, flags int) (*os.File, error) {
 	return f, nil
 }
 
+// lockWait bounds how long a publication step waits for a local fence that
+// the previous step still holds. The ledger releases a lease before its
+// worker returns and closes the fence, so a successor can briefly find it
+// held. Recording that as an infrastructure retry parks the item for a full
+// minute, which stalls the whole ordered chain.
+var lockWait = 10 * time.Second
+
+// waitLock retries a non-blocking lock attempt while it reports
+// EWOULDBLOCK, up to lockWait. Any other result is returned at once.
+func waitLock(ctx context.Context, try func() error) error {
+	deadline := time.Now().Add(lockWait)
+	for {
+		err := try()
+		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic bool) (ledger.Result, error) {
 	f, err := os.Open(p.Repo)
 	if err != nil {
@@ -513,14 +537,21 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	// in case an expired process still owns the deployment target.
 	switch a.Stage {
 	case "approved":
-		mergeLock, e := fileLock(p.Repo+".mw-merge.lock", syscall.LOCK_NB)
+		var mergeLock *os.File
+		e := waitLock(ctx, func() error {
+			var e error
+			mergeLock, e = fileLock(p.Repo+".mw-merge.lock", syscall.LOCK_NB)
+			return e
+		})
 		if e != nil {
 			err = e
 		} else {
 			defer mergeLock.Close()
 		}
 	case "merged", "released":
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err = waitLock(ctx, func() error {
+			return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		})
 	}
 	if err == nil && automatic && a.Stage == "verifying" && p.batchLimit() > 1 {
 		// A combined candidate occupies one lane, even when it follows another batch.

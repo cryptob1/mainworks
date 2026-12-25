@@ -194,6 +194,10 @@ func runToLive(t *testing.T, ctx context.Context, s *ledger.Store, p Project) ti
 	}
 	defer func() { cancel(); wg.Wait() }()
 	deadline := time.Now().Add(180 * time.Second)
+	// Fail with the queue state instead of hitting the go test timeout.
+	if d, ok := t.Deadline(); ok && d.Add(-10*time.Second).Before(deadline) {
+		deadline = d.Add(-10 * time.Second)
+	}
 	start := time.Now()
 	for {
 		st, err := s.State(ctx)
@@ -1211,5 +1215,63 @@ func TestHybridUpgradeAndInconclusive(t *testing.T) {
 	}
 	if _, e := os.Stat(root + "/deployed"); !os.IsNotExist(e) {
 		t.Fatal("deployed without a verdict")
+	}
+}
+
+// A publication step that finds the previous worker still releasing its
+// local fence waits briefly instead of recording an infrastructure retry,
+// which would hold the item for a minute and stall the ordered chain.
+func TestPublicationWaitsForReleasedFence(t *testing.T) {
+	ctx := t.Context()
+	root := filepath.Join(t.TempDir(), "fence")
+	p, key := laneProject(t, root, 2, "")
+	s, err := ledger.Open(ctx, pgtest.URL(t), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetLanes(p.LaneLimit())
+	id := laneItems(t, s, 1)[0]
+	step := func(stage string) {
+		t.Helper()
+		r, e := p.Automatic(ctx, s, id)
+		if e != nil || r.Outcome != "passed" {
+			t.Fatalf("%s: %v %s %s", stage, e, r.Outcome, r.Detail)
+		}
+	}
+	for _, stage := range []string{"build", "test", "review", "validate"} {
+		step(stage)
+	}
+	release := func(f *os.File) {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			f.Close()
+		}()
+	}
+	// A previous merge writer still closing its fence.
+	merge, err := fileLock(p.Repo+".mw-merge.lock", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release(merge)
+	step("merge")
+	w, err := s.Preview(ctx, id)
+	if err != nil || w.Stage != "merged" || w.Retries != 0 || w.RetryAt != nil {
+		t.Fatalf("held merge fence became a retry: stage %s retries %d (%v)", w.Stage, w.Retries, err)
+	}
+	// A previous deployer still holding the repository fence.
+	repo, err := os.Open(p.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = syscall.Flock(int(repo.Fd()), syscall.LOCK_EX); err != nil {
+		repo.Close()
+		t.Fatal(err)
+	}
+	release(repo)
+	step("deploy")
+	w, err = s.Preview(ctx, id)
+	if err != nil || w.Stage != "released" || w.Retries != 0 || w.RetryAt != nil {
+		t.Fatalf("held deployment fence became a retry: stage %s retries %d (%v)", w.Stage, w.Retries, err)
 	}
 }
