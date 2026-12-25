@@ -236,6 +236,23 @@ module.exports = (async () => {
     await gone([...launched.pids, driven.pid])
     await cleaned(run.dir)
 
+    // The Test Runner's own revision never reaches the run. The preview, the driver's observation and the result
+    // all bind to the assigned MW_REVISION, even when the test process carries another candidate's revision.
+    const ambient = process.env.MW_REVISION
+    process.env.MW_REVISION = '4b7de2648cd4036630978e06d151488ead591388'
+    try {
+      run = await wrap([...base, '--driver', passing])
+    } finally {
+      if (ambient === undefined) delete process.env.MW_REVISION
+      else process.env.MW_REVISION = ambient
+    }
+    assert.equal(run.code, 0)
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'pass', reason: 'Details opened after the click' })
+    assert.equal(readLog('preview').env.MW_REVISION, 'abc123', 'the preview serves the assigned revision')
+    assert.equal(fs.readFileSync(path.join(run.dir, 'observed'), 'utf8'), 'abc123', 'the driver observed the assigned revision')
+    await gone(readLog('preview').pids)
+    await cleaned(run.dir)
+
     for (const [name, file, verdict, reason] of [
       ['missing video', noVideo, 'blocked', /video/],
       ['model error', modelError, 'blocked', /^Model unavailable$/],
@@ -338,7 +355,9 @@ module.exports = (async () => {
     // The example holds only synthetic records: mixed features, journey work links, a guide and a Lead.
     for (const file of [exampleFile, sampleFile]) {
       const text = fs.readFileSync(file, 'utf8')
-      assert.doesNotMatch(text, /token|secret|passw|api[_-]?key|\bsk-|private key|bearer/i, file)
+      // Report only the offending word, never the whole file, so a failure names its cause.
+      const secret = text.match(/token|secret|passw|api[_-]?key|\bsk-|private key|bearer/i)
+      assert(!secret, `${file} holds credential-like text: ${secret?.[0]}`)
       for (const address of text.match(/[\w.+-]+@[\w.-]+/g) ?? []) assert.match(address, /\.invalid$/, file)
     }
     const sample = JSON.parse(fs.readFileSync(sampleFile, 'utf8'))
