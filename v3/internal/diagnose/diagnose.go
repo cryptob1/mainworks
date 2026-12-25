@@ -32,9 +32,10 @@ const (
 	Review
 	Infrastructure
 	MissingEvidence
+	Conflict
 )
 
-var kindNames = [...]string{"unrecognized", "compiler failure", "assertion mismatch", "browser expectation", "timeout", "response format", "review rejection", "infrastructure failure", "missing evidence"}
+var kindNames = [...]string{"unrecognized", "compiler failure", "assertion mismatch", "browser expectation", "timeout", "response format", "review rejection", "infrastructure failure", "missing evidence", "merge conflict"}
 
 func (k Kind) String() string { return kindNames[k] }
 
@@ -74,6 +75,7 @@ var (
 	format   = regexp.MustCompile(`(?i)json: cannot unmarshal|invalid character [^\n]{1,40} looking for|unexpected token [^\n]{1,40} in json|JSONDecodeError|unexpected end of JSON input|is not valid JSON|unexpected content[- ]type|expected JSON`)
 	assert   = regexp.MustCompile(`(?im)\bAssertionError\b|\bassert(?:ion)? failed\b|^[ \t]*expected(?: \w+)?:|\bexpected\b[^\n]{0,200}\b(?:got|received|actual|but was)\b|\bgot\b[^\n]{0,200}\bwant\b`)
 	timeout  = regexp.MustCompile(`(?i)\btimed out\b|\btimeout\b[^\n]{0,40}\bexceeded\b|deadline exceeded`)
+	conflict = regexp.MustCompile(`(?i)\bmerge conflict\b|\bconflicts with current main\b|\bmain conflicts with\b|\bCONFLICT \([^)]+\):`)
 	location = regexp.MustCompile(`[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.` + extension + `:\d+(?::\d+)?`)
 
 	failMarks = []*regexp.Regexp{
@@ -368,6 +370,8 @@ func classify(role, detail string, infra, blocked bool) Kind {
 		return Assertion
 	case timeout.MatchString(detail):
 		return Timeout
+	case conflict.MatchString(detail):
+		return Conflict
 	}
 	return Unrecognized
 }
@@ -425,6 +429,8 @@ func Sentence(actor, action, stage, detail string) string {
 		return fmt.Sprintf("%s stopped because the check environment failed on its host; %s.", label, next)
 	case MissingEvidence:
 		return fmt.Sprintf("%s stopped because interactive QA lacked the evidence for a verdict; %s.", label, next)
+	case Conflict:
+		return fmt.Sprintf("%s failed because the change conflicted with main; %s.", label, next)
 	}
 	if action == "retry" {
 		return fmt.Sprintf("%s stopped before reaching a verdict, and the details are in the private log; %s.", label, next)
@@ -514,6 +520,8 @@ func category(k Kind) string {
 		return "missing evidence"
 	case Compile, Assertion, Browser, Format, Review:
 		return "product failure"
+	case Conflict:
+		return "merge conflict"
 	case Timeout:
 		return "inconclusive, the check did not finish"
 	}

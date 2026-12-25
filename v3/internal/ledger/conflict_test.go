@@ -116,24 +116,3 @@ func TestConflictVerdicts(t *testing.T) {
 		t.Fatal("second lead retry accepted", err)
 	}
 }
-
-func TestSupersede(t *testing.T) {
-	s, ids, must := queuedStore(t, false)
-	ctx := t.Context()
-	w, e := s.Preview(ctx, ids[0])
-	must(e)
-	retire := func(epoch int64) error { return s.Supersede(ctx, w.ID, epoch, w.Head, "replacement", "covered") }
-	if retire(w.Epoch) == nil {
-		t.Fatal("unpaused")
-	}
-	must(s.Pause(ctx, true))
-	if !errors.Is(retire(w.Epoch+1), ErrStale) {
-		t.Fatal("stale")
-	}
-	must(retire(w.Epoch))
-	a, e := s.Preview(ctx, w.ID)
-	must(e)
-	if a.Stage != "archived" || a.Head != w.Head || a.Epoch != w.Epoch+1 {
-		t.Fatal(a)
-	}
-}

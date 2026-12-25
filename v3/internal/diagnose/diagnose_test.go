@@ -47,6 +47,8 @@ func TestSentence(t *testing.T) {
 			"Validation failed because a response was not in the expected format; " + rework},
 		{"review", "Code Reviewer", "failed", "rework", reviewerHeader + "The change leaks /srv/private/key.pem to Alice\n",
 			"Code review returned the change with findings; " + rework},
+		{"merge conflict", "Merge writer", "failed", "rework", "Merge conflict: submission 87a1d44 conflicts with current main 5fd59b9.\n- invoice/secret_path.go\n",
+			"Merge failed because the change conflicted with main; " + rework},
 		{"unrecognized", "Builder", "failed", "rework", "Builder · build1 · 1s · base aaa · submission  · candidate \nBuilder made no commit in /home/alice\n",
 			"Building failed for a reason Mainworks does not recognize, and the details are in the private log; " + rework},
 		{"live", "Validator", "failed", "released", validatorHeader + "exit status 3\n",
@@ -64,6 +66,28 @@ func TestSentence(t *testing.T) {
 			}
 			public(t, got)
 		})
+	}
+}
+
+func TestSummaryMergeConflict(t *testing.T) {
+	reason := "Merge conflict: submission 87a1d44 conflicts with current main 5fd59b9. Nothing was tested or approved. Update the branch from main and resolve these paths:\n- invoice/secret_path.go\n"
+	got := SummaryFor("Merge writer", reason, 1024)
+	has(t, got, []string{"Check: Merge writer (Merge)\n", "Diagnosis: merge conflict\n", "Category: merge conflict\n"},
+		[]string{"not recognized", "product failure"})
+	sentence := Sentence("Merge writer", "failed", "rework", reason)
+	if want := "Merge failed because the change conflicted with main; " + rework; sentence != want {
+		t.Fatalf("got %q, want %q", sentence, want)
+	}
+	public(t, sentence)
+	if f := Parse("Merge writer", "CONFLICT (content): Merge conflict in invoice/secret_path.go\n"); f.Kind != Conflict {
+		t.Fatalf("got %v, want Conflict", f.Kind)
+	}
+	// A Code Reviewer rejection or proven test failure mentioning a merge conflict keeps its primary diagnosis.
+	if f := Parse("Code Reviewer", reviewerHeader+"Fix the merge conflict in invoice/secret_path.go\n"); f.Kind != Review {
+		t.Fatalf("got %v, want Review", f.Kind)
+	}
+	if f := Parse("Test Runner", runnerHeader+"--- FAIL: TestInvoiceOwner (0.00s)\n    invoice_test.go:42: got 200, want 404\nMerge conflict\n"); f.Kind != Assertion {
+		t.Fatalf("got %v, want Assertion", f.Kind)
 	}
 }
 

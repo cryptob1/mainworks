@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/ledger"
 )
 
@@ -110,23 +112,61 @@ func TestConflictReturnsToBuilderWithFailureCountIntact(t *testing.T) {
 
 	// The Builder resolves on the new base; a clean main advancement never
 	// counts a defect and every gate reruns on the resolved commit.
-	p.Builder = `printf resolved > "item-$MW_ID"
+	previous := w.Head
+	p.Builder = `test "$(cat "$HOME/previous/item-$MW_ID")" = solo
+test "$(cat "item-$MW_ID")" = 'competing edit'
+test "$(cat other)" = 'clean competing change'
+printf '%s\n%s\n' "$(cat "item-$MW_ID")" "$(cat "$HOME/previous/item-$MW_ID")" > "item-$MW_ID"
 git add "item-$MW_ID"
 git -c user.email=builder@localhost -c user.name=Builder commit -qm resolved`
 	moveMain("other", "clean competing change")
+	base, err := p.Base(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := gitops.Conflicts(ctx, p.Repo, base, previous); !errors.Is(err, gitops.ErrConflict) || len(paths) != 1 || paths[0] != itemFile(id) {
+		t.Fatal("expected prior submission to conflict with current main", paths, err)
+	}
 	if r := auto("queued"); r.Outcome != "passed" {
 		t.Fatal(r)
+	}
+	resolved := work()
+	if resolved.Base != base || resolved.Head == previous {
+		t.Fatal("resolution did not replace the conflicting submission on current main", resolved)
+	}
+	if ok, err := gitops.Ancestor(ctx, p.Repo, base, resolved.Head); err != nil || !ok {
+		t.Fatal("resubmission is not based on current main", base, resolved.Head, err)
+	}
+	if paths, err := gitops.Conflicts(ctx, p.Repo, base, resolved.Head); err != nil || len(paths) != 0 {
+		t.Fatal("resubmission still conflicts", paths, err)
+	}
+	if got := batchGit(t, "--git-dir="+p.Repo, "show", resolved.Head+":"+itemFile(id)); got != "competing edit\nsolo" {
+		t.Fatal("resolution lost changes", got)
 	}
 	for _, stage := range []string{"review", "validation", "approved", "merged", "released", "live"} {
 		auto(stage)
 	}
-	if w := work(); w.Stage != "live" || w.Failures != 2 || w.Conflicts != 1 {
+	w = work()
+	if w.Stage != "live" || w.Failures != 2 || w.Conflicts != 1 || w.Candidate != resolved.Head {
 		t.Fatal("resolved commit did not rerun every gate", w)
+	}
+	tip, err := p.Base(ctx)
+	if err != nil || tip != w.Candidate {
+		t.Fatal("resolved submission did not merge cleanly into main", tip, w.Candidate, err)
+	}
+	if ok, err := gitops.Ancestor(ctx, p.Repo, base, tip); err != nil || !ok {
+		t.Fatal("merged main lost prior base", base, tip, err)
+	}
+	if got := batchGit(t, "--git-dir="+p.Repo, "show", "refs/heads/main:"+itemFile(id)); got != "competing edit\nsolo" {
+		t.Fatal("merged main lost resolved file", got)
+	}
+	if got := batchGit(t, "--git-dir="+p.Repo, "show", "refs/heads/main:other"); got != "clean competing change" {
+		t.Fatal("merged main lost clean competing change", got)
 	}
 	// Two failing verifies plus the verifying pass on the resolved commit.
 	// The conflicting candidate never reached the Test Runner.
-	if n := len(batchLines(dir, "tests")); n != 3 {
-		t.Fatal("tests", n, batchLines(dir, "tests"), "want 3")
+	if tests := batchLines(dir, "tests"); len(tests) != 3 || tests[2] != resolved.Head {
+		t.Fatal("expected a fresh check on the resolved submission", tests, resolved.Head)
 	}
 	st, err = s.State(ctx)
 	if err != nil {
