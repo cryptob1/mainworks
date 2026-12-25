@@ -1273,9 +1273,8 @@ func truncate(s string, n int) string {
 }
 
 // Raw output and builder feedback stay within fixed byte budgets. Short text
-// is kept intact. Longer text keeps its identifying start and its most recent
-// end around an omission marker, because test runners report the failing
-// assertion last. Cuts never split a UTF-8 sequence.
+// is kept intact. Longer text keeps its start, end and a bounded excerpt of
+// a Go failure that would otherwise be lost. Cuts respect UTF-8 boundaries.
 const (
 	logLimit    = 65536
 	logHead     = 16384
@@ -1314,7 +1313,7 @@ const diagnosticsMarker = "\nDiagnostics, start and end of the private log:\n"
 func leadPlanReason(plan *ledger.LeadPlan, reason string) string {
 	prefix := "Lead plan for revision " + plan.Revision + "\nDiagnosis: " + plan.Diagnosis +
 		"\nCorrection: " + plan.Correction + "\nRegression check: " + plan.Regression + "\nOriginal failure follows.\n"
-	return prefix + headTail(reason, reasonLimit-len(prefix))
+	return prefix + feedbackExcerpt(reason, reasonLimit-len(prefix))
 }
 
 // builderReason puts a structured summary of the latest failure ahead of the
@@ -1323,8 +1322,9 @@ func builderReason(reason string) string {
 	if strings.TrimSpace(reason) == "" {
 		return headTail(reason, reasonLimit)
 	}
-	summary := diagnose.Summary(reason, reasonLimit/4)
-	return summary + diagnosticsMarker + headTail(reason, reasonLimit-len(summary)-len(diagnosticsMarker))
+	excerpt := feedbackExcerpt(reason, reasonLimit)
+	summary := diagnose.Summary(excerpt, reasonLimit/4)
+	return summary + diagnosticsMarker + feedbackExcerpt(reason, reasonLimit-len(summary)-len(diagnosticsMarker))
 }
 
 // runeEnd backs n off to the start of the rune containing byte n.
@@ -1365,10 +1365,16 @@ type logBuffer struct {
 	strings.Builder        // the first logHead bytes
 	tail            []byte // later bytes, at most twice the tail budget
 	dropped         int64  // bytes discarded between head and tail
+	failure         goFailureHint
+}
+
+func (b *logBuffer) WriteString(s string) (int, error) {
+	return b.Write([]byte(s))
 }
 
 func (b *logBuffer) Write(data []byte) (int, error) {
 	n := len(data)
+	b.failure.write(data)
 	if room := logHead - b.Builder.Len(); room > 0 {
 		k := min(room, len(data))
 		b.Builder.Write(data[:k])
@@ -1399,9 +1405,7 @@ func (b *logBuffer) String() string {
 	}
 	head = head[:fullRunes(head)]
 	tail := string(b.tail)
-	room := logLimit - len(head) - len(omission(total))
-	start := runeStart(tail, len(tail)-room)
-	return head + omission(total-int64(len(head)+len(tail)-start)) + tail[start:]
+	return withFailure(head, tail, total, logLimit, b.failure.snapshot())
 }
 
 func (b *logBuffer) Len() int { return len(b.String()) }
@@ -1409,6 +1413,7 @@ func (b *logBuffer) Len() int { return len(b.String()) }
 func (b *logBuffer) Reset() {
 	b.Builder.Reset()
 	b.tail, b.dropped = nil, 0
+	b.failure = goFailureHint{}
 }
 
 // Check an immutable submission or merge in a separate disposable checkout.
