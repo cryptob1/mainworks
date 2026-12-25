@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"mainworks.local/v3/internal/diagnose"
 	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/ledger"
 )
@@ -386,5 +387,119 @@ func TestPartialCandidate(t *testing.T) {
 				t.Fatal("idle lane", next, err)
 			}
 		})
+	}
+}
+
+// A conflict detected on current main is diagnosed as a merge conflict (never
+// unrecognized), redacted in shared dashboard views, and once rebased onto
+// current main merges cleanly through every verification gate.
+func TestConflictRebaseSummaryAndCleanMerge(t *testing.T) {
+	p, s, _, ids := batchProject(t, "individual", "solo")
+	id := ids[0]
+	ctx := t.Context()
+	preview := func() ledger.Work {
+		t.Helper()
+		w, err := s.Preview(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+
+	seed := filepath.Join(filepath.Dir(p.Repo), "seed")
+	if err := os.WriteFile(filepath.Join(seed, itemFile(id)), []byte("competing main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	batchGit(t, "-C", seed, "add", itemFile(id))
+	batchGit(t, "-C", seed, "-c", "user.email=competing@localhost", "-c", "user.name=Competing", "commit", "-qm", "Competing main")
+	batchGit(t, "-C", seed, "push", "-q", p.Repo, "main")
+
+	if err := p.ScanConflicts(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	w := preview()
+	if w.Stage != "rework" || w.Conflicts != 1 || w.Failures != 0 {
+		t.Fatalf("expected conflict rework, got %+v", w)
+	}
+	summary := diagnose.SummaryFor("Coordinator", w.Reason, 1024)
+	for _, want := range []string{"Diagnosis: merge conflict\n", "Category: merge conflict\n"} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("summary missing %q:\n%s", want, summary)
+		}
+	}
+	if strings.Contains(summary, "not recognized") {
+		t.Fatalf("conflict marked unrecognized:\n%s", summary)
+	}
+
+	dash, _, err := s.Dashboard(ctx, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range dash.Events {
+		if e.WorkID == id && e.Action == "conflict" {
+			found = true
+			if e.Detail != "" {
+				t.Fatalf("shared dashboard leaked conflict detail: %q", e.Detail)
+			}
+			want := "A check failed because the change conflicted with main; a Builder will rework the change."
+			if e.Summary != want {
+				t.Fatalf("dashboard conflict summary %q, want %q", e.Summary, want)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing conflict event in shared dashboard")
+	}
+
+	base, err := p.Base(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := w.Head
+	if paths, err := gitops.Conflicts(ctx, p.Repo, base, previous); !errors.Is(err, gitops.ErrConflict) || len(paths) != 1 || paths[0] != itemFile(id) {
+		t.Fatalf("expected prior submission to conflict with current main: paths=%v err=%v", paths, err)
+	}
+
+	p.Builder = `test "$(cat "$HOME/previous/item-$MW_ID")" = solo
+test "$(cat "item-$MW_ID")" = 'competing main'
+printf '%s\n%s\n' "$(cat "item-$MW_ID")" "$(cat "$HOME/previous/item-$MW_ID")" > "item-$MW_ID"
+git add "item-$MW_ID"
+git -c user.email=builder@localhost -c user.name=Builder commit -qm resolved`
+	if r, err := p.Automatic(ctx, s, id); err != nil || r.Outcome != "passed" {
+		t.Fatalf("builder rebase failed: %+v %v", r, err)
+	}
+	resolved := preview()
+	if resolved.Stage != "queued" || resolved.Base != base || resolved.Head == previous {
+		t.Fatalf("rebased submission not queued on current main: %+v", resolved)
+	}
+	if ok, err := gitops.Ancestor(ctx, p.Repo, base, resolved.Head); err != nil || !ok {
+		t.Fatalf("rebased submission not descended from current main: base=%s head=%s err=%v", base, resolved.Head, err)
+	}
+	if paths, err := gitops.Conflicts(ctx, p.Repo, base, resolved.Head); err != nil || len(paths) != 0 {
+		t.Fatalf("rebased submission still conflicts with main: paths=%v err=%v", paths, err)
+	}
+
+	for _, stage := range []string{"review", "validation", "approved", "merged", "released", "live"} {
+		if _, err := p.Automatic(ctx, s, id); err != nil {
+			t.Fatalf("stage %s failed: %v", stage, err)
+		}
+		if got := preview(); got.Stage != stage {
+			t.Fatalf("expected stage %s, got %+v", stage, got)
+		}
+	}
+	tip, err := p.Base(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := preview()
+	if tip != final.Candidate {
+		t.Fatalf("main %s did not advance to merged candidate %s", tip, final.Candidate)
+	}
+	if ok, err := gitops.Ancestor(ctx, p.Repo, base, tip); err != nil || !ok {
+		t.Fatalf("merged main lost prior base: base=%s tip=%s err=%v", base, tip, err)
+	}
+	if got := batchGit(t, "--git-dir="+p.Repo, "show", "refs/heads/main:"+itemFile(id)); got != "competing main\nsolo" {
+		t.Fatalf("merged main lost resolved content: %q", got)
 	}
 }

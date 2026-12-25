@@ -108,3 +108,23 @@ func TestSummarizeIsFreshPerCall(t *testing.T) {
 		t.Fatalf("non-failure event kept %+v", other[0])
 	}
 }
+
+func TestSummarizeConflictEvents(t *testing.T) {
+	events := []Event{
+		{ID: 1, Actor: "Coordinator", Action: "conflict", Stage: "rework", Detail: ConflictReason("5fd59b9", "87a1d44", []string{"/home/operator/private/key.pem"})},
+		{ID: 2, Actor: "Test Runner", Action: "conflict", Stage: "rework", Detail: "main conflicts with " + summarySecret},
+	}
+	summarize(events, summaryWorkers)
+	want := []string{
+		"A check failed because the change conflicted with main; a Builder will rework the change.",
+		"Testing failed because the change conflicted with main; a Builder will rework the change.",
+	}
+	for i, e := range events {
+		if e.Detail != "" {
+			t.Fatalf("event %d kept raw detail: %q", e.ID, e.Detail)
+		}
+		if e.Summary != want[i] {
+			t.Fatalf("event %d summary %q, want %q", e.ID, e.Summary, want[i])
+		}
+	}
+}

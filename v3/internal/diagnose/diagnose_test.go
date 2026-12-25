@@ -49,6 +49,10 @@ func TestSentence(t *testing.T) {
 			"Code review returned the change with findings; " + rework},
 		{"merge conflict", "Merge writer", "failed", "rework", "Merge conflict: submission 87a1d44 conflicts with current main 5fd59b9.\n- invoice/secret_path.go\n",
 			"Merge failed because the change conflicted with main; " + rework},
+		{"conflict action", "Coordinator", "conflict", "rework", "Merge conflict: submission 87a1d44 conflicts with current main 5fd59b9.\n- invoice/secret_path.go\n",
+			"A check failed because the change conflicted with main; " + rework},
+		{"verifying conflict action", "Test Runner", "conflict", "rework", "main conflicts",
+			"Testing failed because the change conflicted with main; " + rework},
 		{"unrecognized", "Builder", "failed", "rework", "Builder · build1 · 1s · base aaa · submission  · candidate \nBuilder made no commit in /home/alice\n",
 			"Building failed for a reason Mainworks does not recognize, and the details are in the private log; " + rework},
 		{"live", "Validator", "failed", "released", validatorHeader + "exit status 3\n",
@@ -80,6 +84,9 @@ func TestSummaryMergeConflict(t *testing.T) {
 	}
 	public(t, sentence)
 	if f := Parse("Merge writer", "CONFLICT (content): Merge conflict in invoice/secret_path.go\n"); f.Kind != Conflict {
+		t.Fatalf("got %v, want Conflict", f.Kind)
+	}
+	if f := Parse("Coordinator", "Builder submission 87a1d44 conflicts with main 5fd59b9.\n"); f.Kind != Conflict {
 		t.Fatalf("got %v, want Conflict", f.Kind)
 	}
 	// A Code Reviewer rejection or proven test failure mentioning a merge conflict keeps its primary diagnosis.
