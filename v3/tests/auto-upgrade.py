@@ -199,7 +199,8 @@ def cases(port):
                           ("3.1.44-dev", "3.1.45-dev"),
                           ("3.1.45-dev", "3.1.46-dev"),
                           ("3.1.46-dev", "3.1.47-dev"),
-                          ("3.1.47-dev", "3.1.48-dev")):
+                          ("3.1.47-dev", "3.1.48-dev"),
+                          ("3.1.48-dev", "3.1.49-dev")):
         r = attempt(port, local, target)
         calls = upgrades(r)
         expect(r.code == 0 and f"upgraded {local}" in r.out and len(calls) == 1, target, r)
@@ -287,6 +288,10 @@ def cases(port):
         ("3.1.48-dev", "3.1.47-dev", "older"),
         ("3.1.48-dev", "3.1.48", "channels"),
         ("3.1.48-dev", "4.0.0-dev", "major"),
+        ("3.1.49-dev", "3.1.49-dev", "up to date"),
+        ("3.1.49-dev", "3.1.48-dev", "older"),
+        ("3.1.49-dev", "3.1.49", "channels"),
+        ("3.1.49-dev", "4.0.0-dev", "major"),
     )
     for local, target, reason in refusals:
         r = attempt(port, local, target)
