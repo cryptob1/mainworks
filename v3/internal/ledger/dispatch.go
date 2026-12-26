@@ -410,17 +410,95 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 		return nil, err
 	}
 	stages := map[int64]string{}
-	var testing int64
+	// testing is the head of the pipeline: the verifying row in the lowest
+	// lane, then the lowest ID, independent of the row order of st.Work.
+	// verifyBase maps each verifying candidate to its row; inFlightBase
+	// tracks candidates still in flight (matching inFlight in queue.go).
+	var testing, testingLane int64
+	verifyBase := map[string]int64{}
+	inFlightBase := map[string]bool{}
 	for _, w := range st.Work {
 		stages[w.ID] = w.Stage
-		if w.Stage == "verifying" && !w.Parked() && w.Attention == "" && (w.Waiting == "" || w.HoldReviewLane) {
-			testing = w.ID
+		if (w.Stage == "verifying" || w.Stage == "review" || w.Stage == "validation" || w.Stage == "approved") &&
+			!w.Parked() && w.Attention == "" && (w.Waiting == "" || w.HoldReviewLane) {
+			if w.Candidate != "" {
+				inFlightBase[w.Candidate] = true
+			}
+			if w.Stage == "verifying" {
+				lane := int64(w.Lane)
+				if testing == 0 || lane < testingLane || lane == testingLane && w.ID < testing {
+					testing, testingLane = w.ID, lane
+				}
+				if w.Candidate != "" {
+					verifyBase[w.Candidate] = w.ID
+				}
+			}
 		}
+	}
+	// An isolated NeedsTestedBase retest keeps its fair turn in the ordered
+	// gate (more than one lane). Mirror queuedReady and the conflictResolved
+	// disjuncts so the recorded reason names the row the gate refused.
+	ahead := func(a, b Work) bool {
+		if a.Priority != b.Priority {
+			return a.Priority < b.Priority
+		}
+		if a.RetestFirst != b.RetestFirst {
+			return a.RetestFirst
+		}
+		return a.ID < b.ID
+	}
+	var retests []Work
+	for _, x := range st.Work {
+		if !x.NeedsTestedBase || x.Parked() || x.Attention != "" {
+			continue
+		}
+		switch x.Stage {
+		case "verifying":
+			if x.Waiting == "" || x.HoldReviewLane {
+				retests = append(retests, x)
+			}
+		case "queued":
+			if (x.RetryAt != nil && x.RetryAt.After(now)) || (x.Expires != nil && x.Expires.After(now)) {
+				continue
+			}
+			due := x.After == 0 || stages[x.After] == "live"
+			for _, n := range x.Needs {
+				due = due && stages[n] == "live"
+			}
+			if due {
+				retests = append(retests, x)
+			}
+		}
+	}
+	slices.SortFunc(retests, func(a, b Work) int {
+		if ahead(a, b) {
+			return -1
+		}
+		if ahead(b, a) {
+			return 1
+		}
+		return 0
+	})
+	// fairTurn names the retest the gate gives priority over w: a retest
+	// ranked ahead of it, otherwise any retest whose own test is running.
+	fairTurn := func(w Work) (int64, string) {
+		for _, x := range retests {
+			if x.ID != w.ID && ahead(x, w) {
+				return x.ID, x.Stage
+			}
+		}
+		for _, x := range retests {
+			if x.ID != w.ID && x.Stage == "verifying" {
+				return x.ID, x.Stage
+			}
+		}
+		return 0, ""
 	}
 	for _, w := range st.Work {
 		if w.Stage != "queued" {
 			continue
 		}
+		turn, turnStage := fairTurn(w)
 		r := QueueReason{WorkID: w.ID, Reason: "unknown"}
 		switch {
 		case st.Paused:
@@ -438,8 +516,15 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 			r.Reason = "assigned"
 		case ready[w.ID]:
 			r.Reason = "next"
+		case s.lanes > 1 && open[w.ID] && !inFlightBase[w.QueueBase] && turn != 0:
+			// The ordered gate keeps this queued item out for an isolated
+			// retest's fair turn: name that retest and its recorded stage,
+			// never an unrelated lane member. A deferred conflict whose
+			// predecessor already landed is no longer bound to an in-flight
+			// candidate, so it reports retest too.
+			r.Reason, r.Blocker, r.BlockerStage = "retest", turn, turnStage
 		case open[w.ID] && len(ready) > 0 && (blocker == 0 ||
-			(!w.NeedsTestedBase || testing == 0) && w.QueueBase == "" && w.RehearsalBase == "" && w.ResumedFrom == "" && w.Repairs == 0 && len(w.SourceChecks) == 0):
+			(!w.NeedsTestedBase || testing == 0) && !inFlightBase[w.QueueBase] && w.RehearsalBase == "" && w.ResumedFrom == "" && w.Repairs == 0 && len(w.SourceChecks) == 0):
 			// Another submission can start now. Its place in line is
 			// the only thing keeping this ordinary submission waiting.
 			r.Reason = "order"
@@ -449,6 +534,16 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 			// when unrelated work has entered a later lane.
 			if w.NeedsTestedBase && testing != 0 {
 				r.Blocker, r.BlockerStage = testing, "verifying"
+				// Name the verifier of this retest's base when it still
+				// verifies. The deferred requeue clears queue_base but keeps
+				// base, the speculative commit its failed check ran on.
+				base := w.QueueBase
+				if base == "" {
+					base = w.Base
+				}
+				if verifyBase[base] != 0 {
+					r.Blocker = verifyBase[base]
+				}
 			} else if w.QueueBase != "" && w.QueueAfter != 0 {
 				switch stages[w.QueueAfter] {
 				case "verifying", "review", "validation", "approved":

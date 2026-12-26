@@ -90,16 +90,29 @@ const queuedReady = ` AND e.body->>'stage'='queued'
 
 // A conflict with a speculative revision may disappear before it lands.
 // Skip only that submission while the conflicting revision is in flight.
+// The first two disjuncts concern the entrant named by alias: a queued item
+// still bound to a candidate that has not landed, or an isolated
+// NeedsTestedBase retest that waits for zero verifying jobs. The third
+// disjunct concerns the in-flight row r: while an isolated NeedsTestedBase
+// retest r verifies its unproven candidate, no queued entrant (alias) may
+// enter and start a new speculative chain on top of it. inFlight excludes
+// parked, waiting and held rows, so stalled work never matches.
 func conflictResolved(alias string) string {
 	return ` AND NOT EXISTS (SELECT FROM mw3_work r WHERE r.project=` + alias + `.project
  AND (r.body->>'candidate'=nullif(` + alias + `.body->>'queue_base','')
- OR (r.body->>'stage'='verifying' AND ` + alias + `.body->>'needs_tested_base'='true'))` + inFlight + `)`
+ OR (r.body->>'stage'='verifying' AND ` + alias + `.body->>'needs_tested_base'='true')
+ OR (r.body->>'stage'='verifying' AND r.body->>'needs_tested_base'='true' AND ` + alias + `.body->>'stage'='queued'))` + inFlight + `)`
 }
 
 // orderedGate admits a queued item only while the pipeline has spare
 // capacity, no earlier queued item waits ahead of it, and the latest
 // in-flight member has already proven its candidate commit on the expected
 // predecessor. That candidate becomes the entrant's speculative base.
+// An eligible isolated NeedsTestedBase retest keeps its fair turn: a queued
+// item ranked behind it by priority, reviewed retests, then ID may not
+// enter while the retest waits, so ordinary later work cannot rebuild the
+// discarded speculative chain again and again. Ready submissions are not
+// gated: a Builder claim starts no speculative chain.
 func orderedGate(lanes int) string {
 	if lanes < 1 {
 		lanes = 1
@@ -110,7 +123,8 @@ func orderedGate(lanes int) string {
      ON stale.project=r.project AND stale.body->>'stage'='queued'
        AND stale.body->>'stale_predecessor'=r.body->>'candidate'
      WHERE r.project=w.project` + inFlight + `)
-   AND NOT EXISTS (SELECT FROM mw3_work e WHERE e.project=w.project AND e.id<>w.id` + queuedReady + conflictResolved("e") + `
+   AND NOT EXISTS (SELECT FROM mw3_work e WHERE e.project=w.project AND e.id<>w.id` + queuedReady + `
+     AND (e.body->>'needs_tested_base'='true' OR (` + strings.TrimPrefix(conflictResolved("e"), " AND") + `))
      AND ((coalesce((e.body->>'priority')::int,0), NOT coalesce((e.body->>'retest_first')::boolean,false), e.id)
         < (coalesce((w.body->>'priority')::int,0), NOT coalesce((w.body->>'retest_first')::boolean,false), w.id)))
    AND (NOT EXISTS (SELECT FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id` + inFlight + `)

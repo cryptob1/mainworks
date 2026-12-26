@@ -520,12 +520,13 @@ function whyQueued(s,blocked,parked){
   if(parked)nodes.push('The Lead or an operator can retry parked items. ')
   const byID=new Map((s.queue||[]).map(q=>[q.work_id,q]))
   const counts={}
-  let lane
+  let lane,retest
   for(const w of s.work)if(w.stage==='queued'){
    const q=byID.get(w.id)
    if(holdKind(w,q))continue
    const reason=q?.reason||(s.paused?'paused':'unknown')
    if(reason==='lane')lane??=q
+   if(reason==='retest')retest??=q
    counts[reason]=(counts[reason]||0)+1
   }
   if(lane){
@@ -534,8 +535,14 @@ function whyQueued(s,blocked,parked){
    if(lane.test_lanes)nodes.push((lane.lanes_busy||0)+' of '+lane.test_lanes+' test lanes in use. ')
    nodes.push(counts.lane+' waiting on earlier work, including ',link,'. ')
   }
+  if(retest){
+   // An isolated retest keeps its turn: name it and link to it once.
+   const link=el('a','#'+retest.blocker+' · '+stageLabel(retest.blocker_stage||''))
+   link.href='/factory?work='+retest.blocker+'#detail'
+   nodes.push(counts.retest+' waiting behind isolated retest ',link,'. ')
+  }
   const words={order:'waiting their turn',slot:'waiting for a free test slot',paused:'paused until assignments resume',retry:'waiting to retry',dependency:'waiting for prerequisites',assigned:'assigned to a Test Runner',next:'ready to start',unknown:'with no recorded reason'}
-  const rest=Object.entries(counts).filter(([reason])=>reason!=='lane').map(([reason,n])=>n+' '+(words[reason]||words.unknown))
+  const rest=Object.entries(counts).filter(([reason])=>reason!=='lane'&&reason!=='retest').map(([reason,n])=>n+' '+(words[reason]||words.unknown))
   if(rest.length)nodes.push('Before testing: '+rest.join(' · ')+'.')
  }
  box.hidden=!nodes.length

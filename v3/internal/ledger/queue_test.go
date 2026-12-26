@@ -611,8 +611,11 @@ func TestLaneDeferredFailureWaitsForTestedBase(t *testing.T) {
 	second := prepare(1, first.Candidate)
 	failed := Result{Outcome: "failed", Detail: "inventory mismatch"}
 	must(s.Finish(ctx, second, failed))
-	third := prepare(2, first.Candidate)
-	pass(first)
+	// The eligible retry keeps its turn: a later submission may not enter
+	// ahead of it while it waits for a tested base.
+	if _, err := s.ClaimAutomatic(ctx, ids[2], time.Minute); !errors.Is(err, ErrBusy) {
+		t.Fatalf("later submission overtook the eligible isolated retry: %v", err)
+	}
 	if _, err := s.ClaimAutomatic(ctx, second.ID, time.Minute); !errors.Is(err, ErrBusy) {
 		t.Fatalf("retried on untested replacement: %v", err)
 	}
@@ -624,12 +627,14 @@ func TestLaneDeferredFailureWaitsForTestedBase(t *testing.T) {
 			blocker = q.Blocker
 		}
 	}
-	if blocker != third.ID {
+	if blocker != first.ID {
 		t.Fatalf("wrong test blocker %d", blocker)
 	}
-	pass(third)
-	retry := prepare(1, third.Candidate)
-	if retry.QueueBase != third.Candidate || !retry.Isolated || retry.Failures != 0 {
+	pass(first)
+	// The tested predecessor finished, so the retry takes its turn first and
+	// verifies on that tested base.
+	retry := prepare(1, first.Candidate)
+	if retry.QueueBase != first.Candidate || !retry.Isolated || retry.Failures != 0 {
 		t.Fatal("expected solo retry on tested replacement before merge")
 	}
 	must(s.Finish(ctx, retry, failed))

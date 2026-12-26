@@ -100,7 +100,7 @@ function describeDispatch(work,paused,now,queue){
    const why=queueReason(hold??q??(paused?{reason:'paused'}:null),now,w)
    w.wait=why.kind
    w.note=why.text
-   w.blocker=q?.reason==='lane'?q.blocker:0
+   w.blocker=q?.reason==='lane'||q?.reason==='retest'?q.blocker:0
    continue
   }
   const unmet=w.needs.filter(id=>byID.get(id)?.stage!=='live')
@@ -136,6 +136,7 @@ function describeDispatch(work,paused,now,queue){
 function queueReason(q,now,w){
  switch(q?.reason){
  case 'lane':return {kind:'candidate',text:'Waiting for #'+q.blocker+' · '+stageLabel(q.blocker_stage||'')+'. '+(q.test_lanes?(q.lanes_busy||0)+' of '+q.test_lanes+' test lanes in use. ':'')+'If the earlier change fails, we retest on the latest main.'}
+ case 'retest':return {kind:'candidate',text:'Waiting behind isolated retest #'+q.blocker+' · '+stageLabel(q.blocker_stage||'')+'. That change keeps its turn in line. Testing starts once its retest passes, fails, backs off or is held.'}
  case 'order':return {kind:'candidate',text:'An earlier change goes first. Testing starts when this change reaches the front of the line.'}
  case 'slot':return {kind:'capacity',text:'All test slots were busy. Mainworks will try again without counting a failed attempt.'}
  case 'paused':return {kind:'paused',text:'New assignments are paused for this project. Testing starts after assignments resume.'}
