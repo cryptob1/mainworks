@@ -2122,3 +2122,7 @@ finally:
     provider.stop()
 
 print("All review bridge tests passed")
+
+# TAP line the repository runner (tests/run-suites.py) counts as an executed case;
+# the prose above alone is a skip, not executed evidence.
+print("ok 1 - review bridge checks ran to completion")

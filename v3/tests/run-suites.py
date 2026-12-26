@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Repository runner example that executes the discovered test suites.
+
+The gap (Mainworks #6053): a Builder added ``v3/tests/mw-launcher-context.py``
+and verification passed without that file ever running, because the declared
+selector matched only files an existing journey or static filter already
+named. This script closes that gap with discovery: every file that a
+framework in ``suites.json`` (beside this script) claims runs here, and each
+one is receipted per file, so a newly added test is visible before
+independent review even with no user journey link.
+
+Each framework declares a static ``pattern`` (its suite selector) and an
+optional broader ``discover`` pattern (default: the pattern itself). A file
+that ``discover`` claims but the static ``pattern`` omits is never treated as
+"not a test": it is still executed in its own disposable fixture directory
+and reported as ``MISSED <framework>:<path>`` with its repair owner (the
+owner of suites.json and the Test Runner configuration, never a Builder). A
+missed file that passes ends the run with exit 75, a runner configuration
+gap; a missed file that fails ends it with exit 1, an actual failed test.
+``exclude`` names deliberate non-suite files, such as this script.
+
+It reuses the changed-path and suite receipt mechanism (Mainworks #5997):
+
+* Coordinator mode. ``MW_REQUIRED_SUITES`` lists per-file suite IDs
+  ``<framework>:<repository path>`` the Coordinator derived from the
+  candidate's added or edited files, and ``MW_SUITE_RESULTS`` names the
+  receipt file to write. ``MW_REVISION`` names the candidate. The script runs
+  exactly those files, concurrently where possible, and writes
+  ``{"revision": MW_REVISION, "suites": [...]}``. Every value is data:
+  nothing is passed to a shell or eval, and a path is only ever run as the
+  test file of its declared framework, inside a disposable fixture directory.
+* Local mode. Without those variables it runs every file the frameworks
+  claim or discover and prints a plain summary.
+
+Exit statuses, so the Coordinator can distinguish a real failed test from a
+runner configuration gap (never retry a Builder for a runner fault):
+
+* 0 - every required suite passed or was honestly skipped.
+* 1 - an actual failed test: a suite exited nonzero or printed ``not ok``.
+* 75 - runner configuration or setup fault: an unreadable or invalid
+  ``suites.json``, an unsafe or unknown suite path, a suite ID matching no
+  declared framework, a discovered file the static pattern omits, an
+  invalid, empty or non-string ``MW_REQUIRED_SUITES``, a missing
+  ``MW_REVISION``, ``MW_REQUIRED_SUITES`` given without ``MW_SUITE_RESULTS``,
+  an unwritable receipt, or a framework interpreter that cannot start.
+
+A suite prints one ``ok <n>`` line per executed case. Exit 0 with at least
+one executed case counts as passed; exit 0 with only skipped ``ok`` lines (a
+``# SKIP`` directive), a ``1..0`` plan or no ``ok`` lines at all counts as
+skipped with zero executed cases. Skipped assertions and ordinary prose are
+never counted as executed checks. Each suite runs with its own temporary
+working directory as cwd. The Coordinator itself never executes a proposed
+path or command; the trusted Test Runner command (this script) does.
+"""
+
+import concurrent.futures
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+CONFIG = pathlib.Path(__file__).resolve().parent / "suites.json"
+# The checkout root: this script lives in v3/tests/, and the Coordinator's
+# changed paths are repository-relative, like v3/tests/mw-launcher-context.py.
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]{0,127}$")
+# Only a real TAP case line counts: "ok <n> ..." with a case number. Prose
+# like "okay, startup" and a Go package line "ok   pkg" are never evidence.
+OK_LINE = re.compile(r"^ok\s+\d+\b")
+NOT_OK_LINE = re.compile(r"^not ok\s+\d+\b")
+PLAN_LINE = re.compile(r"^1\.\.0\b")
+SKIP_DIRECTIVE = re.compile(r"#\s*skip\b", re.IGNORECASE)
+SUITE_TIMEOUT = 600
+# Exit 1 is a real failed test; 75 is a runner configuration fault.
+CONFIG_EXIT = 75
+OWNER = "repair owner: the suites.json and Test Runner configuration owner, not a Builder"
+SKIP_DIRS = {".git", "node_modules"}
+
+
+def config_error(message):
+    """Report a runner configuration fault with the distinct exit status."""
+    print(f"run-suites: configuration fault: {message}", file=sys.stderr)
+    raise SystemExit(CONFIG_EXIT)
+
+
+def anchored(pattern):
+    return isinstance(pattern, str) and pattern.startswith("^") and pattern.endswith("$")
+
+
+def load_frameworks():
+    """The declared frameworks: plain data, anchored whole-path patterns.
+
+    Every fault here is a runner configuration fault (exit 75), never an
+    uncaught traceback, so a malformed suites.json is never a failed test.
+    """
+    try:
+        declared = json.loads(CONFIG.read_text(encoding="utf-8"))["frameworks"]
+    except (OSError, ValueError, KeyError, TypeError) as why:
+        config_error(f"cannot read {CONFIG}: {why}")
+    if not isinstance(declared, list):
+        config_error(f"{CONFIG}: 'frameworks' must be a JSON array")
+    frameworks = {}
+    for fw in declared:
+        if not isinstance(fw, dict):
+            config_error(f"{CONFIG}: every framework must be a JSON object")
+        identifier = fw.get("id")
+        if not isinstance(identifier, str) or not ID.match(identifier) or identifier in frameworks:
+            config_error(f"{CONFIG}: every framework needs a plain, distinct string 'id', got {identifier!r}")
+        pattern, exclude = fw.get("pattern"), fw.get("exclude", [])
+        discover = fw.get("discover", pattern)
+        if not anchored(pattern) or not anchored(discover):
+            config_error(f"framework {identifier}: pattern and discover must anchor the whole repository path")
+        if not isinstance(exclude, list) or not all(anchored(one) for one in exclude):
+            config_error(f"framework {identifier}: exclude patterns must anchor the whole repository path")
+        argv = fw.get("command")
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv) or "{path}" not in argv:
+            config_error(f"framework {identifier}: command must be a direct argv list naming {{path}}")
+        try:
+            frameworks[identifier] = {"pattern": re.compile(pattern), "discover": re.compile(discover),
+                                      "exclude": [re.compile(one) for one in exclude], "command": argv}
+        except re.error as why:
+            config_error(f"framework {identifier}: invalid pattern: {why}")
+    return frameworks
+
+
+def excluded(framework, path):
+    return any(one.match(path) for one in framework["exclude"])
+
+
+def claimed(framework, path):
+    """Whether the framework's static pattern selects this path."""
+    return bool(framework["pattern"].match(path)) and not excluded(framework, path)
+
+
+def discovered(framework, path):
+    """Whether discovery claims this path, selected by the static pattern or not."""
+    found = framework["discover"].match(path) or framework["pattern"].match(path)
+    return bool(found) and not excluded(framework, path)
+
+
+def select(frameworks, path):
+    """The framework that runs a path and whether its static pattern missed it."""
+    for name, framework in frameworks.items():
+        if claimed(framework, path):
+            return name, framework, False
+    for name, framework in frameworks.items():
+        if discovered(framework, path):
+            return name, framework, True
+    return None
+
+
+def suite_path(path):
+    """Resolve one repository-relative suite path inside this checkout."""
+    if path.startswith("/") or ".." in pathlib.PurePosixPath(path).parts:
+        config_error(f"unsafe suite path {path!r}")
+    resolved = (ROOT / path).resolve()
+    if ROOT.resolve() not in resolved.parents or not resolved.is_file():
+        config_error(f"suite path {path!r} is not a committed regular file here")
+    return resolved
+
+
+def count_cases(output):
+    """Count executed and skipped cases from TAP-style output, or None on ``not ok``."""
+    executed = skipped = 0
+    for line in output.splitlines():
+        if NOT_OK_LINE.match(line):
+            return None
+        if OK_LINE.match(line):
+            if SKIP_DIRECTIVE.search(line):
+                skipped += 1
+            else:
+                executed += 1
+        elif PLAN_LINE.match(line):
+            return 0, 0
+    return executed, skipped
+
+
+def run_suite(framework, path):
+    """Run one suite in a disposable fixture directory and report its result.
+
+    Returns {"failed": True} for an actual failed test (exit 1), {"config": why}
+    for a setup fault such as a missing interpreter (exit 75), or a receipt
+    entry with "status" and "cases".
+    """
+    work = tempfile.mkdtemp(prefix="mw-suite-")
+    try:
+        argv = [str(path) if part == "{path}" else part for part in framework["command"]]
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "MW_SUITE_FILE": str(path),
+               "MW_SUITE_ROOT": str(ROOT), "MW_SUITE_TMP": work}
+        try:
+            done = subprocess.run(argv, cwd=work, env=env, text=True, errors="replace", capture_output=True,
+                                  timeout=SUITE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return {"failed": True, "why": f"the suite did not finish within {SUITE_TIMEOUT}s"}
+        except (OSError, ValueError, subprocess.SubprocessError) as why:
+            # Missing, non-executable or invalid interpreters and any other
+            # start fault are runner setup faults (exit 75), never a failed test.
+            return {"config": f"the framework interpreter cannot start: {why}"}
+        if done.returncode != 0:
+            tail = (done.stdout + done.stderr).strip().splitlines()[-5:]
+            return {"failed": True, "why": "\n".join(tail)}
+        counted = count_cases(done.stdout)
+        if counted is None:
+            return {"failed": True, "why": "a case reported 'not ok' although the suite exited 0"}
+        executed, skipped = counted
+        if executed == 0:
+            return {"status": "skipped", "cases": 0, "skipped": skipped}
+        return {"status": "passed", "cases": executed, "skipped": skipped}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def report_missed(missed):
+    """Surface every discovered file a static pattern omitted."""
+    for one in missed:
+        print(f"MISSED {one}: discovered and executed in isolation, but the static pattern "
+              f"of its framework in suites.json omits it; {OWNER}", file=sys.stderr)
+
+
+def run_required(one, frameworks):
+    """Validate and run one required per-file suite ID; returns (id, result)."""
+    if not isinstance(one, str) or not ID.match(one) or ":" not in one:
+        config_error(f"invalid per-file suite ID {one!r}")
+    name, _, path = one.partition(":")
+    framework = frameworks.get(name)
+    if framework is None:
+        config_error(f"suite {one!r} matches no declared framework")
+    if not discovered(framework, path):
+        # Visible, never silently dropped: the declared framework neither
+        # selects nor discovers the requested file.
+        config_error(f"MISSED {one}: framework {name} in suites.json neither selects nor discovers it, "
+                     f"so it matches no declared framework pattern; {OWNER}")
+    result = run_suite(framework, suite_path(path))
+    result["missed"] = not claimed(framework, path)
+    return one, result
+
+
+def coordinator(receipt_path, frameworks, required):
+    """Coordinator mode: run exactly the required per-file suites and receipt."""
+    revision = os.environ.get("MW_REVISION")
+    if not revision:
+        config_error("MW_REVISION is required together with MW_REQUIRED_SUITES")
+    # A receipt left from an earlier run is stale evidence. Remove it first, so
+    # a run that stops before writing never leaves a receipt behind.
+    try:
+        os.remove(receipt_path)
+    except FileNotFoundError:
+        pass
+    except OSError as why:
+        config_error(f"cannot remove a stale suite receipt {receipt_path}: {why}")
+    try:
+        parsed = json.loads(required)
+    except ValueError as why:
+        config_error(f"MW_REQUIRED_SUITES is not valid JSON: {why}")
+    if not isinstance(parsed, list) or not all(isinstance(one, str) for one in parsed):
+        config_error("MW_REQUIRED_SUITES must be a JSON array of per-file suite ID strings")
+    ids = sorted(set(parsed))
+    if not ids:
+        config_error("MW_REQUIRED_SUITES names no suite")
+    # Independent per-file suites do not share state, so they overlap.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(ids), 8)) as pool:
+        results = dict(pool.map(lambda one: run_required(one, frameworks), ids))
+    # A runner setup fault outranks a failed test: repair the runner first.
+    for one in ids:
+        if "config" in results[one]:
+            config_error(f"suite {one}: {results[one]['config']}")
+    entries, failures = [], []
+    missed = [one for one in ids if results[one]["missed"]]
+    for one in ids:
+        result = results[one]
+        if result.get("failed"):
+            failures.append((one, result["why"]))
+            continue
+        entries.append({"id": one, "status": result["status"], "cases": result["cases"]})
+        print(f"{result['status'].upper()} {one} cases={result['cases']}")
+    report_missed(missed)
+    if failures:
+        # An actual failed test: exit 1, a Builder defect, never a runner gap.
+        for one, why in failures:
+            print(f"FAIL {one}\n{why}", file=sys.stderr)
+        raise SystemExit(1)
+    target = pathlib.Path(receipt_path)
+    temporary = target.with_name(target.name + ".tmp")
+    try:
+        temporary.write_text(json.dumps({"revision": revision, "suites": entries}), encoding="utf-8")
+        os.replace(temporary, target)
+    except OSError as why:
+        config_error(f"cannot write the suite receipt {target}: {why}")
+    if missed:
+        config_error(f"{len(missed)} discovered test file(s) omitted by the static suite patterns "
+                     f"were executed and reported as MISSED; {OWNER}")
+
+
+def local(frameworks):
+    """Local mode: run every file the frameworks claim or discover."""
+    suites = []
+    for path in sorted(ROOT.rglob("*")):
+        if not path.is_file() or SKIP_DIRS.intersection(path.relative_to(ROOT).parts):
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        match = select(frameworks, rel)
+        if match:
+            name, framework, missed = match
+            suites.append((f"{name}:{rel}", framework, path, missed))
+    # Independent suites do not share state, so they overlap.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(suites) or 1, 8)) as pool:
+        ran = list(pool.map(lambda item: (item[0], item[3], run_suite(item[1], item[2])), suites))
+    failures, faults, missed = [], [], []
+    for one, was_missed, result in ran:
+        if was_missed:
+            missed.append(one)
+        if "config" in result:
+            faults.append(one)
+            print(f"CONFIG {one}\n{result['config']}", file=sys.stderr)
+        elif result.get("failed"):
+            failures.append(one)
+            print(f"FAIL {one}\n{result['why']}", file=sys.stderr)
+        else:
+            print(f"{result['status'].upper()} {one} cases={result['cases']}")
+    report_missed(missed)
+    if faults:
+        config_error(f"{len(faults)} suite(s) could not run")
+    if failures:
+        print(f"{len(failures)} suite(s) failed", file=sys.stderr)
+        raise SystemExit(1)
+    if missed:
+        config_error(f"{len(missed)} discovered test file(s) omitted by the static suite patterns; {OWNER}")
+
+
+def main():
+    frameworks = load_frameworks()
+    required = os.environ.get("MW_REQUIRED_SUITES")
+    receipt = os.environ.get("MW_SUITE_RESULTS")
+    if bool(required) != bool(receipt):
+        config_error("MW_REQUIRED_SUITES and MW_SUITE_RESULTS must be given together")
+    if required:
+        coordinator(receipt, frameworks, required)
+    else:
+        local(frameworks)
+
+
+if __name__ == "__main__":
+    main()

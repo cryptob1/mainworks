@@ -185,6 +185,9 @@ def main():
     finally:
         server.shutdown()
     print("dashboard-service checks passed")
+    # TAP line the repository runner (tests/run-suites.py) counts as an
+    # executed case; the prose above alone is a skip, not executed evidence.
+    print("ok 1 - dashboard service receipts stay bounded")
 
 
 if __name__ == "__main__":

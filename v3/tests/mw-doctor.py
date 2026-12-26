@@ -195,4 +195,9 @@ class DoctorTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    result = unittest.main(exit=False).result
+    if not result.wasSuccessful():
+        sys.exit(1)
+    # TAP line the repository runner (tests/run-suites.py) counts as an
+    # executed case; unittest's own summary alone is not executed evidence.
+    print("ok 1 - mw-doctor adapter checks ran %d tests" % result.testsRun)

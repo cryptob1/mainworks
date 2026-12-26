@@ -14,6 +14,61 @@
 # runner package through scripts/verify-runner in gate mode, with no test-name
 # allowlist, so any new test added to ./internal/runner is selected
 # automatically, and never downgrades a missing capability to a pass.
+#
+# It also wires the repository runner example into shared verification:
+# verify-v3 exercises v3/tests/run-suites.py through its documented
+# coordinator contract. The required suite list is not hardcoded: it is
+# derived from the discovery patterns of v3/tests/suites.json ("discover",
+# falling back to "pattern") over the files of v3/tests, so every newly added
+# test file runs here too. A file a static "pattern" omits but "discover"
+# claims is executed and reported as MISSED with exit 75 (Mainworks #6053).
+# Every receipted suite must be passed with at least one executed case. A
+# missing python3 or node is a missing capability: exit 75, never a pass.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+if ! command -v python3 >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+  echo "verify-v3: python3 or node unavailable, the repository runner example cannot run here and this is not a pass" >&2
+  exit 75
+fi
+required=$(python3 - "$root" <<'EOF'
+import json, pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+frameworks = json.loads((root / "v3/tests/suites.json").read_text(encoding="utf-8"))["frameworks"]
+found = []
+for path in sorted((root / "v3/tests").iterdir()):
+    if not path.is_file():
+        continue
+    rel = path.relative_to(root).as_posix()
+    for fw in frameworks:
+        exclude = [re.compile(one) for one in fw.get("exclude", [])]
+        broad = re.compile(fw.get("discover", fw["pattern"]))
+        if (broad.match(rel) or re.match(fw["pattern"], rel)) and not any(one.match(rel) for one in exclude):
+            found.append(f'{fw["id"]}:{rel}')
+            break
+print(json.dumps(sorted(found)))
+EOF
+)
+case $required in
+'[]' | '') echo "verify-v3: discovery over v3/tests found no suite, suites.json is broken" >&2; exit 75 ;;
+esac
+receipt=$(mktemp)
+trap 'rm -f "$receipt"' EXIT
+MW_REVISION=verify-v3-example \
+MW_REQUIRED_SUITES="$required" \
+MW_SUITE_RESULTS="$receipt" \
+  python3 "$root/v3/tests/run-suites.py"
+python3 - "$receipt" "$required" <<'EOF'
+import json, sys
+receipt = json.load(open(sys.argv[1]))
+required = json.loads(sys.argv[2])
+suites = {s["id"]: s for s in receipt["suites"]}
+assert receipt["revision"] == "verify-v3-example", receipt
+assert sorted(suites) == sorted(required), suites
+for one in required:
+    assert suites[one]["status"] == "passed", (one, suites[one])
+    assert suites[one]["cases"] >= 1, (one, suites[one])
+print(f"verify-v3: repository runner example receipted {len(required)} discovered suites, all with executed cases")
+EOF
+rm -f "$receipt"
+trap - EXIT
 exec "$root/v3/scripts/verify-runner" "$@"

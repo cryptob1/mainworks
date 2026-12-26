@@ -77,6 +77,12 @@ type Project struct {
 	// opt-in and part of the project policy. See docs/premerge.md.
 	ReuseSuites []string `json:",omitempty"`
 
+	// Frameworks whose changed or added test files the Test Runner must
+	// receipt per file, even without a journey link. Closes the gap where a
+	// newly added test file is invisible to a static selector (#6053).
+	// Part of the project policy. See docs/premerge.md.
+	TestDiscovery []TestFramework `json:",omitempty"`
+
 	// Repository guidance for model-backed roles, read from an approved
 	// revision. AGENTS.md always comes first. See docs/operations.md.
 	Guidance []string `json:",omitempty"`
@@ -175,6 +181,9 @@ func Load(path string) (Project, string, error) {
 		return p, "", err
 	}
 	if err = validReuse(p.ReuseSuites, p.TestFlows); err != nil {
+		return p, "", err
+	}
+	if err = validDiscovery(p.TestDiscovery); err != nil {
 		return p, "", err
 	}
 	if p.InteractiveSteps < 0 || p.InteractiveSteps > MaxInteractiveSteps || p.InteractiveMinutes < 0 || p.InteractiveMinutes > MaxInteractiveMinutes {
@@ -363,8 +372,9 @@ func (p Project) policyKey() string {
 		InteractivePaths []string            `json:",omitempty"`
 		TestFlows        map[string]TestFlow `json:",omitempty"`
 		ReuseSuites      []string            `json:",omitempty"`
+		TestDiscovery    []TestFramework     `json:",omitempty"`
 		Guidance         []string            `json:",omitempty"`
-	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.Planner, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Preflight, p.PostMerge, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.TestLanes, p.BatchGroups, p.InteractiveQA, p.InteractivePaths, p.TestFlows, p.ReuseSuites, p.Guidance})
+	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.Planner, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Preflight, p.PostMerge, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.TestLanes, p.BatchGroups, p.InteractiveQA, p.InteractivePaths, p.TestFlows, p.ReuseSuites, p.TestDiscovery, p.Guidance})
 	return fmt.Sprintf("%x", sha256.Sum256(policy))
 }
 

@@ -21,3 +21,7 @@ assert status(eligible=False)["state"] == "unavailable"
 assert status(observedAt=(now - timedelta(hours=1)).isoformat())["state"] == "stale"
 assert status(observedAt=None)["state"] == "stale"
 assert status(maxSessions=0, liveSessions=[])["state"] == "unavailable"
+
+# TAP line the repository runner (tests/run-suites.py) counts as an executed case;
+# the assertions above print nothing, which alone would be a skip.
+print("ok 1 - account-snapshot checks ran to completion")

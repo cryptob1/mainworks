@@ -679,3 +679,7 @@ finally:
 print("ok: the CLI entrypoint serves the relay contract and exits cleanly on SIGTERM")
 
 print("pi-relay: all offline checks passed")
+
+# TAP line the repository runner (tests/run-suites.py) counts as an executed case;
+# the prose above alone is a skip, not executed evidence.
+print("ok 1 - pi-relay offline checks ran to completion")

@@ -1392,3 +1392,7 @@ done, count = run("approve", env_extra={"MW_LOOP_PROGRESS": str(progress_dir / "
 expect("supervised launch", done, count, 0, calls=1)
 
 print("All review launcher tests passed")
+
+# TAP line the repository runner (tests/run-suites.py) counts as an executed case;
+# the prose above alone is a skip, not executed evidence.
+print("ok 1 - review launcher checks ran to completion")

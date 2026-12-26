@@ -1,0 +1,17 @@
+{
+  "frameworks": [
+    {
+      "id": "python",
+      "pattern": "^v3/tests/[^/]+\\.py$",
+      "discover": "^v3/tests/[^/]+\\.py$",
+      "exclude": ["^v3/tests/run-suites\\.py$"],
+      "command": ["python3", "{path}"]
+    },
+    {
+      "id": "node",
+      "pattern": "^v3/tests/[^/]+\\.mjs$",
+      "discover": "^v3/tests/[^/]+\\.mjs$",
+      "command": ["node", "--test", "--test-reporter=tap", "{path}"]
+    }
+  ]
+}

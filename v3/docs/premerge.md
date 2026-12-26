@@ -83,6 +83,43 @@ go test ./cmd/mw-gate -run TestRequiredSuites
 
 The runner test commits three suites of one journey and edits one. A planner that runs only the edited suite is reported as a configuration fault that names the omitted and skipped siblings. A planner that runs every required suite passes.
 
+### Discovered test files
+
+A journey link cannot catch a test nobody linked. On Mainworks #6053 a Builder added `v3/tests/mw-launcher-context.py` and verification passed without that file running, because the declared selector only ran tests an existing journey or static filter already named. `TestDiscovery` in the project file closes that gap by claiming test files per framework. When a candidate adds or edits a committed file under a claimed prefix that matches the framework's anchored pattern, the Test Runner must receipt that file as its own suite ID `<Suite>:<path>` through the same `MW_SUITE_RESULTS` mechanism as a journey, even with no user journey link:
+
+```json
+{
+  "TestDiscovery": [
+    {"Suite": "python", "Prefixes": ["v3/tests/"], "Pattern": "^v3/tests/[^/]+\\.py$", "Exclude": ["^v3/tests/run-suites\\.py$"]}
+  ]
+}
+```
+
+- `Suite` is a plain ID (letters, digits, `_.-`) used as the flow name in the report and the prefix of every per-file suite ID. `Prefixes` are repository-relative file or directory prefixes; `Pattern` is a regular expression matched against the whole repository path and must anchor it (`^...$`). `Exclude` is an optional list of equally anchored patterns naming known non-suite files, such as the runner script itself. Everything matching the pattern is claimed by default, so a newly added unprefixed test file can never be silently omitted; excluding one is a deliberate, reviewed configuration edit. The setting is project policy like `TestFlows` and binds the same policy key.
+- Deleted files are never required. A rename claims only its new path. Everything else about the verdicts is unchanged: exit 1 is a real failed test and stays a Builder defect; a required per-file suite that is omitted, skipped or ran zero cases after exit 0 is a Test Runner configuration fault, not a Builder defect. The item is retried, the report names the omitted file, the candidate and the correct repair owner (whoever owns the Test Runner wrapper or the selector configuration), and the item is never sent back to a Builder as rework. Fix the planner or wrapper, not the candidate.
+- The Coordinator itself never executes a proposed path or command on the host. It only derives per-file suite IDs from changed paths and checks the receipt as data.
+- Executed evidence is per test, not per package: a suite `passed` status counts only `ok <n>` lines without a `# SKIP` directive. A skipped case, a `1..0` plan or ordinary prose is a skip or zero cases, never an executed check, and a package-level PASS alone is not per-test evidence.
+- Independent per-file suites run concurrently wherever the runner supports it; they share no state.
+- A project without `TestDiscovery` behaves exactly as before: candidates that touch no claimed path and projects without the setting receive none of the variables.
+
+#### Repository runner example
+
+`v3/tests/run-suites.py` is a documented runner example wired to the shared verification above. `v3/tests/suites.json` beside it declares the repository's test frameworks: the Python suites (every `.py` file directly under `v3/tests/`, excluding only the runner script itself) and a second framework example, Node (`node --test --test-reporter=tap` over every `.mjs` file directly under `v3/tests/`). Each suite runs in its own disposable temporary fixture directory with `MW_SUITE_FILE`, `MW_SUITE_ROOT` and `MW_SUITE_TMP` set, prints one `ok <n>` line per executed case, and never receives a shell string: commands are direct argv lists with `{path}` replaced by the suite file. Set the project's `TestRunner` to a wrapper that forwards the variables to it, for example `python3 v3/tests/run-suites.py`. Without the variables it runs every file the frameworks claim and prints a plain summary, so `python3 v3/tests/run-suites.py` works locally too.
+
+Each framework has a static `pattern`, its suite selector, and a broader `discover` pattern (default: the pattern). The runner reconciles the two instead of treating a file absent from the static selection as "not a test": a file that `discover` claims but `pattern` omits is still executed in its own disposable fixture and reported as `MISSED <framework>:<path>` with its repair owner, the owner of `suites.json` and the Test Runner configuration. A missed file that passes ends the run with exit 75, a runner configuration gap that never sends the item back to a Builder; a missed file that fails is an actual failed test with exit 1. `exclude` names deliberate non-suite files. A requested per-file ID whose framework neither selects nor discovers it is still surfaced as `MISSED <framework>:<path>` with its repair owner and exit 75, never a pass.
+
+Its exit statuses distinguish a runner configuration gap from an actual failed test, so a runner fault never triggers Builder retries: 0 passes, 1 is a real failed test (a suite exited nonzero or printed `not ok <n>`), and 75 is a runner configuration or setup fault: an unreadable or invalid `suites.json`, an unsafe or unknown suite path (including the old path of a renamed test), a suite ID matching no declared framework, a discovered file the static pattern omits, an invalid, empty or non-string `MW_REQUIRED_SUITES`, a missing `MW_REVISION`, mismatched variables, an unwritable receipt, or a framework interpreter that cannot start for any reason. A receipt already at `MW_SUITE_RESULTS` is removed first, so a run that stops early never leaves stale evidence behind.
+
+`v3/scripts/verify-v3` exercises the example through that coordinator contract on every shared V3 verification. It derives `MW_REQUIRED_SUITES` from the `suites.json` discovery patterns over the files of `v3/tests` (nothing is hardcoded), so every newly added test file runs there too, a static pattern that omits one stops verification with the `MISSED` report, and every receipted suite must be `passed` with at least one executed case.
+
+An adapter such as `mw-gate` that only receipts declared check names returns 75 for a per-file ID until its wrapper forwards the variables to the repository runner, exactly as with flows behind `scripts/mw-gate-isolated`.
+
+To run the regressions, including the omission, failure, skip, zero-case, stale-receipt, rename, unrelated-edit, missed-file reconciliation, interpreter start fault and never-executed-path scenarios and the example script itself:
+
+```sh
+go test ./internal/runner -run 'TestRequiredSuites|TestTestFlowPolicy|TestDiscoveredTestFiles|TestDiscoveryPolicy|TestRunSuitesExample|TestRunSuitesInterpreterStartFaults|TestSuitesJSONCoversMissedFile|TestSuitesJSONExecutesMissedFile|TestSuitesJSONStaleRenamedUnrelated'
+```
+
 ## Reusing Test Runner suites in validation
 
 ### Why

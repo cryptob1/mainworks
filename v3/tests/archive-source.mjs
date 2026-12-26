@@ -2,7 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
+import {dirname,join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {checkedWork,caseRepository} from '../scripts/archive-source.mjs'
+
+// The backup entry point, resolved from this file so the test runs from any
+// working directory (the repository runner runs suites in a disposable cwd).
+const backupMjs=join(dirname(fileURLToPath(import.meta.url)),'../internal/migrate/backup.mjs')
 
 // Generate a compact backup with alphabetically ordered keys for the V1 digest.
 function capture(items){
@@ -11,7 +17,7 @@ function capture(items){
    document:{criteria:[],goal:fields.goal,id,key:fields.key,revision:1,stage:fields.stage,title:fields.title},id}))}],
   takenAt:'2026-12-13T22:19:36Z'}
  backup.digest='sha256:'+createHash('sha256').update(JSON.stringify(backup)).digest('hex')
- return JSON.parse(execFileSync(process.execPath,['internal/migrate/backup.mjs','--history'],
+ return JSON.parse(execFileSync(process.execPath,[backupMjs,'--history'],
   {input:JSON.stringify(backup)}))
 }
 

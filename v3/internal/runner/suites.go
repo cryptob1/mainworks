@@ -30,6 +30,105 @@ var (
 	assertionID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:@/+-]{0,127}$`)
 )
 
+// TestFramework names one repository test framework the runner example
+// discovers (v3/tests/suites.json, run by v3/tests/run-suites.py). When a
+// candidate adds or edits a committed file under Prefixes that matches
+// Pattern, the Test Runner must receipt that file as its own suite ID
+// `Suite:path`, even when no user journey links it. A newly added test file
+// that a static selector silently omits then shows as an omitted suite before
+// independent review (Mainworks #6053). Exclude lists whole-path patterns of
+// known non-suite files, such as the runner script itself; every other
+// matching file is claimed by default, so an unprefixed new test can never
+// be silently omitted. See docs/premerge.md.
+type TestFramework struct {
+	Suite    string   `json:",omitempty"`
+	Prefixes []string `json:",omitempty"`
+	Pattern  string   `json:",omitempty"`
+	Exclude  []string `json:",omitempty"`
+}
+
+func anchoredPattern(pattern string) error {
+	if !strings.HasPrefix(pattern, "^") || !strings.HasSuffix(pattern, "$") {
+		return fmt.Errorf("pattern must anchor the whole repository path")
+	}
+	if _, err := regexp.Compile(pattern); err != nil {
+		return fmt.Errorf("invalid pattern: %w", err)
+	}
+	return nil
+}
+
+func validDiscovery(discovery []TestFramework) error {
+	seen := map[string]bool{}
+	for _, fw := range discovery {
+		if !flowName.MatchString(fw.Suite) || seen[fw.Suite] {
+			return fmt.Errorf("TestDiscovery needs plain, distinct suite IDs, got %q", fw.Suite)
+		}
+		seen[fw.Suite] = true
+		if len(fw.Prefixes) == 0 || fw.Pattern == "" {
+			return fmt.Errorf("TestDiscovery %q needs at least one Prefix and a Pattern", fw.Suite)
+		}
+		for _, prefix := range fw.Prefixes {
+			clean := strings.TrimSuffix(prefix, "/")
+			if clean == "." || !filepath.IsLocal(clean) || filepath.ToSlash(filepath.Clean(clean)) != clean {
+				return fmt.Errorf("TestDiscovery %q prefixes must be relative repository files or directory prefixes", fw.Suite)
+			}
+		}
+		for _, pattern := range append([]string{fw.Pattern}, fw.Exclude...) {
+			if err := anchoredPattern(pattern); err != nil {
+				return fmt.Errorf("TestDiscovery %q: %w", fw.Suite, err)
+			}
+		}
+	}
+	return nil
+}
+
+// discoveredFiles lists the candidate's added or edited (never deleted) files
+// a framework claims. Deleted files cannot run; a rename claims only its new
+// path because --no-renames reports the new side as an addition. Patterns are
+// validated by Load, but compiling defensively keeps a Project built by hand
+// from panicking the Coordinator.
+func discoveredFiles(fw TestFramework, paths []string) ([]string, error) {
+	re, err := regexp.Compile(fw.Pattern)
+	if err != nil {
+		return nil, fmt.Errorf("Test Runner configuration fault: TestDiscovery %q: invalid pattern: %w", fw.Suite, err)
+	}
+	var excluded []*regexp.Regexp
+	for _, pattern := range fw.Exclude {
+		parsed, err := regexp.Compile(pattern)
+		if err != nil {
+			return nil, fmt.Errorf("Test Runner configuration fault: TestDiscovery %q: invalid exclude pattern: %w", fw.Suite, err)
+		}
+		excluded = append(excluded, parsed)
+	}
+	var files []string
+	for _, path := range paths {
+		if !underPrefix(fw.Prefixes, path) || !re.MatchString(path) {
+			continue
+		}
+		excludedPath := false
+		for _, ex := range excluded {
+			if ex.MatchString(path) {
+				excludedPath = true
+				break
+			}
+		}
+		if !excludedPath {
+			files = append(files, path)
+		}
+	}
+	return files, nil
+}
+
+func underPrefix(prefixes []string, path string) bool {
+	for _, prefix := range prefixes {
+		dir := strings.TrimSuffix(prefix, "/") + "/"
+		if path == prefix || strings.HasPrefix(path, dir) {
+			return true
+		}
+	}
+	return false
+}
+
 func validFlows(flows map[string]TestFlow) error {
 	for name, flow := range flows {
 		if !flowName.MatchString(name) || len(flow.Suites) == 0 {
@@ -65,19 +164,31 @@ type flowPlan struct {
 }
 
 func (p Project) planFlows(ctx context.Context, base, candidate, home string) (*flowPlan, error) {
-	if len(p.TestFlows) == 0 {
+	if len(p.TestFlows) == 0 && len(p.TestDiscovery) == 0 {
 		return nil, nil
 	}
-	var paths []string
+	needPaths := len(p.TestDiscovery) > 0
 	for _, flow := range p.TestFlows {
 		if len(flow.Paths) > 0 {
-			changed, err := p.changedPaths(ctx, base, candidate)
-			if err != nil {
-				return nil, fmt.Errorf("Test Runner configuration fault: cannot list changed paths for candidate %s: %w", candidate, err)
-			}
-			paths = changed
-			break
+			needPaths = true
 		}
+	}
+	var paths, tests []string
+	if needPaths {
+		changed, err := p.changedPaths(ctx, base, candidate)
+		if err != nil {
+			return nil, fmt.Errorf("Test Runner configuration fault: cannot list changed paths for candidate %s: %w", candidate, err)
+		}
+		paths = changed
+	}
+	if len(p.TestDiscovery) > 0 {
+		// Deletions never run. A second diff keeps journey matching, which
+		// counts a deleted path as a change, exactly as before.
+		added, err := p.changedPaths(ctx, base, candidate, "--diff-filter=d")
+		if err != nil {
+			return nil, fmt.Errorf("Test Runner configuration fault: cannot list changed paths for candidate %s: %w", candidate, err)
+		}
+		tests = added
 	}
 	plan := &flowPlan{candidate: candidate, flows: map[string][]string{}, results: filepath.Join(home, "suite-results.json")}
 	for name, flow := range p.TestFlows {
@@ -86,6 +197,29 @@ func (p Project) planFlows(ctx context.Context, base, candidate, home string) (*
 		}
 		plan.flows[name] = slices.Sorted(slices.Values(flow.Suites))
 		plan.suites = append(plan.suites, flow.Suites...)
+	}
+	for _, fw := range p.TestDiscovery {
+		var files []string
+		claimed, err := discoveredFiles(fw, tests)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range claimed {
+			id := fw.Suite + ":" + path
+			if !suiteID.MatchString(id) {
+				return nil, fmt.Errorf("Test Runner configuration fault: per-file suite ID %.128q exceeds the receipt limits", id)
+			}
+			files = append(files, id)
+		}
+		if len(files) == 0 {
+			continue
+		}
+		files = slices.Compact(slices.Sorted(slices.Values(files)))
+		// Merge into any journey flow of the same name instead of
+		// overwriting its entries, then dedupe per entry.
+		merged := append(plan.flows[fw.Suite], files...)
+		plan.flows[fw.Suite] = slices.Compact(slices.Sorted(slices.Values(merged)))
+		plan.suites = append(plan.suites, files...)
 	}
 	if len(plan.flows) == 0 {
 		return nil, nil
@@ -115,9 +249,12 @@ func flowApplies(prefixes, paths []string) bool {
 	return false
 }
 
-func (p Project) changedPaths(ctx context.Context, base, candidate string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "--git-dir="+p.Repo,
-		"diff", "--no-renames", "--no-ext-diff", "--name-only", "-z", base, candidate, "--")
+func (p Project) changedPaths(ctx context.Context, base, candidate string, extra ...string) ([]string, error) {
+	opts := []string{"--no-replace-objects", "-c", "core.hooksPath=/dev/null", "--git-dir=" + p.Repo,
+		"diff", "--no-renames", "--no-ext-diff", "--name-only", "-z", base, candidate}
+	opts = append(opts, extra...)
+	opts = append(opts, "--")
+	cmd := exec.CommandContext(ctx, "git", opts...)
 	cmd.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 	out, err := cmd.Output()
 	if err != nil {
@@ -157,7 +294,7 @@ type suiteResult struct {
 // runner configuration and never call a flow tested.
 func (f *flowPlan) check(r *ledger.Result) error {
 	fault := func(format string, args ...any) error {
-		return fmt.Errorf("Test Runner configuration fault, not a Builder defect: "+format, args...)
+		return fmt.Errorf("Test Runner configuration fault, not a Builder defect (repair owner: whoever owns the Test Runner wrapper or the selector configuration, never a Builder rework): "+format, args...)
 	}
 	var receipt struct {
 		Revision string        `json:"revision"`
@@ -207,7 +344,7 @@ func (f *flowPlan) check(r *ledger.Result) error {
 			continue
 		}
 		tested = false
-		r.Detail += fmt.Sprintf("\nFlow %s NOT tested · candidate %s · expected %v · executed %v · omitted %v · skipped %v · zero-case %v", name, f.candidate, expected, executed, omitted, skipped, empty)
+		r.Detail += fmt.Sprintf("\nFlow %s NOT tested · candidate %s · expected %v · executed %v · omitted %v · skipped %v · zero-case %v · repair owner: the Test Runner wrapper or selector owner, not a Builder", name, f.candidate, expected, executed, omitted, skipped, empty)
 	}
 	if !tested {
 		return fault("required suites did not all execute on candidate %s", f.candidate)

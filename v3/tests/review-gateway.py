@@ -956,6 +956,9 @@ def main():
         print("FAILED: " + ", ".join(fails))
         return 1
     print("all gateway adapter checks passed")
+    # TAP line the repository runner (tests/run-suites.py) counts as an
+    # executed case; the prose above alone is a skip, not executed evidence.
+    print("ok 1 - gateway adapter checks ran to completion")
     return 0
 
 

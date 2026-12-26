@@ -356,6 +356,9 @@ def main():
         finally:
             plain.shutdown()
     print("release-observe checks passed")
+    # TAP line the repository runner (tests/run-suites.py) counts as an
+    # executed case; the prose above alone is a skip, not executed evidence.
+    print("ok 1 - release-observe checks ran to completion")
 
 
 if __name__ == "__main__":
