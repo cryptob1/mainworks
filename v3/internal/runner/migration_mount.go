@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -8,9 +9,67 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
+
+	"mainworks.local/v3/internal/ledger"
 )
 
-// MigrationSandbox provides the same offline inputs to each legacy check.
+// This heuristic is a rejection guard only. It never authorizes a command.
+var directoryDispatch = regexp.MustCompile(`\b(if|case)\b|&&|\|\|`)
+
+func (p Project) directoryRunner() bool {
+	return p.MigrationSandbox != nil && len(p.RehearsalChecks) == 0 && strings.Contains(p.TestRunner, "/work") &&
+		(strings.Contains(p.TestRunner, "PWD") || strings.Contains(p.TestRunner, "pwd")) && directoryDispatch.MatchString(p.TestRunner)
+}
+
+// OpenBound is the service and dispatch startup path. An operator can
+// attest that the entire original fresh command is a trusted offline
+// isolation adapter by pinning its full, already-bound project policy.
+// Plain Load remains strict, including for proposed policy extensions.
+func OpenBound(ctx context.Context, path, db string) (Project, *ledger.Store, error) {
+	approved := os.Getenv("MW_LEGACY_ISOLATED_POLICY")
+	p, key, err := loadProject(path, approved)
+	if err != nil {
+		return Project{}, nil, err
+	}
+	if db == "" {
+		return Project{}, nil, errors.New("set MW_DATABASE_URL")
+	}
+	s, err := ledger.Open(ctx, db, key)
+	if err != nil {
+		return Project{}, nil, err
+	}
+	if approved == "" {
+		err = s.Bind(ctx, p.Repo)
+	} else {
+		err = s.BindExisting(ctx, p.Repo)
+	}
+	if err != nil {
+		s.Close()
+		return Project{}, nil, err
+	}
+	if approved != "" {
+		p.legacyIsolatedPolicy = key
+		fmt.Fprintln(os.Stderr, "Using approved legacy isolated full Test Runner for fresh candidates under policy", key)
+	}
+	return p, s, nil
+}
+
+func (p Project) checkSandboxRunner() error {
+	if p.legacyIsolatedPolicy != "" {
+		if !p.directoryRunner() || p.policyKey() != p.legacyIsolatedPolicy {
+			return errors.New("approved legacy isolated Test Runner policy changed, reload the project")
+		}
+		return nil
+	}
+	if p.directoryRunner() {
+		return errors.New("MigrationSandbox TestRunner branches on the working directory: fresh and historical checks both run at /work. Use a full sandbox gate, explicit MW_CHECK_CONTEXT dispatch or the existing-policy upgrade in docs/migration-checks.md")
+	}
+	return nil
+}
+
+// MigrationSandbox provides the same offline inputs to source checks and candidate Test Runners.
 type MigrationSandbox struct {
 	ScratchRoot  string `json:",omitempty"`
 	Dependencies string

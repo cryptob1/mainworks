@@ -523,7 +523,11 @@ func (s *Store) recordPublication(ctx context.Context, tx pgx.Tx, w *Work) error
 		}
 	}
 	return s.moveGroup(ctx, tx, *w, pending, func(m *Work) {
-		m.IncludedRevision, m.Candidate, m.Group, m.PublishOrder = m.Candidate, w.Candidate, w.Group, w.PublishOrder
+		// A merge folded into a later repair keeps its original revision.
+		if m.IncludedRevision == "" {
+			m.IncludedRevision = m.Candidate
+		}
+		m.Candidate, m.Group, m.PublishOrder = w.Candidate, w.Group, w.PublishOrder
 		m.Reason = fmt.Sprintf("Merged before repair #%d. Waiting to deploy %s and verify this change live.", w.ID, w.Candidate)
 	}, "Coordinator", "included-in-repair", fmt.Sprintf("Repair %d for %s will deploy %s", w.ID, w.FailedRelease, w.Candidate), nil)
 }

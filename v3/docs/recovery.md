@@ -49,3 +49,36 @@ Prerequisites for a gate run. All are mandatory except the external dashboard tr
 Evidence for future work: on merged tree 82b7cc9da136 a gate run with fresh PostgreSQL, the dashboard trial repository and producer and offline nested bwrap passed 68 tests and exited 75 because `TestInteractiveRealBrowser` skipped. Adding Playwright under `/node_modules` and `CHROMIUM=/usr/bin/chromium` passed all 69 top-level tests with no skips in 94s. Combined offline with #6085, `MW_QUEUE_BENCH=1`, `NODE_PATH=/node_modules`, `CHROMIUM=/usr/bin/chromium`, a real dashboard producer and PostgreSQL passed all 82 top-level tests with no skips in 213s.
 
 Record the command, commit and full `go test` output with each change to this package. Label any partial run as partial in the evidence.
+
+## Recover a refused deployment with a verified descendant
+
+A self-hosting project can deadlock in deployment. A merged revision passes its post-merge checks, but its deployment refuses (for example its dashboard refuses to start), the Deployer exits 75 and the item parks after three retries. A later merge that repairs the refusal can never ship, because parallel publication deploys strictly in publication order. Never retry the parked deployment blindly and never edit ledger rows. `mw recover-deploy` is the supported, paused recovery: it folds the parked merge and every later waiting merge into the deployment of the newest merge, with the same repair group semantics used after a failed live check.
+
+It records the recovery in one transaction under the dispatch lock, or changes nothing. It refuses unless all of these hold:
+
+- The project is paused and no work item has an owner, a lease or an interrupted assignment.
+- No attention hold, unfinished failed release or pending live check (a `released` item) exists, no waiting merge already belongs to a repair, and every shared group of a waiting merge is complete and still merged.
+- The parked item has exactly the given ID, epoch and merged candidate, passed its post-merge checks on that candidate, is the oldest waiting publication, parked through deployment retries alone, and its latest attempt is a recorded Deployer retry (exit 75). An interrupted or unknown outcome is observed first, never retried.
+- The prior Live revision equals the one the ledger records as verified, which is the `MW_LEDGER_LIVE` the deployment receives.
+- The repair is the newest waiting merge, its revision is exactly the current main (no drift), and the prior Live revision, the parked candidate and every later waiting merge form one ancestry chain to it in publication order. An unreadable main or unknown ancestry refuses.
+
+On success each waiting merge keeps its history, failures, recoveries, conflicts and original revision (`included_revision`), joins the group `repair-ID-EPOCH` on the repair tip and records a `deploy-recovery` event with the note. The parked retries stay in its history and its retry budget restarts, as after a manual claim, because the combined deployment is a new attempt. Every included merge, the repair tip and any batch sibling already checked on the tip, drops its earlier post-merge check and any retry backoff or slot wait, so after `mw resume` whichever member is claimed first makes the Test Runner rerun the full post-merge checks on the combined revision, the Deployer deploys it once with `MW_LEDGER_LIVE` from the recorded Live revision, and each item then runs its own independent Live check. A failed check, a refused deployment or a failed Live check follows the normal repair, retry and rollback paths. Nothing is approved, no gate is skipped and no worker host changes.
+
+### Bootstrap the CLI from the merged repair
+
+The installed engine may predate this command, and the repair's dashboard is not deployed yet. Build the command line from the exact merged repair tip that passed its gates, outside every checkout, and run it as the Coordinator with its environment. Only the ledger changes; no service restarts and no dashboard is deployed by this step.
+
+```sh
+mw pause                         # with the installed engine
+mw state                         # wait until nothing is assigned
+mw attention                     # the parked item: ID, epoch, candidate and guidance
+tip=$(git -C /srv/example/repo.git rev-parse refs/heads/main)
+dir=$(mktemp -d)
+git -C /srv/example/repo.git archive "$tip" v3 | tar -x -C "$dir"
+(cd "$dir/v3" && GOPROXY=off CGO_ENABLED=0 go build -o "$dir/mw" ./cmd/mw)
+set -a; . /srv/example/coordinator.env; set +a
+"$dir/mw" recover-deploy PARKED_ID EPOCH CANDIDATE PRIOR_LIVE REPAIR_ID "$tip" 'Repair #6202 fixes the startup refusal of #6193'
+"$dir/mw" resume
+```
+
+Before running the command, confirm independently with the production observe adapter that the environment still serves `PRIOR_LIVE`. A refusal names the condition that failed and leaves the ledger unchanged: fix that condition, refresh the IDs with `mw attention` and `mw state`, then run it again. Install the repaired engine through the normal [upgrade](upgrade.md) once it is live. `TestRecoverDeployFoldsWaitingMerges`, `TestRecoverDeploySharedBatchTip` and `TestRecoverDeployRefusesWithoutChange` rehearse this on disposable PostgreSQL and Git: several waiting merges, a repair tip merged in a shared batch, the combined check, deployment and Live checks, drift, an unknown outcome, an active assignment, holds, partial groups, broken ancestry, a failed Git read rolled back without change and a failed Live check rolled back through the repair path.

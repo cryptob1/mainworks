@@ -127,7 +127,8 @@ func run(args []string) error {
 		return migrate.Rehearse(args[1], args[2])
 	}
 	ctx := context.Background()
-	p, key, err := runner.Load(os.Getenv("MW_PROJECT"))
+	db := os.Getenv("MW_DATABASE_URL")
+	p, s, err := runner.OpenBound(ctx, os.Getenv("MW_PROJECT"), db)
 	if err != nil {
 		return err
 	}
@@ -135,22 +136,11 @@ func run(args []string) error {
 	// decisions reach the planner and the follow-up. It is not project policy.
 	p.LeadDir = leadHome(os.Getenv("MW_PROJECT"))
 	p.DoctorDir = runner.DoctorHome(os.Getenv("MW_PROJECT"))
-	db := os.Getenv("MW_DATABASE_URL")
-	if db == "" {
-		return errors.New("set MW_DATABASE_URL")
-	}
-	s, err := ledger.Open(ctx, db, key)
-	if err != nil {
-		return err
-	}
 	defer s.Close()
 	s.RequiredProofs = p.RequiredProofs
 	s.RepairLive = p.RepairLive
 	s.PostMerge = p.PostMerge != ""
 	s.SetLanes(p.LaneLimit())
-	if err = s.Bind(ctx, p.Repo); err != nil {
-		return err
-	}
 	switch args[0] {
 	case "resume-item":
 		if len(args) != 4 || len(p.MigrationChecks) == 0 {
@@ -189,6 +179,25 @@ func run(args []string) error {
 			return errors.New("replacement must already be on main")
 		}
 		return s.Supersede(ctx, id, epoch, args[3], args[4], args[5])
+	case "recover-deploy":
+		// Paused operator recovery of a deployment refused before a later
+		// merged repair could ship. See docs/recovery.md.
+		if len(args) != 8 {
+			return errors.New("mw recover-deploy PARKED_ID EPOCH CANDIDATE PRIOR_LIVE REPAIR_ID REPAIR_TIP NOTE")
+		}
+		var ids [3]int64
+		for i, arg := range []string{args[1], args[2], args[5]} {
+			if ids[i], err = strconv.ParseInt(arg, 10, 64); err != nil {
+				return err
+			}
+		}
+		r := ledger.DeployRecovery{Parked: ids[0], Epoch: ids[1], Candidate: args[3], PriorLive: args[4], Repair: ids[2], Tip: args[6], Note: args[7]}
+		descends := func(ctx context.Context, older, newer string) (bool, error) { return gitops.Ancestor(ctx, p.Repo, older, newer) }
+		if err = s.RecoverDeploy(ctx, r, p.Base, descends); err != nil {
+			return err
+		}
+		fmt.Printf("Work %d and every later waiting merge now deploy with %s in the repair group of work %d. Post-merge checks rerun first. Run mw resume when ready.\n", r.Parked, r.Tip, r.Repair)
+		return nil
 	case "qa-retry":
 		// Private recovery after human attention. It reruns the held checks and never approves.
 		if len(args) != 4 {
@@ -258,6 +267,9 @@ func run(args []string) error {
 						w.HoldNote = fmt.Sprintf("The Factory Doctor investigates this hold on the next mw loop pass; the reported block stays private and visible with mw doctor inspect. Next: run mw doctor request %d for an explicit diagnosis, or fix the cause and run mw qa-retry %d %d 'what changed'.", w.ID, w.ID, w.Epoch)
 					default:
 						w.HoldNote = s.NoteHold(ctx, w)
+					}
+					if w.HoldNote == "" {
+						w.HoldNote = ledger.DeployRecoveryNote(w)
 					}
 					pending = append(pending, w)
 				}

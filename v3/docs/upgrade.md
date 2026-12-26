@@ -4,6 +4,18 @@
 
 The script plans by default. `apply` and `rollback` are explicit. It never resumes work, switches writers, deploys an application, changes project policy, edits the database, downloads anything or updates itself. It touches only the two matching units, `./mw`, `./dashboard.env`, the private `.mw-upgrade/` directory and, for a deck, `help-decks/REVISION/`.
 
+For an existing self-hosted dual-path gate with unfinished items, follow [the existing-binding procedure](migration-checks.md#existing-binding-with-unfinished-work) before adoption. A reviewed `MW_LEGACY_ISOLATED_POLICY` pin allows a paused engine upgrade without finishing the queue or changing project policy. Qualify both the upgrade and rollback before enabling automatic updates.
+
+## Before adopting 3.1.50-dev
+
+This same-channel patch upgrades 3.1.49-dev without a schema or policy-key format change. The [automatic updater](automatic-updates.md) accepts the strictly newer patch. **Before publishing or enabling adoption**, inspect every `MigrationSandbox` project for location-dependent gates and trusted suite requirements. Follow [dual-path migration](migration-checks.md#migrate-a-dual-path-test-runner-before-adoption) first for self-hosting Mainworks and similar adapters. Disable the update timer until qualified. A build-only `/work` branch cannot replace the full fresh gate. An incompatible configuration can prevent service startup and trigger restoration.
+
+Run `scripts/verify-v3`, `go test ./cmd/mw` and `python3 tests/auto-upgrade.py` from `v3/` on a capable offline build host. Use the reviewed bundle, pause and back up, then plan, apply and verify as below. For unchanged policies, paused rollback restores the previous behavior. Keep affected fresh work parked on that release.
+
+### Operator recovery of parked verification
+
+For the reported Cortex items 39, 44 and 45, record `./mw attention` and `./mw state` privately before upgrading. Confirm each is queued after infrastructure retries with an intact submitted head, no owner and no QA hold. Check the configured dependency digest and scratch capacity. Preserve the project JSON and policy, repository and recovery files. After verifying the installed and served revision, compare the heads again. With operator approval run `./mw resume`, then `./mw step 39` and inspect `./mw state` before repeating for 44 and 45 if still parked and eligible. Stop on unexpected state, changed submission or a further infrastructure fault. Check the Test Runner report for the integrated candidate and full gate, then let normal review, validation and release proceed. Leave successful resumed items 40–43 alone. Never recreate work, use `resume-item` to change its provenance, edit database rows, bypass policy checks or swap binaries manually.
+
 ## 1. Package on a trusted build host
 
 Build from a reviewed commit in a clean checkout with an offline module cache. Run from `v3/` (or the root of a standalone checkout).
@@ -133,6 +145,8 @@ Mainworks 3.1.48-dev is a same-major patch release. The automatic updater upgrad
 Mainworks 3.1.49-dev is a same-major patch release. The automatic updater upgrades 3.1.48-dev to 3.1.49-dev when `mw version --json` reports the strictly newer patch on the same `-dev` channel. It never replaces the same version, downgrades, switches between `-dev` and stable channels or crosses major versions. This patch changes no stored data, so `rollback` alone is enough to restore 3.1.48-dev.
 
 Mainworks 3.1.50-dev is a same-major patch release. The automatic updater upgrades 3.1.49-dev to 3.1.50-dev when `mw version --json` reports the strictly newer patch on the same `-dev` channel. It never replaces the same version, downgrades, switches between `-dev` and stable channels or crosses major versions. This patch changes no stored data, so `rollback` alone is enough to restore 3.1.49-dev.
+
+Mainworks 3.1.51-dev is a same-major patch release. The automatic updater upgrades 3.1.50-dev to 3.1.51-dev when `mw version --json` reports the strictly newer patch on the same `-dev` channel. It never replaces the same version, downgrades, switches between `-dev` and stable channels or crosses major versions. This patch changes no stored data, so `rollback` alone is enough to restore 3.1.50-dev.
 
 Interactive QA can now choose an isolated scenario and starting page with `qa-interactive-wrapper.cjs --scenarios FILE --fixtures DIR`. It is optional and changes no stored data, schema or project policy. Wrappers that use `--path` behave as before, so `rollback` alone is enough. Replace `qa-interactive.cjs` and `qa-interactive-wrapper.cjs` together and follow [Choose a scenario and starting page](qa.md#choose-a-scenario-and-starting-page).
 

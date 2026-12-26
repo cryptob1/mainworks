@@ -45,6 +45,27 @@ func (s *Store) Bind(ctx context.Context, path string) error {
 	return err
 }
 
+// BindExisting opens only the exact existing binding. A compatibility
+// request must never create a project or change even an idle policy.
+func (s *Store) BindExisting(ctx context.Context, path string) error {
+	repo, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	policy := s.project
+	var project string
+	err = s.db.QueryRow(ctx, "SELECT project FROM mw3_projects WHERE repo=$1 AND policy=$2", repo, policy).Scan(&project)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("legacy isolated Test Runner requires an existing repository binding with the exact approved policy")
+	}
+	if err != nil {
+		return err
+	}
+	// Keep the normal claim and publication policy fences after startup.
+	s.project, s.policy, s.repo = project, policy, repo
+	return nil
+}
+
 // PolicyHistory counts how many binding swaps from old to next were recorded
 // for this store's project, so commands can verify an extension happened once.
 func (s *Store) PolicyHistory(ctx context.Context, old, next string) (int, error) {

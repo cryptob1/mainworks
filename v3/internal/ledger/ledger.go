@@ -590,9 +590,7 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		}
 		if a.Stage == "merged" || a.Stage == "released" {
 			// Never restore a revision that some item on it has not verified live.
-			err = tx.QueryRow(ctx, `SELECT coalesce((SELECT body->>'candidate' FROM mw3_work w WHERE project=$1 AND body->>'stage'='live' AND body->>'candidate'<>$2
- AND NOT EXISTS (SELECT FROM mw3_work o WHERE o.project=w.project AND o.body->>'candidate'=w.body->>'candidate' AND o.body->>'stage' NOT IN ('live','archived'))
- ORDER BY (body->>'updated_at')::timestamptz DESC LIMIT 1),'')`, s.project, a.Candidate).Scan(&a.LastLive)
+			err = tx.QueryRow(ctx, lastLiveQuery, s.project, a.Candidate).Scan(&a.LastLive)
 			if err != nil {
 				return err
 			}

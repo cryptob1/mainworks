@@ -2,6 +2,12 @@
 
 Each source check and the Test Runner get separate network and mount namespaces, a read-only candidate at `/work`, and a fresh 512 MiB temporary filesystem at `/tmp`. Projects that need offline packages can set `MigrationSandbox` alongside `RehearsalChecks` or `MigrationChecks`.
 
+From 3.1.50-dev, configuring `MigrationSandbox` puts **every candidate Test Runner** in this boundary, including fresh work without `source_checks`, speculative candidates and combined batches. Fresh production work runs only the Test Runner. Resumed work still requires its recorded list of configured migration checks, in order. Rehearsal runs the configured checks in sorted order. Historical runs retain their default sandbox even without explicit sandbox settings. Ordinary projects without a sandbox keep their existing Test Runner placement.
+
+The Test Runner receives `MW_REVISION` for the exact candidate, `MW_BASE`, any `MW_PROOFS` and `MW_CHECK_CONTEXT` (`candidate` or `historical`). Source checks receive no context selector. There is no host retry after setup or command failure. Inside the boundary exit 1 maps to 42 for a defect, other nonzero exits map to infrastructure 75 except 79, which retains the [nested-worker route](premerge.md#automatic-dispatch-to-the-nested-worker-host) at the Test Runner only. A missing host holds the slot. A missing or mismatched bundle stops verification before launch.
+
+The sandbox never sees the Coordinator's private suite receipt path. If `TestFlows` applies, a sandbox success alone cannot prove the suites and verification stops with a configuration fault. Use a reviewed operator adapter on the explicit 79 route that implements the [receipt contract](premerge.md#adapter-contract). It must independently verify the whole selection on the same candidate and write the receipt outside candidate control. The stock nested wrapper alone does not forward those variables. Routed results carry no reusable local runner identity.
+
 ```json
 {
   "MigrationSandbox": {
@@ -41,6 +47,38 @@ The example covers type checking only. Preserve the original test suite, require
 
 Extract only `node_modules` and `lock.sha256`. The bundle also carries the approved `package-lock.json` for the trusted check below. Extracting it would overwrite the candidate's lockfile, and `sha256sum -c` would then always pass. Keeping the candidate's bytes keeps the digest gate meaningful.
 
+## Migrate a dual-path Test Runner before adoption
+
+### Existing binding with unfinished work
+
+An operator can retain the original dual-path policy while the queue finishes. This exception is only for a reviewed production `MigrationChecks` project whose entire fresh branch already launches a trusted offline isolation adapter. The operator must verify that every fresh path enters that boundary before executing candidate code, including setup, scripts and tests. Check the adapter and its dependencies outside the checkout, absolute executable paths, network isolation, read-only candidate, pinned inputs, slot controls, suite receipts and nested routing. Reject any branch that runs candidate code on the host or can pass with a build alone. The engine cannot establish these properties by parsing shell text.
+
+1. Disable automatic adoption. With the previous working release pause dispatch, wait for assignments and publication to settle, record the unfinished IDs, stages, epochs and heads and back up as in [upgrade](upgrade.md). Leave the project JSON, wrappers and ledger unchanged.
+2. Obtain the existing full lowercase policy digest through a read-only query of `SELECT policy FROM mw3_projects WHERE repo = '/canonical/absolute/repo.git'` using the resolved bare repository path. Require exactly one row. Independently review the unchanged project and the installed adapter before approving that digest. Never compute approval automatically from incoming configuration.
+3. Set `MW_LEGACY_ISOLATED_POLICY` to that exact 64-character value in the trusted project-specific environment of the Coordinator, dashboard, operator and administrative CLI before starting the new release. Keep it outside candidate and Builder control. Follow the paused upgrade procedure. Check the startup diagnostic, `mw state`, the served revision and the recorded queue. An absent binding, different digest, changed command or unrelated project must stop startup. Never insert or update a binding to make this pass.
+4. Fresh individual, speculative and combined candidates run the entire original adapter in the disposable checkout as on the previous release. The adapter owns fresh offline inputs and isolation. Historical assignments retain the separate `/work` namespaces and verified migration bundle. There is no retry through the other branch. Check the private report for `approved legacy isolated full gate` and the actual suite evidence before continuing dispatch.
+5. For rollback pause and wait for assignments to settle, restore the previous working engine through the normal rollback procedure, remove the compatibility environment setting and verify the same policy and unfinished work. Keep the original project and adapter intact. The exception changes no stored policy or work. Once the queue is fully live, pause and remove the setting before adopting the explicit policy below. Ordinary configuration validation and policy extension commands remain strict.
+
+Rehearse on a disposable Linux host with local PostgreSQL and bubblewrap from `v3/` using `MW_REQUIRE_DATABASE_TESTS=1 MW_REQUIRE_SANDBOX_TESTS=1 go test -count=1 ./internal/runner -run 'TestLegacyIsolatedUpgrade|TestMigrationSandbox|TestSandboxUpgradeAndMissingBundle'`. The rehearsal opens and reopens the original binding with unfinished work, rejects unauthorized upgrades, runs an isolated full gate through success, assertion failure, infrastructure failure and capacity holds, and checks historical dependency tampering. Repeat with the actual reviewed adapter and a buildable failing test on a disposable installation before approving production. A worker must never change host settings or install an adapter.
+
+### New projects and planned policy changes
+
+Audit the project JSON, legacy `Verifier` and every wrapper before publishing to an automatic feed. In particular, the self-hosting Mainworks command used `/work` for a historical build and the host `isolated-test` branch for the full fresh gate. Both runs now start in `/work`. The loader refuses production sandbox commands containing `/work`, `PWD` or `pwd` and shell branching together. This conservative check can flag harmless guards and cannot inspect external adapters or indirect shell expressions. Review the actual commands even if loading succeeds.
+
+Keep the previous release and timer disabled for upgrades until the full gate is qualified. Finish all work under the old policy, pause, back up the configuration and confirm every item is live. Changing `TestRunner` changes policy. Never change the binding with unfinished work. Prefer running the complete offline gate in both contexts. If it needs an independent capable host, provision `TestRunnerNested` with an absolute operator-owned offline wrapper for the **entire** previous full gate, including pinned inputs, slot controls, isolation, suite receipts and assertion handling. A trusted project command can request that route before executing any candidate code. For example, replace the historical placeholder with the existing approved historical command before installing this policy.
+
+```sh
+case "${MW_CHECK_CONTEXT-}" in
+  candidate) exit 79 ;;
+  historical) /usr/bin/approved-historical-check ;;
+  *) exit 75 ;;
+esac
+```
+
+The wrapper gets the exact checkout and revision. It must provision and verify its own pinned dependencies inside its isolation boundary. It cannot assume the first namespace's `/dependencies` survives routing. Never run candidate commands directly on the host. A missing context must stop, including on an older engine. Keep dispatch paused while installing the reviewed policy and engine through the [upgrade procedure](upgrade.md). Restart all readers of the project file and confirm `mw state` accepts the binding. Restore the old policy with the old engine on a paused, fully drained rollback.
+
+First rehearse on disposable projects with the new binary. Confirm the historical branch still runs every recorded check. For a fresh submission, introduce a failing test that still builds and require a full gate failure, then verify the corrected candidate passes all original suites. Check missing inputs, receipts and host capacity fail closed. Keep the old installation if equivalent coverage cannot be demonstrated.
+
 ## Trusted npm integrity check
 
 Any lockfile change makes `sha256sum -c` exit 75, an infrastructure retry. That is right for a dependency update, but Mainworks #5989 only removed the integrity field of the unchanged `node_modules/zod` 4.4.3, and the four-item batch kept retrying instead of returning the item to its Builder. Projects that follow this npm offline pattern can run a trusted check that tells the two apart. The installed `mw` binary compares the candidate's `package-lock.json` with the approved lockfile inside the pinned bundle. It reads both files as data and never executes candidate code.
@@ -54,7 +92,7 @@ Run it at the start of the native `TestRunner`. That is the step adaptive batchi
 }
 ```
 
-The native Test Runner does not receive the `MigrationSandbox` copy, so the check verifies the bundle SHA256 from its own arguments on every run, then the bundled `lock.sha256` against every byte of the bundled `package-lock.json`. Nothing is extracted or rebuilt. The Test Runner command, with the pinned digest, is part of the project policy hash: apply it like any other policy change. Projects that do not configure the command are unchanged.
+This host-path example applies only without `MigrationSandbox`. Inside the sandbox use `/dependencies` and a trusted executable available under `/usr/bin`, never a candidate executable or a private host path. The check verifies the bundle SHA256 from its own arguments on every run, then the bundled `lock.sha256` against every byte of the bundled `package-lock.json`. Nothing is extracted or rebuilt. The Test Runner command and pinned digest are part of project policy.
 
 - Exit 0: every package path in the approved lockfile keeps its version, resolved artifact and integrity checksum. The rest of the Test Runner continues.
 - Exit 1, a test failure: the candidate removed or changed the integrity checksum of a package path whose version and resolved artifact still match the approved lockfile. The output names each package path, version and approved checksum and tells the Builder to restore them.

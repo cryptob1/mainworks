@@ -123,9 +123,17 @@ type Project struct {
 	// keyed by ledger.RoleKey. Dispatch reads them from the ledger for each
 	// reservation. Never read from the project file, never policy.
 	RolesOff map[string]bool `json:"-"`
+
+	// Set only after opening an existing, operator-approved binding.
+	// Never deserialize this capability from a project file.
+	legacyIsolatedPolicy string
 }
 
 func Load(path string) (Project, string, error) {
+	return loadProject(path, "")
+}
+
+func loadProject(path, approved string) (Project, string, error) {
 	var p Project
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -322,7 +330,17 @@ func Load(path string) (Project, string, error) {
 	if len(p.BatchGroups) > 0 && p.ReleaseStrategy != "adaptive" {
 		return p, "", errors.New("BatchGroups requires ReleaseStrategy adaptive")
 	}
-	return p, p.policyKey(), nil
+	key := p.policyKey()
+	if approved != "" {
+		if approved != key || !p.directoryRunner() || len(p.MigrationChecks) == 0 {
+			return Project{}, "", errors.New("MW_LEGACY_ISOLATED_POLICY requires the exact reviewed dual-path migration policy")
+		}
+	} else if err = p.checkSandboxRunner(); err != nil {
+		return p, "", err
+	}
+	// Approval alone cannot enable execution. OpenBound must also match
+	// the existing ledger before granting the runtime capability.
+	return p, key, nil
 }
 
 // overlaps reports whether a path prefix sits inside or contains another
@@ -1013,14 +1031,41 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	var out logBuffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	if a.Stage == "verifying" && (len(p.RehearsalChecks) > 0 || a.RehearsalBase != "" || a.ResumedFrom != "") {
+	var flows *flowPlan
+	if a.Stage == "verifying" {
+		if err = p.checkSandboxRunner(); err != nil {
+			return err
+		}
+		if flows, err = p.planFlows(ctx, r.Base, revision, home); err != nil {
+			return err
+		}
+	}
+	historical := len(p.RehearsalChecks) > 0 || a.RehearsalBase != "" || a.ResumedFrom != ""
+	legacyFresh := a.Stage == "verifying" && !historical && p.legacyIsolatedPolicy != ""
+	if legacyFresh {
+		// Preserve the complete trusted adapter, including its slot locks,
+		// isolation, receipts and nested routing. Never retry a sandbox
+		// failure here or execute a fragment extracted from shell text.
+		if dir == "/work" || len(a.SourceChecks) != 0 {
+			return errors.New("cannot select the approved fresh isolated Test Runner for this checkout or source-check assignment")
+		}
+		r.Detail += "\nRequired check Test Runner · approved legacy isolated full gate\n"
+	}
+	if a.Stage == "verifying" && (historical || (p.MigrationSandbox != nil && !legacyFresh)) {
 		checks := p.sourceChecks()
-		names := slices.Sorted(maps.Keys(checks))
-		if a.ResumedFrom != "" {
+		var names []string
+		switch {
+		case a.ResumedFrom != "":
 			if len(p.MigrationChecks) == 0 || len(a.SourceChecks) == 0 {
 				return errors.New("missing migration checks")
 			}
 			names = slices.Clone(a.SourceChecks)
+		case historical:
+			names = slices.Sorted(maps.Keys(checks))
+		}
+		checkContext := "candidate"
+		if historical {
+			checkContext = "historical"
 		}
 		mount, err := p.MigrationSandbox.mount(home)
 		if err != nil {
@@ -1053,6 +1098,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			check := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
 			check.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp/home", "MW_REVISION=" + revision, "MW_BASE=" + r.Base}
 			check.Env = append(check.Env, proofEnv...)
+			if i == len(names) {
+				check.Env = append(check.Env, "MW_CHECK_CONTEXT="+checkContext)
+			}
 			check.Stdout, check.Stderr = &out, &out
 			r.Detail += "\nRequired check " + name
 			err = job.Run(check)
@@ -1074,7 +1122,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 					if p.TestRunnerNested != "" {
 						r.Detail += "\nThe trusted base policy names a suite or check in the resolved selection; the whole gate runs on the nested-worker test host.\n"
 						nested := exec.CommandContext(ctx, "/bin/sh", "-ec", p.TestRunnerNested)
-						nested.Dir, nested.Env = dir, check.Env
+						nested.Dir, nested.Env = dir, append(check.Env, flows.env()...)
+						if flows != nil {
+							// Only the operator adapter receives the private receipt path.
+							flows.runner = ""
+						}
 						nested.Stdout, nested.Stderr = &out, &out
 						err = job.Run(nested)
 						// The capable host runs the gate outside the sandbox
@@ -1097,19 +1149,22 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 						r.Detail += "\nWaiting for a nested-worker test host: no capable host is provisioned for suites the trusted base policy names in the resolved selection. Set TestRunnerNested to the operator's scripts/mw-gate-nested command and restart the mw loop; candidate content cannot grant this capability.\n"
 					}
 				}
-				r.Detail += out.String()
-				return err
+				if err != nil {
+					r.Detail += out.String()
+					return err
+				}
 			}
 		}
 		r.Detail += out.String()
+		// Never mount a writable trusted receipt into candidate code. A
+		// required flow without an independent receipt must fail closed.
+		if flows != nil && ctx.Err() == nil {
+			return flows.check(r)
+		}
 		return ctx.Err()
 	}
 	// Operator-declared journeys need results from every suite they name.
-	var flows *flowPlan
 	if a.Stage == "verifying" {
-		if flows, err = p.planFlows(ctx, r.Base, revision, home); err != nil {
-			return err
-		}
 		cmd.Env = append(cmd.Env, flows.env()...)
 		if slots := os.Getenv("MW_TEST_SLOTS"); slots != "" {
 			cmd.Env = append(cmd.Env, "MW_TEST_SLOTS="+slots)
