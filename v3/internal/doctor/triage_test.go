@@ -216,4 +216,60 @@ func TestFailureRevisionSelection(t *testing.T) {
 	}
 }
 
+func TestReviewRejectionsGroupByConcreteFinding(t *testing.T) {
+	now := time.Now()
+	add := func(st *ledger.State, id int64, detail string) {
+		st.Work = append(st.Work, ledger.Work{ID: id, Stage: "rework", Epoch: 1, Failures: 3, Updated: now, Machine: "review-1"})
+		st.Events = append(st.Events,
+			ledger.Event{WorkID: id, Actor: "Builder", Action: "assigned", Stage: "review", Detail: "Assignment 1 · review-1 · Reserved alias x"},
+			ledger.Event{WorkID: id, Actor: "Code Reviewer", Action: "failed", Stage: "review",
+				Detail: "Code Reviewer · review-1 · 5s · base b1 · submission s1 · candidate c1\n" + detail, Revision: "c1"})
+	}
+	var st ledger.State
+	add(&st, 10, "Verdict: rework\nFindings:\n- Missing nil check in invoice handler")
+	add(&st, 11, "Verdict: rework\nFindings:\n- Race condition in session cache")
+	add(&st, 12, "Verdict: rework\nFindings:\n- Missing nil check in invoice handler")
+	add(&st, 13, "Verdict: rework\nexit status 1")
+	add(&st, 14, "Verdict: rework\nexit status 1")
+	got := Triage(st, now, 2)
+	if len(got) != 4 {
+		t.Fatalf("expected 4 distinct review incidents, got %d: %+v", len(got), got)
+	}
+	byPrimary := map[int64]Incident{}
+	for _, inc := range got {
+		byPrimary[inc.Primary.ID] = inc
+	}
+	if inc := byPrimary[10]; len(inc.Affected) != 2 || inc.Affected[0] != 10 || inc.Affected[1] != 12 ||
+		!strings.Contains(inc.Excerpts[10], "Missing nil check") {
+		t.Fatalf("matching review findings did not group with excerpt: %+v", inc)
+	}
+	if inc := byPrimary[11]; len(inc.Affected) != 1 || !strings.Contains(inc.Excerpts[11], "Race condition") {
+		t.Fatalf("unrelated review finding merged or lost excerpt: %+v", inc)
+	}
+	if len(byPrimary[13].Affected) != 1 || len(byPrimary[14].Affected) != 1 {
+		t.Fatalf("boilerplate-only review rejections merged across items: %+v", got)
+	}
+}
+
+func TestUnrecognizedFailuresNeverMergeAcrossItems(t *testing.T) {
+	now := time.Now()
+	var st ledger.State
+	for _, id := range []int64{21, 22} {
+		st.Work = append(st.Work, ledger.Work{ID: id, Stage: "rework", Epoch: 1, Failures: 3, Updated: now, Machine: "build-1"})
+		st.Events = append(st.Events,
+			ledger.Event{WorkID: id, Actor: "Builder", Action: "assigned", Stage: "verifying", Detail: "Assignment 1 · build-1 · Reserved alias x"},
+			ledger.Event{WorkID: id, Actor: "Test Runner", Action: "failed", Stage: "verifying",
+				Detail: "Test Runner · build-1 · 2s · base b1 · submission s1 · candidate c1\nexit status 1\n", Revision: "c1"})
+	}
+	got := Triage(st, now, 2)
+	if len(got) != 2 {
+		t.Fatalf("unrecognized failures merged across unrelated items: %+v", got)
+	}
+	for _, inc := range got {
+		if len(inc.Affected) != 1 || !strings.HasPrefix(inc.Cause, "unrecognized|item-") {
+			t.Fatalf("unexpected unrecognized incident grouping: %+v", inc)
+		}
+	}
+}
+
 func ptrTime(t time.Time) *time.Time { return &t }

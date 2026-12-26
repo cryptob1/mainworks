@@ -38,11 +38,11 @@ const (
 // the assignment that preceded it, never from prose quoted inside another
 // role's verdict and never from the work's current position.
 type Occurrence struct {
-	Work                          ledger.Work
-	Trigger, Actor, Stage         string
-	Epoch                         int64
-	Host, Revision, Reason, Cause string
-	RetryStop                     *RetryStop
+	Work                                   ledger.Work
+	Trigger, Actor, Stage                  string
+	Epoch                                  int64
+	Host, Revision, Reason, Cause, Excerpt string
+	RetryStop                              *RetryStop
 }
 
 // RetryStop describes why one item stopped dispatching. Only recorded
@@ -67,6 +67,7 @@ type Incident struct {
 	Affected                   []int64
 	Primary                    ledger.Work
 	RetryStops                 map[int64]RetryStop `json:"-"`
+	Excerpts                   map[int64]string    `json:"-"`
 }
 
 // HostFault returns a fixed operator code only for a provisioning fault
@@ -113,6 +114,12 @@ func Triage(state ledger.State, now time.Time, workers int) []Incident {
 				g.RetryStops = make(map[int64]RetryStop)
 			}
 			g.RetryStops[o.Work.ID] = *o.RetryStop
+		}
+		if o.Excerpt != "" {
+			if g.Excerpts == nil {
+				g.Excerpts = make(map[int64]string)
+			}
+			g.Excerpts[o.Work.ID] = o.Excerpt
 		}
 		if g.Primary.ID == 0 || o.Work.ID < g.Primary.ID {
 			g.Primary, g.Epoch, g.Host = o.Work, o.Epoch, o.Host
@@ -240,7 +247,8 @@ func occurrences(state ledger.State, now time.Time, workers int) []Occurrence {
 				base = failureOf(w, last, pending[w.ID])
 			} else {
 				base.Trigger, base.Reason = TriggerRecurring, w.Reason
-				base.Cause, _ = classify(base.Actor, w.Reason)
+				base.Cause, _ = classify(base.Actor, w.Reason, w.ID)
+				base.Excerpt = diagnose.ExcerptFor(base.Actor, w.Reason, 1024)
 			}
 			// A pass, new assignment or later verdict supersedes a retry.
 			// RetryAt is also set on the retry that exhausts the budget.
@@ -291,12 +299,13 @@ func failureOf(w ledger.Work, e ledger.Event, ctx failureContext) Occurrence {
 	if revision == "" {
 		revision = e.Revision
 	}
-	cause, infra := classify(actor, e.Detail)
+	cause, infra := classify(actor, e.Detail, w.ID)
 	if infra && host != "" {
 		cause += "@" + host
 	}
 	return Occurrence{Work: w, Trigger: TriggerRecurring, Actor: actor, Stage: eventStage, Epoch: w.Epoch,
-		Host: host, Revision: revision, Reason: e.Detail, Cause: cause}
+		Host: host, Revision: revision, Reason: e.Detail, Cause: cause,
+		Excerpt: diagnose.ExcerptFor(actor, e.Detail, 1024)}
 }
 
 // roleHeader is the role line the runner writes at the top of a result:
@@ -389,9 +398,10 @@ func infraFault(e ledger.Event) bool {
 }
 
 // classify reduces a failure to its deterministic cause with the existing
-// classifier. Unrecognized reasons keep a bounded normalized form, so
-// unrelated failures never merge under a shared bucket.
-func classify(actor, reason string) (string, bool) {
+// classifier. Review rejections discriminate by their redacted concrete
+// finding, and unrecognized failures without a failing test or location stay
+// distinct per item so unrelated failures never merge under a shared bucket.
+func classify(actor, reason string, workID int64) (string, bool) {
 	f := diagnose.Parse(actor, reason)
 	switch {
 	case f.Kind == diagnose.Infrastructure && !verdictActors[actor]:
@@ -403,7 +413,15 @@ func classify(actor, reason string) (string, bool) {
 		}
 		return "infra:" + code, true
 	case f.Kind == diagnose.Infrastructure:
-		return "verdict|" + slug(reason, 120), false
+		if key := slug(diagnose.ReviewFinding(reason), 120); key != "" {
+			return "verdict|" + key, false
+		}
+		return "verdict|item-" + strconv.FormatInt(workID, 10), false
+	case f.Kind == diagnose.Review:
+		if key := slug(diagnose.ReviewFinding(reason), 120); key != "" {
+			return f.Kind.String() + "|" + key, false
+		}
+		return f.Kind.String() + "|item-" + strconv.FormatInt(workID, 10), false
 	case f.Test != "":
 		return f.Kind.String() + "|test:" + f.Test, false
 	case f.Location != "":
@@ -411,7 +429,7 @@ func classify(actor, reason string) (string, bool) {
 	case f.Kind != diagnose.Unrecognized:
 		return f.Kind.String(), false
 	}
-	return f.Kind.String() + "|" + slug(reason, 120), false
+	return f.Kind.String() + "|item-" + strconv.FormatInt(workID, 10), false
 }
 
 // detailHost reads the host from an assigned event detail

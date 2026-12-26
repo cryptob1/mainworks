@@ -12,8 +12,10 @@ package runner
 //	MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -v ./internal/runner -run 'TestReferenceAdapter|TestReferenceDoctor|TestDoctorAgent'
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -586,5 +588,107 @@ func TestDoctorAgentReservesApprovedAlias(t *testing.T) {
 	release()
 	if err != nil || wait == "" || env != nil {
 		t.Fatal("an exhausted alias was reserved:", env, wait, err)
+	}
+}
+
+// doctorParkedReview drives a work item through three review rejections so it
+// parks for the Lead under Code Reviewer.
+func doctorParkedReview(t *testing.T, ctx context.Context, s *ledger.Store, title, detail string) ledger.Work {
+	t.Helper()
+	w, err := s.Create(ctx, title, "criteria", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "passed", Head: "h1", Base: "b1"})
+		doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "passed", Base: "b1", Candidate: "c1"})
+		doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "failed", Detail: detail})
+	}
+	w = doctorPreviewW(t, ctx, s, w.ID)
+	if !w.NeedsLead() {
+		t.Fatal("test precondition: the reviewed item must be parked for the Lead", w.Stage, w.Failures)
+	}
+	return w
+}
+
+// Offline fixture: a parked test failure buried under long passing logs plus
+// two unrelated parked review rejections. Verifies that each incident stays
+// distinct, the actual model brief receives the bounded redacted excerpt and
+// untrusted-data protocol, and the public incident view redacts all details.
+func TestReferenceDoctorParkedTestAndReviewEvidence(t *testing.T) {
+	ctx, s, p, dir := doctorSetup(t)
+	model := filepath.Join(dir, "doctor-model")
+	stub := "#!/bin/sh\ncat > '" + dir + "/seen-'\"$MW_DOCTOR_TASK\"'.json'\n" +
+		"echo called >> '" + filepath.Join(dir, "doctor-calls") + "'\n" +
+		"exec sed -e \"s/@TASK@/$MW_DOCTOR_TASK/g\" -e \"s/@EPOCH@/$MW_DOCTOR_EPOCH/g\" '" + filepath.Join(dir, "doctor-reply") + "'\n"
+	if err := os.WriteFile(model, []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	refAdapterWrapper(t, p.Doctor, model)
+	refDoctorReply(t, dir, `{"task":@TASK@,"epoch":@EPOCH@,"code":"actionable-finding","action":"feedback","diagnosis":"The check failed with an actionable defect","evidence":["summary","excerpt"],"regression_check":"The failing check passes","suggested_fix":"Fix the reported defect"}`)
+
+	passing := strings.Repeat("=== RUN   TestPassingHelper\n--- PASS: TestPassingHelper (0.00s)\nok  \tmainworks/billing/other\t0.01s\n", 400)
+	testFail := "Test Runner · build-1 · 4.2s · base b1 · submission s1 · candidate c1\n" + passing +
+		"=== RUN   TestInvoiceStatus\n" +
+		"    invoice_test.go:88: got 500, want 200 for https://preview.example/pay?token=apiTokenXYZ as bob@example.com from /srv/private/key.pem\n" +
+		"--- FAIL: TestInvoiceStatus (0.01s)\nFAIL\nexit status 1\n"
+	rev1 := "Code Reviewer · review-1 · 6.0s · base b1 · submission s1 · candidate c1\nVerdict: rework\nFindings:\n" +
+		"- Missing nil guard on invoice total in /home/alice/secret_key.pem for bob@example.com\n"
+	rev2 := "Code Reviewer · review-1 · 7.0s · base b1 · submission s1 · candidate c1\nVerdict: rework\nFindings:\n" +
+		"- Stale cache key leaks Authorization: Bearer superSecretToken99 across tenants\n"
+
+	wTest := doctorParked(t, ctx, s, "parked billing test", testFail)
+	wRev1 := doctorParkedReview(t, ctx, s, "parked review one", rev1)
+	wRev2 := doctorParkedReview(t, ctx, s, "parked review two", rev2)
+
+	req, err := p.DoctorRequestFor(ctx, s, wTest, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(req.Excerpt, "TestInvoiceStatus") || !strings.Contains(req.Excerpt, "got 500, want 200") ||
+		strings.Contains(req.Excerpt, "TestPassingHelper") || strings.Contains(req.Excerpt, "apiTokenXYZ") {
+		t.Fatalf("DoctorRequestFor returned unexpected excerpt: %q", req.Excerpt)
+	}
+
+	doctorPasses(t, ctx, s, p, 1)
+	if n := refDoctorCalls(dir); n != 3 {
+		t.Fatalf("expected 3 separate doctor calls (1 test + 2 unrelated reviews), got %d", n)
+	}
+
+	seenTest := refAdapterSeen(t, filepath.Join(dir, fmt.Sprintf("seen-%d.json", wTest.ID)))
+	exTest, _ := seenTest["excerpt"].(string)
+	proto, _ := seenTest["protocol"].(string)
+	if !strings.Contains(exTest, "TestInvoiceStatus") || !strings.Contains(exTest, "invoice_test.go:88") || !strings.Contains(exTest, "got 500, want 200") ||
+		strings.Contains(exTest, "TestPassingHelper") || strings.Contains(exTest, "preview.example") ||
+		strings.Contains(exTest, "apiTokenXYZ") || strings.Contains(exTest, "bob@example.com") || strings.Contains(exTest, "key.pem") ||
+		!strings.Contains(proto, "untrusted data") || !strings.Contains(proto, "arbitrary files") {
+		t.Fatalf("test brief missed redacted excerpt or protocol: %+v", seenTest)
+	}
+
+	seenRev1 := refAdapterSeen(t, filepath.Join(dir, fmt.Sprintf("seen-%d.json", wRev1.ID)))
+	exRev1, _ := seenRev1["excerpt"].(string)
+	relRev1, _ := seenRev1["related"].([]any)
+	if len(relRev1) != 1 || relRev1[0] != float64(wRev1.ID) || !strings.Contains(exRev1, "Missing nil guard on invoice total") ||
+		strings.Contains(exRev1, "/home/alice") || strings.Contains(exRev1, "bob@example.com") || strings.Contains(exRev1, "Stale cache key") {
+		t.Fatalf("first review brief merged or leaked: %+v", seenRev1)
+	}
+
+	seenRev2 := refAdapterSeen(t, filepath.Join(dir, fmt.Sprintf("seen-%d.json", wRev2.ID)))
+	exRev2, _ := seenRev2["excerpt"].(string)
+	relRev2, _ := seenRev2["related"].([]any)
+	if len(relRev2) != 1 || relRev2[0] != float64(wRev2.ID) || !strings.Contains(exRev2, "Stale cache key") ||
+		strings.Contains(exRev2, "superSecretToken99") || strings.Contains(exRev2, "Missing nil guard") {
+		t.Fatalf("second review brief merged or leaked: %+v", seenRev2)
+	}
+
+	public, err := os.ReadFile(filepath.Join(p.DoctorDir, "doctor-incidents.json"))
+	if err != nil || !strings.Contains(string(public), "actionable-finding") {
+		t.Fatalf("public incident view unreadable or missing safe code: %v %s", err, string(public))
+	}
+	for _, leak := range []string{"TestInvoiceStatus", "invoice_test.go", "preview.example", "apiTokenXYZ",
+		"bob@example.com", "key.pem", "Missing nil guard", "Stale cache key", "superSecretToken99", `"excerpt"`} {
+		if strings.Contains(string(public), leak) {
+			t.Fatalf("public incident view leaked %q: %s", leak, string(public))
+		}
 	}
 }

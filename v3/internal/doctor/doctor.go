@@ -52,8 +52,8 @@ const (
 )
 
 // Request is the private JSON the doctor reads on stdin: identity, counts,
-// the deterministic failure summary, a typed cause and evidence references,
-// never raw logs.
+// the deterministic failure summary, a bounded redacted failure excerpt when
+// available, a typed cause and evidence references, never raw logs.
 type Request struct {
 	Task     int64  `json:"task"`
 	Stage    string `json:"stage"`
@@ -71,6 +71,7 @@ type Request struct {
 	Cause      string   `json:"cause,omitempty"`
 	Related    []int64  `json:"related,omitempty"`
 	Summary    string   `json:"summary"`
+	Excerpt    string   `json:"excerpt,omitempty"`
 	Evidence   []string `json:"evidence,omitempty"`
 	Prior      []string `json:"prior,omitempty"`
 	Repair     int64    `json:"repair,omitempty"`

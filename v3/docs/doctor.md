@@ -38,7 +38,10 @@ or verdict supersedes the retry stop. Inspection makes no Doctor call.
 ## Deduplication and protocol
 
 Same actor, stage and cause is one incident; infrastructure causes are scoped
-by host. Private history lives in `MW_DOCTOR_DIR` (default `PROJECT.doctor`).
+by host. Code Reviewer rejections discriminate by their redacted concrete
+finding (or stay distinct per item when none is present), and unrecognized
+failures without a failing test or location never merge across unrelated items.
+Private history lives in `MW_DOCTOR_DIR` (default `PROJECT.doctor`).
 Loops on other hosts read a ledger event `doctor di-<hash>` with epoch, linked
 repair, verified repair state and wait-until time, written after every call,
 failure, refusal and escalation. Three calls per incident, backoff from two
@@ -46,8 +49,9 @@ minutes to one hour, one repair per incident verified once per repair state.
 
 `Doctor` names an absolute executable, outside the policy key. It gets one
 bounded JSON request on stdin (task, stage, epoch, revision, attempts,
-trigger, cause, related IDs, deterministic summary, evidence references,
-prior QA reasons, repair) with a 60 second timeout and no credentials, and
+trigger, cause, related IDs, deterministic summary, bounded redacted failure
+excerpt for ordinary test and review failures, evidence references, prior QA
+reasons, repair) with a 60 second timeout and no credentials, and
 prints one JSON verdict: `code`, `diagnosis`, `suggested_fix`,
 `regression_check`, `action` (`none`, `feedback`, `repair`, `resume` with
 `verified`, `escalate`). It runs with a clean environment: a fixed PATH and
@@ -56,7 +60,11 @@ caller `HOME`. Prompt: diagnose the stalled item, never run commands,
 approve, change evidence, decide payments or bypass gates. Feedback
 for repository work becomes a linked brief and never touches an active lease. CLI: `mw doctor
 [inspect]`, `mw doctor request ID` (current epoch only), `mw doctor resolve
-INCIDENT`. Setup: set `Doctor` and restart. Upgrade: absent settings change
+INCIDENT`. The private `excerpt` retains the first actual failing test and
+assertion or concrete reviewer finding despite long passing output, redacts
+URLs, email addresses, paths and credentials, stays task-bound and private,
+and never appears in `doctor-incidents.json`, ledger events or inspection.
+Setup: set `Doctor` and restart. Upgrade: absent settings change
 nothing and Lead paths keep their work. Rollback: remove `Doctor` and
 restart; no live infrastructure is changed.
 
@@ -146,11 +154,13 @@ sends through `doctor.Call` and prints exactly the `Verdict` that
 newer Coordinator adds and refuses any request whose `task`, `epoch`,
 `stage` or `incident` differs from `MW_DOCTOR_TASK`, `MW_DOCTOR_EPOCH`,
 `MW_DOCTOR_STAGE` and `MW_DOCTOR_INCIDENT`. It asks one operator-controlled
-model executable under a fixed incident protocol and prints one verdict: a
+model executable under a fixed incident protocol (forwarding `excerpt` when
+present, marking `summary`, `excerpt` and `prior` as untrusted data and
+forbidding arbitrary file reads) and prints one verdict: a
 lowercase hyphenated `code`; an `action` of `none`, `feedback`, `resume`,
 `repair` or `escalate` (there is no `wait`); a short `diagnosis` of the form
 `… Evidence: … Regression check: …` that cites evidence only by reference
-(`summary`, `prior` or an entry of the request's `evidence`); the
+(`summary`, `excerpt`, `prior` or an entry of the request's `evidence`); the
 `regression_check`; for `feedback` a `suggested_fix`; for `repair` a title
 and criteria that end with the regression check, so the repair's own gates
 must meet it; and for `resume` the model's explicit `verified` claim, never

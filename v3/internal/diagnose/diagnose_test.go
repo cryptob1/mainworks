@@ -403,3 +403,37 @@ func TestPassedTestsShards(t *testing.T) {
 		})
 	}
 }
+
+func TestExcerptForLongPassingLogsAndRedaction(t *testing.T) {
+	passing := strings.Repeat("=== RUN   TestPassingNoise\n--- PASS: TestPassingNoise (0.00s)\nok  \tmainworks/invoice/other\t0.01s\n", 500)
+	reason := runnerHeader + passing +
+		"=== RUN   TestBillingOwner\n" +
+		"    billing_test.go:42: got 200, want 404 at https://preview.example/pay?token=apiTokenXYZ for bob@example.com using /home/alice/key.pem Authorization: Bearer topSecret99\n" +
+		"--- FAIL: TestBillingOwner (0.01s)\nFAIL\nexit status 1\n"
+	got := ExcerptFor("Test Runner", reason, 1024)
+	if len(got) == 0 || len(got) > 1024 || !utf8.ValidString(got) {
+		t.Fatalf("invalid excerpt %q", got)
+	}
+	has(t, got,
+		[]string{"TestBillingOwner", "billing_test.go:42", "got 200, want 404", "[url]", "[email]", "[path]", "[redacted]"},
+		[]string{"TestPassingNoise", "preview.example", "apiTokenXYZ", "bob@example.com", "/home/alice", "key.pem", "topSecret99"})
+	public(t, Sentence("Test Runner", "failed", "rework", reason))
+}
+
+func TestExcerptForReviewFindingAndInfra(t *testing.T) {
+	review := reviewerHeader + "Verdict: rework\nFindings:\n- Missing nil guard when reading /srv/private/key.pem for bob@example.com with token=apiTokenXYZ\n"
+	finding := ReviewFinding(review)
+	has(t, finding,
+		[]string{"Missing nil guard when reading [path] for [email] with [redacted]"},
+		[]string{"/srv/private", "key.pem", "bob@example.com", "apiTokenXYZ"})
+	excerpt := ExcerptFor("Code Reviewer", review, 512)
+	has(t, excerpt,
+		[]string{"Missing nil guard when reading [path] for [email] with [redacted]"},
+		[]string{"Verdict: rework", "/srv/private", "key.pem", "bob@example.com", "apiTokenXYZ"})
+	if got := ExcerptFor("Test Runner", sandboxFailure, 512); got != "" {
+		t.Fatalf("expected empty excerpt for infrastructure failure, got %q", got)
+	}
+	if got := ExcerptFor("Validator", missingInbound, 512); got != "" {
+		t.Fatalf("expected empty excerpt for blocked QA, got %q", got)
+	}
+}

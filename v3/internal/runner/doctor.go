@@ -547,7 +547,8 @@ func doctorRevision(w ledger.Work) string {
 }
 
 // doctorRequest scopes one incident: identity, attempts, the deterministic
-// summary, the typed cause, bounded wait details and evidence references.
+// summary, bounded redacted failure excerpt, the typed cause, bounded wait
+// details and evidence references.
 func (p Project) doctorRequest(ctx context.Context, s *ledger.Store, inc doctor.Incident, acting ledger.Work, record *doctor.IncidentRecord) (doctor.Request, error) {
 	req, err := p.DoctorRequestFor(ctx, s, acting, record.Attempts)
 	if err != nil {
@@ -562,6 +563,11 @@ func (p Project) doctorRequest(ctx context.Context, s *ledger.Store, inc doctor.
 	}
 	if inc.Revision != "" {
 		req.Revision = inc.Revision
+	}
+	if inc.Trigger == doctor.TriggerRecurring {
+		req.Excerpt = inc.Excerpts[acting.ID]
+	} else {
+		req.Excerpt = ""
 	}
 	// A retry replaces Work.Reason. Keep both recorded outcomes for the
 	// acting item, which can differ from a Lead-owned primary.
@@ -582,13 +588,15 @@ func (p Project) doctorRequest(ctx context.Context, s *ledger.Store, inc doctor.
 }
 
 // DoctorRequestFor builds the private request for one work item. Evidence
-// travels as references. For a hold the summary keeps the actual reported
+// travels as references, with a bounded redacted failure excerpt for ordinary
+// test and review failures. For a hold the summary keeps the actual reported
 // block and earlier verdict reasons, which the QA summary alone drops.
 func (p Project) DoctorRequestFor(ctx context.Context, s *ledger.Store, w ledger.Work, attempts int) (doctor.Request, error) {
 	req := doctor.Request{Task: w.ID, Stage: w.Stage, Epoch: w.Epoch, Revision: doctorRevision(w),
 		Attempts: attempts, Failures: w.Failures, Retries: w.Retries, Recoveries: w.Recoveries, Host: w.Machine,
 		Summary: diagnose.Summary(w.Reason, 1024), Evidence: []string{fmt.Sprintf("events:work/%d", w.ID)}}
 	if !w.Held() {
+		req.Excerpt = diagnose.ExcerptFor("", w.Reason, 1024)
 		return req, nil
 	}
 	block := doctor.HoldBlock(w.Reason)

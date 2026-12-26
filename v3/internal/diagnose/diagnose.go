@@ -555,7 +555,7 @@ var (
 	missingStep = regexp.MustCompile(`(?im)\bMissing evidence:[ \t]*(\S[^\n]*?)[ \t]*$`)
 	urlText     = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s,;]+|\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}/[^\s,;]+`)
 	emailText   = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
-	secretText  = regexp.MustCompile(`(?i)\b(?:bearer|token|password|passwd|secret|api[_-]?key|authorization)\b[ \t]*[:=]?[ \t]*\S+|\b(?:sk|ghp|gho|ghs|glpat|xox[abps])[-_][A-Za-z0-9_-]{8,}|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|\b[0-9a-f]{32,}\b`)
+	secretText  = regexp.MustCompile(`(?i)\b(?:authorization[ \t]*[:=][ \t]*(?:bearer|basic)|bearer|token|password|passwd|secret|api[_-]?key|authorization)\b[ \t]*[:=]?[ \t]*\S+|\b(?:sk|ghp|gho|ghs|glpat|xox[abps])[-_][A-Za-z0-9_-]{8,}|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|\b[0-9a-f]{32,}\b`)
 	pathText    = regexp.MustCompile(`(?i)(^|[^\w.~/\\-])(?:~|\.{1,2})?/[^\s"'),]+|\b[A-Za-z]:\\[^\s"'),]+`)
 )
 
@@ -568,6 +568,238 @@ func safe(s string) string {
 	s = pathText.ReplaceAllString(s, "${1}[path]")
 	s = secretText.ReplaceAllString(s, "[redacted]")
 	return clean(s)
+}
+
+var (
+	reviewFindingMark = regexp.MustCompile(`(?i)^(?:findings?|blocking(?: issues?)?|issues?|problems?|changes requested|must fix|rejection(?: reason)?|defects?|bugs?|reason)\s*:(.*)$`)
+	reviewBoilerplate = regexp.MustCompile(`(?i)^(?:verdict|status|decision|result)\s*:\s*(?:rework|reject(?:ed)?|fail(?:ed)?)\b|^exit status \d+$`)
+	passLine          = regexp.MustCompile(`^[ \t]*(?:✔|✓|PASSED\b|SKIPPED\b|(?:ℹ|#)[ \t]+(?:pass|skipped|cancelled|todo)\b|TAP version\b)`)
+	goPassPkg         = regexp.MustCompile(`^(?:PASS|ok[ \t]|\?[ \t])`)
+	failSignal        = regexp.MustCompile(`(?i)\b(?:panic:|fatal error:|traceback\b|exception:|error:|err_assertion)\b`)
+	listPrefix        = regexp.MustCompile(`^(?:[-*•]|\d+[.)])\s+`)
+)
+
+// ReviewFinding returns the first redacted concrete finding from a Code
+// Reviewer rejection, or empty when none is present.
+func ReviewFinding(detail string) string {
+	lines := strings.Split(detail, "\n")
+	for i, raw := range lines {
+		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if line == "" || header.MatchString(line) || required.MatchString(line) {
+			continue
+		}
+		if m := reviewFindingMark.FindStringSubmatch(line); m != nil {
+			rest := strings.TrimSpace(m[1])
+			if rest != "" {
+				return safe(listPrefix.ReplaceAllString(rest, ""))
+			}
+			for j := i + 1; j < len(lines); j++ {
+				next := strings.TrimSpace(strings.TrimRight(lines[j], "\r"))
+				if next == "" || header.MatchString(next) || reviewBoilerplate.MatchString(next) {
+					continue
+				}
+				return safe(listPrefix.ReplaceAllString(next, ""))
+			}
+			return ""
+		}
+	}
+	for _, raw := range lines {
+		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if line == "" || header.MatchString(line) || required.MatchString(line) ||
+			reviewBoilerplate.MatchString(line) || passLine.MatchString(line) || goPassPkg.MatchString(line) {
+			continue
+		}
+		return safe(listPrefix.ReplaceAllString(line, ""))
+	}
+	return ""
+}
+
+// ExcerptFor returns at most limit bytes of minimal, redacted failure
+// details for ordinary test and review failures: the first actual failing
+// test and assertion or concrete reviewer finding, stripped of passing
+// output, URLs, emails, paths and credentials. Infrastructure and blocked
+// QA failures return empty because Summary and hold details already describe
+// them in fixed or redacted form.
+func ExcerptFor(actor, detail string, limit int) string {
+	if limit <= 0 || strings.TrimSpace(detail) == "" {
+		return ""
+	}
+	f := Parse(actor, detail)
+	if f.Kind == Infrastructure || f.Kind == MissingEvidence {
+		return ""
+	}
+	if f.Kind == Review {
+		return reviewExcerpt(detail, limit)
+	}
+	return testExcerpt(detail, limit)
+}
+
+func reviewExcerpt(detail string, limit int) string {
+	lines := strings.Split(detail, "\n")
+	start := -1
+	for i, raw := range lines {
+		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if line == "" || header.MatchString(line) || required.MatchString(line) {
+			continue
+		}
+		if reviewFindingMark.MatchString(line) {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		start = 0
+	}
+	var out []string
+	for i := start; i < len(lines) && len(out) < 8; i++ {
+		line := strings.TrimSpace(strings.TrimRight(lines[i], "\r"))
+		if line == "" || required.MatchString(line) || reviewBoilerplate.MatchString(line) {
+			continue
+		}
+		if header.MatchString(line) {
+			if len(out) > 0 {
+				break
+			}
+			continue
+		}
+		if cleaned := safe(line); cleaned != "" {
+			out = append(out, cleaned)
+		}
+	}
+	return joinBounded(out, limit)
+}
+
+func testExcerpt(detail string, limit int) string {
+	evidence := failingEvidence(detail)
+	rawLines := strings.Split(evidence, "\n")
+	var lines []string
+	for _, raw := range rawLines {
+		line := strings.TrimRight(raw, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || header.MatchString(line) || required.MatchString(line) ||
+			goPassPkg.MatchString(trimmed) || passLine.MatchString(line) {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	isFailMark := func(s string) bool {
+		for _, re := range failMarks {
+			if m := re.FindStringSubmatch(s); m != nil {
+				name := strings.TrimSpace(m[1])
+				if name != "" && name != "Console" && !strings.HasSuffix(name, ":") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	isSignal := func(s string) bool {
+		if compile.MatchString(s) || browser.MatchString(s) || format.MatchString(s) ||
+			assert.MatchString(s) || timeout.MatchString(s) || conflict.MatchString(s) ||
+			failSignal.MatchString(s) {
+			return true
+		}
+		e, a := expectations(s)
+		return e != "" || a != ""
+	}
+	anchor := -1
+	for i, line := range lines {
+		if isFailMark(line) {
+			anchor = i
+			break
+		}
+	}
+	var selected []string
+	if anchor >= 0 {
+		start := anchor
+		if goResult.MatchString(lines[anchor]) {
+			for j := anchor - 1; j >= 0 && anchor-j <= 6; j-- {
+				if goRun.MatchString(lines[j]) {
+					start = j
+					break
+				}
+				if indentOf(lines[j]) > 0 || isSignal(lines[j]) || location.MatchString(lines[j]) {
+					start = j
+					continue
+				}
+				break
+			}
+		} else if tapResult.MatchString(lines[anchor]) && anchor > 0 && tapStart.MatchString(lines[anchor-1]) {
+			start = anchor - 1
+		}
+		end := min(len(lines), anchor+10)
+		for i := start; i < end; i++ {
+			if i > anchor && len(selected) >= 2 {
+				if goRun.MatchString(lines[i]) && indentOf(lines[i]) == 0 {
+					break
+				}
+				if tapStart.MatchString(lines[i]) && indentOf(lines[i]) <= indentOf(lines[anchor]) {
+					break
+				}
+			}
+			selected = append(selected, lines[i])
+			if i > anchor && strings.TrimSpace(lines[i]) == "..." {
+				break
+			}
+		}
+	} else {
+		for i, line := range lines {
+			if isSignal(line) {
+				anchor = i
+				break
+			}
+		}
+		if anchor >= 0 {
+			start := anchor
+			if anchor > 0 && (goRun.MatchString(lines[anchor-1]) || tapStart.MatchString(lines[anchor-1]) || location.MatchString(lines[anchor-1])) {
+				start = anchor - 1
+			}
+			selected = lines[start:min(len(lines), anchor+8)]
+		} else {
+			selected = lines[max(0, len(lines)-8):]
+		}
+	}
+	var out []string
+	for _, line := range selected {
+		cleaned := safe(line)
+		if cleaned == "" || (len(out) > 0 && out[len(out)-1] == cleaned) {
+			continue
+		}
+		out = append(out, cleaned)
+	}
+	return joinBounded(out, limit)
+}
+
+func joinBounded(lines []string, limit int) string {
+	if len(lines) == 0 || limit <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, line := range lines {
+		sep := 0
+		if i > 0 {
+			sep = 1
+		}
+		if b.Len()+sep+len(line) > limit {
+			if i == 0 {
+				return head(line, limit)
+			}
+			rem := limit - b.Len() - sep
+			if rem >= 16 {
+				b.WriteByte('\n')
+				b.WriteString(head(line, rem))
+			}
+			break
+		}
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(line)
+	}
+	return b.String()
 }
 
 // Node test runner summary lines. node --test prints "# tests 12" in TAP and
