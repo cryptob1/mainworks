@@ -4,9 +4,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"mainworks.local/v3/internal/loopwatch"
 )
 
-func TestProgressHelpers(t *testing.T) {
+func TestRunnerProgressHelpers(t *testing.T) {
 	t.Run("nil loop supervisor stop", func(t *testing.T) {
 		var s *loopSupervisor
 		if got := s.Stop(); got != "" {
@@ -15,9 +17,23 @@ func TestProgressHelpers(t *testing.T) {
 	})
 
 	t.Run("loop doctor prefers project setting", func(t *testing.T) {
-		p := Project{Doctor: "/usr/local/bin/mw-doctor"}
-		if got := p.loopDoctor(); got != "/usr/local/bin/mw-doctor" {
-			t.Fatalf("loopDoctor() = %q, want %q", got, p.Doctor)
+		t.Setenv(loopwatch.DoctorEnv, "/opt/env-doctor")
+		want := "/usr/local/bin/mw-doctor"
+		p := Project{Doctor: want}
+		if got := p.loopDoctor(); got != want {
+			t.Fatalf("loopDoctor() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("loop doctor falls back to absolute env", func(t *testing.T) {
+		var p Project
+		t.Setenv(loopwatch.DoctorEnv, "/opt/env-doctor")
+		if got := p.loopDoctor(); got != "/opt/env-doctor" {
+			t.Fatalf("loopDoctor() = %q, want env path", got)
+		}
+		t.Setenv(loopwatch.DoctorEnv, "relative/doctor")
+		if got := p.loopDoctor(); got != "" {
+			t.Fatalf("loopDoctor() = %q, want empty", got)
 		}
 	})
 
