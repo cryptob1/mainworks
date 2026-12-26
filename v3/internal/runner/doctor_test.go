@@ -382,7 +382,7 @@ func TestDoctorParkedResumeNeedsLedgerEvidence(t *testing.T) {
 // here a linked repair that went live.
 func TestDoctorStaleRecoveryNeedsLiveRepair(t *testing.T) {
 	ctx, s, p, dir := doctorSetup(t)
-	w := doctorParked(t, ctx, s, "recovery target", doctorBwrap)
+	w := doctorParked(t, ctx, s, "recovery target", doctorHelper)
 	doctorScript(t, dir, `{"code":"wrapper-fix","diagnosis":"d","action":"repair","repair_title":"Fix the wrapper","repair_criteria":"Make the wrapper work."}`)
 	doctorPasses(t, ctx, s, p, 1)
 	h, err := doctor.Load(p.DoctorDir)
@@ -588,8 +588,8 @@ func TestDoctorParkedResumeAfterLiveFailureNeedsEvidence(t *testing.T) {
 func TestDoctorSiblingKeepsRepairAfterPrimaryRecovers(t *testing.T) {
 	ctx, s, p, dir := doctorSetup(t)
 	doctorScript(t, dir, `{"code":"wrapper-fix","diagnosis":"d","action":"repair","repair_title":"Fix the nested wrapper","repair_criteria":"Make the wrapper work."}`)
-	primary := doctorFailing(t, ctx, s, "primary job", doctorBwrap)
-	sibling := doctorFailing(t, ctx, s, "sibling job", doctorBwrap)
+	primary := doctorFailing(t, ctx, s, "primary job", doctorHelper)
+	sibling := doctorFailing(t, ctx, s, "sibling job", doctorHelper)
 	doctorPasses(t, ctx, s, p, 1)
 	if n := doctorBriefs(t, ctx, s, "Fix the nested wrapper"); n != 1 {
 		t.Fatal("test precondition: exactly one repair must be commissioned:", n)
@@ -687,7 +687,7 @@ func TestDoctorRecurrenceAfterResumeNeedsNewRepair(t *testing.T) {
 	ctx, s, p, dir := doctorSetup(t)
 	repairReply := `{"code":"wrapper-fix","diagnosis":"d","action":"repair","repair_title":"Fix the recurring wrapper","repair_criteria":"Make the wrapper work."}`
 	resumeReply := `{"code":"wrapper-fixed","diagnosis":"d","action":"resume","verified":true}`
-	w := doctorParked(t, ctx, s, "recurrence target", doctorBwrap)
+	w := doctorParked(t, ctx, s, "recurrence target", doctorHelper)
 	doctorScript(t, dir, repairReply)
 	doctorPasses(t, ctx, s, p, 1)
 	h, err := doctor.Load(p.DoctorDir)
@@ -705,7 +705,7 @@ func TestDoctorRecurrenceAfterResumeNeedsNewRepair(t *testing.T) {
 	if resumed.Stage != "queued" {
 		doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "passed", Head: "h1", Base: "b1"})
 	}
-	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "failed", Detail: doctorBwrap})
+	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "failed", Detail: doctorHelper})
 	parked := doctorPreviewW(t, ctx, s, w.ID)
 	if !parked.Parked() {
 		t.Fatal("test precondition: the recurrence must park the work", parked.Stage, parked.Failures)

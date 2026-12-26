@@ -54,7 +54,7 @@ prints one JSON verdict: `code`, `diagnosis`, `suggested_fix`,
 the identity of the one item being asked about, no credentials and no
 caller `HOME`. Prompt: diagnose the stalled item, never run commands,
 approve, change evidence, decide payments or bypass gates. Feedback
-becomes a linked brief and never touches an active lease. CLI: `mw doctor
+for repository work becomes a linked brief and never touches an active lease. CLI: `mw doctor
 [inspect]`, `mw doctor request ID` (current epoch only), `mw doctor resolve
 INCIDENT`. Setup: set `Doctor` and restart. Upgrade: absent settings change
 nothing and Lead paths keep their work. Rollback: remove `Doctor` and
@@ -84,6 +84,27 @@ its binding, or a passing run at the current revision after the latest
 failure — never the doctor's claim alone. Feedback and repair criteria are
 bounded to 1200 bytes and titles to the 200-byte ledger limit.
 
+## Host fault recovery
+
+For an operational failure classified as `infra-namespace`, `infra-network`
+or `infra-disk`, the Coordinator converts both `repair` and `feedback` into
+an operator escalation. Related items on the same host share the investigation.
+Each affected item keeps one escalation per epoch. A proven assertion or
+compiler failure, a review verdict quoting runner output and a QA hold keep
+their normal paths. Privacy preflight and sandbox isolation remain enabled.
+
+1. Use `mw doctor inspect` to find the incident and affected IDs. Read the
+   operator note in `MW_DOCTOR_DIR/doctor-history.json` and the referenced
+   work events privately. Keep host names and raw logs out of briefs.
+2. Check namespace capacity and nesting, permitted DNS and service access,
+   or free space, inodes and quotas on the affected worker. Have the host
+   operator restore the required capacity or select a healthy worker.
+3. Verify the failing check under the original isolation and privacy policy.
+   Use the normal authorized retry process for parked work and retain every
+   gate. `mw doctor resolve INCIDENT` closes supervision only. It grants no
+   retry or approval. Review obsolete host repair briefs separately before
+   archiving them. Doctor never edits the host or cancels existing work.
+
 ## Recurrence and Lead hand-off
 
 Live proof binds to the occurrence it remediates. A linked repair counts for
@@ -108,7 +129,7 @@ A linked repair that passed its live check before the work's latest failure
 or hold went live without fixing the occurrence. It is stale: the doctor
 drops the link wherever it came from (the open record, an inherited record,
 the cross-host marker or the hold), so a new `repair` verdict commissions a
-fresh brief. `feedback` is always commissionable and never refused as a
+fresh repository brief. Repository `feedback` is never refused as a
 duplicate: it becomes its own linked Builder feedback brief. Only a repair
 still in progress, or live after the latest failure, keeps its link.
 
@@ -164,7 +185,7 @@ the request's `task` and `epoch`, with the `evidence` it relied on, and no
 other field:
 
 ```json
-{"task":12,"epoch":3,"code":"wrapper-namespace","diagnosis":"build-1 cannot create user namespaces","action":"repair","evidence":["summary","events:work/12"],"regression_check":"The nested wrapper test starts on build-1","repair_title":"Enable namespaces on build-1","repair_criteria":"The nested wrapper starts on build-1"}
+{"task":12,"epoch":3,"code":"infra-namespace","diagnosis":"The runner cannot create user namespaces","action":"escalate","evidence":["summary","events:work/12"],"regression_check":"The nested wrapper starts under the original isolation policy"}
 ```
 
 Exit status 65 marks a request or reply for another item or epoch (a stale

@@ -262,6 +262,22 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 	// queue stall was watched continuously or only seen again after a gap.
 	_, prevSeen := h.Rank(inc.Key)
 	record := h.Open(inc.Key, inc.Trigger, inc.Stage, inc.Actor, acting.ID, acting.Epoch, inc.Revision, now)
+	code := doctor.IncidentCode(inc.Key)
+	fault := inc.HostFault()
+	// A decided host incident can acquire another sibling or a new
+	// sibling epoch while the primary remains unchanged. Extend the same
+	// decision without another call, even with a fresh local history.
+	if fault != "" && record.Outcome != doctor.OutcomeOperator && hostDecision(st, inc, code) {
+		record.Touch(inc.Affected, acting.ID, acting.Epoch, inc.Revision, now)
+		if err := p.escalateHost(ctx, s, st, inc, code, now); err != nil {
+			return err
+		}
+		if record.Resolved == nil {
+			record.Mark("", fault, doctor.OutcomeEscalated, hostNote(inc), now)
+			record.Action = doctor.Escalate
+		}
+		return ErrDoctorSkip
+	}
 	if record.Resolved != nil {
 		// Escalated or operator-resolved with an unchanged occurrence.
 		return ErrDoctorSkip
@@ -270,13 +286,19 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 	if record.Holds == nil {
 		record.Holds = map[int64]string{}
 	}
-	code := doctor.IncidentCode(inc.Key)
 	if record.Attempts >= doctor.MaxAttempts {
 		// The paid budget is spent, but the incident must not vanish: the
 		// Lead and the operator are told through the authorized escalation
 		// path before the pass closes the occurrence.
-		escErr := p.doctorEscalate(ctx, s, inc, code)
-		record.Mark("", record.Code, doctor.OutcomeEscalated, "attempt limit reached; the Lead and the operator decide the next step", now)
+		note := "attempt limit reached; the Lead and the operator decide the next step"
+		if fault != "" {
+			record.Code, note = fault, hostNote(inc)
+		}
+		escErr := p.doctorEscalate(ctx, s, st, inc, code, now)
+		if fault != "" && escErr != nil {
+			return escErr
+		}
+		record.Mark("", record.Code, doctor.OutcomeEscalated, note, now)
 		// The Lead escalation path advances the epoch of parked work. The
 		// record and the marker follow it, exactly as on the verdict path,
 		// so neither this loop after the cooldown nor a competing loop with
@@ -399,6 +421,7 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 		record.Mark(doctor.None, "", doctor.OutcomeRefused, doctor.ClampLine(err.Error(), 300), now)
 		return errors.Join(fmt.Errorf("doctor incident %s: %w", record.ID, err), p.publishDoctor(ctx, s, acting.ID, code, record, now))
 	}
+	verdict = routeDoctorVerdict(inc, verdict)
 	// Apply only to the exact state the doctor saw.
 	current, err := doctorPreview(ctx, s, acting.ID)
 	if err != nil {
@@ -431,6 +454,9 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 	note := ""
 	if applyErr != nil {
 		note = doctor.ClampLine(applyErr.Error(), 300)
+	} else if fault != "" && outcome == doctor.OutcomeEscalated {
+		verdict.Code = fault
+		note = hostNote(inc)
 	}
 	record.Mark(action, verdict.Code, outcome, note, now)
 	// The Lead escalation path advances the epoch. The record and the marker
@@ -457,7 +483,10 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 // one visible 'escalated' Factory Doctor event. Items an existing Lead path
 // owns are left to that path. Neither route approves work, changes evidence
 // or bypasses a gate. ErrStale races are benign.
-func (p Project) doctorEscalate(ctx context.Context, s *ledger.Store, inc doctor.Incident, code string) error {
+func (p Project) doctorEscalate(ctx context.Context, s *ledger.Store, st ledger.State, inc doctor.Incident, code string, now time.Time) error {
+	if inc.HostFault() != "" {
+		return p.escalateHost(ctx, s, st, inc, code, now)
+	}
 	var failures error
 	for _, id := range inc.Affected {
 		w, err := doctorPreview(ctx, s, id)
@@ -693,11 +722,12 @@ func doctorBrief(ctx context.Context, s *ledger.Store, w ledger.Work, v doctor.V
 // gate or touches an active lease. A resume needs verified remediation in
 // the ledger, never the model's claim alone.
 func (p Project) doctorApply(ctx context.Context, s *ledger.Store, st ledger.State, w ledger.Work, inc doctor.Incident, v doctor.Verdict, incident, code string, linked int64, linkedStage string, bound map[int64]string) (string, string, int64, error) {
+	v = routeDoctorVerdict(inc, v)
 	switch v.Action {
 	case doctor.None:
 		return v.Action, doctor.OutcomeObserved, 0, nil
 	case doctor.Escalate:
-		if err := p.doctorEscalate(ctx, s, inc, code); err != nil {
+		if err := p.doctorEscalate(ctx, s, st, inc, code, time.Now()); err != nil {
 			if errors.Is(err, ledger.ErrBusy) {
 				return v.Action, doctor.OutcomeInvestigating, 0, err
 			}

@@ -69,6 +69,29 @@ type Incident struct {
 	RetryStops                 map[int64]RetryStop `json:"-"`
 }
 
+// HostFault returns a fixed operator code only for a provisioning fault
+// identified by triage. Verdict text, retry summaries and generic sandbox
+// errors cannot establish that the host needs intervention.
+func (inc Incident) HostFault() string {
+	if inc.Trigger != TriggerRecurring || verdictActors[inc.Actor] {
+		return ""
+	}
+	cause := inc.Cause
+	if inc.Host != "" {
+		cause = strings.TrimSuffix(cause, "@"+inc.Host)
+	}
+	switch cause {
+	case "infra:namespace":
+		return "infra-namespace"
+	case "infra:network":
+		return "infra-network"
+	case "infra:disk":
+		return "infra-disk"
+	default:
+		return ""
+	}
+}
+
 // Triage flags work that needs investigation and groups it into incidents.
 // Healthy work, paused projects and normal waits produce nothing. workers is
 // the configured worker count: dispatchable queue work is only a candidate
@@ -211,6 +234,10 @@ func occurrences(state ledger.State, now time.Time, workers int) []Occurrence {
 			fl, hasFailure := lastFailed[w.ID]
 			if hasFailure {
 				base = failureOf(w, fl, failCtx[w.ID])
+			} else if last.Action == "retry" && w.Retries >= 3 && infraFault(last) {
+				// With no earlier verdict, use the exhausted retry's own
+				// role and assignment, including its host for grouping.
+				base = failureOf(w, last, pending[w.ID])
 			} else {
 				base.Trigger, base.Reason = TriggerRecurring, w.Reason
 				base.Cause, _ = classify(base.Actor, w.Reason)

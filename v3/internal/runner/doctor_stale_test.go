@@ -27,7 +27,7 @@ func TestDoctorStaleRepairAllowsNewRepairAndFeedback(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			ctx, s, p, dir := doctorSetup(t)
 			doctorScript(t, dir, repairReply)
-			w := doctorFailing(t, ctx, s, "stale repair target", doctorBwrap)
+			w := doctorFailing(t, ctx, s, "stale repair target", doctorHelper)
 			h := &doctor.History{}
 			start := time.Now()
 			st, inc := doctorIncidentFor(t, ctx, s, w.ID)
@@ -41,7 +41,7 @@ func TestDoctorStaleRepairAllowsNewRepairAndFeedback(t *testing.T) {
 			doctorLive(t, ctx, s, first)
 			// The same fault recurs at a new epoch without any resume.
 			doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "passed", Head: "h1", Base: "b1"})
-			doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "failed", Detail: doctorBwrap})
+			doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "failed", Detail: doctorHelper})
 			doctorScript(t, dir, c.reply)
 			hist := h
 			if c.fresh {

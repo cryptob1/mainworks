@@ -227,7 +227,9 @@ func TestReferenceAdapterSuite(t *testing.T) {
 // doctor.Verdict shape bound to task and epoch with evidence references.
 const refDoctorRepair = `{"task":@TASK@,"epoch":@EPOCH@,"code":"wrapper-namespace","action":"repair","diagnosis":"The Test Runner host cannot create namespaces for the nested wrapper","evidence":["summary","events:work/@TASK@"],"regression_check":"The nested wrapper test starts on build-1","repair_title":"Enable namespaces for the nested test wrapper","repair_criteria":"The nested wrapper starts on build-1"}`
 
-const refDoctorResume = `{"task":@TASK@,"epoch":@EPOCH@,"code":"wrapper-fixed","action":"resume","verified":true,"diagnosis":"The linked repair enabled namespaces on build-1","evidence":["summary"],"regression_check":"The next verifying run starts the nested wrapper"}`
+const refHelperRepair = `{"task":@TASK@,"epoch":@EPOCH@,"code":"helper-result","action":"repair","diagnosis":"The helper returns the wrong result","evidence":["summary"],"regression_check":"TestHelper returns one","repair_title":"Correct the helper result","repair_criteria":"Return the expected value"}`
+
+const refDoctorResume = `{"task":@TASK@,"epoch":@EPOCH@,"code":"helper-fixed","action":"resume","verified":true,"diagnosis":"The helper repair went live","evidence":["summary"],"regression_check":"TestHelper returns one"}`
 
 // A reply for another epoch, as from a slow model answering an older occurrence.
 const refDoctorStale = `{"task":@TASK@,"epoch":999999,"code":"old-answer","action":"escalate","diagnosis":"An answer for an earlier occurrence","evidence":["summary"],"regression_check":"None"}`
@@ -315,7 +317,7 @@ func TestReferenceDoctorRecurringRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	idle := doctorPreviewW(t, ctx, s, healthy.ID)
-	w := doctorParked(t, ctx, s, "upgraded parked job", doctorBwrap)
+	w := doctorParked(t, ctx, s, "upgraded parked job", doctorHelper)
 	// Before the upgrade sets Doctor, a pass changes nothing.
 	doctorPasses(t, ctx, s, p, 1)
 	if got := refDoctorHistory(t, p.DoctorDir); len(got) != 0 {
@@ -323,7 +325,7 @@ func TestReferenceDoctorRecurringRecovery(t *testing.T) {
 	}
 	p.Doctor = wrapper
 	refDoctorInstall(t, p, dir)
-	refDoctorReply(t, dir, refDoctorRepair)
+	refDoctorReply(t, dir, refHelperRepair)
 	doctorPasses(t, ctx, s, p, 1)
 	if n := refDoctorCalls(dir); n != 1 {
 		t.Fatal("expected one diagnosis, got", n)
@@ -338,11 +340,11 @@ func TestReferenceDoctorRecurringRecovery(t *testing.T) {
 		t.Fatalf("no repair was commissioned: %+v", records)
 	}
 	repair := doctorPreviewW(t, ctx, s, records[0].Repair)
-	if !strings.Contains(repair.Criteria, "Regression check: The nested wrapper test starts on build-1") {
+	if !strings.Contains(repair.Criteria, "Regression check: TestHelper returns one") {
 		t.Fatal("the repair lacks its regression check:", repair.Criteria)
 	}
 	public, err := os.ReadFile(filepath.Join(p.DoctorDir, "doctor-incidents.json"))
-	if err != nil || strings.Contains(string(public), "namespaces") || !strings.Contains(string(public), "wrapper-namespace") {
+	if err != nil || strings.Contains(string(public), "wrong result") || !strings.Contains(string(public), "helper-result") {
 		t.Fatal("the public incident view is not safe:", string(public), err)
 	}
 	// A competing loop on another host adopts the repair and asks nothing.
@@ -476,7 +478,7 @@ func TestReferenceDoctorApprovedAccount(t *testing.T) {
 			t.Fatal("the model did not run on the approved alias:", want, string(data))
 		}
 	}
-	if records := refDoctorHistory(t, p.DoctorDir); len(records) != 1 || records[0].Outcome != doctor.OutcomeRepairing {
+	if records := refDoctorHistory(t, p.DoctorDir); len(records) != 1 || records[0].Outcome != doctor.OutcomeEscalated || records[0].Code != "infra-namespace" || records[0].Repair != 0 {
 		t.Fatalf("the verdict was not applied: %+v", records)
 	}
 }

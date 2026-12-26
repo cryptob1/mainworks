@@ -143,6 +143,10 @@ func doctorCause(cause string) string {
 	if i := strings.IndexByte(cause, '|'); i >= 0 {
 		cause = cause[:i]
 	}
+	if strings.HasPrefix(cause, "infra:") {
+		// Host identity scopes the private incident only.
+		cause, _, _ = strings.Cut(cause, "@")
+	}
 	if strings.HasPrefix(cause, "hold:") {
 		return "qa-block"
 	}
