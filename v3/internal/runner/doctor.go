@@ -56,6 +56,7 @@ var (
 	ErrDoctorSkip      = errors.New("skipped")
 	errDoctorDuplicate = errors.New("duplicate repair verdict")
 	errDoctorNoResume  = errors.New("resume has no authorized path")
+	errDoctorFeedbackBlocked = errors.New("feedback for this unchanged failure is already commissioned")
 	// errDoctorNoAgent: no approved agent was available, so the doctor was
 	// not started and no attempt was spent.
 	errDoctorNoAgent   = errors.New("no approved agent is available")
@@ -471,7 +472,7 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 	if err := p.publishDoctor(ctx, s, acting.ID, code, record, now); err != nil {
 		return errors.Join(applyErr, err)
 	}
-	if errors.Is(applyErr, errDoctorDuplicate) || errors.Is(applyErr, errDoctorNoResume) {
+	if errors.Is(applyErr, errDoctorDuplicate) || errors.Is(applyErr, errDoctorNoResume) || errors.Is(applyErr, errDoctorFeedbackBlocked) {
 		return nil
 	}
 	return applyErr
@@ -639,11 +640,11 @@ func (p Project) DoctorRequestFor(ctx context.Context, s *ledger.Store, w ledger
 func parkedRemediationVerified(st ledger.State, w ledger.Work, linked int64, linkedStage string) bool {
 	// An earlier pass — for instance a verify run that later failed a live
 	// check while keeping its candidate — never remediates either.
-	lastFailed, failed := latestAt(st, w.ID, "failed")
+	lastFailed, failed := latestFailure(st, w.ID)
 	if !failed {
 		return false
 	}
-	if linkedStage == "live" && liveAfter(st, w.ID, "failed", linked) {
+	if live, verified := repairLiveAt(st, linked); linkedStage == "live" && verified && lastFailed.Before(live) {
 		return true
 	}
 	revision := doctorRevision(w)
@@ -668,6 +669,18 @@ func latestAt(st ledger.State, work int64, action string) (time.Time, bool) {
 		}
 	}
 	return at, found
+}
+
+// latestFailure returns when work last failed a check or conflicted with
+// main. Both end an occurrence: a conflict records its own event, never a
+// failed one, and a repair live before either never remediates it.
+func latestFailure(st ledger.State, work int64) (time.Time, bool) {
+	failed, okFailed := latestAt(st, work, "failed")
+	conflict, okConflict := latestAt(st, work, "conflict")
+	if okConflict && (!okFailed || conflict.After(failed)) {
+		return conflict, true
+	}
+	return failed, okFailed
 }
 
 // repairLiveAt returns when a repair last passed its live check.
@@ -706,10 +719,11 @@ func doctorRepairStale(st ledger.State, work, repair int64) bool {
 	if !ok {
 		return false
 	}
-	for _, action := range []string{"failed", "attention"} {
-		if at, found := latestAt(st, work, action); found && live.Before(at) {
-			return true
-		}
+	if at, found := latestFailure(st, work); found && live.Before(at) {
+		return true
+	}
+	if at, found := latestAt(st, work, "attention"); found && live.Before(at) {
+		return true
 	}
 	return false
 }
@@ -743,15 +757,14 @@ func (p Project) doctorApply(ctx context.Context, s *ledger.Store, st ledger.Sta
 		}
 		return v.Action, doctor.OutcomeEscalated, 0, nil
 	case doctor.Feedback:
-		// Actionable Builder feedback is always commissionable: it travels
-		// as its own linked brief through ordinary brief creation, on held
-		// and unheld work alike, and is never refused as a duplicate repair.
-		// The affected item, its hold and its lease never change here.
-		id, err := doctorBrief(ctx, s, w, doctorFeedback(w, v), incident)
-		if err != nil {
-			return v.Action, doctor.OutcomeRefused, 0, err
-		}
-		return v.Action, doctor.OutcomeRepairing, id, nil
+		// Actionable Builder feedback stays commissionable, on held and
+		// unheld work alike, but only once per source work, failed
+		// submission and failure, across main movement, restarts,
+		// relabeled diagnoses and concurrent calls. The affected item, its
+		// hold and its lease never change here except through the Lead's
+		// resume rules once the brief verifiably remediated it.
+		outcome, id, err := doctorFeedbackApply(ctx, s, st, w, v, incident, code)
+		return v.Action, outcome, id, err
 	case doctor.Repair:
 		if linked != 0 {
 			return v.Action, doctor.OutcomeObserved, 0, fmt.Errorf("%w: incident already has linked repair #%d", errDoctorDuplicate, linked)
@@ -851,6 +864,115 @@ func doctorFeedback(w ledger.Work, v doctor.Verdict) doctor.Verdict {
 	title := doctor.ClampLine(fmt.Sprintf("Builder feedback for work %d: %s", w.ID, doctor.ClampLine(v.Diagnosis, 120)), doctor.MaxRepairTitle)
 	return doctor.Verdict{Action: doctor.Repair, Code: v.Code, Diagnosis: v.Diagnosis,
 		RepairCriteria: doctor.ClampLine(criteria, doctor.MaxCriteria), RepairTitle: title}
+}
+
+// doctorFeedbackGoal names one Builder feedback brief by its source work,
+// the failed submission and the failure key, which ignores run headers,
+// revisions, hex identifiers and numbers. Main moving under an unchanged
+// submission and failure keeps the name, so restarts, competing loops and
+// concurrent calls find the one brief already commissioned. A new
+// submission or a materially different failure is a new name.
+func doctorFeedbackGoal(w ledger.Work) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s", w.ID, w.Head, doctorFailureKey(w))))
+	return fmt.Sprintf("Doctor feedback for work %d failure %x", w.ID, sum[:8])
+}
+
+// doctorFailureKey is the stable key of the failure feedback addresses: the
+// signatures of the reason, the reported hold block and the attention text.
+// A held or header-only failure can carry none of them, so distinct block
+// text never collapses onto one key: the exact text binds instead, and work
+// without any failure evidence binds its epoch.
+func doctorFailureKey(w ledger.Work) string {
+	var parts []string
+	if sig := ledger.FailureSignature(w.Reason); sig != "" {
+		parts = append(parts, "reason:"+sig)
+	}
+	if block := doctor.HoldBlock(w.Reason); block != "" {
+		if sig := ledger.FailureSignature(block); sig != "" {
+			parts = append(parts, "block:"+sig)
+		}
+	}
+	if sig := ledger.FailureSignature(w.Attention); sig != "" {
+		parts = append(parts, "attention:"+sig)
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, "\x00")
+	}
+	if text := strings.TrimSpace(w.Reason + "\n" + w.Attention); text != "" {
+		sum := sha256.Sum256([]byte(text))
+		return fmt.Sprintf("text:%x", sum[:12])
+	}
+	return fmt.Sprintf("epoch:%d", w.Epoch)
+}
+
+// doctorFeedbackApply commissions actionable Builder feedback at most once
+// per source work, failed submission and failure. The ledger goal is the
+// dedup record: an existing brief is reused, never reissued. While it is in
+// progress the incident waits on it. Once it is live, parked doctor-owned
+// work resumes through the Lead decision only with ledger-verified
+// remediation after its latest failure or conflict and within the resume
+// bound; otherwise the specific blocker is recorded. Held and owned work,
+// budgets and evidence never change here.
+func doctorFeedbackApply(ctx context.Context, s *ledger.Store, st ledger.State, w ledger.Work, v doctor.Verdict, incident, code string) (string, int64, error) {
+	goal := doctorFeedbackGoal(w)
+	ids, err := s.Goal(ctx, goal)
+	if err != nil {
+		return doctor.OutcomeRefused, 0, err
+	}
+	if len(ids) == 0 {
+		f := doctorFeedback(w, v)
+		brief := ledger.Brief{Title: f.RepairTitle, Feature: w.Feature,
+			Criteria: fmt.Sprintf("Doctor incident %s (%s) for work %d. %s", incident, f.Code, w.ID, f.RepairCriteria)}
+		created, perr := s.Plan(ctx, goal, []ledger.Brief{brief})
+		if perr == nil && len(created) > 0 {
+			return doctor.OutcomeRepairing, created[0], nil
+		}
+		// A concurrent call committed the same goal first, possibly with
+		// different wording: reuse its brief instead of a second one.
+		again, gerr := s.Goal(ctx, goal)
+		if gerr != nil || len(again) == 0 {
+			if perr == nil {
+				perr = errors.New("the feedback brief was not created")
+			}
+			return doctor.OutcomeRefused, 0, errors.Join(perr, gerr)
+		}
+		ids = again
+	}
+	id := ids[0]
+	brief, err := doctorPreview(ctx, s, id)
+	if err != nil {
+		return doctor.OutcomeInvestigating, id, err
+	}
+	blocked := func(reason string) (string, int64, error) {
+		return doctor.OutcomeObserved, id, fmt.Errorf("%w: feedback brief #%d for work %d %s", errDoctorFeedbackBlocked, id, w.ID, reason)
+	}
+	switch {
+	case brief.Held():
+		return blocked("is held for QA attention; the hold stays with its owner and the feedback is not reissued")
+	case brief.Stage == "archived":
+		return blocked("was archived without resolving the unchanged failure; it is not reissued")
+	case brief.Parked():
+		return blocked("failed its own checks and is parked; it is not reissued")
+	case brief.Stage != "live":
+		return doctor.OutcomeRepairing, id, nil
+	}
+	if !w.Parked() || w.Held() {
+		return blocked("went live but the work still fails with the same submission and failure; no automatic recovery path applies")
+	}
+	if w.LeadPlan != nil || !parkedRemediationVerified(st, w, id, "live") {
+		return blocked("went live but the ledger shows no remediation after the latest failure or conflict of the same submission")
+	}
+	resumes, err := s.DoctorResumes(ctx, code)
+	if err != nil {
+		return doctor.OutcomeInvestigating, id, err
+	}
+	if resumes >= doctor.MaxResumes {
+		return blocked("went live but the incident reached its resume bound")
+	}
+	if err = s.LeadDecision(ctx, w, true); err != nil {
+		return doctor.OutcomeRefused, id, err
+	}
+	return doctor.OutcomeResumed, id, nil
 }
 
 // doctorLinkHolds links one commissioned repair to every eligible hold of a
