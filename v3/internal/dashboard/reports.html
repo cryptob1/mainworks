@@ -20,6 +20,15 @@
 #catalog summary{cursor:pointer}
 #catalog .results{max-height:62vh;overflow:auto;margin-top:10px}
 .explain[hidden],#catalog[hidden],#report[hidden]{display:none}
+#lead-setup{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;margin:0 0 16px;padding:10px 14px;border:1px solid var(--line);border-radius:7px;color:var(--ink);font-size:14px}
+#lead-setup[hidden]{display:none}
+#lead-setup .setup-state{font:600 13px var(--mono)}
+#lead-setup .setup-state.configured{color:var(--a)}
+#lead-setup .setup-state.missing{color:var(--b)}
+#lead-setup small{font:14px/1.5 system-ui,sans-serif;letter-spacing:0;text-transform:none;color:var(--muted)}
+#lead-setup details{flex:1 1 100%;min-width:0}
+#lead-setup summary{cursor:pointer;color:var(--ink)}
+#lead-setup p{margin:6px 0 0;color:var(--muted);font-size:14px}
 #quality-views{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
 #quality-views a{padding:8px 12px;border:1px solid var(--line);color:var(--muted);border-radius:7px;font-weight:550}
 #quality-views a[aria-current]{color:#10232a;background:var(--a)}
@@ -162,6 +171,7 @@ footer{padding:8px 0 40px}
  <!--project-features-->
  <div id="period" role="group" aria-label="Time window" hidden></div>
  <p id="warning" role="alert" hidden></p>
+ <div id="lead-setup" role="status" aria-label="Lead setup" hidden></div>
  <section id="lead-chat" class="panel" hidden>
   <div><h2>Talk to your Lead</h2><p class="meta">Ask a question, set a priority or plan a new goal.</p></div>
   <ol id="lead-herdr" aria-label="How to reach your Lead">
@@ -904,6 +914,32 @@ if(page==='product'||page==='product/architecture')showMap()
 if(page==='product')loadWorkArchive()
 if(page==='lead'||page==='product/guide')enableOperator().catch(()=>{})
 if(page==='product/guide')loadGuide().catch(()=>{})
+if(page==='lead')loadLeadSetup()
+function leadSetupLine(setup){
+ const box=$('lead-setup')
+ if(!setup){box.hidden=true;return}
+ box.textContent=''
+ for(const [label,on] of [['On-demand goals · planner ',setup.lead_planner],['Stalled work · follow-up ',setup.lead_follow_up]]){
+  box.append(el('span',label+(on?'configured':'not configured'),'setup-state '+(on?'configured':'missing')))
+ }
+ box.append(el('small','Setup only: configured does not mean a planner is running or healthy, and builder and reviewer pools do not attach a planner.'))
+ if(!setup.lead_planner||!setup.lead_follow_up){
+  const more=el('details')
+  more.append(el('summary','Setup hints'))
+  if(!setup.lead_planner)more.append(el('p','On-demand goals need a planner: the project Planner setting, or MW_PLANNER set to an absolute trusted executable in the dashboard environment before this process starts. Without it, ask the operator for an operator-written plan instead.'))
+  if(!setup.lead_follow_up)more.append(el('p','Stalled work follow-up needs LeadFollowUp configured with an absolute trusted executable in the project file. Without it, stalled work only parks for operator review.'))
+  more.append(el('p','Ask the operator to change setup. This page never runs those programs and shows no paths, commands, tokens, goal content or secrets.'))
+  box.append(more)
+ }
+ box.hidden=false
+}
+async function loadLeadSetup(){
+ if(page!=='lead')return
+ try{
+  const r=await fetch('/api/settings',{signal:AbortSignal.timeout(2500)})
+  if(r.ok)leadSetupLine(await r.json())
+ }catch{leadSetupLine(null)}
+}
 document.addEventListener('visibilitychange',refresh)
 refresh()
 setInterval(refresh,10000)
