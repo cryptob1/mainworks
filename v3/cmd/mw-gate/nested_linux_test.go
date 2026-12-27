@@ -348,6 +348,79 @@ print('PASS nested')
 	}
 }
 
+// Host-free coverage of the real fixture qualification's base policy rule:
+// exactly one direct check running the checkout runner over exactly the
+// present fixtures. It needs no Bubblewrap, fixtures or Git on the host:
+//
+//	go test -count=1 ./cmd/mw-gate -run TestFixturePolicyCheck
+func TestFixturePolicyCheck(t *testing.T) {
+	const runner = "tests/helpers/run-tests.ts"
+	present := []string{"tests/a.test.ts", "tests/b.test.ts"}
+	policy := func(checks string) []byte {
+		return []byte(`{"delivery":{"mergeGate":{"preMerge":` + checks + `}}}`)
+	}
+	direct := func(command string) []byte {
+		return policy(`[{"check":"fixtures","command":"` + command + `"}]`)
+	}
+	exact := "node --import tsx " + runner + " tests/a.test.ts tests/b.test.ts"
+	name, err := fixturePolicyCheck(direct(exact), runner, present)
+	if err != nil || name != "fixtures" {
+		t.Fatalf("expected the exact policy to select check fixtures, got %q, %v", name, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		policy []byte
+		want   string
+	}{
+		{"unparseable", []byte("{"), "not parseable"},
+		{"two checks", policy(`[{"check":"a","command":"true"},{"check":"b","command":"true"}]`), "declares 2 checks"},
+		{"missing fixture", direct("node --import tsx " + runner + " tests/a.test.ts"), "does not run the runner over exactly"},
+		{"extra fixture", direct(exact + " tests/c.test.ts"), "does not run the runner over exactly"},
+		{"other runner", direct("node --import tsx other.ts tests/a.test.ts tests/b.test.ts"), "does not run the runner over exactly"},
+		{"reordered", direct("node --import tsx " + runner + " tests/b.test.ts tests/a.test.ts"), "does not run the runner over exactly"},
+	} {
+		if _, err := fixturePolicyCheck(tc.policy, runner, present); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: expected %q, got %v", tc.name, tc.want, err)
+		}
+	}
+}
+
+// fixturePolicyCheck confirms the disposable base policy declares exactly one
+// plain preMerge check that invokes the checkout's runner with exactly the
+// present fixture files, and returns its name. Anything else runs a different
+// suite and proves nothing about these files: the error names the gap.
+func fixturePolicyCheck(policy []byte, runner string, present []string) (string, error) {
+	var config struct {
+		Delivery struct {
+			MergeGate struct {
+				PreMerge []struct {
+					Check, Command string
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(policy, &config); err != nil {
+		return "", fmt.Errorf("mainworks.json is not parseable: %w", err)
+	}
+	declared := config.Delivery.MergeGate.PreMerge
+	if len(declared) != 1 {
+		return "", fmt.Errorf("the disposable base policy declares %d checks; the fixture qualification needs exactly one direct runner check", len(declared))
+	}
+	name := declared[0].Check
+	argv := strings.Fields(declared[0].Command)
+	want := append([]string{"node", "--import", "tsx", runner}, present...)
+	mismatch := fmt.Errorf("the base policy check %q does not run the runner over exactly the present fixtures %v: %q", name, present, declared[0].Command)
+	if len(argv) != len(want) {
+		return "", mismatch
+	}
+	for i, arg := range want {
+		if argv[i] != arg {
+			return "", mismatch
+		}
+	}
+	return name, nil
+}
+
 // Reproducible opt-in qualification on real project fixtures: the same
 // wrapper and gate run the checkout's actual suite runner over the nested
 // fixtures present in this checkout, preserving full selected-suite
@@ -422,32 +495,9 @@ func TestNestedWorkerRealFixtures(t *testing.T) {
 	if err != nil {
 		t.Skipf("cannot read mainworks.json on MW_BASE %s: %v", base, err)
 	}
-	var config struct {
-		Delivery struct {
-			MergeGate struct {
-				PreMerge []struct {
-					Check, Command string
-				}
-			}
-		}
-	}
-	if err := json.Unmarshal(policy, &config); err != nil {
-		t.Skipf("mainworks.json on MW_BASE %s is not parseable: %v", base, err)
-	}
-	declared := config.Delivery.MergeGate.PreMerge
-	if len(declared) != 1 {
-		t.Skipf("the disposable base policy on MW_BASE %s declares %d checks; the fixture qualification needs exactly one direct runner check", base, len(declared))
-	}
-	name := declared[0].Check
-	argv := strings.Fields(declared[0].Command)
-	want := append([]string{"node", "--import", "tsx", runner}, present...)
-	if len(argv) != len(want) {
-		t.Skipf("the base policy check %q does not run the runner over exactly the present fixtures %v: %q", name, present, declared[0].Command)
-	}
-	for i, arg := range want {
-		if argv[i] != arg {
-			t.Skipf("the base policy check %q does not run the runner over exactly the present fixtures %v: %q", name, present, declared[0].Command)
-		}
+	name, err := fixturePolicyCheck(policy, runner, present)
+	if err != nil {
+		t.Skipf("real fixture qualification on MW_BASE %s: %v", base, err)
 	}
 	// Force the check through the reviewed proof channel, so selection is
 	// explicit and never depends on changed-path matching.
