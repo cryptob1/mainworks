@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"runtime"
@@ -438,6 +439,13 @@ func ActiveStage(stage string) string { return steps[stage].active }
 
 // StageActor names the role that owns a stage.
 func StageActor(stage string) string { return steps[stage].actor }
+
+// Stages lists every stage the ledger dispatches, sorted. Callers that need
+// the lifecycle read it here instead of keeping a duplicate copy of the
+// steps map, so ActiveStage and its callers always agree.
+func Stages() []string {
+	return slices.Sorted(maps.Keys(steps))
+}
 
 func (s *Store) Claim(ctx context.Context, id int64, ttl time.Duration) (Assignment, error) {
 	return s.claim(ctx, id, ttl, "", nil)

@@ -10,17 +10,11 @@ import (
 	"mainworks.local/v3/internal/ledger"
 )
 
-// reserveLifecycle lists every real work stage in the ledger lifecycle. The
-// tests filter it to reviewer entry stages instead of inventing synthetic
-// ones, so a lifecycle change keeps this coverage honest.
-var reserveLifecycle = []string{
-	"ready", "rework", "building", "queued", "verifying",
-	"review", "validation", "approved", "merged", "released",
-}
-
-// reserveReviewStages returns every stage whose active role is a Code Reviewer.
+// reserveReviewStages returns every stage whose active role is a Code
+// Reviewer. It reads the lifecycle from the ledger instead of keeping a
+// duplicate stage list, so a lifecycle change keeps this coverage honest.
 func reserveReviewStages() (stages []string) {
-	for _, stage := range reserveLifecycle {
+	for _, stage := range ledger.Stages() {
 		if ledger.ActiveStage(stage) == "review" {
 			stages = append(stages, stage)
 		}
