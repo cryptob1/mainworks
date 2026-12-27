@@ -437,3 +437,45 @@ func TestExcerptForReviewFindingAndInfra(t *testing.T) {
 		t.Fatalf("expected empty excerpt for blocked QA, got %q", got)
 	}
 }
+
+// The trusted suite summary block in a Test Runner report (runner/report.go)
+// is report data, not a failure cause. Its Totals and outcome lines must
+// never read as a timeout or a format failure: a plain exit 1 stays
+// unrecognized and a sandbox fault stays an infrastructure failure.
+const suiteSummaryBlock = "Trusted suite summary · candidate ccc · adapter-reported outcomes from MW_TEST_SUMMARY, never a verdict\n" +
+	"Test Runner command: exit 1\n" +
+	"Outcome: COMPLETE · every suite the adapter selected reported an outcome\n" +
+	"Totals · suites 3 · passed 1 · failed 1 · timed_out 1 · inconclusive 0 · skipped 0 · cases passed 40 · failed 1 · skipped 0\n" +
+	"Suite pytest:v3/tests · failed · passed 20 · failed 1 · skipped 0\n" +
+	"Suite unit · timed_out · passed 0 · failed 0 · skipped 0\n" +
+	"Suite node:v3/tests/a.mjs · passed · passed 20 · failed 0 · skipped 0\n" +
+	"End of trusted suite summary\n"
+
+const malformedSummaryBlock = "Trusted suite summary · candidate ccc · adapter-reported outcomes from MW_TEST_SUMMARY, never a verdict\n" +
+	"Test Runner command: exit 75\n" +
+	"Outcome: INCONCLUSIVE · the adapter summary cannot be parsed as the summary data and was ignored\n" +
+	"End of trusted suite summary\n"
+
+func TestSummaryIgnoresTrustedSuiteSummary(t *testing.T) {
+	plain := runnerHeader + suiteSummaryBlock + "exit status 1\n"
+	has(t, Summary(plain, 2048), []string{"Diagnosis: not recognized"}, []string{"Diagnosis: timeout", "Also seen", "response format"})
+	if got := Sentence("Test Runner", "failed", "rework", plain); got != "Testing failed for a reason Mainworks does not recognize, and the details are in the private log; "+rework {
+		t.Fatalf("public sentence %q", got)
+	}
+	namespace := "bwrap: Creating new namespace failed: nesting depth exceeded (ENOSPC)\nexit status 75\n"
+	fault := runnerHeader + malformedSummaryBlock + namespace
+	has(t, Summary(fault, 2048), []string{"Diagnosis: infrastructure failure\n", "Category: infrastructure\n"}, []string{"response format", "Also seen"})
+	if got := Sentence("Test Runner", "retry", "queued", fault); got != "Testing stopped because the check environment failed on its host; Mainworks will run it again." {
+		t.Fatalf("public sentence %q", got)
+	}
+	assertion := runnerHeader + suiteSummaryBlock + "--- FAIL: TestInvoiceOwner (0.00s)\n    invoice_test.go:42: got 200, want 404\n"
+	has(t, Summary(assertion, 2048), []string{"Diagnosis: assertion mismatch\n", "Failing test: TestInvoiceOwner\n"}, []string{"Also seen"})
+	// The wording the summary avoids does flip the diagnosis, so these
+	// checks would catch a regression to it.
+	if f := Parse("Test Runner", runnerHeader+"Totals · timed out 0\nexit status 1\n"); f.Kind != Timeout {
+		t.Fatalf("got %v, want Timeout", f.Kind)
+	}
+	if f := Parse("Test Runner", runnerHeader+"the adapter summary is not valid JSON\nexit status 1\n"); f.Kind != Format {
+		t.Fatalf("got %v, want Format", f.Kind)
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"mainworks.local/v3/internal/targets"
 )
 
 func readPerformanceMap(t *testing.T, body string) (productMap, error) {
@@ -80,6 +82,46 @@ func TestPerformanceConfigRejectsInvalidGoals(t *testing.T) {
 	} {
 		if _, err := readPerformanceMap(t, body); err == nil {
 			t.Errorf("accepted %s", body)
+		}
+	}
+}
+
+// The Lead targets read the same performance.targets as the Performance
+// page: the same names, units and accepted values.
+func TestPerformanceTargetsMatchLeadTargets(t *testing.T) {
+	body := `{"performance":{"targets":{"mergedPerHour":6,"livePerHour":5,"firstPassRate":0.8,"retriesPerItem":0.3,"claimToLiveMinutes":20,"attentionRate":0.1}}}`
+	config, err := readPerformanceMap(t, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := targets.Parse([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := config.Performance.Targets
+	for name, pair := range map[string][2]float64{
+		"mergedPerHour":      {*tg.MergedPerHour, lead.MergedPerHour},
+		"livePerHour":        {*tg.LivePerHour, lead.LivePerHour},
+		"firstPassRate":      {*tg.FirstPassRate, lead.FirstPassRate},
+		"retriesPerItem":     {*tg.RetriesPerItem, lead.MaxRetriesPerItem},
+		"claimToLiveMinutes": {*tg.ClaimToLiveMinutes, lead.MaxMedianClaimToLiveMinutes},
+		"attentionRate":      {*tg.AttentionRate, lead.MaxAttentionRate},
+	} {
+		if pair[0] != pair[1] {
+			t.Errorf("%s: dashboard %g, Lead %g", name, pair[0], pair[1])
+		}
+	}
+	for _, bad := range []string{
+		`{"performance":{"targets":{"firstPassRate":1.5}}}`,
+		`{"performance":{"targets":{"attentionRate":1.5}}}`,
+		`{"performance":{"targets":{"retriesPerItem":-1}}}`,
+		`{"performance":{"targets":{"mergedPerHour":-1}}}`,
+	} {
+		if _, err := readPerformanceMap(t, bad); err == nil {
+			t.Errorf("dashboard accepted %s", bad)
+		}
+		if _, err := targets.Parse([]byte(bad)); err == nil {
+			t.Errorf("Lead accepted %s", bad)
 		}
 	}
 }

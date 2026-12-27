@@ -2,7 +2,7 @@
 
 A Go Coordinator takes goals through implementation, tests, independent review, validation, merge, deployment and a live check. PostgreSQL owns assignments and history. A bare Git repository retains commits. Builders can work in parallel. One proposed merge at a time uses the integration lane. Run manual steps or a bounded loop on one trusted Linux control host. Test jobs can also run in Docker over SSH.
 
-Read [operations](docs/operations.md), [the contract](docs/contract.md), [20 decisions](internal/guide/SPEC.md), [V2 comparison](docs/parity.md), [V1 and V2 migration](docs/migration.md), [the Pi relay](docs/pi-relay.md), [planning tests and proof](docs/testing.md), [plan](PLAN.md) and [handover](HANDOVER.md).
+Read [operations](docs/operations.md), [the contract](docs/contract.md), [20 decisions](internal/guide/SPEC.md), [V2 comparison](docs/parity.md), [V1 and V2 migration](docs/migration.md), [project delivery targets](docs/targets.md), [the Pi relay](docs/pi-relay.md), [planning tests and proof](docs/testing.md), [plan](PLAN.md) and [handover](HANDOVER.md).
 
 ## Try the scripted invoice exercise
 

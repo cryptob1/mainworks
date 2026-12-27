@@ -395,6 +395,13 @@ func (l *leadSession) Decide(text string) error {
 	if text == "" || len(text) > leadTextLimit || !utf8.ValidString(text) {
 		return errors.New("record one decision of up to 8 KiB")
 	}
+	// The delivery targets loop appends to the same file. Share its lock so
+	// no decision is lost to a concurrent update.
+	lock, err := l.p.LockLeadShared()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	sh, err := l.shared()
 	if err != nil {
 		return err
@@ -417,6 +424,11 @@ func (l *leadSession) Goal(goal string) ([]int64, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	lock, err := l.p.LockLeadShared()
+	if err != nil {
+		return nil, false, err
+	}
+	defer lock.Close()
 	sh, err := l.shared()
 	if err != nil {
 		return nil, false, err

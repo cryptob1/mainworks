@@ -205,11 +205,17 @@ func (p Project) SuperviseIncidents(ctx context.Context, s *ledger.Store) error 
 
 // SuperviseParked runs independently of both Builder slots and the QA hold loop.
 func (p Project) SuperviseParked(ctx context.Context, s *ledger.Store) error {
+	// Delivery targets ride this follow-up pass in mw loop and mw drain:
+	// aggregated notes through the shared decisions file, no credentials,
+	// no model call. Deliver first so this pass's follow-up calls read them.
+	var failures error
+	if p.LeadFollowUp != "" && p.DeliveryTargets != "" {
+		failures = p.DeliverTargets(ctx, s)
+	}
 	work, err := s.LeadCandidates(ctx)
 	if err != nil {
-		return err
+		return errors.Join(failures, err)
 	}
-	var failures error
 	for _, w := range work {
 		if p.LeadFollowUp == "" || !w.NeedsLead() {
 			continue

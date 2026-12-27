@@ -176,6 +176,8 @@ Pause, drain before changing policy, confirm no outstanding jobs and save the pr
 
 The first bind records the repository's resolved path and preserves its ledger namespace across later policy changes. Changes are rejected while unfinished work remains. Restore the old configuration to resolve that work. Keep external scripts pinned and ensure no second repository or external writer can publish to the same target. The project key cannot detect changes inside a command script. The control process is trusted. The pilot does not provision independent production identities.
 
+Set `DeliveryTargets` to let the Lead follow-up loop judge the project's delivery targets over a rolling day and hand the Lead one measurable improvement at a time through the shared decisions file. `mw targets` gives the same reading on demand. See [project delivery targets](targets.md).
+
 ## 5. Require specific observations
 
 A plan can name the scenarios required by an outcome. For the scripted invoice example, use `"proofs":["Alice","Bob"]` on the download brief. The Lead supplies those names with the criteria. All commands get MW_PROOFS as a JSON list for such work. For projects using the original evidence configuration, only the two Validator runs receive a fresh MW_EVIDENCE path and MW_ENVIRONMENT. Each evidence producer must write one JSON object like this after exercising the interface.

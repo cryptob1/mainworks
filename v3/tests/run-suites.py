@@ -51,6 +51,15 @@ skipped with zero executed cases. Skipped assertions and ordinary prose are
 never counted as executed checks. Each suite runs with its own temporary
 working directory as cwd. The Coordinator itself never executes a proposed
 path or command; the trusted Test Runner command (this script) does.
+
+Trusted suite summary (docs/testing.md#trusted-suite-summary-in-mw_test_report).
+When ``MW_TEST_SUMMARY`` and ``MW_REVISION`` are set, both modes first write
+``{"revision", "complete": false, "suites": []}`` and, once every selected
+suite has an outcome, ``complete: true`` with one entry per suite: its ID,
+``passed``, ``failed``, ``skipped``, ``timed_out`` or ``inconclusive``, and
+the case counts this script parsed itself. A run stopped before the end
+therefore leaves an incomplete summary, never a complete one. The summary
+is report data for the Code Reviewer and never changes an exit status.
 """
 
 import concurrent.futures
@@ -179,6 +188,47 @@ def count_cases(output):
     return executed, skipped
 
 
+def tally(output):
+    """Count passed, failed and skipped TAP cases for the summary only."""
+    passed = failed = skipped = 0
+    for line in output.splitlines():
+        if NOT_OK_LINE.match(line):
+            failed += 1
+        elif OK_LINE.match(line):
+            if SKIP_DIRECTIVE.search(line):
+                skipped += 1
+            else:
+                passed += 1
+    return passed, failed, skipped
+
+
+def summary_entry(one, result):
+    """One suite's actual outcome for the trusted summary, never parsed from prose."""
+    if "config" in result:
+        return {"id": one, "status": "inconclusive"}
+    if result.get("timed_out"):
+        return {"id": one, "status": "timed_out"}
+    if result.get("failed"):
+        return {"id": one, "status": "failed", "passed": result.get("passed", 0),
+                "failed": result.get("failed_cases", 0), "skipped": result.get("skipped", 0)}
+    return {"id": one, "status": result["status"], "passed": result["cases"], "skipped": result.get("skipped", 0)}
+
+
+def write_summary(revision, suites, complete):
+    """Write the trusted adapter summary atomically. It never sets an exit status."""
+    target = os.environ.get("MW_TEST_SUMMARY")
+    if not target or not revision:
+        return
+    path = pathlib.Path(target)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(json.dumps({"revision": revision, "complete": complete, "suites": suites}),
+                             encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as why:
+        print(f"run-suites: cannot write the suite summary {path}: {why}", file=sys.stderr)
+
+
 def run_suite(framework, path):
     """Run one suite in a disposable fixture directory and report its result.
 
@@ -195,17 +245,20 @@ def run_suite(framework, path):
             done = subprocess.run(argv, cwd=work, env=env, text=True, errors="replace", capture_output=True,
                                   timeout=SUITE_TIMEOUT)
         except subprocess.TimeoutExpired:
-            return {"failed": True, "why": f"the suite did not finish within {SUITE_TIMEOUT}s"}
+            return {"failed": True, "timed_out": True, "why": f"the suite did not finish within {SUITE_TIMEOUT}s"}
         except (OSError, ValueError, subprocess.SubprocessError) as why:
             # Missing, non-executable or invalid interpreters and any other
             # start fault are runner setup faults (exit 75), never a failed test.
             return {"config": f"the framework interpreter cannot start: {why}"}
         if done.returncode != 0:
             tail = (done.stdout + done.stderr).strip().splitlines()[-5:]
-            return {"failed": True, "why": "\n".join(tail)}
+            passed, failed, skipped = tally(done.stdout)
+            return {"failed": True, "why": "\n".join(tail), "passed": passed, "failed_cases": failed, "skipped": skipped}
         counted = count_cases(done.stdout)
         if counted is None:
-            return {"failed": True, "why": "a case reported 'not ok' although the suite exited 0"}
+            passed, failed, skipped = tally(done.stdout)
+            return {"failed": True, "why": "a case reported 'not ok' although the suite exited 0",
+                    "passed": passed, "failed_cases": failed, "skipped": skipped}
         executed, skipped = counted
         if executed == 0:
             return {"status": "skipped", "cases": 0, "skipped": skipped}
@@ -261,9 +314,11 @@ def coordinator(receipt_path, frameworks, required):
     ids = sorted(set(parsed))
     if not ids:
         config_error("MW_REQUIRED_SUITES names no suite")
+    write_summary(revision, [], False)
     # Independent per-file suites do not share state, so they overlap.
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(ids), 8)) as pool:
         results = dict(pool.map(lambda one: run_required(one, frameworks), ids))
+    write_summary(revision, [summary_entry(one, results[one]) for one in ids], True)
     # A runner setup fault outranks a failed test: repair the runner first.
     for one in ids:
         if "config" in results[one]:
@@ -307,8 +362,11 @@ def local(frameworks):
             name, framework, missed = match
             suites.append((f"{name}:{rel}", framework, path, missed))
     # Independent suites do not share state, so they overlap.
+    revision = os.environ.get("MW_REVISION")
+    write_summary(revision, [], False)
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(suites) or 1, 8)) as pool:
         ran = list(pool.map(lambda item: (item[0], item[3], run_suite(item[1], item[2])), suites))
+    write_summary(revision, [summary_entry(one, result) for one, _, result in ran], True)
     failures, faults, missed = [], [], []
     for one, was_missed, result in ran:
         if was_missed:

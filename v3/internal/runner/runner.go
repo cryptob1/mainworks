@@ -93,6 +93,10 @@ type Project struct {
 	// while items are held. See docs/qa.md.
 	LeadQA string `json:",omitempty"`
 
+	// DeliveryTargets is "default" or an absolute targets file. Guidance for
+	// the Lead follow-up only, outside the policy key. See docs/targets.md.
+	DeliveryTargets string `json:",omitempty"`
+
 	// TestRunnerNested is the operator-provisioned nested-worker test host:
 	// the project's gate command wrapped in scripts/mw-gate-nested on an
 	// operator-owned offline host. When the gate reports that the trusted
@@ -285,6 +289,9 @@ func loadProject(path, approved string) (Project, string, error) {
 	}
 	if p.Doctor != "" && (!filepath.IsAbs(p.Doctor) || filepath.Clean(p.Doctor) != p.Doctor) {
 		return p, "", errors.New("Doctor must be an absolute path to an operator-controlled executable")
+	}
+	if p.DeliveryTargets != "" && p.DeliveryTargets != "default" && (!filepath.IsAbs(p.DeliveryTargets) || filepath.Clean(p.DeliveryTargets) != p.DeliveryTargets) {
+		return p, "", errors.New(`DeliveryTargets must be "default" or an absolute path to a targets file`)
 	}
 	if p.AccountProbe != "" && p.Registry == "" {
 		return p, "", errors.New("AccountProbe requires Registry")
@@ -1164,8 +1171,13 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		return ctx.Err()
 	}
 	// Operator-declared journeys need results from every suite they name.
+	// Every Test Runner assignment also gets a private path for the trusted
+	// adapter summary, rendered ahead of the bounded output. See report.go.
+	var summary string
 	if a.Stage == "verifying" {
 		cmd.Env = append(cmd.Env, flows.env()...)
+		summary = filepath.Join(home, "suite-summary.json")
+		cmd.Env = append(cmd.Env, summaryEnv+"="+summary)
 		if slots := os.Getenv("MW_TEST_SLOTS"); slots != "" {
 			cmd.Env = append(cmd.Env, "MW_TEST_SLOTS="+slots)
 		}
@@ -1223,6 +1235,10 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		if cmd.Process != nil && a.Account != "" {
 			r.Detail = "Account " + a.Account + "\n" + r.Detail
 		}
+	}
+	if summary != "" {
+		// Ahead of the raw output, so the omitted middle can never drop it.
+		r.Detail += suiteSummary(summary, revision, ctx.Err() != nil, err)
 	}
 	r.Detail += out.String()
 	if ctx.Err() != nil {
