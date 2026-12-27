@@ -108,6 +108,7 @@ type Work struct {
 	// ConflictSeen is "base:head" of the latest early conflict check, so a
 	// submission is inspected once per main revision. It never approves.
 	ConflictSeen  string     `json:"conflict_seen,omitempty"`
+	TestWaitMS    int64      `json:"test_wait_ms,omitempty"`
 	Slot          bool       `json:"slot,omitempty"`
 	RetryAt       *time.Time `json:"retry_at,omitempty"`
 	ID            int64      `json:"id"`
@@ -156,6 +157,9 @@ type Event struct {
 
 	// Harness and model selected for a Builder or Code Reviewer assignment.
 	Agent *AgentRecord `json:"agent,omitempty"`
+
+	// TestTiming separates a Test Runner slot wait from its execution.
+	TestTiming *TestTiming `json:"test_timing,omitempty"`
 }
 
 // AgentRecord is recorded once per assignment from trusted operator
@@ -307,6 +311,13 @@ func (w Work) CheckEvidence(e *Evidence) error {
 	return nil
 }
 
+// TestTiming separates the Test Runner's slot wait from its final execution
+// attempt. A nil execution time means no execution attempt was observed.
+type TestTiming struct {
+	WaitMS      int64  `json:"wait_ms"`
+	ExecutionMS *int64 `json:"execution_ms,omitempty"`
+}
+
 type Result struct {
 	// Flows holds the per-journey suite receipts the flow check recorded for
 	// this candidate. See SuiteProof.
@@ -326,6 +337,9 @@ type Result struct {
 	Base        string
 	Head        string
 	Candidate   string
+
+	// TestTiming is reported only by a trusted mw-test adapter.
+	TestTiming *TestTiming `json:"test_timing,omitempty"`
 }
 
 var ErrBusy = errors.New("no available assignment")
@@ -682,6 +696,7 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			a.Failures, a.Recoveries, a.Retries, a.Conflicts = 0, 0, 0, 0
 		}
 		a.Epoch++
+		a.TestWaitMS = 0
 		a.Owner, a.Stage = step.actor, step.active
 		a.principal = rand.Text()
 		err = tx.QueryRow(ctx, `UPDATE mw3_work SET principal=$2,expires=clock_timestamp()+$3::interval
@@ -734,6 +749,27 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 	return a, err
 }
 
+// TestWait records when an all-busy Test Runner wait began, for display
+// only, fenced by the current assignment. It never changes dispatch
+// eligibility, the lease or the event sequence. Zero clears it.
+func (s *Store) TestWait(ctx context.Context, a Assignment, since int64) error {
+	if a.Stage != "verifying" || a.principal == "" || since < 0 {
+		return ErrStale
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{test_wait_ms}',to_jsonb($5::bigint))
+ WHERE project=$1 AND id=$2 AND principal=$3 AND (body->>'epoch')::bigint=$4
+ AND body->>'stage'='verifying' AND expires>clock_timestamp()`, s.project, a.ID, a.principal, a.Epoch, since)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrStale
+		}
+		return s.changed(ctx, tx)
+	})
+}
+
 // Finish binds a result to the assignment capability under a row lock.
 // Retry of an already committed result acknowledges it without another event.
 func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
@@ -780,6 +816,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			return ErrStale
 		}
 		w.Owner, w.Reason, w.Account, w.Machine = "", r.Detail, "", ""
+		w.TestWaitMS = 0
 		w.Harness, w.Model = "", ""
 		// A failure can come from the untested change underneath this one.
 		// Keep the exact failed result for replay, but wait for a tested base
@@ -1144,6 +1181,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		events := `SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry','conflict') THEN '' ELSE detail END,
  CASE WHEN e.actor='Validator' AND e.action='passed' AND e.stage IN ('approved','live') THEN e.result->'evidence' END,
  coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb),e.result->'qa_interactive',e.agent,
+ e.result->'test_timing',
  CASE WHEN e.actor IN ('Test Runner','Verifier') AND e.action='passed' THEN array_to_string(ARRAY(SELECT t.m[1] FROM regexp_matches(e.detail,'` + testTotalsPattern + `','g') AS t(m)),E'\n') ELSE '' END
  FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id WHERE w.project=$1 ORDER BY e.id`
 		if compact {
@@ -1155,7 +1193,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
  SELECT id FROM recent UNION
  SELECT (SELECT id FROM mw3_events WHERE work_id=w.id AND action NOT LIKE 'doctor %' ORDER BY epoch DESC,id DESC LIMIT 1)
  FROM mw3_work w WHERE project=$1 AND body->>'stage'<>'live')
- SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry','conflict') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb,e.agent,''::text
+ SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry','conflict') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb,e.agent,e.result->'test_timing',''::text
  FROM wanted JOIN mw3_events e USING(id) ORDER BY e.id`
 		}
 		rows, err = tx.Query(ctx, events, s.project, shared)
@@ -1166,7 +1204,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		for rows.Next() {
 			var e Event
 			var totals string
-			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive, &e.Agent, &totals); err != nil {
+			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive, &e.Agent, &e.TestTiming, &totals); err != nil {
 				return err
 			}
 			e.Agent = e.Agent.clean()

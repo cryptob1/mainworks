@@ -50,6 +50,7 @@ volume) export FIXTURE_IMAGE=volumes;;
 absent) exit 255;;
 pressure-shift) case "$3" in *'docker run'*) export FIXTURE_PSI=91;; esac;;
 spare) exec /bin/sh -c "$(printf '%s' "$3" | sed 's|/admission.lock|/spare/admission.lock|g')";;
+disconnect) case "$3" in *'docker run'*) /bin/sh -c "$3"; exit 255;; esac;;
 lost) case "$3" in *'docker run'*) exit 255;; *) exec /bin/sh -c "$3";; esac;;
 nolockdir) exec /bin/sh -c "$(printf '%s' "$3" | sed 's#/admission.lock#/proc/no/x.lock#')";;
 esac
@@ -152,6 +153,10 @@ func TestAdmissionProcess(t *testing.T) {
 		return
 	}
 	args := []string{"-image", pin, "-timeout", "15s"}
+	// The contending project only needs to observe the held slot briefly.
+	if os.Getenv("MW_TEST_ADMISSION_SCRIPT") == "echo second-project" {
+		args = append(args, "-timeout", "1s")
+	}
 	if hosts := os.Getenv("MW_TEST_ADMISSION_HOSTS"); hosts != "" {
 		args = append(args, "-hosts", hosts)
 	}

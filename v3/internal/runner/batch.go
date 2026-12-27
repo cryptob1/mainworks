@@ -328,7 +328,7 @@ func (p Project) verifyGroup(ctx context.Context, s *ledger.Store, limit time.Du
 		}
 		combined := all[0]
 		combined.Group = strings.Join(ids, ",")
-		err = p.execute(job, combined, &shared)
+		err = p.executeAssigned(job, &combined, &shared, nil, s)
 	}
 	if err != nil {
 		shared.Detail += "\n" + err.Error()

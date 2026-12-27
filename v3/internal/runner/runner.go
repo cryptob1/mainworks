@@ -692,7 +692,9 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	if ctx.Err() != nil {
 		switch a.Stage {
 		case "building", "verifying", "review", "validation":
-			r.Outcome, r.Attention, r.Interactive = "retry", "", nil
+			if r.Outcome != "slot" || ctx.Err() != context.DeadlineExceeded {
+				r.Outcome, r.Attention, r.Interactive = "retry", "", nil
+			}
 			var cancel context.CancelFunc
 			finish, cancel = context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
@@ -1207,7 +1209,26 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		launched = true
 		started := time.Now()
 		loop := p.superviseLoop(ctx, a, revision, progress)
-		err = job.Run(cmd)
+		baseEnv := cmd.Env
+		// Only a direct operator-owned mw-test receives the private progress
+		// channel and the assignment budget. Custom runners keep the legacy
+		// guard and show unknown slot capacity.
+		if a.Stage == "verifying" && p.trustedTestAdapter() {
+			progressDir, mkErr := os.MkdirTemp("", "mw-test-progress-")
+			if mkErr != nil {
+				err = mkErr
+			} else {
+				defer os.RemoveAll(progressDir)
+				progressPath := filepath.Join(progressDir, "progress.json")
+				cmd.Env = append(slices.Clone(baseEnv), job.TestProgressEnv+"="+progressPath)
+				if deadline, ok := ctx.Deadline(); ok {
+					cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%d", job.TestDeadlineEnv, deadline.Add(-150*time.Millisecond).UnixMilli()))
+				}
+				err = runTestCommand(ctx, cmd, progressPath, started, a, s, r)
+			}
+		} else {
+			err = job.Run(cmd)
+		}
 		// GY-6042: the gate asked for the nested-worker profile with exit 79
 		// before running any check. Route the whole gate — same candidate,
 		// same environment, no split — to the explicitly provisioned nested
@@ -1217,9 +1238,10 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		if errors.As(err, &nestedRequest) && nestedRequest.ExitCode() == gateNestedNeeded &&
 			a.Stage == "verifying" && p.TestRunnerNested != "" {
 			routedNested = true
+			r.TestTiming = nil
 			r.Detail += "\nThe trusted base policy names a suite or check in the resolved selection; the whole gate runs on the nested-worker test host.\n"
 			nested := exec.CommandContext(ctx, "/bin/sh", "-ec", p.TestRunnerNested)
-			nested.Dir, nested.Env, nested.Stdout, nested.Stderr = cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr
+			nested.Dir, nested.Env, nested.Stdout, nested.Stderr = cmd.Dir, baseEnv, cmd.Stdout, cmd.Stderr
 			cmd = nested
 			err = job.Run(cmd)
 			// The suites actually execute in the nested host's other runner and
@@ -1232,6 +1254,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		}
 		r.Detail += loop.Stop()
 		elapsed = time.Since(started)
+		if r.TestTiming != nil && r.TestTiming.ExecutionMS != nil {
+			elapsed = time.Duration(*r.TestTiming.ExecutionMS) * time.Millisecond
+		}
 		if cmd.Process != nil && a.Account != "" {
 			r.Detail = "Account " + a.Account + "\n" + r.Detail
 		}

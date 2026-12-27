@@ -478,7 +478,7 @@ function delivery(s){
   // Live, an assignment only counts with an unexpired lease. Blocked and
   // parked items never count as runnable waits. Replay reads each hold from
   // the recorded events, never from today's state.
-  const assigned=past?!!w.owner:!!w.owner&&!!w.expires&&Date.parse(w.expires)>now
+  const assigned=past?!!w.owner:!!w.owner&&!!w.expires&&Date.parse(w.expires)>now&&!hostWait(w,now)
   const hold=past?w.hold||'':holdKind(w,queue.get(w.id))
   const group=stage!=='ready'&&assigned?runs:hold==='blocked'?blocks:hold==='parked'?parks:waits
   add(group,stage)
@@ -519,6 +519,10 @@ function whyQueued(s,blocked,parked){
   if(blocked)nodes.push('Open a blocked item to see what needs fixing. ')
   if(parked)nodes.push('The Lead or an operator can retry parked items. ')
   const byID=new Map((s.queue||[]).map(q=>[q.work_id,q]))
+  for(const w of s.work){
+   const wait=hostWait(w,Date.now())
+   if(wait)nodes.push('#'+w.id+' · '+wait+'. ')
+  }
   const counts={}
   let lane,retest
   for(const w of s.work)if(w.stage==='queued'){
@@ -610,6 +614,54 @@ function task(e){
   return {'Builder':'building','Test Runner':'testing','Code Reviewer':'code review','Merge writer':'the merge','Deployer':'deployment'}[e.actor]||'this step'
 }
 function testCount(e){return Number.isInteger(e.tests)&&e.tests>0&&e.tests<1e6?e.tests:0}
+function hostWait(w,now){
+ const since=w?.test_wait_ms
+ return w?.stage==='verifying'&&w.owner&&Date.parse(w.expires)>now&&Number.isSafeInteger(since)&&since>0&&since<=now
+  ?'All eligible Test Runner slots busy · waiting '+span(now-since):''
+}
+function testTiming(e){
+ if(e.actor!=='Test Runner')return ''
+ const t=e.test_timing,valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=3600000
+ if(!valid(t?.wait_ms))return ['retry','failed','passed','slot'].includes(e.action)?'Slot capacity unknown':''
+ const duration=n=>n>0&&n<1000?n+' ms':span(n)
+ const wait=t.wait_ms>0?'All eligible Test Runner slots were busy · slot wait '+duration(t.wait_ms):'No slot wait'
+ if(valid(t.execution_ms))return wait+' · execution '+duration(t.execution_ms)
+ return wait+(e.action==='slot'?' · no test launched':'')
+}
+// The Testing card splits slot contention from execution with fixed safe wording only.
+function testingStatus(panel,w,history){
+ const runs=history.filter(e=>e.actor==='Test Runner')
+ if(!['queued','verifying'].includes(w.stage)&&!runs.length)return
+ const now=Date.now(),live=hostWait(w,now)
+ const start=runs.findLast(e=>['assigned','recovered'].includes(e.action)),last=runs.findLast(e=>!['assigned','recovered'].includes(e.action))
+ const done=!!last&&(!start||runs.indexOf(last)>runs.indexOf(start)),t=done?last.test_timing:null
+ const active=w.stage==='verifying'&&!!w.owner&&Date.parse(w.expires)>now
+ const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=3600000,duration=n=>n>0&&n<1000?n+' ms':span(n)
+ let wait,run,reason
+ if(live){
+  wait='Slot wait · '+span(now-w.test_wait_ms)+' so far'
+  run='Execution · not started'
+  reason='Reason · All eligible Test Runner slots are busy. No test has launched yet.'
+ }else if(valid(t?.wait_ms)){
+  wait='Slot wait · '+(t.wait_ms>0?duration(t.wait_ms):'none')
+  run='Execution · '+(valid(t.execution_ms)?duration(t.execution_ms):'not started')
+  reason='Reason · '+(t.wait_ms>0?'All eligible Test Runner slots were busy before launch. No test ran during the wait.':'A Test Runner slot was free at the first check.')
+ }else if(active&&!done){
+  wait='Slot wait · none reported'
+  run='Execution · in progress'
+  reason='Reason · No slot wait reported. Custom runners report no slot timing, so their capacity is unknown.'
+ }else{
+  wait='Slot wait · unknown'
+  run='Execution · '+(done?'not reported separately':'not started')
+  reason='Reason · Slot capacity unknown. This runner reports no slot timing.'
+ }
+ const box=el('div',null,'test-split')
+ box.style.cssText='border-left:2px solid var(--a);padding:4px 12px;margin:14px 0;overflow-wrap:anywhere;scroll-margin-top:12px'
+ const title=el('h3','Test Runner timing')
+ title.style.margin='0 0 4px'
+ box.append(title,el('p',wait,'receipt-note test-wait'),el('p',run,'receipt-note test-run'),el('p',reason,'receipt-note test-reason'))
+ panel.append(box)
+}
 function headline(e){
   const what=task(e),validator=e.actor==='Validator'
   switch(e.action){
@@ -621,6 +673,7 @@ function headline(e){
     return {'Builder':'Builder submitted a change','Code Reviewer':'Code review approved','Merge writer':'Merged into main','Deployer':'Deployed'}[e.actor]||capital(what)+' passed'
   }
   case 'failed':return returned(e)?'Returned for rework':capital(what)+' failed'
+  case 'slot':return e.test_timing?'Waiting for a free Test Runner slot':'Waiting for Test Runner capacity'
   case 'retry':return returned(e)?'Returned for rework':capital(what)+' interrupted · will run again'
   case 'waiting':return 'Waiting for an account or workspace'
   case 'base-moved':return 'Main moved before merge · requeued for a fresh test'
@@ -637,7 +690,7 @@ function headline(e){
 }
 const handoffs={queued:'Next: Test Runner',review:'Next: Code Reviewer',validation:'Next: candidate validation',approved:'Next: Merge writer',merged:'Next: Deployer',released:'Next: live check',live:'Now Live',rework:'Next: Builder rework'}
 function handoff(e){
-  if(!['passed','failed','retry','base-moved','isolate','conflict'].includes(e.action)||(e.action!=='passed'&&e.stage==='released'))return ''
+  if(!['passed','failed','retry','slot','base-moved','isolate','conflict'].includes(e.action)||(e.action!=='passed'&&e.stage==='released'))return ''
   return handoffs[e.stage]||''
 }
 // Pair each finish with the latest start by the same role.
@@ -645,7 +698,7 @@ function durations(history){
   const open=new Map(),took=new Map()
   for(const e of history){
     if(['assigned','recovered'].includes(e.action))open.set(e.actor,e)
-    else if(open.has(e.actor)&&['passed','failed','retry','base-moved','attention','isolate','conflict','waiting'].includes(e.action)){
+    else if(open.has(e.actor)&&['passed','failed','retry','slot','base-moved','attention','isolate','conflict','waiting'].includes(e.action)){
       const ms=stamp(e.at)-stamp(open.get(e.actor).at)
       if(stamp(e.at)&&ms>=0)took.set(e.id,ms)
       open.delete(e.actor)
@@ -663,6 +716,7 @@ function explanation(e){
   if(e.qa_reason)return ''
   if(e.action==='base-moved')return 'Main changed before merge. The proposed merge needs a fresh test run.'
   if(e.action==='conflict')return 'The Builder needs to resolve a conflict with main before testing. This does not count as a failed test.'
+  if(e.action==='slot')return 'All eligible Test Runner slots were busy before launch. No test ran.'
   if(e.action==='retry')return recordedRole(e)+' could not finish this attempt. The private log contains the diagnostic.'
   if(e.action!=='failed')return ''
   const reason={'Builder':'The Builder did not produce an accepted change.','Test Runner':'The automated checks rejected the proposed merge.','Code Reviewer':'The Code Reviewer requested changes.','Validator':(e.environment==='live'||e.stage==='released'?'The live check':'Pre-merge validation')+' failed.'}
@@ -787,7 +841,7 @@ function showDetails(w, history) {
     return
   }
   panel.append(el('span','#'+w.id+' · '+label(w.stage)+(w.hold?' · '+capital(w.hold):''),'badge '+w.stage),el('h2',w.title),
-    el('p',w.note||(w.owner?'Assigned to '+assignedRole(w.owner)+'.':prompts[w.stage]),'prompt'));
+    el('p',hostWait(w,Date.now())||w.note||(w.owner?'Assigned to '+assignedRole(w.owner)+'.':prompts[w.stage]),'prompt'));
   if(w.attention)panel.append(el('div','Needs human attention · '+w.attention,'copy reason'))
   if(cursor===null&&w.stage==='queued'&&w.blocker){
     const blocking=el('a','Open blocking work #'+w.blocker+' →')
@@ -813,6 +867,7 @@ function showDetails(w, history) {
       goal.href='/lead?goal='+w.id
       panel.append(el('h3','Goal'),goal)
     }
+    testingStatus(panel,w,history)
     validation(panel,w,history)
     for(const prerequisite of w.needs||[]){
       const parent=work.find(item=>item.id===prerequisite);
@@ -830,12 +885,16 @@ function showDetails(w, history) {
     if(facts.childNodes.length) fold('Revision and assignment details',facts);
   }
   const log=el('ol')
+  // Short histories render inline so every entry shows without an inner scroller.
+  if(history.length<=8)log.style.cssText='max-height:none;overflow:visible;padding-right:0'
   log.tabIndex=0
   log.setAttribute('aria-label','Work activity')
   const took=durations(history)
   for (const e of history.slice().reverse()) {
     const li=el('li'),revision=e.revision||e.evidence?.revision,ms=took.get(e.id);
-    li.append(el('b',headline(e)),el('div',[date(e.at),ms!=null&&'took '+span(ms),revision&&'Revision '+revision.slice(0,10),handoff(e)].filter(Boolean).join(' · '),'meta activity-meta'));
+    const timing=testTiming(e)
+    li.append(el('b',headline(e)),el('div',[date(e.at),ms!=null&&!e.test_timing&&'took '+span(ms),revision&&'Revision '+revision.slice(0,10),handoff(e)].filter(Boolean).join(' · '),'meta activity-meta'));
+    if(timing)li.append(el('div',timing,'meta test-timing'))
     if(['Builder','Code Reviewer'].includes(e.actor)&&['assigned','recovered'].includes(e.action))li.append(el('div',agentSetup(e.agent),'meta agent-setup'))
     if(explanation(e))li.append(el('p',explanation(e)))
     if(e.actor==='Validator'||e.screenshot)observations(li,e,false)
@@ -844,6 +903,7 @@ function showDetails(w, history) {
     log.append(li);
   }
   fold('Activity · '+history.length,log);
+  if(history.length>8)panel.lastElementChild.append(el('p','Showing all '+history.length+' entries · scroll the list to see older ones','meta activity-note'))
   if(scroll)log.scrollTop=scroll
   if(focused)Array.from(panel.querySelectorAll('summary,a,ol')).find(n=>key(n)===focused)?.focus({preventScroll:true})
 }
@@ -1306,7 +1366,7 @@ function liveStart(t){
  const open=new Map()
  for(const e of liveEvents(t.id)){
   if(['assigned','recovered'].includes(e.action))open.set(e.actor,e)
-  else if(['passed','failed','retry','base-moved','attention','isolate','conflict','waiting'].includes(e.action))open.delete(e.actor)
+  else if(['passed','failed','retry','slot','base-moved','attention','isolate','conflict','waiting'].includes(e.action))open.delete(e.actor)
  }
  const role=t.role||stageRole[t.w?.stage]
  return role?open.get(role):[...open.values()].sort((a,b)=>stamp(b.at)-stamp(a.at))[0]
@@ -1339,7 +1399,7 @@ function liveTile(t,now){
   if(!$('live-view').open)$('live-view').showModal()
   $('live-close').focus()
  }
- li.append(link,el('div',liveElapsed(start,now)+since,'meta live-elapsed'),recent,open)
+ li.append(link,el('div',hostWait(w,now)||liveElapsed(start,now)+since,'meta live-elapsed'),recent,open)
  return li
 }
 function fillLiveView(now){
@@ -1354,7 +1414,7 @@ function fillLiveView(now){
   link.href='/factory?work='+encodeURIComponent(t.id)+'#detail'
   add('Kind',t.kind==='check'?'System check':'Agent assignment')
   add('Stage',liveStage(w))
-  add('Elapsed',liveElapsed(start,now))
+  add('Elapsed',hostWait(w,now)||liveElapsed(start,now))
   if(start&&stamp(start.at))add('Started',date(start.at))
   if(t.status)add('Health',t.status)
   if(stamp(w?.expires))add('Lease until',date(w.expires))
@@ -1608,7 +1668,7 @@ function showSettings(s){
  $('limit-testslots').textContent=valid?slots:fault?'Invalid':'Unknown'
  $('limit-testlimit').textContent=fault?'Blocked':valid&&lanes?Math.min(slots,lanes):'Unknown'
  $('limit-testwaits').classList.toggle('warn',fault)
- $('limit-testwaits').textContent=fault?'No tests can start. Set MW_TEST_SLOTS to an integer from 1 to 16 on the Coordinator and restart mw loop. No default applies.':valid?'Requires free workers and slots. If busy, try the next host. If all are busy, retry after one minute without charging an attempt. Other declines schedule a retry.':'Test slot count unknown.'
+ $('limit-testwaits').textContent=fault?'No tests can start. Set MW_TEST_SLOTS to an integer from 1 to 16 on the Coordinator and restart mw loop. No default applies.':valid?'Requires free workers and slots. If busy, try the next host. If all are busy, mw-test waits with backoff inside the assignment deadline. The first busy timeout retries after one minute without charging an attempt; later ones count as retries. Other declines schedule a retry. Custom runner capacity is unknown unless reported.':'Test slot count unknown.'
  qaLimits(s)
 }
 // Factory Doctor row: the effective setup and the latest outcome as a fixed phrase. Never a diagnosis, alias, path or work item.

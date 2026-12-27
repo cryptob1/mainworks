@@ -628,6 +628,90 @@ const assert = require('node:assert/strict')
     assert.doesNotMatch(await page.locator('#detail .prompt').textContent(),/Waiting for pre-merge/)
     assert.match(await why.textContent(),/Open a blocked item/)
     await page.locator('.ticket[data-id="8"]').getByText('Validation · Blocked').waitFor()
+    // An all-busy host is a capacity wait, shown apart from execution and never as running work.
+    const openActivity=async()=>{
+     const section=page.locator('#detail details').filter({has:page.locator('summary',{hasText:/^Activity/})})
+     if(!(await section.evaluate(d=>d.open)))await section.locator('summary').click()
+     assert(await section.evaluate(d=>d.open),'Activity is open')
+    }
+    const slotWork={id:61,title:'Busy hosts',stage:'verifying',owner:'Test Runner',expires:new Date(Date.now()+600000).toISOString()}
+    const slotEvents=[{id:61,work_id:61,actor:'Test Runner',action:'assigned',stage:'verifying',at:minute(0)}]
+    const slotState=r=>r.fulfill({json:{work:[slotWork],events:slotEvents}})
+    await page.route('**/api/state',slotState)
+    for(const width of [390,1440]){
+     await page.setViewportSize({width,height:850})
+     slotWork.test_wait_ms=Date.now()-12000
+     slotEvents.length=1
+     // A distinct URL per width forces a fresh load. Repeating the same URL with a fragment never reloads the page.
+     await page.goto(new URL('/factory?work=61&width='+width+'#detail',process.env.MW_URL).href)
+     await page.locator('#queue-why').filter({hasText:/All eligible Test Runner slots busy.*waiting \d+s/}).waitFor()
+     assert.equal(await page.locator('.station .split').textContent(),'1 waiting')
+     assert.match(await page.locator('#detail .prompt').textContent(),/slots busy/)
+     const split=page.locator('#detail .test-split')
+     assert(await split.isVisible(),'testing timing split visible at '+width)
+     assert.match(await split.textContent(),/Test Runner timing.*Slot wait · \d+s so far.*Execution · not started.*Reason · All eligible Test Runner slots are busy/)
+     delete slotWork.test_wait_ms
+     slotEvents.push({id:62,work_id:61,actor:'Test Runner',action:'passed',stage:'review',at:minute(3),test_timing:{wait_ms:12000,execution_ms:68000}})
+     await page.waitForFunction(()=>!pending.has('/api/state'))
+     await page.evaluate(()=>refresh())
+     assert.match(await split.textContent(),/Slot wait · 12s.*Execution · 1m 8s.*slots were busy before launch/)
+     await openActivity()
+     const timing=page.locator('#detail .test-timing').first()
+     assert.match(await timing.textContent(),/slot wait 12s · execution 1m 8s/)
+     assert.doesNotMatch(await page.locator('#detail li').first().textContent(),/took 3m/)
+     Object.assign(slotEvents[1],{action:'slot',stage:'queued',test_timing:{wait_ms:12000}})
+     await page.waitForFunction(()=>!pending.has('/api/state'))
+     await page.evaluate(()=>refresh())
+     assert.match(await timing.textContent(),/slot wait 12s · no test launched/)
+     assert.match(await split.textContent(),/Slot wait · 12s.*Execution · not started/)
+     Object.assign(slotEvents[1],{action:'retry',test_timing:undefined})
+     await page.waitForFunction(()=>!pending.has('/api/state'))
+     await page.evaluate(()=>refresh())
+     assert.equal(await timing.textContent(),'Slot capacity unknown')
+     assert.match(await split.textContent(),/Slot wait · unknown.*Slot capacity unknown/)
+     assert.doesNotMatch(await page.locator('#detail ol').textContent(),/slots were busy/)
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'slot timing overflow at '+width)
+    }
+    await page.unroute('**/api/state',slotState)
+    // Short activity renders inline at phone and desktop widths; the timing header stays in view and real scrolling reaches the last entry.
+    const histWork={id:62,title:'Short history',stage:'verifying',owner:'Test Runner',expires:new Date(Date.now()+600000).toISOString()}
+    const histEvents=[
+     {id:301,work_id:62,actor:'Builder',action:'assigned',stage:'building',at:minute(0)},
+     {id:302,work_id:62,actor:'Builder',action:'passed',stage:'queued',at:minute(5)},
+     {id:303,work_id:62,actor:'Test Runner',action:'assigned',stage:'verifying',at:minute(6)},
+     {id:304,work_id:62,actor:'Test Runner',action:'retry',stage:'queued',at:minute(7)},
+     {id:305,work_id:62,actor:'Test Runner',action:'assigned',stage:'verifying',at:minute(8)},
+     {id:306,work_id:62,actor:'Test Runner',action:'slot',stage:'queued',at:minute(9),test_timing:{wait_ms:42000}}]
+    const histState=r=>r.fulfill({json:{work:[histWork],events:histEvents}})
+    await page.route('**/api/state',histState)
+    const histList=page.locator('#detail ol'),histItems=histList.locator(':scope > li')
+    for(const width of [390,1280]){
+     await page.setViewportSize({width,height:844})
+     await page.goto(new URL('/factory?work=62&width='+width+'#detail',process.env.MW_URL).href)
+     const head=page.locator('#detail .test-split h3')
+     await head.waitFor()
+     await head.evaluate(n=>n.parentNode.scrollIntoView({block:'start'}))
+     assert(await head.evaluate(n=>{const r=n.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight}),'timing header visible at '+width)
+     await openActivity()
+     assert.match(await page.locator('#detail details summary').filter({hasText:/^Activity/}).textContent(),/^Activity · 6$/)
+     assert.equal(await histItems.count(),6)
+     assert(await histList.evaluate(n=>getComputedStyle(n).overflowY==='visible'&&n.scrollHeight<=n.clientHeight+1),'short activity renders inline at '+width)
+     assert.equal(await page.locator('#detail .activity-note').count(),0)
+     const last=histItems.last(),seen=()=>last.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight),box=await page.locator('#detail').boundingBox()
+     await page.mouse.move(box.x+box.width/2,Math.min(Math.max(box.y+40,40),800))
+     for(let i=0;i<30&&!(await seen());i++){await page.mouse.wheel(0,200);await page.waitForTimeout(60)}
+     assert(await last.evaluate(n=>{const r=n.getBoundingClientRect();return r.height>0&&r.top>=0&&r.bottom<=innerHeight}),'scrolling reaches the last activity entry at '+width)
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'activity overflow at '+width)
+    }
+    // A long history keeps its own scroller and says so.
+    for(let i=0;i<6;i++)histEvents.push({id:310+i,work_id:62,actor:'Test Runner',action:i%2?'slot':'assigned',stage:i%2?'queued':'verifying',at:minute(10+i)})
+    await page.waitForFunction(()=>!pending.has('/api/state'))
+    await page.evaluate(()=>refresh())
+    await page.locator('#detail .activity-note').waitFor()
+    assert.match(await page.locator('#detail .activity-note').textContent(),/all 12 entries/)
+    assert.equal(await histItems.count(),12)
+    assert(await histList.evaluate(n=>getComputedStyle(n).overflowY==='auto'),'long activity keeps its scroller')
+    await page.unroute('**/api/state',histState)
     // Agents tab: the header link opens it. Rows show exhausted, busy and stale health in words.
     const at=minutes=>new Date(Date.now()+minutes*60000).toISOString()
     const roster={checked_at:at(0),registry:true,health_readable:true,agents:[

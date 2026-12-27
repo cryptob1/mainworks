@@ -196,7 +196,7 @@ func TestFullHostRefuses(t *testing.T) {
 	t.Setenv("MW_TEST_SLOTS", "2")
 	var out, log bytes.Buffer
 	marker := filepath.Join(dir, "third-marker")
-	if code := run([]string{"-image", pin, "--", "touch " + quote(marker)}, sha, "", &out, &log, filepath.Join(dir, "admission.lock")); code != slotBusy {
+	if code := run([]string{"-image", pin, "-timeout", "1s", "--", "touch " + quote(marker)}, sha, "", &out, &log, filepath.Join(dir, "admission.lock")); code != slotBusy {
 		t.Fatalf("code %d, want %d: %s", code, slotBusy, log.String())
 	}
 	if !strings.Contains(log.String(), "slot unavailable") {
@@ -303,7 +303,7 @@ func TestSingleSlotCompatibility(t *testing.T) {
 		if env == "1" {
 			want = slotBusy
 		}
-		if code := run([]string{"-image", pin, "--", "true"}, sha, "", &out, &log, filepath.Join(dir, "admission.lock")); code != want {
+		if code := run([]string{"-image", pin, "-timeout", "1s", "--", "true"}, sha, "", &out, &log, filepath.Join(dir, "admission.lock")); code != want {
 			t.Fatalf("env %q: code %d, want %d: %s", env, code, want, log.String())
 		}
 	}

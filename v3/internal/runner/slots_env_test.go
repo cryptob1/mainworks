@@ -5,10 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -29,7 +27,8 @@ func fakeAdapterHost(t *testing.T) (bin, shim, pin string) {
 	}
 	dir := t.TempDir()
 	bin = filepath.Join(dir, "mw-test")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/mw-test")
+	lock := filepath.Join(dir, "mw-test.lock")
+	build := exec.Command("go", "build", "-ldflags", "-X main.admissionLock="+lock, "-o", bin, "./cmd/mw-test")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build mw-test: %v: %s", err, out)
@@ -45,6 +44,12 @@ func fakeAdapterHost(t *testing.T) (bin, shim, pin string) {
 		}
 	}
 	pin = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	put("flock", `#!/bin/sh
+PATH=/usr/bin:/bin flock "$@"
+rc=$?
+if test "$rc" = 77; then touch ` + shellQuote(filepath.Join(dir, "contended")) + `; fi
+exit "$rc"
+`)
 	put("df", `#!/bin/sh
 echo "d 1 1 99999999"
 `)
@@ -121,19 +126,6 @@ func TestCoordinatorTwoSlotOverlap(t *testing.T) {
 	// Forwarded exactly as the Coordinator does for a configured operator.
 	t.Setenv("MW_TEST_SLOTS", "2")
 	bin, shim, pin := fakeAdapterHost(t)
-	// Both runtime locks must be free for the overlap window; a live runner
-	// on this host makes the proof impossible, so skip rather than flake.
-	for _, name := range []string{"mw-test.lock", "mw-test-2.lock"} {
-		f, err := os.OpenFile("/run/user/"+strconv.Itoa(os.Getuid())+"/"+name, os.O_CREATE|os.O_RDWR, 0600)
-		if err != nil {
-			t.Skip("runner directory unavailable: ", err)
-		}
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		f.Close()
-		if err != nil {
-			t.Skip("a live runner holds ", name)
-		}
-	}
 	dir := t.TempDir()
 	marks := filepath.Join(dir, "marks")
 	overlap := filepath.Join(dir, "overlapped")
@@ -185,40 +177,26 @@ exit 0`
 	}
 }
 
-// Constrained-host counterpart to TestCoordinatorTwoSlotOverlap: with an
-// explicit MW_TEST_SLOTS=1 the same two concurrent assignments through the
-// real execute path and the real mw-test binary cannot run together. The
-// second assignment is parked with the slot outcome while the first holds
-// the one slot, the freed slot then admits a re-run, and each inner job
-// waits up to one second for a second start that can only appear if the
-// adapter admitted two slots, so a missing overlap marker proves the
-// historical serial behavior on a one-slot host.
+// Hold the first execution until the second has actually encountered the
+// lock. Both assignments must then finish once, in separate intervals.
 func TestCoordinatorOneSlotRunsSerially(t *testing.T) {
 	p, _ := fixture(t)
 	t.Setenv("MW_TEST_SLOTS", "1")
-	// Slot one keeps the historical lock, so the proof needs the runtime
-	// directory and a free mw-test.lock; a live runner on this host makes
-	// the serial outcome ambiguous, so skip rather than flake.
-	if f, err := os.OpenFile("/run/user/"+strconv.Itoa(os.Getuid())+"/mw-test.lock", os.O_CREATE|os.O_RDWR, 0600); err != nil {
-		t.Skip("runner directory unavailable: ", err)
-	} else {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		f.Close()
-		if err != nil {
-			t.Skip("a live runner holds mw-test.lock")
-		}
-	}
 	bin, shim, pin := fakeAdapterHost(t)
 	dir := t.TempDir()
 	marks := filepath.Join(dir, "marks")
-	overlap := filepath.Join(dir, "overlapped")
-	inner := `echo x >> ` + shellQuote(marks) + `
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  lines=$(wc -l < ` + shellQuote(marks) + ` 2>/dev/null || echo 0)
-  test "$lines" -ge 2 && { touch ` + shellQuote(overlap) + `; exit 0; }
-  sleep .05
+	contended := filepath.Join(filepath.Dir(bin), "contended")
+	inner := `marks=` + shellQuote(marks) + `
+mkdir "$marks.active"
+echo start >> "$marks"
+i=0
+while ! test -e ` + shellQuote(contended) + `; do
+  i=$((i+1))
+  test "$i" -lt 500 || exit 1
+  sleep .02
 done
-exit 0`
+echo end >> "$marks"
+rmdir "$marks.active"`
 
 	p.TestRunner = "PATH=" + shellQuote(shim+":/usr/local/bin:/usr/bin:/bin") + " exec " + shellQuote(bin) +
 		" -hosts local -image " + pin + " -timeout 30s -- " + shellQuote(inner)
@@ -250,37 +228,17 @@ exit 0`
 	}
 	wg.Wait()
 	close(results)
-	executions, parked := 0, 0
+	waited := 0
 	for a := range results {
-		executions += strings.Count(a.detail, "Running on local")
-		if a.err != nil {
-			if !strings.Contains(a.detail, "outcome=slot") || !strings.Contains(a.detail, "slots busy") {
-				t.Fatalf("expected the parked slot outcome: %v\n%s", a.err, a.detail)
-			}
-			parked++
-		} else if !strings.Contains(a.detail, "Running on local") {
-			t.Fatalf("the admitted assignment did not run: %s", a.detail)
+		if a.err != nil || strings.Count(a.detail, "Running on local") != 1 {
+			t.Fatalf("expected one execution: %v\n%s", a.err, a.detail)
+		}
+		if strings.Contains(a.detail, "Slot wait") {
+			waited++
 		}
 	}
-	// Exactly one container execution and one capacity park: no overlap.
-	if executions != 1 || parked != 1 {
-		t.Fatalf("executions %d parked %d, want one admitted and one parked", executions, parked)
-	}
-	if _, err := os.Stat(overlap); err == nil {
-		t.Fatalf("two assignments overlapped although MW_TEST_SLOTS=1 admits one slot")
-	}
-	// The freed slot admits the parked assignment on its next attempt.
-	if err := os.Remove(marks); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	var r ledger.Result
-	if err := p.execute(ctx, assignment(12), &r); err != nil {
-		t.Fatalf("re-attempt: %v\n%s", err, r.Detail)
-	}
-	if got := strings.Count(r.Detail, "Running on local"); got != 1 {
-		t.Fatalf("re-attempt ran %d containers: %s", got, r.Detail)
-	}
-	if _, err := os.Stat(overlap); err == nil {
-		t.Fatalf("the re-attempt overlapped although MW_TEST_SLOTS=1 admits one slot")
+	b, err := os.ReadFile(marks)
+	if err != nil || string(b) != "start\nend\nstart\nend\n" || waited != 1 {
+		t.Fatalf("serial runs %q, waits %d: %v", b, waited, err)
 	}
 }
