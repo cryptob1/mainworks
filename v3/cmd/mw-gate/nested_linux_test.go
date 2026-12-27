@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +45,40 @@ func pidsByCmdline(t *testing.T, needle string) []string {
 	return found
 }
 
+// Leave time for pipe cleanup and a useful failure before go test expires.
+// A wrapper can leave descendants holding its output pipes open even after
+// the wrapper exits. Bound both process execution and the final pipe drain.
+func nestedOutput(t *testing.T, stage string, limit time.Duration, dir string, argv ...string) ([]byte, error) {
+	t.Helper()
+	if deadline, ok := t.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)-3*time.Second)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = time.Second
+	start := time.Now()
+	t.Logf("starting %s (limit %s)", stage, limit)
+	out, err := cmd.CombinedOutput()
+	t.Logf("finished %s in %s: %v", stage, time.Since(start), err)
+	if ctx.Err() != nil {
+		return out, fmt.Errorf("%s after %s: %w", stage, limit, ctx.Err())
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return out, fmt.Errorf("%s: output pipes remained open: %w", stage, err)
+	}
+	return out, err
+}
+
 // nestedBwrapAvailable reports whether this host can actually run a second
 // Bubblewrap layer. It is an honest capability probe, never a stub. It binds
 // /usr/lib, /lib and /lib64 exactly like the wrapper's boundary, so /bin/sh
@@ -61,7 +96,7 @@ func nestedBwrapAvailable(t *testing.T) bool {
 	}
 	fh.Close()
 	os.Remove(filepath.Join(runtime, ".probe"))
-	probe := exec.Command("/usr/bin/bwrap",
+	out, err := nestedOutput(t, "Bubblewrap capability probe", 10*time.Second, "", "/usr/bin/bwrap",
 		"--unshare-all", "--unshare-user", "--die-with-parent",
 		"--ro-bind", "/usr/bin", "/usr/bin", "--symlink", "usr/bin", "/bin",
 		"--ro-bind", "/usr/lib", "/usr/lib",
@@ -69,7 +104,9 @@ func nestedBwrapAvailable(t *testing.T) bool {
 		"--proc", "/proc", "--dev", "/dev",
 		"--setenv", "PATH", "/usr/bin:/bin",
 		"--", "/bin/sh", "-c", "readlink /proc/self/ns/user")
-	out, err := probe.CombinedOutput()
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("%v: %s", err, out)
+	}
 	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "user:[")
 }
 
@@ -95,7 +132,7 @@ func TestNestedWorkerGate(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	gate := filepath.Join(tmp, "mw-gate")
-	if out, err := exec.Command("go", "build", "-o", gate, ".").CombinedOutput(); err != nil {
+	if out, err := nestedOutput(t, "build mw-gate", time.Minute, "", "go", "build", "-o", gate, "."); err != nil {
 		t.Fatal(err, string(out))
 	}
 	t.Setenv("MW_DATABASE_URL", "fake database")
@@ -169,10 +206,10 @@ print('PASS nested')
 	t.Setenv("MW_PROOFS", `["check:nested"]`)
 	check := func(path string, code int, message string) {
 		t.Helper()
-		out, err := exec.Command(wrapper, path).CombinedOutput()
+		out, err := nestedOutput(t, fmt.Sprintf("nested gate %s expecting %d %q", filepath.Base(path), code, message), 30*time.Second, "", wrapper, path)
 		var exit *exec.ExitError
 		if err != nil && !errors.As(err, &exit) {
-			t.Fatal(err)
+			t.Fatalf("%v: %s", err, out)
 		}
 		if (err == nil && code != 0) || (err != nil && exit.ExitCode() != code) || !strings.Contains(string(out), message) {
 			t.Fatalf("expected %d and %q, got %v: %s", code, message, err, out)
@@ -259,7 +296,7 @@ print('PASS nested')
 		if err := os.Chmod(refusing, 0700); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command(refusing, gate).CombinedOutput()
+		out, err := nestedOutput(t, "nested refusal "+tc.name, 15*time.Second, "", refusing, gate)
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 75 || !strings.Contains(string(out), tc.message) || strings.Contains(string(out), "PASS nested") {
 			t.Fatalf("refusal %s: expected 75 and %q without the gate running, got %v: %s", tc.name, tc.message, err, out)
@@ -339,7 +376,10 @@ print('PASS nested')
 	// Cleanup: nothing written into the disposable checkout. The fixture
 	// runs in its own temporary Git repository, so this attests the exact
 	// sources the trial used, not the developer's working tree.
-	out, err := exec.Command("git", "status", "--porcelain").CombinedOutput()
+	out, err := nestedOutput(t, "checkout cleanliness", 10*time.Second, "", "git", "status", "--porcelain")
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("%v: %s", err, out)
+	}
 	if err != nil {
 		t.Skipf("cleanliness check needs git metadata: %v: %s", err, out)
 	}
@@ -427,6 +467,8 @@ func fixturePolicyCheck(policy []byte, runner string, present []string) (string,
 // execution. It needs a dedicated offline nested-worker host, a Git
 // checkout, tests/helpers/run-tests.ts and the fixture files. Infrastructure
 // that is missing is reported by name and never stubbed.
+//
+//	go test -v -count=1 ./cmd/mw-gate -run TestNestedWorkerRealFixtures
 func TestNestedWorkerRealFixtures(t *testing.T) {
 	if os.Getenv("MW_TEST_BWRAP_NESTED_REAL") != "1" {
 		t.Skip("set MW_TEST_BWRAP_NESTED_REAL=1 on the dedicated offline nested-worker host with the real fixtures")
@@ -475,7 +517,7 @@ func TestNestedWorkerRealFixtures(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	gate := filepath.Join(tmp, "mw-gate")
-	if out, err := exec.Command("go", "build", "-o", gate, ".").CombinedOutput(); err != nil {
+	if out, err := nestedOutput(t, "build mw-gate", time.Minute, "", "go", "build", "-o", gate, "."); err != nil {
 		t.Fatal(err, string(out))
 	}
 	base := os.Getenv("MW_BASE")
@@ -491,7 +533,10 @@ func TestNestedWorkerRealFixtures(t *testing.T) {
 	// runner with exactly the fixture files present here. Anything else
 	// runs a different suite and proves nothing about these files, so it
 	// is reported as a host preparation gap, never stubbed.
-	policy, err := exec.Command("git", "-C", root, "show", base+":mainworks.json").Output()
+	policy, err := nestedOutput(t, "read base fixture policy", 10*time.Second, root, "git", "show", base+":mainworks.json")
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("%v: %s", err, policy)
+	}
 	if err != nil {
 		t.Skipf("cannot read mainworks.json on MW_BASE %s: %v", base, err)
 	}
@@ -504,28 +549,23 @@ func TestNestedWorkerRealFixtures(t *testing.T) {
 	t.Setenv("MW_PROOFS", fmt.Sprintf(`["check:%s"]`, name))
 	// The wrapper requires the checkout root as its working directory for
 	// its [ -d .git ] guard and its root=$(pwd -P).
-	cmd := exec.Command(wrapper, gate)
-	cmd.Dir = root
-	cmd.Env = os.Environ()
-	// The wrapper's exit status and report are checked together. On success
-	// CombinedOutput returns a nil error and there is no exit code to read,
-	// so only a non-nil error is a failure.
-	if err := checkRealFixtureRun(cmd, name, runner, present); err != nil {
+	t.Logf("qualifying check %q with %s over %v", name, runner, present)
+	out, runErr := nestedOutput(t, "real fixture wrapper "+name, 2*time.Minute, root, wrapper, gate)
+	if err := checkRealFixtureRun(out, runErr, name, runner, present); err != nil {
 		t.Fatalf("%v", err)
 	}
 	t.Logf("qualified %d real fixtures through the nested profile: %v", len(present), present)
 }
 
-// checkRealFixtureRun runs the real fixture qualification and checks its
+// checkRealFixtureRun checks the real fixture qualification's exit and
 // report. A successful run returns a nil error, which carries no exit code,
 // so only a non-nil error is a failure; nothing dereferences a nil
 // *exec.ExitError. Every report check of the real qualification stays here:
 // exactly the forced check passing, its RUN line naming the checkout runner
 // and every present fixture.
-func checkRealFixtureRun(cmd *exec.Cmd, name, runner string, present []string) error {
-	out, err := cmd.CombinedOutput()
+func checkRealFixtureRun(out []byte, err error, name, runner string, present []string) error {
 	if err != nil {
-		return fmt.Errorf("real fixture qualification failed (exit %v): %s", err, out)
+		return fmt.Errorf("real fixture qualification failed (exit %w): %s", err, out)
 	}
 	// Prove execution of exactly these files: the report must show the
 	// forced check running the runner with every present fixture, and
@@ -555,6 +595,25 @@ func checkRealFixtureRun(cmd *exec.Cmd, name, runner string, present []string) e
 	return nil
 }
 
+// Exercise a stalled wrapper and a child holding both output pipes without
+// requiring a nested-worker host. Even a complete-looking report cannot
+// turn an expired command into a pass.
+func TestRealFixtureRunDeadline(t *testing.T) {
+	start := time.Now()
+	out, runErr := nestedOutput(t, "real fixture wrapper fixtures", 500*time.Millisecond, "",
+		"/bin/sh", "-c", `echo 'RUN fixtures node runner a.test.ts'; echo 'preMerge passed=1'; echo 'worker stalled' >&2; sleep 15 & wait`)
+	err := checkRealFixtureRun(out, runErr, "fixtures", "runner", []string{"a.test.ts"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a deadline failure, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "real fixture wrapper fixtures") || !strings.Contains(err.Error(), "RUN fixtures") || !strings.Contains(err.Error(), "worker stalled") {
+		t.Fatalf("missing stage or partial output: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("stalled wrapper took %s to stop", elapsed)
+	}
+}
+
 // Focused coverage of the real fixture outcome handling, with no special host
 // permissions, Bubblewrap or fixtures: plain /bin/sh commands stand in for the
 // wrapper so success (exit 0 with nil error, the case that used to panic),
@@ -565,12 +624,12 @@ func TestRealFixtureRunOutcome(t *testing.T) {
 	const runner = "tests/helpers/run-tests.ts"
 	present := []string{"tests/a.test.ts", "tests/b.test.ts"}
 	good := "RUN fixtures node --import tsx " + runner + " tests/a.test.ts tests/b.test.ts\nPASS fixtures\npreMerge passed=1\n"
-	sh := func(script string, args ...string) *exec.Cmd {
-		return exec.Command("/bin/sh", append([]string{"-c", script, "sh"}, args...)...)
+	sh := func(script string, args ...string) []string {
+		return append([]string{"/bin/sh", "-c", script, "sh"}, args...)
 	}
 	for _, tc := range []struct {
 		name string
-		cmd  *exec.Cmd
+		cmd  []string
 		want []string // empty means success
 	}{
 		{"success", sh(`printf '%s' "$1"`, good), nil},
@@ -581,7 +640,8 @@ func TestRealFixtureRunOutcome(t *testing.T) {
 		{"missing-fixture", sh(`printf '%s' "$1"`, strings.Replace(good, " tests/b.test.ts", "", 1)), []string{"fixture tests/b.test.ts was not selected"}},
 		{"other-runner", sh(`printf '%s' "$1"`, strings.Replace(good, runner, "other.ts", 1)), []string{"does not invoke the checkout runner"}},
 	} {
-		err := checkRealFixtureRun(tc.cmd, "fixtures", runner, present)
+		out, runErr := nestedOutput(t, tc.name, 5*time.Second, "", tc.cmd...)
+		err := checkRealFixtureRun(out, runErr, "fixtures", runner, present)
 		if len(tc.want) == 0 {
 			if err != nil {
 				t.Fatalf("%s: expected success, got %v", tc.name, err)

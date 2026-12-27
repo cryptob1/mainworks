@@ -157,3 +157,40 @@ alias. Other hosts use their default Docker endpoint. Before upgrading a
 host that relied on built-in share limits, copy its existing limits to
 `~/.mainworks/shares.json` under the compute account. The two examples in
 `deploy/shares/` use anonymous hostnames. Keep site-specific copies outside Git.
+
+### Worker storage and image reuse
+
+Source `v3/scripts/worker-scratch` from the trusted Bash wrapper and call
+`worker_scratch "$root" || exit 76` before accepting input. Use a private
+scratch parent per installation and keep descriptor 6 open for the job.
+The helper sets `work`, cleans it on exit and reclaims abandoned job
+directories when their PID is gone and the directory lock is free. Below
+32 GiB free, return busy so dispatch can try another eligible worker.
+
+Upgrade the [candidate worker](candidate-worker.md) and the remote host
+helper to use `receive-image:5`. Older helpers still receive full archives.
+An installed catalog uses its release manifest for identity. The known Go
+toolchain recipe also keys on the base image ID, module and ignore files.
+Other Dockerfiles keep their checkout-specific behavior.
+
+For warm images, the helper advertises cached OCI blobs, checks each reused
+digest and verifies the loaded image ID. The transfer cache has a 3 GiB
+limit per installation. Inventory drops blobs idle for a day or when the
+disk reserve needs room. Docker's own layer store is separate. Cleanup
+protects active runs and shared tags, keeps recent images and ages out
+older owned warm tags beyond the newest eight across families.
+
+On the worker's admin console, select the compute user's Docker socket.
+Compare `df -h`, `docker system df -v` and `docker buildx du` before
+removing retired images. Shared layers count toward multiple image sizes.
+Check running jobs, pins and rollback needs before removing individual tags.
+
+A worker also checks for old warm images and transfer blobs when preparing
+a cached image, once per hour of activity. It skips a busy transfer cache.
+Idle workers do this on their next run. A failed warm image commit triggers
+cleanup of the temporary tag even if Docker reported an error after writing it.
+
+The local low-disk cleanup can reclaim generated Go toolchain images labeled
+`org.mainworks.cache=go-toolchain-v1`. It runs when heavy jobs are idle
+and preserves container references and protected images. Older unlabeled
+repository images still need operator inspection.

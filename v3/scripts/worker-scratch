@@ -1,0 +1,23 @@
+# Source from a trusted Bash worker before accepting the checkout.
+# The entire scratch parent is private to this installation. A busy return
+# lets the dispatcher try another host before the command starts.
+worker_scratch() {
+    local root=$1 old pid free
+    [[ -d $root && ! -L $root ]] || return 76
+    for old in "$root"/job.*; do
+        [[ -d $old && ! -L $old && ${old##*/} =~ ^job\.([0-9]+)\.[[:alnum:]]{8}$ ]] || continue
+        pid=${BASH_REMATCH[1]}
+        [[ ! -d /proc/$pid ]] || continue
+        (flock -n 5 && rm -r --one-file-system -- "$old") 5<"$old" 2>/dev/null || :
+    done
+    free=$(df -Pk "$root" | awk 'END {print $4}') || return 76
+    # 30 GiB validation minimum plus 2 GiB of working room.
+    if [[ ! $free =~ ^[0-9]+$ ]] || (( free < 32*1024*1024 )); then
+        echo "Worker disk busy ($free KiB free, 32 GiB required)" >&2
+        return 76
+    fi
+    work=$(mktemp -d "$root/job.$$.XXXXXXXX") || return 76
+    exec 6<"$work" || return 76
+    flock -n 6 || return 76
+    trap 'rm -r --one-file-system -- "$work"' EXIT
+}

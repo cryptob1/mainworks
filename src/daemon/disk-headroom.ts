@@ -6,6 +6,7 @@ import { readFile, stat, statfs } from 'node:fs/promises';
 import type { ChildRun } from '../child-runner.js';
 import type { MasterConfig } from '../master/profiles.js';
 import { freeBytes } from '../master/worktrees.js';
+import { repositoryTrialImageRepository, toolchainLabel } from '../merge-writer/repository-trial-image.js';
 import { trialContainerImage, trialImage } from '../merge-writer/trial-container.js';
 import { diskFloorBytes } from '../merge-writer/trial-load.js';
 import { reclaimTrialCheckouts, sweepTrialCheckouts as sweepTrialCheckoutRoot } from '../merge-writer/trial-checkouts.js';
@@ -416,11 +417,13 @@ async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages?:
       return size ? dockerBytes(size) : null;
     };
     let before: number | null = null;
-    for (const repository of [...(warmOnly ? [] : ['mainworks-trial', `${legacyName}-trial`, `${legacyName}-warm`]), 'mainworks-warm', 'mainworks-warm-check']) {
+    for (const repository of [...(warmOnly ? [] : ['mainworks-trial', repositoryTrialImageRepository, `${legacyName}-trial`, `${legacyName}-warm`]), 'mainworks-warm', 'mainworks-warm-check']) {
       if (repository === 'mainworks-warm') before = await imageBytes();
-      const images = (await docker(['images', repository, '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
+      const toolchain = repository === repositoryTrialImageRepository;
+      const images = (await docker(['images', repository, ...(toolchain ? ['--filter', 'label=' + toolchainLabel] : []), '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
         .sort().map(line => line.split('\t').at(-1)!).filter(image => image.startsWith(`${repository}:`) && !image.endsWith(':<none>'));
       for (const image of images) {
+        if (toolchain && !/^mainworks-trial-repo:[0-9a-f]{24}$/.test(image)) continue;
         if (protectedBaseNames.has(image) || inUse.has(image)) continue;
         if (repository === 'mainworks-warm' && protectedImages === undefined && [...protectedDigests].some(digest => image.startsWith(`mainworks-warm:${digest}-`))) continue;
         let id: string | undefined;

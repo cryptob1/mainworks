@@ -1,6 +1,7 @@
 // Concern: GY-5419 — the mainworks-host-shim shell script, byte for byte as hosts install it, and every value it embeds;
 // src/host-shim.ts holds the coordinator's verb and capability checks and re-exports these.
 import { createHash } from 'node:crypto';
+import { layerReceiver } from './merge-writer/layer-stream.js';
 import { trialLauncher } from './merge-writer/trial-container.js';
 import { dockerProbeLine, helperGuards } from './helper-docker.js';
 import { formerTrialAppArmorProfile, trialAppArmorProfile } from './merge-writer/trial-apparmor.js';
@@ -40,7 +41,7 @@ export const noSessionSlotExit = 75;
 /** The line the helper prints when it ends a run holding a borrowed share because the share's own install took it back. */
 export const yieldedShareLine = 'mainworks-host-shim: yielded borrowed share';
 /** GY-3517: the verbs this shim speaks, each with a revision; bump only when a release changes behaviour a trial relies on. */
-export const hostShimVerbs = ['probe:1', 'probe:2', 'probe:3', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'run-e2e:3', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
+export const hostShimVerbs = ['probe:1', 'probe:2', 'probe:3', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'receive-image:5', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'run-e2e:3', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
 
 /** GY-4010: the shares files this release ships (deploy/shares/*.json, which the owner copies to a host), by machine hostname. */
 export const shippedShares: Record<string, object> = {
@@ -196,9 +197,10 @@ SHAPES = {'receive-pack': [NAME, SHA], 'receive-image': [IMAGE], 'prepare-run': 
           'run-shard': [RUN, INDEX], 'run-e2e': [RUN, INDEX], 'run-check': [RUN], 'fetch-records': [RUN, INDEX], 'clean': [RUN], 'run-session': [RUN], 'update-shim': [r'[0-9a-f]{64}'], 'share': [], 'unshare': [], 'share-key': [], 'share-sessions': [r'[0-9]{1,2}']}
 def matches_shape(shape, values):
     return len(values) == len(shape) and all(re.fullmatch(pattern, value) for pattern, value in zip(shape, values))
+layer_receive = verb == 'receive-image' and (matches_shape([IMAGE, 'layers'], args) or matches_shape([IMAGE, 'layers', IMAGE_ID], args))
 check_image_receive = verb == 'receive-image' and (matches_shape([RUN, CHECK_FILE, CHECK_IMAGE, IMAGE_ID], args) or matches_shape([RUN, CHECK_FILE, CHECK_IMAGE, IMAGE_ID, r'check'], args))
 base_image_receive = verb == 'receive-image' and (matches_shape([BASE_IMAGE], args) or matches_shape([BASE_IMAGE, IMAGE_ID], args) or matches_shape([BASE_IMAGE, IMAGE_ID, r'check'], args))
-if shared and verb in ('update-shim', 'share', 'unshare', 'share-key', 'share-sessions') or not check_image_receive and not base_image_receive and (verb not in SHAPES or not matches_shape(SHAPES[verb], args)):
+if shared and verb in ('update-shim', 'share', 'unshare', 'share-key', 'share-sessions') or not layer_receive and not check_image_receive and not base_image_receive and (verb not in SHAPES or not matches_shape(SHAPES[verb], args)):
     refuse()
 mirrors, runs, check_images = os.path.join(home, '.mainworks', 'mirrors'), os.path.join(home, '.mainworks', 'runs'), os.path.join(home, '.mainworks', 'check-images')
 def quiet(*command, **options): return subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) == 0
@@ -309,6 +311,30 @@ def load_compose_config(run_dir, project_name, file_path):
                 problems.append(kind[:-1] + ' ' + name + ' reads from outside the run directory')
     if problems: sys.exit('mainworks-host-shim refuses: ' + file_path + ' ' + '; '.join(problems))
     return base, config
+def prune_owned(target):
+    owned = os.path.join(home, '.mainworks', 'images')
+    if not os.path.isdir(owned): return
+    with contextlib.suppress(FileNotFoundError):
+        # GY-3952, GY-4160: prune an older warm image of this family only when this install alone loaded it, no active run names it, and no run named it for an hour.
+        # Version-one tags have no commit suffix. Never confuse a base
+        # digest with a whole family of distinct dependency locks.
+        family = target.rsplit('-', 1)[0] + '-' if target.count('-') == 3 else target + '-'
+        states = {os.path.realpath(s) for s in [os.path.join(home, '.mainworks'), os.path.join(base_home, '.mainworks')] + glob.glob(os.path.join(base_home, '.mainworks', 'installs', '*', '.mainworks'))}
+        others = [os.path.join(s, 'images') for s in states if s != os.path.realpath(os.path.join(home, '.mainworks'))]
+        active_run_images = {read_or_empty(img_file).strip() for s in states for img_file in glob.glob(os.path.join(s, 'runs', '*', 'image'))}
+        running = subprocess.run(['docker', 'ps', '-a', '--format', '{{.Image}}'], capture_output=True, text=True)
+        if running.returncode: return
+        active_run_images.update(running.stdout.split())
+        for rank, image in enumerate(subprocess.run(['docker', 'images', 'mainworks-warm', '--format', '{{.Repository}}:{{.Tag}}'], capture_output=True, text=True).stdout.split()):
+            marker = image.replace(':', '_')
+            if image == target or image in active_run_images or not re.fullmatch(IMAGE, image) or (not image.startswith(family) and rank < 8) or not os.path.exists(os.path.join(owned, marker)) or any(os.path.exists(os.path.join(store, marker)) for store in others):
+                continue
+            last_use = max(os.path.getmtime(p) for p in [os.path.join(owned, marker)] + [os.path.join(s, 'warm-named', marker) for s in states] if os.path.exists(p))
+            if time.time() - last_use < (3600 if image.startswith(family) else 86400):
+                continue
+            if quiet('docker', 'image', 'rm', image):
+                with contextlib.suppress(FileNotFoundError): os.remove(os.path.join(owned, marker))
+${layerReceiver}
 if verb in ('receive-pack', 'prepare-run'):
     mirror = os.path.join(mirrors, args[0] + '.git')
     # GY-5261: a mirror that is missing or not a valid repository (an empty or half-written directory) is made anew.
@@ -330,7 +356,12 @@ if verb == 'receive-pack':
         subprocess.check_call(['git', '--git-dir=' + mirror, 'update-ref', 'refs/mainworks/last', args[1]])
     quiet('git', '--git-dir=' + mirror, 'gc', '--auto', '-q')
 elif verb == 'receive-image':
-    if check_image_receive:
+    if layer_receive:
+        target = args[0]
+        expected_id = args[2] if len(args) == 3 else None
+        check_only = False
+        record = lambda: name_image(target)
+    elif check_image_receive:
         run_dir = os.path.join(runs, args[0])
         if not os.path.isdir(run_dir): refuse()
         _, config = load_compose_config(run_dir, 'mainworks-check-' + args[0][6:].lower(), args[1])
@@ -350,19 +381,40 @@ elif verb == 'receive-image':
             print('have')
         else: print('need-image')
         sys.exit(0)
-    head, proc = sys.stdin.buffer.read(2), subprocess.Popen(['docker', 'load', '-q'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-    dec = zlib.decompressobj(16 + zlib.MAX_WBITS) if head == b'\\x1f\\x8b' else None
-    try:
-        while head:
-            data = dec.decompress(head) if dec else head
-            if data: proc.stdin.write(data)
-            head = sys.stdin.buffer.read(65536)
-        if dec: proc.stdin.write(dec.flush())
-    except (BrokenPipeError, zlib.error) as err:
-        if isinstance(err, zlib.error): proc.kill(); proc.wait(); sys.exit('mainworks-host-shim: invalid compressed image stream')
-    finally:
-        with contextlib.suppress(OSError): proc.stdin.close()
-    if proc.wait() != 0 or (dec and not dec.eof): sys.exit('mainworks-host-shim: image stream failed to load')
+    if layer_receive:
+        floor = int(float(os.environ.get('MAINWORKS_HOST_FLOOR_GB', ${defaultDiskFloorGb})) * 1e9)
+        if not expected_id:
+            prune_owned(target)
+            print('layers ' + ' '.join(inventory(floor)))
+            sys.exit(0)
+        cached_layers()
+        if shutil.disk_usage(layer_dir).free < floor: sys.exit('worker disk below reserve')
+        with open(os.path.join(layer_dir, 'load.lock'), 'a') as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            before = image_id(target)
+            if shared and before and before != expected_id: refuse()
+            try:
+                with subprocess.Popen(['docker', 'load', '-q'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as proc:
+                    receive_layers(sys.stdin.buffer, proc.stdin, floor)
+                if proc.returncode or image_id(target) != expected_id: raise ValueError('layer transfer failed image verification')
+            except Exception:
+                if before: quiet('docker', 'tag', before, target)
+                elif image_id(target): quiet('docker', 'image', 'rm', target)
+                raise
+    else:
+        head, proc = sys.stdin.buffer.read(2), subprocess.Popen(['docker', 'load', '-q'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS) if head == b'\\x1f\\x8b' else None
+        try:
+            while head:
+                data = dec.decompress(head) if dec else head
+                if data: proc.stdin.write(data)
+                head = sys.stdin.buffer.read(65536)
+            if dec: proc.stdin.write(dec.flush())
+        except (BrokenPipeError, zlib.error) as err:
+            if isinstance(err, zlib.error): proc.kill(); proc.wait(); sys.exit('mainworks-host-shim: invalid compressed image stream')
+        finally:
+            with contextlib.suppress(OSError): proc.stdin.close()
+        if proc.wait() != 0 or (dec and not dec.eof): sys.exit('mainworks-host-shim: image stream failed to load')
     if not has_image(expected_id or target): sys.exit('mainworks-host-shim: the image stream does not hold ' + target)
     if expected_id and image_id(target) != expected_id: subprocess.check_call(['docker', 'tag', expected_id, target], stdout=subprocess.DEVNULL)
     elif not expected_id and shared and before and image_id(target) != before:
@@ -373,18 +425,7 @@ elif verb == 'receive-image':
         owned = os.path.join(home, '.mainworks', 'images')
         os.makedirs(owned, exist_ok=True)
         open(os.path.join(owned, target.replace(':', '_')), 'w').close()
-        # GY-3952, GY-4160: prune an older warm image of this family only when this install alone loaded it, no active run names it, and no run named it for an hour.
-        family = target.rsplit('-', 1)[0] + '-'
-        states = {os.path.realpath(s) for s in [os.path.join(home, '.mainworks'), os.path.join(base_home, '.mainworks')] + glob.glob(os.path.join(base_home, '.mainworks', 'installs', '*', '.mainworks'))}
-        others = [os.path.join(s, 'images') for s in states if s != os.path.realpath(os.path.join(home, '.mainworks'))]
-        active_run_images = {read_or_empty(img_file).strip() for s in states for img_file in glob.glob(os.path.join(s, 'runs', '*', 'image'))}
-        for image in subprocess.run(['docker', 'images', 'mainworks-warm', '--format', '{{.Repository}}:{{.Tag}}'], capture_output=True, text=True).stdout.split():
-            marker = image.replace(':', '_')
-            if image == target or image in active_run_images or not image.startswith(family) or not os.path.exists(os.path.join(owned, marker)) or any(os.path.exists(os.path.join(store, marker)) for store in others):
-                continue
-            if time.time() - max(os.path.getmtime(p) for p in [os.path.join(owned, marker)] + [os.path.join(s, 'warm-named', marker) for s in states] if os.path.exists(p)) < 3600:
-                continue
-            if quiet('docker', 'image', 'rm', image): os.remove(os.path.join(owned, marker))
+        if not layer_receive: prune_owned(target)
 elif verb == 'prepare-run':
     if not has_commit(args[1]):
         last = subprocess.run(['git', '--git-dir=' + mirror, 'rev-parse', '-q', '--verify', 'refs/mainworks/last'], capture_output=True, text=True).stdout.strip()
@@ -394,6 +435,13 @@ elif verb == 'prepare-run':
         print('need-image')
         sys.exit(0)
     name_image(args[2])
+    # Long runs of cache hits otherwise never reach receive-image cleanup.
+    sweep = os.path.join(home, '.mainworks', 'last-image-sweep')
+    if not os.path.exists(sweep) or time.time() - os.path.getmtime(sweep) >= 3600:
+        with contextlib.suppress(OSError):
+            prune_owned(args[2])
+            if os.path.isdir(layer_dir): inventory(int(float(os.environ.get('MAINWORKS_HOST_FLOOR_GB', ${defaultDiskFloorGb})) * 1e9), sweep=True)
+            open(sweep, 'w').close()
     os.makedirs(runs, exist_ok=True)
     # Run directories a killed trial left behind over a day ago go first.
     for name in os.listdir(runs):

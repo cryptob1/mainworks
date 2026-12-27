@@ -8,7 +8,7 @@ import { defaultChildRun } from '../child-runner.js';
 import { runMergeTrial, type MergeTrialInput } from '../merge-writer/executor.js';
 import { neverRan, type TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { readShardHosts, type HostReading } from '../merge-writer/remote-shards.js';
-import { repositoryTrialImageTag, trialDockerfile } from '../merge-writer/repository-trial-image.js';
+import { knownToolchain, repositoryTrialImageTag, trialDockerfile } from '../merge-writer/repository-trial-image.js';
 import { trialImage } from '../merge-writer/trial-container.js';
 import { gateTrialKey } from '../merge-writer/trial-load.js';
 import { maskSecrets } from '../redaction.js';
@@ -68,10 +68,10 @@ function candidateRemote(hosts: readonly string[]): NonNullable<MergeTrialInput[
   };
 }
 
-// Trial image tags include the checkout path. This checkout is unique to one invocation.
+// Only disposable checkout tags are removed at the end of a trial.
 async function installedTrial(input: MergeTrialInput) {
   const file = await defaultChildRun('git', ['show', input.mergeSha + ':' + trialDockerfile], { cwd: input.root }).catch(() => null);
-  const tag = file === null ? null : repositoryTrialImageTag(input.root, trialImage(), file);
+  const tag = file === null || knownToolchain(file) ? null : repositoryTrialImageTag(input.root, trialImage(), file);
   try {
     return await runMergeTrial(input);
   } finally {

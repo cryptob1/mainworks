@@ -22,6 +22,7 @@ import { localEnvironment } from '../app-environments.js';
 import { featureMapCaseId } from '../app-feature-check.js';
 import { machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
 import { isMissingSignersUpdateError } from '../model/loop-presence.js';
+import { warmTransfer } from './layer-stream.js';
 import { sendImagePipe, sendInTurn } from './image-send.js';
 import { shardSshSession, type ShardSshSession } from './shard-ssh.js';
 import { catalogImage, errorTail, imageId, localRunner, remainingMs, sendWarmCommitToHosts, shardHosts, sshPipe, warmBase, warmDirectory, warmInUseDirectory, type LocalRun, type ReadHosts } from './remote-shard-images.js';
@@ -133,7 +134,7 @@ export async function readShardHosts(targets: readonly string[], run: ChildRun, 
       const oldVerbs = verbs && [supportsWarmImageV2, supportsCheckImages, supportsRunShardNonce, supportsNetworkedE2e, supportsHeatLimit].some(supports => !supports(verbs));
       return { name, cores: probe.cores ?? cores, busy: probe.load ?? 0, steal: probe.stat?.total ? probe.stat.steal / probe.stat.total : 0, celsius: probe.celsius, limit: override ?? probe.limit, away: false,
         ...(probe.sensor ? { sensor: probe.sensor } : {}), ...(override !== undefined ? { hotCelsiusOverride: override } : {}), ...(target && probe.compose ? { compose: true } : {}),
-        ...(target && probe.sandbox ? { sandbox: true } : {}), ...(oldVerbs ? { verbs } : {}), ...(target && probe.shim ? { shim: probe.shim } : {}), ...(target && probe.share ? { share: probe.share } : {}) };
+        ...(target && probe.sandbox ? { sandbox: true } : {}), ...(oldVerbs || verbs?.includes('receive-image:5') ? { verbs } : {}), ...(target && probe.shim ? { shim: probe.shim } : {}), ...(target && probe.share ? { share: probe.share } : {}) };
     }));
   } finally { if (!transport) await ssh.close(); }
 }
@@ -232,7 +233,10 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
         if (answer.startsWith('need-pack ')) {
           const last = answer.slice('need-pack '.length), known = /^[0-9a-f]+$/.test(last) && await local('git', ['-C', input.root, 'cat-file', '-e', `${last}^{commit}`]).then(() => true, () => false);
           await shim(target, `receive-pack ${repo} ${input.sha}`, `printf '%s\\n' ${[input.sha, ...(known ? [`^${last}`] : [])].join(' ')} | git -C ${shellQuote(input.root)} pack-objects --revs --stdout -q`);
-        } else if (answer === 'need-image') await sendImage(target, image, image);
+        } else if (answer === 'need-image') {
+          const plan = await warmTransfer(image, verbsOf(target), command => shim(target, command), () => imageId(local, image));
+          await shim(target, plan.verb, plan.source);
+        }
         else throw new HostDroppedError(target, `prepare-run answered ${answer.slice(0, 200)}`);
       }
       throw new HostDroppedError(target, 'not ready after the commit and image were sent');

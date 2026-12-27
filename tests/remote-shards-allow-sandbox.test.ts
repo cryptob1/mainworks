@@ -53,6 +53,9 @@ test('e2e:remote-shards-allow-sandbox — a trial with one ready compute host ru
   const file = 'tests/trial-runtime.test.ts';
   const loader = import.meta.resolve('tsx');
   const answers = join(hosts.root, 'trial-runtime-answers.jsonl');
+  // The nested trial checks free space on writable mounts. Use the test filesystem
+  // instead of the stand-in container's small /tmp tmpfs.
+  const scratch = await temporaryDirectory('nested-trial');
   // The runner runs each listed file with Node's test runner and records where it ran and whether it passed.
   const runner = `import { readFileSync, appendFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -60,7 +63,7 @@ const at = name => process.argv[process.argv.indexOf(name) + 1];
 const remote = process.cwd().includes('/.mainworks/runs/');
 let failed = 0;
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
-  const ran = spawnSync(process.execPath, ['--import', ${JSON.stringify(loader)}, '--test', file], { encoding: 'utf8' });
+  const ran = spawnSync(process.execPath, ['--import', ${JSON.stringify(loader)}, '--test', file], { encoding: 'utf8', env: { ...process.env, TMPDIR: ${JSON.stringify(scratch)} } });
   const passed = ran.status === 0; failed += passed ? 0 : 1;
   console.log(ran.stdout + ran.stderr);
   console.log((passed ? 'ok ' : 'not ok ') + file + (remote ? ' on the host' : ' here'));

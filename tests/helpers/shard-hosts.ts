@@ -193,10 +193,17 @@ elif command == 'tag':
     save()
 elif command == 'save':
     log('save')
-    print(json.dumps({'name': args[-1], 'id': s['images'][args[-1]], 'warm': s['warm'].get(args[-1]), 'deps': s['deps'].get(args[-1])}))
+    import io, tarfile
+    payload = json.dumps({'name': args[-1], 'id': s['images'][args[-1]], 'warm': s['warm'].get(args[-1]), 'deps': s['deps'].get(args[-1])}).encode()
+    with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as archive:
+        member = tarfile.TarInfo('manifest.json')
+        member.size = len(payload)
+        archive.addfile(member, io.BytesIO(payload))
 elif command == 'load':
     log('load')
-    data = json.loads(sys.stdin.read())
+    import tarfile
+    with tarfile.open(fileobj=sys.stdin.buffer, mode='r|') as archive:
+        data = json.load(archive.extractfile(next(iter(archive))))
     s['images'][data['name']] = data['id']
     if data['id'] not in s['image_ids']:
         s['image_ids'].append(data['id'])

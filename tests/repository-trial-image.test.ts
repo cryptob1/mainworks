@@ -241,15 +241,16 @@ test('e2e:repository-trial-image — a fixture with mainworks.trial.Dockerfile p
 // repository's check only passes inside it. Run by hand post-deploy with MAINWORKS_TRIAL_IMAGE_E2E=1.
 test('live:repository-trial-image — a real trial builds the image and runs the repository\'s check in it, cleaning the image up after', {
   timeout: 900_000, skip: process.env.MAINWORKS_TRIAL_IMAGE_E2E === '1' ? false : 'needs Docker: MAINWORKS_TRIAL_IMAGE_E2E=1 on a Docker host',
-}, async () => {
+}, async t => {
   assert.equal(nested, false, 'runs on a Docker host');
   const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy(), 'README.md': 'base\n' });
+  t.after(() => {
+    const tag = repositoryTrialImageTag(fixture.root, trialImage(), baseDockerfile);
+    try { execFileSync('docker', ['image', 'rm', tag], { stdio: 'ignore' }); } catch { /* already gone */ }
+  });
   const trial = await runTrial({ root: fixture.root, base: fixture.base, mergeSha: head(fixture.root, 'a head', root => writeFileSync(join(root, 'README.md'), 'changed\n')),
     baseTip: fixture.tip, changedFiles: ['README.md'], timeoutMs: 600_000, key: 'GY-3275-LIVE', retries: 0, environment: { PATH: process.env.PATH! } });
   assert.deepEqual(trial.tests, { passed: 1, failed: [], files: 1 }, trial.logTail);
-  for (const tag of [repositoryTrialImageTag(fixture.root, trialImage(), baseDockerfile)]) {
-    try { execFileSync('docker', ['image', 'rm', tag], { stdio: 'ignore' }); } catch { /* already gone */ }
-  }
 });
 
 // GY-3420: docker reads --file against its working directory, not the context, so a relative name

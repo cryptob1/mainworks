@@ -1,7 +1,7 @@
 // Concern: GY-5382 — the warm test images a trial's shards start from: built and self-checked here, tagged by base image,
 // lockfile and commit, pruned to the newest of each family, and sent to every ready host (src/merge-writer/remote-shards.ts runs the shards).
 import { createHash, randomUUID } from 'node:crypto';
-import { readdir, rm } from 'node:fs/promises';
+import { readFile, readdir, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,7 @@ import { supportsWarmImageV2 } from '../host-shim.js';
 import { readHosts } from '../hosts.js';
 import type { HostReading } from '../shard-placement.js';
 import { harnessModules, trialImage } from './trial-container.js';
+import { warmTransfer } from './layer-stream.js';
 import { sendImagePipe, sendInTurn } from './image-send.js';
 import { shardSshSession, type ShardSshSession } from './shard-ssh.js';
 
@@ -55,8 +56,8 @@ async function runBuildContainer(local: LocalRun, prefix: string, baseImage: str
 
 async function commitCheckedWarmImage(local: LocalRun, name: string, tag: string, changes: string[] = []) {
   const candidate = `mainworks-warm-check:${randomUUID().slice(0, 12)}`;
-  await commitWarmContainer(local, [...changes, name, candidate]);
   try {
+    await commitWarmContainer(local, [...changes, name, candidate]);
     for (const check of warmDatabaseChecks) await local('docker', ['run', '--rm', '--name', `${name}-check`, ...warmBuildDockerFlags().split(' '), '--entrypoint', '/bin/sh', candidate, '-c', check.script])
       .catch(error => { throw new Error(`the new warm image failed \`${check.command}\`, so it was not used: ${errorTail(error)}`); });
     await local('docker', ['tag', candidate, tag]);
@@ -77,8 +78,9 @@ export async function warmImagesInUse(directory = warmInUseDirectory()): Promise
 }
 
 async function pruneWarmImageFamily(tag: string, local: LocalRun) {
+  if (!warmTagCommit(tag)) return; // A v1 tag has no commit family to prune.
   const family = tag.slice(0, tag.lastIndexOf('-') + 1), inUse = await warmImagesInUse();
-  for (const image of (await listWarmImages(local)).filter(image => image.startsWith(family) && image !== tag).slice(1)) if (!inUse.has(image)) await local('docker', ['image', 'rm', image]).catch(() => {});
+  for (const image of (await listWarmImages(local)).filter(image => image.startsWith(family) && warmTagCommit(image) && image !== tag).slice(1)) if (!inUse.has(image)) await local('docker', ['image', 'rm', image]).catch(() => {});
 }
 
 /** GY-3932: recreate embedded-postgres native symlinks skipped by `npm ci --ignore-scripts`. */
@@ -113,8 +115,8 @@ export async function ensureWarmImage(input: { root: string; commit: string; ima
         `rm -rf ${warmDirectory}/build`,
       ].join(' && ');
     const changes = (input.v1 ? [`MAINWORKS_DEPS_DIR=${warmDepsDirectory}`] : [`MAINWORKS_WARM_DIR=${warmDirectory}`, `MAINWORKS_DEPS_DIR=${warmDepsDirectory}`, `NODE_COMPILE_CACHE=${warmCompileCacheDirectory}`]).flatMap(env => ['--change', `ENV ${env}`]);
-    if (lock === null && !hasBuiltEntry) await local('docker', ['tag', input.image, tag]);
-    else await runBuildContainer(local, 'mainworks-warm', input.image, archive, script, name => commitCheckedWarmImage(local, name, tag, changes));
+    if (lock === null && !hasBuiltEntry) await local('docker', ['tag', digest, tag]);
+    else await runBuildContainer(local, 'mainworks-warm', digest, archive, script, name => commitCheckedWarmImage(local, name, tag, changes));
     if (!input.v1) await pruneWarmImageFamily(tag, local);
     return { tag, built: true };
   }, { holder: 'a warm test image build' });
@@ -133,9 +135,12 @@ async function selectWarmImage(input: WarmInput): Promise<string> {
   const existing = (await listWarmImages(local)).filter(tag => tag.startsWith(`${prefix}-`));
   for (const tag of existing) {
     const commit = warmTagCommit(tag);
-    if (commit && await local('git', ['-C', input.root, 'merge-base', '--is-ancestor', commit, input.baseTip ?? input.sha]).then(() => true, () => false)) return tag;
+    if (!commit) continue;
+    // A branch can be named after a short object ID. Resolve only unambiguous objects.
+    const full = await local('git', ['-C', input.root, 'rev-parse', `--disambiguate=${commit}`]);
+    if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(full) && await local('git', ['-C', input.root, 'merge-base', '--is-ancestor', full, input.baseTip ?? input.sha]).then(() => true, () => false)) return tag;
   }
-  if (existing.length) return existing[0]!;
+
   const commit = input.baseTip && (await lockfileHash(local, input.root, input.baseTip)).lock === lock ? input.baseTip : input.sha;
   return (await ensureWarmImage({ root: input.root, commit, image: input.image, run: input.run, deadline: input.deadline })).tag;
 }
@@ -152,7 +157,11 @@ export async function sendWarmCommitToHosts(input: { root: string; commit: strin
     await Promise.all(readings.filter(reading => !reading.away).map(async ({ name, verbs }) => {
       try {
         const tag = supportsWarmImageV2(verbs) ? built.tag : await (v1Tag ??= warmBase({ root: input.root, sha: input.commit, image, run: input.run, deadline }, 'v1'));
-        await transport.session(name, words => sendInTurn(name, () => sendImagePipe(input.run, s => sshPipe(s, words, `receive-image ${tag}`), `docker save ${shellQuote(tag)}`, remainingMs(deadline)))); pushed.push(name);
+        await transport.session(name, words => sendInTurn(name, async () => {
+          const local = localRunner(input.run, deadline);
+          const plan = await warmTransfer(tag, verbs, command => local('ssh', [...words, command]), () => imageId(local, tag));
+          return sendImagePipe(input.run, s => sshPipe(s, words, plan.verb), plan.source, remainingMs(deadline));
+        })); pushed.push(name);
       } catch (error) { failed.push({ host: name, reason: (error instanceof Error ? error.message : String(error)).slice(-300) }); }
     }));
   } finally { await transport.close(); }
@@ -160,9 +169,22 @@ export async function sendWarmCommitToHosts(input: { root: string; commit: strin
 }
 export const warmInUseDirectory = (home = homedir()) => join(home, '.mainworks', 'warm-in-use');
 
+// The installed producer is an archive. Its verified manifest binds the
+// harness and its dependencies even when the temporary checkout moves.
+export async function catalogRelease(source: string, local: LocalRun) {
+  const revision = await readFile(join(source, 'REVISION'), 'utf8').catch(() => '');
+  if (revision) {
+    const worker = JSON.parse(await readFile(join(source, '..', 'worker.json'), 'utf8'));
+    if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision.trim()) || worker.revision !== revision.trim() || !/^[a-f0-9]{64}$/.test(worker.digest) || !/^[a-f0-9]{64}$/.test(worker.manifest_sha256))
+      throw new Error('Installed catalog identity does not match the worker release');
+    return [worker.revision, worker.digest, worker.manifest_sha256].join(':');
+  }
+  return local('git', ['-C', source, 'rev-parse', 'HEAD']);
+}
+
 export async function catalogImage(input: { root: string; commit: string; baseTip?: string; image: string; run: ChildRun; deadline: number; version: 'v1' | 'v2' }): Promise<string> {
   const local = localRunner(input.run, input.deadline), warm = await warmBase({ ...input, sha: input.commit }, input.version, Boolean(input.baseTip));
-  const source = fileURLToPath(new URL('../..', import.meta.url)), release = await local('git', ['-C', source, 'rev-parse', 'HEAD']).catch(() => randomUUID());
+  const source = fileURLToPath(new URL('../..', import.meta.url)), release = await catalogRelease(source, local);
   const key = createHash('sha256').update(`${await imageId(local, input.image)}\n${release}`).digest('hex'), { hash } = await lockfileHash(local, input.root, input.commit);
   const tag = warmImageTag(key, hash, input.version === 'v1' ? undefined : warmTagCommit(warm) ?? input.commit);
   return withHostLock(imageLock, async () => {

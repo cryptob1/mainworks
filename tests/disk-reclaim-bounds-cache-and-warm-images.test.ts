@@ -170,8 +170,14 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
   await docker('commit', '--size', String(large), warmImageTag(digest, 'none', 'e'.repeat(40)));
   repo.git('commit', '--allow-empty', '-m', 'next base'); repo.git('push', 'origin', 'main');
   await writeGateRecord(gateRecordPath(repo.root), bootstrapGate(configRepository, repo.git('rev-parse', 'HEAD')));
+  const tool = 'mainworks-trial-repo:' + 'a'.repeat(24);
+  await docker('commit', '--size', '1', tool);
+  await docker('commit', '--size', '1', 'mainworks-trial-repo:release');
   await pass(true);
   s = await inventory();
+  assert.ok(s.calls.some(a => a[1] === 'mainworks-trial-repo' && a.includes('label=org.mainworks.cache=go-toolchain-v1')));
+  assert.equal(s.images[tool], undefined);
+  assert.ok(s.images['mainworks-trial-repo:release']);
   assert.ok(Object.values(s.images).reduce((n, i) => n + i.size, 0) <= capacity * .02, 'warm images finish below the fixed disk share');
   assert.ok(s.cache.reduce((n, i) => n + i.size, 0) <= capacity * .02, 'build cache finishes below the fixed disk share');
   assert.equal(s.images[refused], undefined, 'a failed deletion is retried');

@@ -14,7 +14,7 @@ export { cpuSysfs, hostProbeScript, hostShimDigest, hostShimScript, hostShimScri
 export const trialVerbs = hostShimVerbs.filter(verb => !/^(?:run-session|update-shim|shares?|run-e2e):/.test(verb));
 /** GY-3804: older verb revisions the coordinator still speaks beside the current one in `hostShimVerbs`. */
 const olderTrialVerbs: Readonly<Record<string, readonly string[]>> = {
-  'probe:3': ['probe:2', 'probe:1'], 'probe:2': ['probe:1'], 'prepare-run:2': ['prepare-run:1'], 'receive-image:3': ['receive-image:2', 'receive-image:1'], 'receive-image:4': ['receive-image:3', 'receive-image:2', 'receive-image:1'],
+  'probe:3': ['probe:2', 'probe:1'], 'probe:2': ['probe:1'], 'prepare-run:2': ['prepare-run:1'], 'receive-image:3': ['receive-image:2', 'receive-image:1'], 'receive-image:5': ['receive-image:4', 'receive-image:3', 'receive-image:2', 'receive-image:1'], 'receive-image:4': ['receive-image:3', 'receive-image:2', 'receive-image:1'],
   'run-shard:3': ['run-shard:2'], 'run-shard:4': ['run-shard:3', 'run-shard:2'], 'run-shard:5': ['run-shard:4', 'run-shard:3', 'run-shard:2'], 'run-shard:6': ['run-shard:5', 'run-shard:4', 'run-shard:3', 'run-shard:2'],
 };
 type ShimProbe = { shim: string | null; verbs: string[] | null };
