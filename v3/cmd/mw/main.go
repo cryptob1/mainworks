@@ -179,6 +179,20 @@ func run(args []string) error {
 			return errors.New("replacement must already be on main")
 		}
 		return s.Supersede(ctx, id, epoch, args[3], args[4], args[5])
+	case "retire-feedback":
+		// Paused operator retirement of an obsolete Doctor feedback item held
+		// in candidate validation after its source verified live. It archives
+		// the submission only. See docs/recovery.md.
+		r, err := retireFeedbackArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		descends := func(ctx context.Context, older, newer string) (bool, error) { return gitops.Ancestor(ctx, p.Repo, older, newer) }
+		if err = s.RetireObsoleteFeedback(ctx, r, p.Base, descends); err != nil {
+			return err
+		}
+		fmt.Printf("Work %d is archived as obsolete feedback for source work %d. Its hold and history stay recorded. Run mw resume when ready.\n", r.Feedback, r.Source)
+		return nil
 	case "recover-deploy":
 		// Paused operator recovery of a deployment refused before a later
 		// merged repair could ship. See docs/recovery.md.

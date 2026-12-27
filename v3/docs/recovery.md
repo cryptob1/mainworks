@@ -82,3 +82,28 @@ set -a; . /srv/example/coordinator.env; set +a
 ```
 
 Before running the command, confirm independently with the production observe adapter that the environment still serves `PRIOR_LIVE`. A refusal names the condition that failed and leaves the ledger unchanged: fix that condition, refresh the IDs with `mw attention` and `mw state`, then run it again. Install the repaired engine through the normal [upgrade](upgrade.md) once it is live. `TestRecoverDeployFoldsWaitingMerges`, `TestRecoverDeploySharedBatchTip` and `TestRecoverDeployRefusesWithoutChange` rehearse this on disposable PostgreSQL and Git: several waiting merges, a repair tip merged in a shared batch, the combined check, deployment and Live checks, drift, an unknown outcome, an active assignment, holds, partial groups, broken ancestry, a failed Git read rolled back without change and a failed Live check rolled back through the repair path.
+
+## Retire obsolete Doctor feedback held in candidate QA
+
+The Factory Doctor commissions at most one Builder feedback brief per failing source work, recorded under the ledger goal `Doctor feedback for work N failure X`. Sometimes the source work fixes the rejection on its own: it passes code review, verifies live and its revision is on main, while the feedback item still waits in candidate validation on a QA attention hold that nothing will resolve. `mw supersede` refuses holds and validation, and `mw qa-retry` would rerun the obsolete submission. `mw retire-feedback` is the supported, paused procedure: it archives the obsolete submission only. It never merges, approves or credits it, never clears a gate and never infers the source from a title or criteria. Nothing closes automatically.
+
+It records the retirement in one transaction under the dispatch lock, or changes nothing. It refuses unless all of these hold:
+
+- The project is paused, no work item has a lease or an interrupted assignment, and no unfinished item depends on the feedback item, waits behind it in the queue or links it as a hold repair.
+- The feedback item has exactly the given ID, epoch and head, sits unowned in `validation` with a QA attention hold, has no undecided investigation and no linked hold repair, and belongs to no group, rollback, recheck or publication.
+- The one ledger goal that lists it, and only it, is a Doctor feedback goal naming exactly the given source work. A hold without that durable link is an ordinary QA hold: resolve it with `mw qa-retry`.
+- The source work is cleanly live: no attention, no unfinished failed release and no owner. After its latest failure or conflict it passed code review, and a Validator Live check then passed on its current revision after the feedback item was commissioned.
+- The given main revision is current main (no drift) and the source's Live revision is its ancestor. An unreadable main or unknown ancestry refuses.
+
+On success the feedback item moves to `archived` at the next epoch with its head, candidate, attention text, hold markers and every event unchanged, plus one `retired-obsolete` Operator event with the note. The earlier reason stays in the archived reason. The Doctor never reissues the brief, because its goal still lists the archived item. The source work and every other item are untouched.
+
+```sh
+mw pause
+mw state                         # wait until nothing is assigned
+mw attention                     # the held feedback item: ID, epoch and head
+tip=$(git -C /srv/example/repo.git rev-parse refs/heads/main)
+mw retire-feedback FEEDBACK_ID EPOCH HEAD SOURCE_ID "$tip" 'Source #6210 fixed the rejection itself and verified live'
+mw resume
+```
+
+Confirm independently that the source work's Live check covers what the feedback asked for before running the command. With an installed engine that predates this command, build the CLI from main as in the bootstrap above. A refusal names the failed condition and leaves the ledger unchanged. `TestRetireObsoleteFeedback`, `TestRetireObsoleteFeedbackRefusesWithoutChange` and `TestRetireFeedbackArgs` rehearse this on disposable PostgreSQL and Git: the archived evidence, a repeated retirement, pause and drain, dependents, owned, unheld and ordinary holds, investigations, pending repairs, publications, missing, foreign and shared links, unrelated, failing, unreviewed and not yet live sources, drift, stale inputs, a source off main and an unknown ancestry.
