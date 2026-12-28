@@ -9,12 +9,13 @@ normal waits.
 
 `mw loop` and `mw drain` start one doctor loop beside the workers, independent
 of `LeadQA` and `LeadFollowUp`, at most once a minute. It flags
-`recurring-failure` (the latest failing event of the work repeated, the work
+`recurring-failure` (the work has multiple failures or retries, the work
 parked, or an operational infrastructure fault; the actor comes from that
 event, the stage and host from the assignment that preceded it and the
 event's own role line, never from quoted prose, and a later legitimate
 rejection stays authoritative even when it quotes an older infrastructure
-fault), `qa-block` (keyed by the reported block after
+fault). Counts alone do not establish that the same cause repeated. It also flags
+`qa-block` (keyed by the reported block after
 `Interactive QA · blocked · `), `expired-assignment`, `stalled-assignment`
 (30 minutes), `agent-unavailable` (15 minutes) and `queue-stalled`
 (dispatchable work unmoved for 30 minutes while a configured worker is free,

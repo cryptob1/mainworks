@@ -54,6 +54,9 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 	p.Workers = *workers
 	var wg sync.WaitGroup
 	errorsCh := make(chan error, *workers)
+	// One backoff is shared by every worker of this loop process, so an
+	// unavailable planner is not retried by the next idle worker.
+	var backoff goalBackoff
 	// One refresher per loop process, independent of workers, so idle time
 	// and long builds keep the shared registry current. Drain is unchanged.
 	if args[0] == "loop" {
@@ -62,6 +65,13 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 			defer wg.Done()
 			refreshAccounts(stop, p, time.Minute)
 		}()
+	}
+	// The approved goals list is operator-owned input for loops. A bad path
+	// is configuration, refuse it before any loop starts.
+	if args[0] == "loop" {
+		if _, err := approvedGoalsPath(p); err != nil {
+			return err
+		}
 	}
 	// Feature discovery runs only when the map enables it. It asks the Lead at
 	// most once per approved main revision and never publishes proposals.
@@ -120,7 +130,7 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := worker(ctx, stop, s, p, waitForPeers, args[0] == "drain" && i == 0 && p.LeadFollowUp != ""); err != nil {
+			if err := worker(ctx, stop, s, p, waitForPeers, args[0] == "drain" && i == 0 && p.LeadFollowUp != "", args[0] == "loop" && i == 0, &backoff); err != nil {
 				errorsCh <- err
 				cancel()
 			}
@@ -187,9 +197,10 @@ func scanConflicts(stop context.Context, p runner.Project, s *ledger.Store, ever
 	}
 }
 
-func worker(ctx, stop context.Context, s *ledger.Store, p runner.Project, waitForPeers func(), supervise bool) error {
+func worker(ctx, stop context.Context, s *ledger.Store, p runner.Project, waitForPeers func(), supervise, commission bool, backoff *goalBackoff) error {
 	var nextReview time.Time
 	var skipped []int64
+	var lastReason string
 	for stop.Err() == nil {
 		if supervise && time.Now().After(nextReview) {
 			if err := p.Supervise(stop, s); err != nil && stop.Err() == nil {
@@ -215,6 +226,25 @@ func worker(ctx, stop context.Context, s *ledger.Store, p runner.Project, waitFo
 		if id != 0 {
 			skipped = append(skipped, id)
 			continue
+		}
+		// Only the first worker of an unbounded loop commissions approved
+		// goals. Drain stays finite: it exits once the queue is empty and
+		// never plans new work.
+		if commission {
+			event, reason, err := commissionApproved(ctx, s, p, backoff)
+			if err != nil {
+				return err
+			}
+			if event != "" {
+				fmt.Fprintln(os.Stderr, "Factory: "+event)
+				continue // planGoalIDs created work, dispatch it now
+			}
+			if reason != lastReason {
+				if reason != "" {
+					fmt.Fprintln(os.Stderr, "Factory idle: "+reason)
+				}
+				lastReason = reason
+			}
 		}
 		wait := 5 * time.Second
 		if waitForPeers != nil {

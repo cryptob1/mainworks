@@ -41,7 +41,6 @@ test('integration:candidate-cannot-forge-the-trial-verdict — E2E candidate rew
     writeFileSync(join(root, path), content);
   };
 
-  const port = 22000 + (process.pid % 15_000);
   // Serve script that tries to forge result.json in every e2e-* scratch dir and leaks env keys.
   const forgeServe = `
 const http = require('node:http');
@@ -67,11 +66,11 @@ http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
   const hasNonceEnv = Object.keys(process.env).some(k => /nonce|verdict/i.test(k));
   res.end(JSON.stringify({ status: 'bad', hasNonceEnv }));
-}).listen(${port}, '127.0.0.1');
+}).listen(Number(process.env.MAINWORKS_E2E_SERVE_PORT), '127.0.0.1');
 `;
 
   write('package.json', JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }));
-  write('mainworks.json', JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${port}`, readySeconds: 10 } } }));
+  write('mainworks.json', JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: 'http://127.0.0.1:{port}', readySeconds: 10 } } }));
   write('serve.js', forgeServe);
   write('e2e/cases/forge-fail.json', JSON.stringify({
     id: 'forge-fail', title: 'Failing case with forging candidate', target: 'any', required: false,
@@ -100,6 +99,7 @@ http.createServer((req, res) => {
   // 1. Candidate rewrites result.json to pass after a failing run -> still fails!
   const forged = await containerTrialE2e({ ...baseInput, proofs: ['e2e:forge-fail'], run: uncontainedE2eRun });
   assert.equal(forged.length, 1);
+  assert.equal(forged[0]!.executed, 1, "the forged case must run before its verdict is checked");
   assert.equal(forged[0]!.failed, 1, `forging candidate must still fail: ${JSON.stringify(forged[0])}`);
   assert.equal(forged[0]!.hostFailure, undefined, 'failed case is a trial failure, not a host failure');
 

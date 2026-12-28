@@ -34,12 +34,12 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
 // Only the outer gate can opt in. Nested suites retain their own reporting.
 const failFast = process.env.MAINWORKS_GATE_FAIL_FAST === '1';
 delete process.env.MAINWORKS_GATE_FAIL_FAST;
-let firstFailure;
+const failures = [];
 let next = 0;
 await Promise.all(Array.from({ length: Math.min(breadth, files.length) }, async () => {
-  while (!firstFailure && next < files.length) {
+  while (!failures.length && next < files.length) {
     await gate();
-    if (firstFailure || next >= files.length) break;
+    if (failures.length || next >= files.length) break;
     const file = files[next++], built = compiled[resolve(file)], started = Date.now();
     // GY-4773: start and end lines let a trial that hits its deadline name the files still running.
     console.log(`${fileStarted}${file}`);
@@ -65,13 +65,18 @@ await Promise.all(Array.from({ length: Math.min(breadth, files.length) }, async 
     console.log(`${fileEnded}${file}`);
     if (!passed) {
       process.exitCode = 1;
-      if (failFast) firstFailure ??= file;
+      if (failFast) failures.push({ file, timedOut });
       console.log(`not ok - ${file}\n  test at ${file}:1:1\n  ${timedOut ? `test file timed out after ${timeoutMs}ms` : 'test file failed'}`);
     }
     if (durations) appendFileSync(durations, JSON.stringify({ file, durationMs: Date.now() - started, passed }) + '\n');
   }
 }));
 
-if (firstFailure && next < files.length) {
-  console.log(`mainworks: ${firstFailure} failed. ${files.length - next} files did not start. Re-run the full selection after repair.`);
+// Gate reports retain the tail. Keep the trigger and any failures while draining together.
+for (const [index, { file, timedOut }] of failures.entries()) {
+  console.log(`mainworks: ${index === 0 ? 'first failure' : 'concurrent failure'}: ${file} ${timedOut ? `timed out after ${timeoutMs}ms` : 'failed'}.`);
+}
+if (failures.length && next < files.length) {
+  const skipped = files.length - next;
+  console.log(`mainworks: ${skipped} file${skipped === 1 ? '' : 's'} did not start. Re-run the full selection after repair.`);
 }

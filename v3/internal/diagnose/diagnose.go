@@ -78,13 +78,17 @@ var (
 	conflict = regexp.MustCompile(`(?i)\bmerge conflict\b|\bconflicts with (?:current )?main\b|\bmain conflicts with\b|\bCONFLICT \([^)]+\):`)
 	location = regexp.MustCompile(`[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.` + extension + `:\d+(?::\d+)?`)
 
-	failMarks = []*regexp.Regexp{
+	// The bounded runner repeats file outcomes in the retained tail, which
+	// can survive even when the individual failure lines are clipped.
+	fileOutcome = regexp.MustCompile(`(?m)^mainworks: (?:first|concurrent) failure: (.+?) (?:failed|timed out after [0-9]+ms)\.\r?$`)
+	failMarks   = []*regexp.Regexp{
+		fileOutcome,
 		regexp.MustCompile(`(?m)^[ \t]*--- FAIL: (\S+)`),
 		regexp.MustCompile(`(?m)^FAILED (\S+)`),
 		regexp.MustCompile(`(?m)^[ \t]*[✘×][ \t]+\d+[ \t]+(.+?)[ \t]*(?:\(\d[\d.]*m?s\))?[ \t]*$`),
 		regexp.MustCompile(`(?m)^[ \t]*● (.+?)[ \t]*$`),
-		// node --test: TAP "not ok 3 - file" and the spec reporter's "✖ file".
-		regexp.MustCompile(`(?m)^[ \t]*not ok \d+ - (.+?)(?:[ \t]+#[ \t].*)?[ \t]*$`),
+		// TAP numbers tests. The file runner prints "not ok - file" without a number.
+		regexp.MustCompile(`(?m)^[ \t]*not ok(?: \d+)? - (.+?)(?:[ \t]+#[ \t].*)?[ \t]*$`),
 		regexp.MustCompile(`(?m)^[ \t]*✖[ \t]+(.+?)[ \t]*(?:\(\d[\d.]*m?s\))?[ \t]*$`),
 	}
 	expectLine  = regexp.MustCompile(`(?im)^[ \t]*(?:expected|want)(?: \w+)?:[ \t]*(\S.*?)[ \t]*$`)
@@ -111,6 +115,8 @@ func Parse(actor, detail string) Failure {
 	// skipped tests logged is noise, however alarming it reads.
 	evidence := failingEvidence(detail)
 	latest := -1
+	latestFileOutcome := false
+	fileTimedOut := false
 	names := map[string]bool{}
 	for _, re := range failMarks {
 		for _, m := range re.FindAllStringSubmatchIndex(evidence, -1) {
@@ -121,8 +127,12 @@ func Parse(actor, detail string) Failure {
 			if len(names) < 500 {
 				names[name] = true
 			}
-			if m[2] > latest {
+			// A later generic failure must not inherit another file's timeout.
+			timedOut := re == fileOutcome && strings.HasPrefix(evidence[m[3]:], " timed out after ")
+			if timedOut || (!fileTimedOut && m[2] > latest) {
+				fileTimedOut = timedOut
 				latest, f.Test = m[2], clean(name)
+				latestFileOutcome = re == fileOutcome
 			}
 		}
 	}
@@ -131,7 +141,16 @@ func Parse(actor, detail string) Failure {
 	if latest >= 0 {
 		region = evidence[latest:]
 	}
-	if f.Location = location.FindString(region); f.Location == "" {
+	// A file outcome carries no line number. Only use a location from
+	// that file's own marker, never an arbitrary earlier log line.
+	if latestFileOutcome {
+		for _, loc := range location.FindAllString(evidence, -1) {
+			if strings.HasPrefix(loc, f.Test+":") {
+				f.Location = loc
+				break
+			}
+		}
+	} else if f.Location = location.FindString(region); f.Location == "" {
 		f.Location = location.FindString(evidence)
 	}
 	f.Location = clean(f.Location)
@@ -180,7 +199,7 @@ var (
 	goResult  = regexp.MustCompile(`^([ \t]*)--- (PASS|SKIP|FAIL): (\S+)`)
 	goPackage = regexp.MustCompile(`^(?:ok|FAIL|PASS|\?)(?:[ \t]|$)`)
 	tapStart  = regexp.MustCompile(`^([ \t]*)# Subtest: `)
-	tapResult = regexp.MustCompile(`^([ \t]*)(not ok|ok) \d+(?: - (.*?))?[ \t]*$`)
+	tapResult = regexp.MustCompile(`^([ \t]*)(not ok|ok)(?: \d+|(?: \d+)? - (.*?))[ \t]*$`)
 	tapNoise  = regexp.MustCompile(`(?i)[ \t]#[ \t]*(?:SKIP|TODO)\b`)
 )
 

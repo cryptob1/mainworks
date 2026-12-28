@@ -479,3 +479,37 @@ func TestSummaryIgnoresTrustedSuiteSummary(t *testing.T) {
 		t.Fatalf("got %v, want Format", f.Kind)
 	}
 }
+
+func TestFileRunnerTimeoutAfterTruncatedGoLog(t *testing.T) {
+	reason := runnerHeader + "    nested_linux_test.go:432: set MW_TEST_BWRAP_NESTED_REAL=1 on the dedicate\r\n" +
+		"... output omitted ...\r\nnot ok - tests/rate.test.ts\r\n  test at tests/rate.test.ts:1:1\r\n" +
+		"  test file timed out after 300000ms\r\nmainworks: tests/other.test.ts failed. 242 files did not start.\r\nFAIL test\r\n"
+	if f := Parse("", reason); f.Kind != Timeout || f.Test != "tests/rate.test.ts" || f.Location != "tests/rate.test.ts:1:1" || f.Failed != 1 {
+		t.Fatalf("wrong attribution: %+v", f)
+	}
+	for _, got := range []string{Summary(reason, 1024), ExcerptFor("", reason, 1024)} {
+		if !strings.Contains(got, "tests/rate.test.ts") || strings.Contains(got, "nested_linux_test.go") {
+			t.Errorf("wrong failure evidence: %s", got)
+		}
+	}
+}
+
+func TestFileRunnerRetainedTail(t *testing.T) {
+	reason := runnerHeader + "    nested_linux_test.go:432: set MW_TEST_BWRAP_NESTED_REAL=1\n... output omitted ...\n" +
+		"mainworks: first failure: tests/other.test.ts failed.\r\n" +
+		"mainworks: concurrent failure: tests/rate.test.ts timed out after 300000ms.\r\n"
+	if f := Parse("", reason); f.Kind != Timeout || f.Test != "tests/rate.test.ts" || f.Location != "" || f.Failed != 2 {
+		t.Fatalf("wrong tail attribution: %+v", f)
+	}
+	if got := ExcerptFor("", reason, 1024); !strings.Contains(got, "tests/other.test.ts") || !strings.Contains(got, "tests/rate.test.ts") || strings.Contains(got, "nested_linux_test.go") {
+		t.Errorf("wrong retained evidence: %s", got)
+	}
+}
+
+func TestTimeoutWhileAnotherFileFailsLater(t *testing.T) {
+	reason := runnerHeader + "mainworks: first failure: tests/slow.test.ts timed out after 300000ms.\n" +
+		"mainworks: concurrent failure: tests/other.test.ts failed.\n"
+	if f := Parse("", reason); f.Kind != Timeout || f.Test != "tests/slow.test.ts" || f.Failed != 2 {
+		t.Fatalf("wrong timeout attribution: %+v", f)
+	}
+}

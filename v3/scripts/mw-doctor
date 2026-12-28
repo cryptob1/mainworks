@@ -57,6 +57,8 @@ MAX_TEXT, MAX_TITLE, MAX_CRITERIA = 512, 196, 1200
 PROTOCOL = (
     "Incident protocol. You are the Factory Doctor for one stalled work item at one epoch. "
     "1. Read the trigger, cause, summary, excerpt, evidence references and prior reasons. "
+    "Failures and retries count outcomes across the work item. The recurring-failure trigger alone does not "
+    "show that the same test or cause repeated. Claim repetition only with matching evidence from distinct runs. "
     "2. Write a short diagnosis naming the single most likely cause in one or two sentences. "
     "3. Cite evidence only by reference: summary, excerpt, prior or an entry of evidence. "
     "4. Give one regression check that proves the fix. "

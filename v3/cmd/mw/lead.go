@@ -481,6 +481,10 @@ func (l *leadSession) Report(w io.Writer) error {
 	} else {
 		fmt.Fprintln(w, "Dispatch: running")
 	}
+	// The approved goals list and its idle reason, read-only.
+	for _, line := range approvedGoalsLines(l.ctx, l.s, l.p) {
+		fmt.Fprintln(w, line)
+	}
 	fmt.Fprintf(w, "Open work: %d · live: %d · blockers: %d\n", len(snap.Open), snap.Live, len(snap.Blockers))
 	printLeadWork(w, snap.Blockers)
 	sh, err := l.shared()

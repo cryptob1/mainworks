@@ -45,8 +45,8 @@ test('unit:bounded-runner-reporter — stop scheduling after a gate failure, fin
   const files = ['reject', 'active', 'later'].map(name => join(directory, name + '.test.mjs'));
   const durations = join(directory, 'durations');
   const runner = new URL('./helpers/bounded-tests.mjs', import.meta.url).pathname;
-  const run = (mode: string, concurrency: number) => promisify(execFile)(process.execPath,
-    [runner, '--durations', durations, '--file-timeout=15000', '--test-concurrency=' + concurrency, ...files],
+  const run = (mode: string, concurrency: number, timeout = 15000) => promisify(execFile)(process.execPath,
+    [runner, '--durations', durations, '--file-timeout=' + timeout, '--test-concurrency=' + concurrency, ...files],
     { env: { ...process.env, NODE_TEST_CONTEXT: undefined, MAINWORKS_GATE_FAIL_FAST: mode } });
   const completed = async () => (await readFile(durations, 'utf8')).trim().split('\n')
     .map(line => JSON.parse(line).file).sort();
@@ -64,6 +64,18 @@ test('unit:bounded-runner-reporter — stop scheduling after a gate failure, fin
   assert.deepEqual(await completed(), files.slice(0, 2).sort());
   await assert.rejects(run('0', 1), { code: 1 });
   assert.deepEqual(await completed(), [...files].sort());
+  await writeFile(files[1], 'setInterval(() => {}, 100);');
+  await assert.rejects(run('1', 2, 3000), (error: any) => {
+    assert.equal(error.code, 1);
+    assert.deepEqual(error.stdout.trimEnd().split('\n').slice(-3), [
+      `mainworks: first failure: ${files[0]} failed.`,
+      `mainworks: concurrent failure: ${files[1]} timed out after 3000ms.`,
+      'mainworks: 1 file did not start. Re-run the full selection after repair.',
+    ]);
+    return true;
+  });
+  assert.deepEqual(await completed(), files.slice(0, 2).sort());
+  await writeFile(files[1], '');
   await writeFile(files[0], '');
   await run('1', 2);
   assert.deepEqual(await completed(), [...files].sort());

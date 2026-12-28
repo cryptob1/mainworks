@@ -21,7 +21,7 @@ bin/mw run "$id"  # scripted repair, merge, publish, live check
 bin/mw serve
 ```
 
-Open http://127.0.0.1:18749/factory and select **Inspect work & replay**, then **Replay**. For another exercise choose a fresh directory. Use `mw step ID` to run one assignment. `mw run ID` stops on failure or after twelve steps. For automatic dispatch run `mw loop` plain — parallel work is the default on fresh and upgraded installations, with ten workers and the project's test lanes (two unless `TestLanes` is set) — or `mw drain -workers 3`. Use `mw loop -workers 1` for the old serial behavior. Use `mw version` for the development version and `go version -m bin/mw` for build metadata.
+Open http://127.0.0.1:18749/factory and select **Inspect work & replay**, then **Replay**. For another exercise choose a fresh directory. Use `mw step ID` to run one assignment. `mw run ID` stops on failure or after twelve steps. For automatic dispatch run `mw loop` plain — parallel work is the default on fresh and upgraded installations, with ten workers and the project's test lanes (two unless `TestLanes` is set) — or `mw drain -workers 3`. Use `mw loop -workers 1` for the old serial behavior. Set `MW_APPROVED_GOALS` to an operator-owned JSON list of approved goals outside the repository and an idle `mw loop` commissions the first goal without work once through the normal planning and delivery gates; `mw drain` stays finite. See [approved goals](docs/operations.md#approved-goals-for-an-idle-factory). Use `mw version` for the development version and `go version -m bin/mw` for build metadata.
 
 ## Use another trusted project
 
