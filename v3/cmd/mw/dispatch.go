@@ -82,6 +82,28 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 			discoverLoop(stop, s, p, time.Minute)
 		}()
 	}
+	if args[0] == "loop" && os.Getenv("MW_DOCS_STATUS") != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for stop.Err() == nil {
+				pass, cancel := context.WithTimeout(stop, 30*time.Second)
+				paused, err := s.Paused(pass)
+				if err == nil && !paused {
+					err = p.AuditDocs(pass, time.Now())
+				}
+				cancel()
+				if err != nil && stop.Err() == nil && !errors.Is(err, syscall.EWOULDBLOCK) {
+					fmt.Fprintln(os.Stderr, "Guide audit incomplete. Check private paths, project mappings and main history.")
+				}
+				select {
+				case <-stop.Done():
+					return
+				case <-time.After(time.Minute):
+				}
+			}
+		}()
+	}
 	// Daily 10 runs only with its dedicated adapter. It asks at most once a
 	// day, beside the workers, and never blocks dispatch.
 	if args[0] == "loop" && os.Getenv("MW_DAILY10_ADAPTER") != "" {

@@ -429,6 +429,11 @@ class LauncherContext:
                 + "; rename the field so the helper's notices and file_reads are never clobbered"
             )
         self.mandatory = dict(mandatory)
+        instruction = os.environ.get("MW_DOCS_INSTRUCTION", "")
+        if instruction:
+            if "docs_instruction" in self.mandatory:
+                raise ValueError("docs_instruction is reserved for the Coordinator")
+            self.mandatory["docs_instruction"] = instruction
         self.limit = limit
         self.max_trim_cycles = max_trim_cycles
         self.reads = []  # Oldest first: {"path", "content", "characters"}.

@@ -310,6 +310,30 @@ Each step keeps at most 64 KiB of raw command output in its private event detail
 
 ## 8. Share project guidance
 
+### Keep guides aligned with main
+
+Builder and Code Reviewer commands receive `MW_DOCS_INSTRUCTION` separately from the original `MW_CRITERIA`. Include the instruction in every model briefing. Install the updated trusted `scripts/mw-launcher-context` for its mandatory `docs_instruction` field and `scripts/review-launcher` for its inline review instruction. Custom wrappers must forward it explicitly. Machine consumers can continue using the exact original criteria. The instruction contains no repository contents. Guidance sharing remains opt-in.
+
+Builders update affected guides with behavior changes and cite repository paths such as `lib/invoice.go`. Reviewers independently trace changed readers, writers, code and tests. Require a concrete reason for unchanged docs and block missing behavior updates. Candidate edits remain evidence for review against approved guidance.
+
+For a local audit, set `MW_DOCS_STATUS=/srv/mainworks/private/docs.json` in the loop environment. Use a dedicated operator-owned directory with mode 0700 outside the repository, without symlinks. Restart `mw loop`. The loop checks main once a minute while unpaused, audits on a new revision, a changed mapping or receipt, and each UTC day. Drain stays finite. No model, planner or project command runs for this audit.
+
+The audit watches AGENTS.md, the product, architecture, workflows and invariants guides under docs, individual Markdown decisions, previously seen guides and configured Guidance paths. It recognizes repository-relative source references, feature and flow paths, flow test paths and component paths in `MW_FEATURE_MAP`. Add explicit file or directory mappings there for other relationships.
+
+```json
+{"guideSources":{"AGENTS.md":["scripts/"],"docs/invariants.md":["lib/invoice.go","tests/invoice.go"]}}
+```
+
+Read the private JSON `revision` and `documents` list. Each row has `path`, `status` and `reason`. Check that the revision matches main. Missing guides and outstanding changes trigger a proposal in the existing private Lead decisions. For a nonstandard guide the label is the first 16 hex digits of SHA-256 of its repository path. Match this against the private register. Inspect proposals with `/decisions`, compare code and tests, then use `/goal` for any approved repair. Standard delivery gates apply. Historical proposals remain after resolution. The audit never edits guides or commissions work.
+
+After checking the guide against all affected readers, writers and tests on main, atomically replace `$MW_DOCS_STATUS.reviews` with a mode 0600 JSON object keyed by guide. Supply the full reviewed main commit, a path from the register's affected `Sources` (including a deletion), and a concrete rationale. Where no affected paths are known, cite an existing mapped or referenced source.
+
+```json
+{"docs/invariants.md":{"revision":"FULL_MAIN_COMMIT","source":"lib/invoice.go","reason":"Checked tenant filtering in the reader and the cross-account denial test."}}
+```
+
+`reviewed` records this owner attestation. `unknown` means evidence is insufficient. A changed source reopens review. A guide edit alone cannot settle `needs-review`. Keep the `.state` register and `.lock` across restarts. The register retains source paths, up to 128 outstanding commit IDs per guide and private evidence. Each pass examines up to 32 first-parent commits, 128 guides and 64 KiB per guide. A history gap requires fresh review. On audit failure check the loop log and last successful revision. Unset `MW_DOCS_STATUS` and restart to disable. Run `go test ./internal/runner -run TestDocs` offline from `v3`.
+
 Model-backed roles can read the project's own guidance. Sharing is opt-in. List approved product and design guides in the project file:
 
 ```json

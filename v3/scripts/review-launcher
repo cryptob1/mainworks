@@ -386,6 +386,9 @@ def build_task():
         "Base revision: " + os.environ.get("MW_BASE", ""),
         "Candidate revision: " + os.environ["MW_REVISION"],
     ]
+    instruction = os.environ.get("MW_DOCS_INSTRUCTION", "")
+    if instruction:
+        parts.insert(0, instruction)
     report = os.environ.get("MW_TEST_REPORT", "")
     if report:
         body = bounded_text(Path(report))

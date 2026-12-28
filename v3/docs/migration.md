@@ -2,6 +2,30 @@
 
 Imported records are history, not V3 test evidence. See [Planning tests and proof](testing.md#archives-and-imported-history).
 
+## Bootstrap foundational project documents
+
+Every installation starts with a plan for its foundational documents. It needs no provider, account or database.
+
+- **Fresh installation:** run it as soon as `MW_PROJECT` names the project file, before the first goal.
+- **After a V2 migration:** run it once the archive is imported and the repository is bound, before activation.
+
+```sh
+mw docs plan -out /private/docs-plan-01
+```
+
+The command reads committed files on approved main of the repository bound by `MW_PROJECT` through Git, never a working tree. It writes `plan.md`, `plan.json` and `drafts/` to a new or empty private directory and refuses anything else, including a path inside the repository or a Git checkout. It never edits the checkout, the ledger, the project file or the shared guidance. Symlinks and submodules are listed but never read, and no command from the project runs.
+
+It recognizes `AGENTS.md` as a short index and the guides `docs/product.md`, `docs/architecture.md`, `docs/workflows.md`, `docs/invariants.md` and `docs/decisions/*.md`. Existing alternates count too. `docs/founder-trust-brief.md` is the authoritative product input. A `docs/product-spec.md` marked competitor research is background, never product direction. `ARCHITECTURE.md`, `CONTRIBUTING.md` and `docs/adr/*.md` are among the other recognized names.
+
+Existing documents are kept and linked, never copied or replaced. Only missing guides get a draft, built from paths, build manifests, test files, CI files and CODEOWNERS on main. Each draft names its owner, when to update it and its sources. Every claim without support in committed sources is marked UNKNOWN.
+
+1. Review `plan.md` and each draft. Resolve or delete every UNKNOWN line.
+2. Submit the reviewed text as ordinary gated work with `mw add` or `mw goal`. Checks, independent review and validation apply as for any change.
+3. When the work is live, verify with a new run into a new directory. Every guide shows present or kept under another name, and no draft remains.
+4. Opt in by listing the guides under `Guidance` in the project file, then run `mw guidance` to confirm what main shares with model-backed roles.
+
+The same revision always gives the same plan, so a migration can be rehearsed and compared. The project guide view, document maintenance and Daily 10 are separate work items and stay unchanged.
+
 ## Finding work after import
 
 Use **Factory → Work** and search by the original key or select a goal. Current results appear first. Two installations can use the same key, so check the title and ID before relying on a match. The dated dashboard snapshot is read-only.

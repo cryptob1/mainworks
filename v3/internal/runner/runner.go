@@ -944,6 +944,14 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		}
 	}
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria, "MW_BASE=" + r.Base, "MW_REVISION=" + revision, "MW_REASON=" + reason, fmt.Sprintf("MW_ID=%d", a.ID)}
+	// Criteria can be machine input (including a literal filename). Keep the
+	// original brief intact and supply role instructions separately.
+	switch a.Stage {
+	case "building":
+		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+builderDocs)
+	case "review":
+		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+reviewerDocs)
+	}
 	// Wrappers that read the whole plan find it in MW_LEAD_PLAN.
 	if a.Stage == "building" && a.LeadPlan != nil {
 		plan := filepath.Join(home, "lead-plan.json")

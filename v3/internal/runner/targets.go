@@ -168,6 +168,11 @@ func (p Project) appendLeadDecisions(texts []string, now time.Time) error {
 		return err
 	}
 	defer lock.Close()
+	return p.appendLockedDecisions(texts, now)
+}
+
+// Callers hold decisions.lock, including nonblocking maintenance passes.
+func (p Project) appendLockedDecisions(texts []string, now time.Time) error {
 	path := p.LeadDecisionsFile()
 	doc := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path)
