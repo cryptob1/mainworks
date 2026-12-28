@@ -11,6 +11,10 @@
   "work": [
     { "id": 101, "title": "Invoice download button", "stage": "validation", "journeys": ["download-invoice"] },
     { "id": 102, "title": "Report filters", "stage": "queued", "journeys": [] },
-    { "id": 103, "title": "Invite copy", "stage": "released", "journeys": ["invite-teammate"] }
+    { "id": 103, "title": "Invite copy", "stage": "released", "journeys": ["invite-teammate"] },
+    { "id": 104, "title": "Invoice total regression", "stage": "validation", "held": true, "regressionOf": 101, "journeys": ["download-invoice"] }
+  ],
+  "reports": [
+    { "id": "delivery-reference", "synthetic": true, "title": "Reference delivery report", "regression": 104 }
   ]
 }

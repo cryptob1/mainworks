@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 
@@ -92,11 +93,33 @@ const holdSummaryLimit = 1024
 
 // newHoldBrief is the part of the Lead QA prompt read from the held work
 // itself. Its summary keeps a sandbox fault or missing QA evidence apart
-// from a proven product failure and quotes no raw log.
+// from a proven product failure and quotes no raw log. A fixture setup
+// failure leads it with the safe scenario label for the Lead.
 func newHoldBrief(w ledger.Work) holdBrief {
+	summary := diagnose.Summary(w.Reason, holdSummaryLimit)
+	if setup, ok := fixtureSetupSummary(w.Reason); ok {
+		summary = setup + diagnose.Summary(w.Reason, holdSummaryLimit-len(setup))
+	}
 	return holdBrief{ID: w.ID, Epoch: w.Epoch, Title: w.Title, Criteria: w.Criteria, Stage: w.Stage, Base: w.Base, Revision: w.Candidate,
-		Attention: truncate(w.Attention, 4096), Summary: diagnose.Summary(w.Reason, holdSummaryLimit), Next: holdContract,
+		Attention: truncate(w.Attention, 4096), Summary: summary, Next: holdContract,
 		Attempts: holdAttempts{Failures: w.Failures, Retries: w.Retries, Recoveries: w.Recoveries, Repairs: w.Repairs, Prior: []ledger.HoldVerdict{}}}
+}
+
+// fixtureSetupSummary quotes a fixture setup failure from the runner's own
+// hold line. The wording after the mark must match the fixed setup wording,
+// so neither a log line nor page text can pass through it.
+func fixtureSetupSummary(reason string) (string, bool) {
+	for _, line := range strings.Split(reason, "\n") {
+		body, found := strings.CutPrefix(line, "Interactive QA · blocked · "+fixtureSetupMark)
+		if !found {
+			continue
+		}
+		body = strings.TrimSpace(body)
+		if scenario, ok := fixtureSetup(body); ok {
+			return fmt.Sprintf("Fixture setup failure for scenario %s: %s\n", scenario, body), true
+		}
+	}
+	return "", false
 }
 
 // holdContext gathers the safe summary, evidence references, prior attempts

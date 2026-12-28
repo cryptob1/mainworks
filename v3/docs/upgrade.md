@@ -209,6 +209,8 @@ Open `/help` and follow the presentation link when a deck was supplied. Review t
 
 With the project's environment loaded, run `./mw qa-setup` to check browser QA readiness for the upgraded binary. It is read-only and changes no policy. See [Check readiness](qa.md#check-readiness).
 
+Interactive QA scenarios can now declare `expect`, a trusted visible element with optional text and a minimum count that the fixture must render before any model session. A miss, a redirect or a slow preflight stops as a fixture setup failure that names the scenario and invokes no model. It changes no stored data, schema or project policy, and scenarios without `expect` run as before, so `rollback` alone is enough. Replace `qa-interactive.cjs` and `qa-interactive-wrapper.cjs` together and follow [Preflight the rendered state](qa.md#preflight-the-rendered-state).
+
 ## 6. Roll back
 
 While the project is still paused and idle, run

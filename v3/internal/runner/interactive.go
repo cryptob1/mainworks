@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -207,6 +208,12 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 		// interrupted attempt releases as a plain retry through Finish.
 		return fmt.Errorf("interrupted during interactive QA: %w", ctx.Err())
 	}
+	// A fixture setup failure from the trusted wrapper's rendered-state check
+	// holds under its own safe wording, which names the operator's scenario,
+	// before any media or revision complaint. Only the fixed wording passes.
+	if scenario, reason, ok := setupVerdict(result, a.Candidate); ok {
+		return hold("stopped on a fixture setup failure for scenario "+scenario, fixtureSetupMark+reason, errors.Join(errors.New("fixture setup failure"), runErr))
+	}
 	if runErr != nil {
 		return hold("was unavailable", "The wrapper stopped without a verdict", runErr)
 	}
@@ -346,4 +353,41 @@ func (p Project) archiveInteractive(a ledger.Assignment, r *ledger.Result, names
 		r.Interactive.Files = append(r.Interactive.Files, stored)
 	}
 	return nil
+}
+
+// fixtureSetupMark precedes the safe wording of a fixture setup failure in the
+// hold reason. Only wording that fixtureSetupReason accepts follows it.
+const fixtureSetupMark = "Fixture setup failure: "
+
+// fixtureSetupReason is the only wording the shipped wrapper reports for a
+// scenario whose fixture did not render its expected state. It names the
+// operator's scenario and a fixed cause, never page content or a log.
+var fixtureSetupReason = regexp.MustCompile(`^Setup missing: (?:fixture for scenario ([a-z0-9][a-z0-9-]{0,63}) (?:did not show the expected (?:element|text)|showed fewer than [1-9][0-9]? expected elements|redirected the scenario start path|could not evaluate the expected selector|did not render its expected state)|scenario ([a-z0-9][a-z0-9-]{0,63}) did not render its expected state in time on the preview)$`)
+
+// fixtureSetup returns the scenario named by a fixture setup reason.
+func fixtureSetup(reason string) (string, bool) {
+	m := fixtureSetupReason.FindStringSubmatch(reason)
+	switch {
+	case m == nil:
+		return "", false
+	case m[1] != "":
+		return m[1], true
+	}
+	return m[2], true
+}
+
+// setupVerdict reads a blocked fixture setup verdict for this candidate from
+// the wrapper's result file. Any other result is left to the usual checks.
+func setupVerdict(file, candidate string) (string, string, bool) {
+	var answer struct {
+		Revision, Verdict, Reason string
+		Setup                     bool
+	}
+	data, err := job.ReadRegular(file, 65536)
+	if err != nil || json.Unmarshal(data, &answer) != nil || !answer.Setup || answer.Verdict != "blocked" || strings.TrimSpace(answer.Revision) != candidate {
+		return "", "", false
+	}
+	reason := strings.TrimSpace(answer.Reason)
+	scenario, ok := fixtureSetup(reason)
+	return scenario, reason, ok
 }

@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const wrapper = path.join(__dirname, '../scripts/qa-interactive-wrapper.cjs')
-const { checkScenarios, selectScenario, loadScenarios, readEvidence } = require(wrapper)
+const { checkScenarios, selectScenario, loadScenarios, readEvidence, checkExpect } = require(wrapper)
 const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mw-qa-wrapper-test-')))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -39,15 +39,20 @@ async function cleaned(dir) {
 const PAGE = `<!doctype html><title>Fixture</title><main><h1>Settings</h1>
 <button onclick="this.hidden=true;details.hidden=false">Open details</button>
 <section id=details hidden><p>Details visible</p><button>Close details</button></section></main>`
+// The Lead view of a fixture with a configured Lead role. Other pages have none.
+const LEAD = `<!doctype html><title>Fixture</title><main><h1>Lead</h1>
+<section data-lead-roster><p>Synthetic Lead on duty</p></section>
+<button onclick="this.hidden=true;details.hidden=false">Open details</button>
+<section id=details hidden><p>Details visible</p><button>Close details</button></section></main>`
 function launcher(name, announce) {
   return script(name, `const fs = require('node:fs'), http = require('node:http')
 const grandchild = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
 fs.writeFileSync(${JSON.stringify(logOf(name))}, JSON.stringify({ pids: [process.pid, grandchild.pid], env: process.env }))
-const page = ${JSON.stringify(PAGE)}
+const page = ${JSON.stringify(PAGE)}, lead = ${JSON.stringify(LEAD)}
 const server = http.createServer((req, res) => {
   if (req.url === '/api/version') return res.end(JSON.stringify({ revision: process.env.MW_REVISION }))
   res.setHeader('content-type', 'text/html')
-  res.end(page)
+  res.end(req.url === '/lead' ? lead : page)
 })
 server.listen(0, '127.0.0.1', () => { ${announce} })`)
 }
@@ -81,6 +86,56 @@ fs.writeFileSync(${JSON.stringify(logOf('slow-helper'))}, String(helper.pid))
 setInterval(() => {}, 1000)`)
 const model = script('model', "process.stdout.write('{}')")
 const refuser = script('refuser', 'process.exit(78)') // A launcher that does not provide the requested fixture.
+// Stands in for qa-interactive.cjs with the rendered-state flags. It appends every run, so a preflight and the
+// session both leave a mark, and the expected selector picks what it reports.
+const expecting = script('expecting', `const fs = require('node:fs'), path = require('node:path')
+const log = ${JSON.stringify(logOf('expecting'))}
+const runs = fs.existsSync(log) ? JSON.parse(fs.readFileSync(log, 'utf8')) : []
+const args = process.argv.slice(2), flag = args[0].startsWith('--') ? args[0] : null
+const expect = flag ? JSON.parse(fs.readFileSync(args[1], 'utf8')) : null
+runs.push({ flag, expect, pid: process.pid })
+fs.writeFileSync(log, JSON.stringify(runs))
+const say = (verdict, reason, extra = {}, code = 0) => { console.log(JSON.stringify({ verdict, reason, ...extra })); process.exitCode = code }
+const at = name => path.join(process.env.MW_QA_DIR, name)
+const selector = expect && expect.selector
+if (flag === '--expect') {
+  if (selector === '#missing') say('blocked', 'did not show the expected element', { setup: true }, 78)
+  else if (selector === '#unsafe') say('blocked', 'showed the private campaign Acme', { setup: true }, 78)
+  else if (selector === '#stale') say('blocked', 'Wrong version', {}, 75)
+  else if (selector === '#hang') setInterval(() => {}, 1000)
+  else say('pass', 'The fixture rendered the expected state')
+} else if (flag === '--expect-session' && selector === '#session') {
+  say('blocked', 'redirected the scenario start path', { setup: true }, 78)
+} else {
+  fs.writeFileSync(at('1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))
+  fs.writeFileSync(at('run.webm'), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0]))
+  fs.writeFileSync(process.env.MW_OBSERVED_REVISION, process.env.MW_REVISION)
+  say('pass', 'A fresh verdict from the session')
+}`)
+// A synthetic preview for the shipped examples. It renders only what the chosen fixture directory holds: the Lead role
+// when the fixture configures one, every work item with its runnable, held or released state, a regression's link to
+// the work it regressed and each reference report's link to its regression, plus the details the scripted models open.
+const seeded = script('seeded', `const fs = require('node:fs'), http = require('node:http'), path = require('node:path')
+fs.writeFileSync(${JSON.stringify(logOf('seeded'))}, JSON.stringify({ pids: [process.pid], env: process.env }))
+const data = JSON.parse(fs.readFileSync(path.join(process.env.MW_QA_FIXTURE_DIR, 'fixture.json'), 'utf8'))
+const esc = text => String(text).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';')
+const work = Array.isArray(data.work) ? data.work : []
+const title = id => (work.find(item => item.id === id) || {}).title || ''
+const state = item => item.held ? 'held' : item.stage === 'released' ? 'released' : 'runnable'
+const lead = data.lead ? '<p data-role=lead>' + esc(data.lead.name) + '</p>' : '<p>No Lead configured</p>'
+const items = work.map(item => '<li class=work data-id=' + Number(item.id) + ' data-state=' + state(item) + '>' + esc(item.title) +
+  (item.regressionOf ? ' <a class=regresses href="/work/' + Number(item.regressionOf) + '">' + esc(title(item.regressionOf)) + '</a>' : '') + '</li>').join('')
+const reports = (data.reports || []).map(report => '<a class=report href="/work/' + Number(report.regression) + '">' + esc(report.title) + '</a>').join(' ')
+const page = '<!doctype html><title>Fixture</title><main><h1>Preview</h1><section id=lead>' + lead + '</section>' +
+  '<button onclick="this.hidden=true;details.hidden=false">Open details</button>' +
+  '<section id=details hidden><p>Details visible</p><button>Close details</button></section>' +
+  '<ul id=work>' + items + '</ul><section id=reports>' + reports + '</section></main>'
+const server = http.createServer((req, res) => {
+  if (req.url === '/api/version') return res.end(JSON.stringify({ revision: process.env.MW_REVISION }))
+  res.setHeader('content-type', 'text/html')
+  res.end(page)
+})
+server.listen(0, '127.0.0.1', () => { process.stdout.write('http://127.0.0.1:' + server.address().port + '\\n') })`)
 
 function start(args, env = {}) {
   const dir = fs.mkdtempSync(path.join(work, 'run-'))
@@ -143,7 +198,10 @@ async function endToEnd(fixtures) {
   const real = realDriver()
   if (!real) return false
   const system = Boolean(process.env.CHROMIUM)
-  const model = (name, verdict) => script(name, `const brief = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+  // Every model call leaves a mark, so a failed preflight can prove that it invoked zero models.
+  const calls = path.join(work, 'model-calls')
+  const model = (name, verdict) => script(name, `require('node:fs').appendFileSync(${JSON.stringify(calls)}, 'call\\n')
+const brief = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
 const find = label => brief.actions.findIndex(action => action.label === label)
 process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
   : { action: 'click', target: find('Open details') }))`)
@@ -161,6 +219,82 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
   passed(run)
   if (!system) assert.deepEqual(run.files, ['1.png', '2.png', 'run.webm'])
   await gone(readLog('preview').pids)
+
+  // A configured Lead role passes the rendered-state preflight, and the model still gives a fresh verdict, which may
+  // be a defect. A fixture without the Lead role stops as a fixture setup failure that invokes zero models.
+  const setupFailed = (run, reason) => {
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason, setup: true })
+    assert(!run.called, 'a failed preflight invokes zero models')
+    assert(!fs.existsSync(path.join(run.dir, 'observed')), 'a failed preflight confirms no revision')
+    assert.deepEqual(run.files, [], 'a failed preflight records no evidence')
+  }
+  const leadMap = path.join(work, 'lead-scenarios.json')
+  const leadRun = async (begin, chosen) => {
+    fs.writeFileSync(leadMap, JSON.stringify({ version: 1, fixtures: ['synthetic'], default: 'lead',
+      scenarios: { lead: { fixture: 'synthetic', path: begin, expect: { selector: '[data-lead-roster]', text: 'Synthetic Lead' } } } }))
+    fs.rmSync(calls, { force: true })
+    const result = await wrap(['--launcher', preview, '--model', chosen, '--driver', real, '--scenarios', leadMap, '--fixtures', fixtures],
+      { PLAYWRIGHT_BROWSERS_PATH: browsers })
+    await gone(readLog('preview').pids)
+    return { ...result, called: fs.existsSync(calls) }
+  }
+  run = await leadRun('/lead', explorer)
+  passed(run)
+  assert(run.called, 'a valid setup still asks the model for a fresh verdict')
+  run = await leadRun('/lead', defect)
+  assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+  run = await leadRun('/settings', explorer)
+  setupFailed(run, 'Setup missing: fixture for scenario lead did not show the expected element')
+
+  // The shipped scenario files on the seeded synthetic preview. Each override names a state that only the chosen
+  // fixture directory can render, so a pass shows what that fixture really holds on the isolated origin.
+  const examples = path.join(__dirname, '../scripts/qa-scenarios'), shipped = path.join(work, 'shipped-fixtures'), noLead = path.join(work, 'no-lead-fixtures')
+  for (const root of [shipped, noLead]) fs.cpSync(path.join(examples, 'fixtures'), root, { recursive: true })
+  const leadless = path.join(noLead, 'mainworks-mixed', 'fixture.json'), withoutLead = JSON.parse(fs.readFileSync(leadless, 'utf8'))
+  delete withoutLead.lead
+  fs.writeFileSync(leadless, JSON.stringify(withoutLead))
+  // Runs one scenario of a shipped scenario file, linked to work 7, with its start path and data unchanged and only the
+  // given fields overridden.
+  const exampleRun = async (file, name, override, chosen, root = shipped) => {
+    const example = JSON.parse(fs.readFileSync(path.join(examples, file), 'utf8')), map = path.join(work, 'example-' + file)
+    fs.writeFileSync(map, JSON.stringify({ ...example, work: { 7: name }, scenarios: { ...example.scenarios, [name]: { ...example.scenarios[name], ...override } } }))
+    fs.rmSync(calls, { force: true })
+    const result = await wrap(['--launcher', seeded, '--model', chosen, '--driver', real, '--scenarios', map, '--fixtures', root],
+      { PLAYWRIGHT_BROWSERS_PATH: browsers })
+    await gone(readLog('seeded').pids)
+    return { ...result, called: fs.existsSync(calls) }
+  }
+  // Configured versus missing Lead: the Mainworks lead scenario passes its preflight only when the fixture configures
+  // its Lead, then still needs a fresh model verdict, which may be a defect. Without the Lead it invokes zero models.
+  const leadExpect = { selector: '#lead [data-role=lead]', text: 'Sample Lead' }
+  run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer)
+  passed(run)
+  assert(run.called, 'the lead scenario still asks the model for a fresh verdict')
+  run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, defect)
+  assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+  run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer, noLead)
+  setupFailed(run, 'Setup missing: fixture for scenario lead did not show the expected element')
+  // Mixed runnable and held work: two runnable items and the held regression render, the released item does not count,
+  // so a third runnable item never shows.
+  const runnable = 'li.work[data-state=runnable]'
+  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: runnable, min: 2 } }, explorer)
+  passed(run)
+  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: 'li.work[data-state=held]', text: 'Invoice total regression' } }, explorer)
+  passed(run)
+  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: runnable, min: 3 } }, explorer)
+  setupFailed(run, 'Setup missing: fixture for scenario product-features showed fewer than 3 expected elements')
+  // A reference report linked to its regression: the report links the held regression, which links the work it regressed.
+  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: '#reports a.report[href="/work/104"]', text: 'Reference delivery report' } }, explorer)
+  passed(run)
+  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: 'li.work[data-id="104"] a.regresses[href="/work/101"]', text: 'Invoice download button' } }, explorer)
+  passed(run)
+  // A second, unrelated app: the clinic's runnable work renders from its own fixture and gets a fresh verdict, and the
+  // Lead expectation it cannot satisfy invokes zero models.
+  run = await exampleRun('clinic.json', 'schedule', { expect: { selector: runnable, min: 2 } }, explorer)
+  passed(run)
+  assert(run.called, 'the second app still asks the model for a fresh verdict')
+  run = await exampleRun('clinic.json', 'schedule', { expect: leadExpect }, explorer)
+  setupFailed(run, 'Setup missing: fixture for scenario schedule did not show the expected element')
 
   const scenarios = path.join(work, 'evidence-scenarios.json'), evidence = path.join(work, 'run-evidence.json')
   const flow = 'inbox-translate', suite = 'inbox-translate.spec.ts'
@@ -425,6 +559,76 @@ module.exports = (async () => {
     assert.equal(run.result.verdict, 'blocked')
     assert.match(run.result.reason, /^Setup missing: the preview launcher does not provide fixture synthetic$/)
     assert(!fs.existsSync(logOf('passing')), 'no browser session after a launcher refusal')
+
+    // Trusted rendered-state expectations: a visible element, optional literal text and a minimum count, from the
+    // operator's scenario file only.
+    assert.deepEqual(checkExpect({ selector: 'main h1', text: 'Settings' }, 'x'), { selector: 'main h1', text: 'Settings' })
+    assert.deepEqual(checkExpect({ selector: '#hot button.not-hot:not([disabled])', min: 2 }, 'x'), { selector: '#hot button.not-hot:not([disabled])', min: 2 })
+    for (const good of ['section > p.summary', 'a[href="/x"]', 'h1, h2', 'ul li:nth-child(2)', '[data-lead-roster]']) {
+      assert.deepEqual(checkExpect({ selector: good }, 'x'), { selector: good }, good)
+    }
+    for (const bad of [null, {}, { selector: '' }, { selector: ' h1' }, { selector: '<script>' }, { selector: 'h1..' }, { selector: 'h1 {' },
+      { selector: '[unclosed' }, { selector: 'h1 >' }, { selector: 'h1', text: '' }, { selector: 'h1', text: 7 }, { selector: 'h1', text: '<b>' },
+      { selector: 'h1', min: 0 }, { selector: 'h1', min: 1.5 }, { selector: 'h1', script: 'alert(1)' }, { selector: 'a'.repeat(257) }]) {
+      assert.throws(() => checkExpect(bad, 'x'), Error, JSON.stringify(bad))
+    }
+    assert.deepEqual(checkScenarios({ ...one, scenarios: { x: { fixture: 'a', path: '/', expect: { selector: 'h1' } } } }).scenarios.x.expect, { selector: 'h1' })
+    assert(!('expect' in checkScenarios(one).scenarios.x), 'a scenario without expect keeps its shape')
+    assert.throws(() => checkScenarios({ ...one, scenarios: { x: { fixture: 'a', path: '/', expect: { selector: '}' } } } }), /expect selector/)
+    // The shipped examples keep their scenarios unchanged, without expect. The Mainworks fixture configures a Lead and
+    // holds runnable and held work and a reference report linked to its regression. The clinic example is a second,
+    // unrelated app without a Lead.
+    assert(Object.values(mainworks.scenarios).every(s => !('expect' in s)), 'the shipped scenarios keep their behaviour')
+    assert(sample.lead && sample.work.some(item => item.held) && sample.work.some(item => !item.held && item.stage !== 'released'), 'runnable and held work')
+    const report = sample.reports?.[0], regression = sample.work.find(item => item.id === report?.regression)
+    assert(report?.synthetic === true && regression?.held === true && sample.work.some(item => item.id === regression.regressionOf), 'a reference report links a regression')
+    const clinic = JSON.parse(fs.readFileSync(path.join(examples, 'clinic.json'), 'utf8'))
+    const clinicSample = JSON.parse(fs.readFileSync(path.join(examples, 'fixtures', 'clinic-sample', 'fixture.json'), 'utf8'))
+    assert(!('lead' in clinicSample), 'the clinic app has no Lead role')
+    assert(clinic.scenarios.schedule?.fixture === 'clinic-sample' && clinic.fixtures.includes('clinic-sample'), 'the clinic schedule scenario uses its own fixture')
+    assert(clinicSample.work.filter(item => !item.held && item.stage !== 'released').length >= 2, 'the clinic fixture holds two runnable items')
+
+    // With expect the wrapper preflights the state before the session, which checks it again and still needs its own verdict.
+    const expectFile = path.join(work, 'expect-scenarios.json')
+    const expectArgs = extra => ['--launcher', preview, '--model', model, '--driver', expecting, '--scenarios', expectFile, '--fixtures', fixtures, ...extra]
+    const expectRun = async (map, env = {}, extra = []) => {
+      fs.writeFileSync(expectFile, JSON.stringify(map))
+      fs.rmSync(logOf('expecting'), { force: true })
+      const result = await wrap(expectArgs(extra), env)
+      const runs = readLog('expecting')
+      await gone([...readLog('preview').pids, ...runs.map(r => r.pid)])
+      return { ...result, runs }
+    }
+    const leadMap = selector => ({ version: 1, fixtures: ['synthetic'], default: 'lead',
+      scenarios: { lead: { fixture: 'synthetic', path: '/lead', ...(selector ? { expect: { selector } } : {}) } } })
+    run = await expectRun(leadMap('#ready'))
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'pass', reason: 'A fresh verdict from the session' })
+    assert.deepEqual(run.runs.map(r => [r.flag, r.expect]), [['--expect', { selector: '#ready' }], ['--expect-session', { selector: '#ready' }]])
+    run = await expectRun(leadMap(null))
+    assert.equal(run.result.verdict, 'pass', 'a scenario without expect runs as before')
+    assert.deepEqual(run.runs.map(r => r.flag), [null])
+    for (const [name, selector, extra, reason] of [
+      ['missing element', '#missing', [], 'Setup missing: fixture for scenario lead did not show the expected element'],
+      ['unrecognized wording', '#unsafe', [], 'Setup missing: fixture for scenario lead did not render its expected state'],
+      ['preflight timeout', '#hang', ['--preflight-seconds', '1'], 'Setup missing: scenario lead did not render its expected state in time on the preview'],
+    ]) {
+      run = await expectRun(leadMap(selector), {}, extra)
+      assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason, setup: true }, name)
+      assert.deepEqual(run.runs.map(r => r.flag), ['--expect'], `${name}: no session after a failed preflight`)
+      assert.deepEqual(run.files, [], `${name}: no evidence`)
+      assert.doesNotMatch(run.out, /Acme/, `${name}: page content never reaches the result`)
+    }
+    run = await expectRun(leadMap('#session'))
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason: 'Setup missing: fixture for scenario lead redirected the scenario start path', setup: true })
+    assert.deepEqual(run.runs.map(r => r.flag), ['--expect', '--expect-session'])
+    // A wrong revision is no fixture fault and keeps its own reason.
+    run = await expectRun(leadMap('#stale'))
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason: 'Wrong version' })
+    // The second app's shipped scenario file takes the same expectations unchanged.
+    fs.mkdirSync(path.join(fixtures, 'clinic-sample'), { recursive: true })
+    run = await expectRun({ ...clinic, scenarios: { ...clinic.scenarios, schedule: { ...clinic.scenarios.schedule, expect: { selector: '#missing' } } } },
+      { MW_UX_PATHS: 'web/schedule/week.tsx' })
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason: 'Setup missing: fixture for scenario schedule did not show the expected element', setup: true })
 
     run = await wrap([...base, '--driver', passing], { MW_QA_RESULT: undefined })
     assert.equal(run.code, 75)

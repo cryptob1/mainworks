@@ -11,9 +11,10 @@ const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
-// Each group and the number of driver runs it performs. Together they are the 56 runs of the former sequential file.
-const groups = { core: 15, swaps: 12, evidence: 12, refusals: 11, downloads: 6 }
-const SEQUENTIAL_DRIVES = 56
+// Each group and the number of driver runs it performs. Together they are the 56 runs of the former sequential file
+// and the 12 rendered-state runs.
+const groups = { core: 15, swaps: 12, evidence: 12, refusals: 11, downloads: 6, expect: 12 }
+const SEQUENTIAL_DRIVES = 68
 const group = process.env.MW_QA_INTERACTIVE_GROUP
 if (group && !Object.hasOwn(groups, group)) throw Error('Unknown interactive QA group ' + group)
 
@@ -285,6 +286,20 @@ const cases = full => `<!doctype html><title>Cases</title><main><h1>Test cases</
 <details open><summary>Run log</summary><p>Log line</p></details>
 <button aria-expanded="true" onclick="const open = this.getAttribute('aria-expanded') !== 'true'; this.setAttribute('aria-expanded', open); panel.hidden = !open">Case row</button>
 <section id="panel"><p>Case detail</p><div style="height:1000px"></div>${full ? '<button>Detail end</button>' : ''}</section></main>`
+// Rendered-state fixtures for the --expect preflight. /slow renders its state late, /stuck never does, /jump and
+// /hashjump leave the start route, and the campaign tables hold zero, one or two contacts with an enabled action.
+const hot = rows => `<!doctype html><title>Campaigns</title><main><h1>Campaigns</h1>
+<table id=hot><thead><tr><th>Contact</th><th>Action</th></tr></thead><tbody>
+${Array.from({ length: rows }, (_, i) => `<tr><td>Synthetic ${i + 1}</td><td><button class=not-hot>Not hot</button></td></tr>`).join('')}
+</tbody></table>${rows ? '' : '<button class=not-hot disabled>Not hot</button>'}</main>`
+const EXPECT_PAGES = {
+  '/slow': `<!doctype html><main><h1>Loading</h1></main><script>setTimeout(() => { document.querySelector('h1').innerText = 'Ready' }, 650)</script>`,
+  '/stuck': `<!doctype html><main><h1>Loading</h1></main>`,
+  '/jump': `<!doctype html><main><h1>Jump</h1></main><script>setTimeout(() => { location = '/ready' }, 350)</script>`,
+  '/ready': `<!doctype html><main><h1>Ready</h1></main>`,
+  '/hashjump': `<!doctype html><main><h1>Lead</h1></main><script>setTimeout(() => { location.hash = 'other' }, 200)</script>`,
+  '/hot-empty': hot(0), '/hot-one': hot(1), '/hot-full': hot(2),
+}
 // Each request takes the next version answer from the queue. The last answer repeats.
 const preview = http.createServer((req, res) => {
   if (req.url === '/api/version') return res.end(JSON.stringify({ revision: versions.length > 1 ? versions.shift() : versions[0] }))
@@ -294,6 +309,8 @@ const preview = http.createServer((req, res) => {
   if (req.url === '/clickswap') return res.end(CLICKSWAP)
   if (req.url.startsWith('/keys')) return res.end(KEYS)
   if (req.url === '/cases' || req.url === '/missing') return res.end(cases(req.url === '/cases'))
+  const expectPath = new URL(req.url, 'http://x').pathname
+  if (Object.hasOwn(EXPECT_PAGES, expectPath)) return res.end(EXPECT_PAGES[expectPath])
   if (req.url.startsWith('/leak?v=')) { swapped++; leaked.push(decodeURIComponent(req.url.slice(8))); return res.end('') }
   res.end(new URL(req.url, 'http://x').pathname === '/help' ? help : new URL(req.url, 'http://x').pathname === '/draft' ? draft : new URL(req.url, 'http://x').pathname === '/export' ? exporter : settings)
 })
@@ -572,7 +589,7 @@ require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.p
 setInterval(() => {}, 1000)`)
 const alive = pid => { try { return !/^\d+ \(.*\) Z /s.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')) } catch { return false } }
 
-function drive(model, { video = false, stepMs, maxSteps, start = '/settings', evidence, asserts = [], id = '7' } = {}) {
+function drive(model, { video = false, stepMs, maxSteps, start = '/settings', evidence, asserts = [], id = '7', expect, expectSession } = {}) {
   drives++
   const dir = fs.mkdtempSync(path.join(work, 'run-'))
   const evidenceFile = dir + '-evidence.json'
@@ -582,7 +599,14 @@ function drive(model, { video = false, stepMs, maxSteps, start = '/settings', ev
     MW_ID: id, MW_TEST_EVIDENCE: evidence === undefined ? '' : evidenceFile,
     MW_REQUIRED_ASSERTS: typeof asserts === 'string' ? asserts : JSON.stringify(asserts),
     MW_QA_MAX_STEPS: maxSteps ? String(maxSteps) : '', MW_QA_RUN_MS: '' }
-  const args = [...(system ? ['--require', shim] : []), driver, origin + start, model]
+  // The trusted expectation travels as a private file, as the wrapper writes it. A string is written as given.
+  const flag = (name, value) => {
+    if (value === undefined) return []
+    const file = dir + '-' + name + '.json'
+    fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value))
+    return ['--' + name, file]
+  }
+  const args = [...(system ? ['--require', shim] : []), driver, ...flag('expect', expect), ...flag('expect-session', expectSession), origin + start, model]
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'] })
     const guard = setTimeout(() => { child.kill('SIGKILL'); reject(Error('Driver did not exit')) }, 90000)
@@ -854,6 +878,66 @@ module.exports = (async () => {
     assert.equal(hidden.result.verdict, 'blocked')
     assert.equal(hidden.result.reason, 'Tap point is covered')
     assert.deepEqual(fs.readdirSync(hidden.dir).filter(f => f.endsWith('.png')).sort(), ['1.png', '2.png', '3.png'])
+    }
+    if (want('expect')) {
+    // Rendered-state preflight in real Chromium. --expect checks the fixture's state under one deadline with the route
+    // rechecked, never calls the model and writes no run evidence. A miss is a fixture setup failure that exits 78.
+    versions = ['abc123']
+    const calls = path.join(work, 'model-calls')
+    const counter = fake('counter', `require('node:fs').appendFileSync(${JSON.stringify(calls)}, 'call\\n')
+process.stdout.write(JSON.stringify({ action: 'pass', reason: 'The model must not decide a preflight' }))`)
+    const sessioner = fake('sessioner', `require('node:fs').appendFileSync(${JSON.stringify(calls)}, 'call\\n')
+const find = label => brief.actions.findIndex(action => action.label === label)
+process.stdout.write(JSON.stringify(find('Close details') >= 0 ? { action: 'pass', reason: 'Details opened on the expected state' }
+  : { action: 'click', target: find('Open details') }))`)
+    const noEvidence = run => !run.files.some(f => f.endsWith('.png') || f === 'run.webm' || f === 'observed')
+    const enabled = '#hot button.not-hot:not([disabled])'
+    for (const [name, start, expect, reason] of [
+      ['late render', '/slow', { selector: 'h1', text: 'Ready' }, null],
+      ['text never shown', '/stuck', { selector: 'h1', text: 'Ready' }, 'did not show the expected text'],
+      ['missing Lead role', '/settings', { selector: '[data-lead-roster]' }, 'did not show the expected element'],
+      ['client redirect', '/jump', { selector: 'h1' }, 'redirected the scenario start path'],
+      ['fragment change', '/hashjump#lead', { selector: 'h1' }, 'redirected the scenario start path'],
+      ['table without contacts', '/hot-empty', { selector: enabled }, 'did not show the expected element'],
+      ['one contact of two', '/hot-one', { selector: enabled, min: 2 }, 'showed fewer than 2 expected elements'],
+      ['two contacts', '/hot-full', { selector: enabled, min: 2 }, null],
+    ]) {
+      fs.rmSync(calls, { force: true })
+      const checked = await drive(counter, { start, expect, stepMs: 5000 })
+      if (reason) {
+        assert.equal(checked.code, 78, name + ': ' + JSON.stringify(checked.result))
+        assert.deepEqual(checked.result, { verdict: 'blocked', reason, setup: true }, name)
+      } else {
+        assert.equal(checked.code, 0, name + ': ' + JSON.stringify(checked.result))
+        assert.deepEqual(checked.result, { verdict: 'pass', reason: 'The fixture rendered the expected state' }, name)
+      }
+      assert(!fs.existsSync(calls), name + ': the preflight never calls the model')
+      assert(noEvidence(checked), name + ': the preflight writes no run evidence: ' + checked.files)
+    }
+    // The session itself must open the expected state before its first model call, and a valid setup still needs
+    // the model's own fresh verdict.
+    fs.rmSync(calls, { force: true })
+    const opened = await drive(sessioner, { expectSession: { selector: 'h1', text: 'Settings' }, stepMs: 5000 })
+    assert.equal(opened.code, 0, JSON.stringify(opened.result))
+    assert.deepEqual(opened.result, { verdict: 'pass', reason: 'Details opened on the expected state' })
+    assert(fs.existsSync(calls), 'a valid setup still runs the model for a fresh verdict')
+    assert.equal(fs.readFileSync(path.join(opened.dir, 'observed'), 'utf8'), 'abc123')
+    fs.rmSync(calls, { force: true })
+    const unopened = await drive(counter, { expectSession: { selector: '[data-lead-roster]' }, stepMs: 5000 })
+    assert.equal(unopened.code, 78)
+    assert.deepEqual(unopened.result, { verdict: 'blocked', reason: 'did not show the expected element', setup: true })
+    assert(!fs.existsSync(calls) && noEvidence(unopened), 'a session without the expected state never calls the model')
+    // An expectation with anything but a selector, text and min is refused before any browser starts.
+    const refused = await drive(counter, { expect: JSON.stringify({ selector: 'h1', script: 'alert(1)' }) })
+    assert.equal(refused.code, 75)
+    assert.deepEqual(refused.result, { verdict: 'blocked', reason: 'The scenario expectation is invalid' })
+    // A wrong revision is no fixture fault: it keeps its own reason and exit code.
+    versions = ['stale']
+    const wrong = await drive(counter, { expect: { selector: 'h1' } })
+    assert.equal(wrong.code, 75)
+    assert.deepEqual(wrong.result, { verdict: 'blocked', reason: 'Wrong version' })
+    assert(!fs.existsSync(calls), 'neither refusal calls the model')
+    versions = ['abc123']
     }
     assert.equal(leaks, 0)
     if (process.env.MW_QA_INTERACTIVE_FAIL === group) throw Error('Forced failure in interactive QA group ' + group)

@@ -8,7 +8,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
-const USAGE = 'Usage: qa-interactive-wrapper.cjs --launcher <absolute path> --model <absolute path> [--path /start | --scenarios <absolute file> --fixtures <absolute directory>] [--start-seconds N] [--driver <absolute path>]'
+const USAGE = 'Usage: qa-interactive-wrapper.cjs --launcher <absolute path> --model <absolute path> [--path /start | --scenarios <absolute file> --fixtures <absolute directory>] [--start-seconds N] [--preflight-seconds N] [--driver <absolute path>]'
 const SAFE_PATH = '/usr/local/bin:/usr/bin:/bin'
 const STOP_MS = 5000, MAX_LINE = 512, MAX_OUTPUT = 65536, MAX_LOG = 262144, MAX_REASON = 4000, MAX_SHOTS = 60
 // The only settings the driver sees. MW_QA_MAX_STEPS and MW_QA_RUN_MS carry the project's limits from Mainworks.
@@ -21,6 +21,9 @@ const WEBM = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
 const GUARD = '--guard' // Internal mode for the cleanup guard. Operators never pass it.
 const SETUP = 'Setup missing: ' // Configuration a person must add. It is reported before any browser session.
 const SETUP_EXIT = 78 // A launcher exits with this code when it does not provide the requested fixture.
+// The fixed reasons the driver reports for a missed rendered state. Any other wording is summarized, never quoted.
+const SETUP_REASONS = /^(did not show the expected (element|text)|showed fewer than [1-9]\d? expected elements|redirected the scenario start path|could not evaluate the expected selector)$/
+const DRIVER_TIMEOUT = 'The interactive QA driver timed out'
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/ // Scenario, fixture and feature names.
 const MAX_SCENARIOS = 65536
 // Journey, suite and assertion names as the Test Runner flow check records them, and a work ID.
@@ -126,15 +129,16 @@ const tell = line => { if (sentinel?.stdin.writable) sentinel.stdin.write(line +
 
 // Parse the operator's fixed configuration. The start path cannot leave the preview origin.
 function options(argv) {
-  const o = { path: '/', startSeconds: 120, driver: path.join(__dirname, 'qa-interactive.cjs') }
+  const o = { path: '/', startSeconds: 120, preflightSeconds: 120, driver: path.join(__dirname, 'qa-interactive.cjs') }
   const keys = { '--launcher': 'launcher', '--model': 'model', '--path': 'path', '--driver': 'driver', '--start-seconds': 'startSeconds',
-    '--scenarios': 'scenarios', '--fixtures': 'fixtures' }
+    '--scenarios': 'scenarios', '--fixtures': 'fixtures', '--preflight-seconds': 'preflightSeconds' }
   for (let i = 0; i < argv.length; i += 2) {
     if (!Object.hasOwn(keys, argv[i]) || argv[i + 1] === undefined) throw new Stop(USAGE)
     o[keys[argv[i]]] = argv[i + 1]
   }
   o.startSeconds = Number(o.startSeconds)
-  if (!o.launcher || !o.model || !(o.startSeconds > 0 && o.startSeconds <= 600)) throw new Stop(USAGE)
+  o.preflightSeconds = Number(o.preflightSeconds)
+  if (!o.launcher || !o.model || !(o.startSeconds > 0 && o.startSeconds <= 600) || !(o.preflightSeconds > 0 && o.preflightSeconds <= 600)) throw new Stop(USAGE)
   if (Boolean(o.scenarios) !== Boolean(o.fixtures)) throw new Stop('--scenarios and --fixtures must be given together')
   if (o.scenarios && argv.includes('--path')) throw new Stop('--path cannot be combined with --scenarios, which choose the start page')
   const start = startPath(o.path)
@@ -219,6 +223,36 @@ function checkHolds(value) {
 const relative = value => typeof value === 'string' && value !== '' && !value.startsWith('/') &&
   !value.split('/').some(part => part === '..' || part === '.')
 
+// A trusted expectation for the scenario's rendered state: a CSS selector for a visible element, optional literal
+// text it must contain and an optional minimum number of such elements. It comes only from the operator's file.
+// See v3/docs/qa.md#preflight-the-rendered-state.
+function validSelector(selector) {
+  if (typeof selector !== 'string' || !selector || selector.length > 256 || selector.trim() !== selector || /\s{2,}/.test(selector)) return false
+  if (/[<{}\\;\u0000-\u001f\u007f]/.test(selector)) return false
+  // Attribute groups hold plain values, where '.', '#' and quotes are no syntax.
+  const bare = selector.replace(/\[[^\]]*\]/g, '[]')
+  if (/["']/.test(bare) || /[[\]]/.test(bare.replace(/\[\]/g, ''))) return false
+  if (/[.#](?![\w-])/.test(bare)) return false
+  const joined = bare.replace(/\s+/g, '')
+  if (/^[>+~,]|[>+~,]{2}|[>+~,]$/.test(joined)) return false
+  let depth = 0
+  for (const c of bare) {
+    if (c === '(') depth++
+    else if (c === ')' && --depth < 0) return false
+  }
+  return depth === 0
+}
+function checkExpect(value, name) {
+  const fail = message => { throw new Error(`scenario ${String(name).slice(0, 64)} expect ${message}`) }
+  if (!plain(value) || !Object.keys(value).every(key => ['selector', 'text', 'min'].includes(key))) fail('must hold a selector and optional text and min')
+  if (!validSelector(value.selector)) fail('selector must be a short CSS selector')
+  if (value.text !== undefined && (typeof value.text !== 'string' || !value.text.trim() || value.text.length > 256 || /[<>\u0000-\u001f]/.test(value.text))) {
+    fail('text must be short literal text')
+  }
+  if (value.min !== undefined && (!Number.isInteger(value.min) || value.min < 1 || value.min > 64)) fail('min must be a whole number from 1 to 64')
+  return { selector: value.selector, ...(value.text === undefined ? {} : { text: value.text }), ...(value.min === undefined ? {} : { min: value.min }) }
+}
+
 // Check the operator's scenario map. Every choice is an explicit name. The work title is never read.
 function checkScenarios(map) {
   const fail = message => { throw new Error(message) }
@@ -241,7 +275,9 @@ function checkScenarios(map) {
     }
     // Operator-selected loading holds travel with their scenario only. See v3/docs/qa.md#hold-loading-states.
     const holds = s.holds === undefined ? {} : { holds: checkHolds(s.holds) }
-    scenarios[name] = { name, fixture: s.fixture, path: start, asserts: asserts.map(({ flow, suite, assertion }) => ({ flow, suite, assertion })), ...holds }
+    // A rendered-state expectation also travels with its scenario only.
+    const expect = s.expect === undefined ? {} : { expect: checkExpect(s.expect, name) }
+    scenarios[name] = { name, fixture: s.fixture, path: start, asserts: asserts.map(({ flow, suite, assertion }) => ({ flow, suite, assertion })), ...holds, ...expect }
   }
   const known = name => typeof name === 'string' && Object.hasOwn(scenarios, name)
   if (map.work !== undefined && !plain(map.work)) fail('work must map work IDs to scenarios')
@@ -372,7 +408,8 @@ function origin(child, ms, fixture) {
 // Run the existing driver with a fixed environment. Video and numbered screenshots are always on.
 // The checked Test Runner evidence goes to a private file in the driver's directory, with the scenario's mapped
 // assertions and the validated work ID. See v3/docs/qa.md#test-runner-evidence.
-function drive(driver, target, model, env, dir, evidence, asserts, holds) {
+// flags carry --expect or --expect-session with the private expectation file. ms bounds a preflight.
+function drive(driver, target, model, env, dir, evidence, asserts, holds, flags = [], ms = driverMs(env)) {
   const evidenceFile = path.join(dir, 'test-evidence.json')
   fs.writeFileSync(evidenceFile, JSON.stringify(evidence), { mode: 0o600 })
   const childEnv = { PATH: SAFE_PATH, HOME: dir, MW_QA_DIR: env.MW_QA_DIR, MW_REVISION: env.MW_REVISION,
@@ -381,10 +418,10 @@ function drive(driver, target, model, env, dir, evidence, asserts, holds) {
   if (holds) childEnv.MW_QA_HOLDS = JSON.stringify(holds)
   if (WORK_ID.test(env.MW_ID || '')) childEnv.MW_ID = env.MW_ID
   for (const name of FORWARD) if (env[name]) childEnv[name] = env[name]
-  const child = launch(process.execPath, [driver, target, model], dir, childEnv)
+  const child = launch(process.execPath, [driver, ...flags, target, model], dir, childEnv)
   return new Promise((resolve, reject) => {
     let out = ''
-    const timer = setTimeout(() => reject(new Stop('The interactive QA driver timed out')), driverMs(env))
+    const timer = setTimeout(() => reject(new Stop(DRIVER_TIMEOUT)), ms)
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', chunk => { if (out.length < MAX_OUTPUT) out += chunk })
     child.on('error', () => { clearTimeout(timer); reject(new Stop('The interactive QA driver is unavailable')) })
@@ -431,7 +468,7 @@ function verdict({ code, out }) {
   const reason = typeof reply?.reason === 'string' ? reply.reason.trim() : ''
   if (!['pass', 'fail', 'blocked'].includes(reply?.verdict) || !reason) throw new Stop('The interactive QA driver printed an invalid verdict')
   if (code !== 0 && reply.verdict !== 'blocked') throw new Stop('The interactive QA driver failed')
-  return { verdict: reply.verdict, reason }
+  return { verdict: reply.verdict, reason, ...(reply.verdict === 'blocked' && reply.setup === true ? { setup: true } : {}) }
 }
 
 // Check a regular file's leading bytes without following links.
@@ -461,6 +498,27 @@ function missingEvidence(env) {
   let observed = ''
   try { observed = fs.readFileSync(env.MW_OBSERVED_REVISION, 'utf8').trim() } catch {}
   return observed === env.MW_REVISION ? '' : 'The preview did not confirm the assigned revision'
+}
+
+// A fixture setup failure names only the operator's scenario and a fixed reason, never page content.
+function setupFailure(scenario, reason) {
+  const why = SETUP_REASONS.test(reason) ? reason : 'did not render its expected state'
+  return { verdict: 'blocked', setup: true, reason: `${SETUP}fixture for scenario ${scenario.name} ${why}` }
+}
+
+// Before any model session, the driver checks the scenario's expected state on the preview origin with --expect,
+// which starts no model and records no evidence. Missing data, a redirect or a timeout stop as fixture setup
+// failures. A wrong revision or an unavailable preview is no fixture fault and keeps its own reason.
+async function preflight(driver, target, model, env, dir, scenario, expectFile, evidence, asserts, ms) {
+  let checked
+  try {
+    checked = verdict(await drive(driver, target, model, env, dir, evidence, asserts, undefined, ['--expect', expectFile], ms))
+  } catch (error) {
+    if (!(error instanceof Stop) || error.message !== DRIVER_TIMEOUT) throw error
+    return { verdict: 'blocked', setup: true, reason: `${SETUP}scenario ${scenario.name} did not render its expected state in time on the preview` }
+  }
+  if (checked.setup) return setupFailure(scenario, checked.reason)
+  return checked.verdict === 'pass' ? null : { verdict: 'blocked', reason: checked.reason }
 }
 
 // Start the preview, drive it and check the evidence of a pass. The caller always stops both process groups.
@@ -493,7 +551,18 @@ async function run(argv, env) {
   if (scenario) Object.assign(previewEnv, { MW_QA_SCENARIO: scenario.name, MW_QA_FIXTURE: scenario.fixture, MW_QA_FIXTURE_DIR: fixtureDir })
   const preview = launch(launcher, [], home, previewEnv)
   const base = await origin(preview, o.startSeconds * 1000, scenario?.fixture)
-  const result = verdict(await drive(driver, base + start, model, env, scratch, readEvidence(env), scenario?.asserts ?? [], scenario?.holds))
+  const evidence = readEvidence(env), asserts = scenario?.asserts ?? []
+  let flags = []
+  if (scenario?.expect) {
+    // The expectation file is private to the driver's directory. The session checks the same state again.
+    const expectFile = path.join(scratch, 'expect.json')
+    fs.writeFileSync(expectFile, JSON.stringify(scenario.expect), { mode: 0o600 })
+    const setup = await preflight(driver, base + start, model, env, scratch, scenario, expectFile, evidence, asserts, o.preflightSeconds * 1000)
+    if (setup) return setup
+    flags = ['--expect-session', expectFile]
+  }
+  const result = verdict(await drive(driver, base + start, model, env, scratch, evidence, asserts, scenario?.holds, flags))
+  if (result.setup) return scenario?.expect ? setupFailure(scenario, result.reason) : { verdict: 'blocked', reason: result.reason }
   if (result.verdict !== 'pass') return result
   const missing = missingEvidence(env)
   if (missing) return { verdict: 'blocked', reason: missing }
@@ -506,7 +575,7 @@ function report(result) {
   const { MW_QA_RESULT: file, MW_REVISION: revision } = process.env
   let reason = result.reason
   while (Buffer.byteLength(reason) > MAX_REASON) reason = reason.slice(0, -1)
-  const line = JSON.stringify({ revision, verdict: result.verdict, reason })
+  const line = JSON.stringify({ revision, verdict: result.verdict, reason, ...(result.setup ? { setup: true } : {}) })
   console.log(line)
   try {
     if (!file || !revision) throw new Error('MW_QA_RESULT or MW_REVISION is not set')
@@ -535,7 +604,7 @@ async function main() {
   if (!interrupted) report(result)
 }
 
-if (require.main !== module) module.exports = { checkScenarios, checkHolds, selectScenario, loadScenarios, fixtureFor, readEvidence }
+if (require.main !== module) module.exports = { checkScenarios, checkHolds, checkExpect, selectScenario, loadScenarios, fixtureFor, readEvidence }
 else if (process.argv[2] === GUARD && process.argv.length === 3) guard()
 else {
   // An interrupted run kills the preview, the driver and everything they started, and still records a blocked verdict.

@@ -1,5 +1,6 @@
 #!/usr/bin/node
-// Run from an operator-owned wrapper: qa-interactive.cjs <candidate preview URL> <absolute model executable>
+// Run from an operator-owned wrapper: qa-interactive.cjs [--expect FILE | --expect-session FILE] <candidate preview URL> <absolute model executable>
+// --expect only checks the scenario's rendered state and never calls the model. See v3/docs/qa.md#preflight-the-rendered-state.
 // Isolated synthetic previews only. See v3/docs/qa.md for the model protocol and network isolation.
 const { chromium } = require('playwright')
 // The layout probe ships beside the driver and is loaded from the driver's own directory,
@@ -40,6 +41,77 @@ const NOTES = 'In actions, expanded is the current disclosure state read from th
 
 class Stop extends Error {} // An expected reason to block the run.
 class Fail extends Error {} // A defect observed on screen: the verdict is fail, never pass.
+
+// A trusted rendered-state expectation from the operator's scenario file, written by the wrapper. See
+// v3/docs/qa.md#preflight-the-rendered-state. Only a selector, optional literal text and a minimum count pass.
+const EXPECT_MS = 15000, MAX_EXPECT = 4096
+function readExpect(file) {
+  const invalid = () => { throw new Stop('The scenario expectation is invalid') }
+  let value
+  try {
+    const stat = fs.statSync(file)
+    if (!stat.isFile() || stat.size > MAX_EXPECT) invalid()
+    value = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    if (error instanceof Stop) throw error
+    invalid()
+  }
+  if (!plain(value) || !Object.keys(value).every(key => ['selector', 'text', 'min'].includes(key))) invalid()
+  const { selector, text, min = 1 } = value
+  if (typeof selector !== 'string' || !selector.trim() || selector.length > 256 || /[<{}\\;\u0000-\u001f]/.test(selector)) invalid()
+  if (text !== undefined && (typeof text !== 'string' || !text.trim() || text.length > 256 || /[<>\u0000-\u001f]/.test(text))) invalid()
+  if (!Number.isInteger(min) || min < 1 || min > 64) invalid()
+  return { selector, text: text ?? null, min }
+}
+
+// Count the visible elements that match the expectation. Runs in the page and returns counts only.
+function matchExpected([selector, text]) {
+  let nodes
+  try { nodes = [...document.querySelectorAll(selector)] } catch { return { invalid: true } }
+  const shown = nodes.filter(node => {
+    const box = node.getBoundingClientRect()
+    return box.width > 0 && box.height > 0 && node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+  })
+  return { shown: shown.length, matched: text === null ? shown.length : shown.filter(node => node.innerText.includes(text)).length }
+}
+
+// Wait under one deadline until the expected state is shown and holds through a short settle. The route, with its
+// query and fragment, is checked on every poll and at acceptance, so a late render passes and a redirect never does.
+async function expectedState(page, expect, start, deadline) {
+  const route = () => {
+    const shown = new URL(page.url())
+    if (shown.origin !== start.origin || shown.pathname !== start.pathname || shown.search !== start.search || shown.hash !== start.hash) {
+      throw new Stop('redirected the scenario start path')
+    }
+  }
+  const check = async () => {
+    route()
+    const state = await page.evaluate(matchExpected, [expect.selector, expect.text]).catch(() => ({ shown: 0, matched: 0 }))
+    route()
+    if (state.invalid) throw new Stop('could not evaluate the expected selector')
+    return state
+  }
+  const until = Math.min(deadline, Date.now() + Math.min(EXPECT_MS, STEP_MS))
+  let shown = 0, matched = 0
+  for (;;) {
+    const state = await check()
+    shown = Math.max(shown, state.shown)
+    matched = Math.max(matched, state.matched)
+    if (state.matched >= expect.min) {
+      let held = true
+      for (const settle = Date.now() + 750; held && Date.now() < settle;) {
+        await page.waitForTimeout(100)
+        held = (await check()).matched >= expect.min
+      }
+      if (held) return
+    }
+    if (Date.now() >= until) {
+      throw new Stop(!shown ? 'did not show the expected element' : expect.text !== null && !matched ? 'did not show the expected text'
+        : `showed fewer than ${expect.min} expected elements`)
+    }
+    await page.waitForTimeout(100)
+  }
+}
 
 // Operator-selected loading holds: same-origin script and API request path prefixes held separately during the
 // first navigation, the widths of the loading tour and the panels that mark its state. See v3/docs/qa.md#hold-loading-states.
@@ -490,13 +562,20 @@ function scrollToFrame([to, selector]) {
   return { y: scrollY }
 }
 
-async function run(target, model) {
+async function run(argv) {
+  // One optional flag: --expect runs only the rendered-state preflight and never calls the model, --expect-session
+  // checks the same state in a normal session before its first model call.
+  let flag = null, expectFile = null
+  if (argv[0] === '--expect' || argv[0] === '--expect-session') { flag = argv[0]; expectFile = argv[1]; argv = argv.slice(2) }
+  const [target, model] = argv
   if (!MW_QA_DIR || !MW_REVISION || !MW_OBSERVED_REVISION) throw new Stop('Missing QA environment')
-  if (!target || !model || !path.isAbsolute(model)) throw new Stop('Usage: qa-interactive.cjs <preview URL> <absolute model path>')
+  if (!target || !model || (flag && !expectFile) || !path.isAbsolute(model)) throw new Stop('Usage: qa-interactive.cjs [--expect FILE | --expect-session FILE] <preview URL> <absolute model path>')
   const asserts = requiredAsserts(), tests = testEvidence()
   if (!asserts) throw new Stop('The mapped fixture assertions are invalid')
+  const expected = expectFile ? readExpect(expectFile) : null, preflight = flag === '--expect'
   const start = new URL(target), base = start.origin
-  const holds = parseHolds(MW_QA_HOLDS)
+  // A preflight checks the fixture's own rendered state and never holds requests.
+  const holds = preflight ? null : parseHolds(MW_QA_HOLDS)
   // The loading tour spends the same step budget: each of its screenshots is a step, and a pass still needs an
   // interactive step and a verdict step afterwards. A budget too small for both blocks before any browser starts.
   const tour = holds ? holds.widths.length + 2 : 0
@@ -520,7 +599,7 @@ async function run(target, model) {
     if (recording) await recording.saveAs(path.join(MW_QA_DIR, 'run.webm')).catch(() => {})
   }
   try {
-    const video = MW_QA_VIDEO === '1' ? { recordVideo: { dir: process.cwd(), size: holds ? LOADING_VIEWPORTS[1440] : VIEWPORTS.desktop } } : {}
+    const video = MW_QA_VIDEO === '1' && !preflight ? { recordVideo: { dir: process.cwd(), size: holds ? LOADING_VIEWPORTS[1440] : VIEWPORTS.desktop } } : {}
     context = await browser.newContext({ viewport: VIEWPORTS.desktop, hasTouch: true, serviceWorkers: 'block', acceptDownloads: false, ...video })
     // Requests stay on the preview. The operator must still isolate the host network. With holds, matching
     // same-origin script and API requests wait separately until the loading tour releases their group.
@@ -641,6 +720,21 @@ async function run(target, model) {
       const response = await page.goto(start.href)
       if (!response?.ok() || new URL(page.url()).origin !== base) throw new Stop('Preview unavailable')
     }
+    // The rendered state must match the scenario's trusted expectation before any model call: the preflight stops
+    // here and the session itself must open the same state. A loading tour checks its own panels instead.
+    if (expected && !holds) {
+      try {
+        await expectedState(page, expected, start, deadline)
+      } catch (error) {
+        if (!(error instanceof Stop)) throw error
+        await finish()
+        return { verdict: 'blocked', reason: error.message, setup: true }
+      }
+      if (preflight) {
+        await finish()
+        return { verdict: 'pass', reason: 'The fixture rendered the expected state' }
+      }
+    }
     // A download start is observed only inside the bounded window of the click being observed:
     // from the moment the page itself records the click's dispatch until a short grace expires,
     // always closed before the driver settles, takes the screenshot or waits for the model. Each
@@ -741,8 +835,9 @@ async function run(target, model) {
   }
 }
 
-run(process.argv[2], process.argv[3]).then(result => {
+run(process.argv.slice(2)).then(result => {
   console.log(JSON.stringify(result))
+  if (result.setup) process.exitCode = 78
 }, error => {
   if (!(error instanceof Stop)) console.error(error.message)
   console.log(JSON.stringify({ verdict: 'blocked', reason: error instanceof Stop ? error.message : 'Interactive QA failed' }))

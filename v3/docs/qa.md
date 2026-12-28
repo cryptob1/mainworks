@@ -247,6 +247,7 @@ With only `--path`, every item starts on the same page with the same data. Add `
 
 - `fixtures` lists the only fixtures a launcher may load. Each needs a real directory of the same name under `--fixtures`, not a symbolic link.
 - `scenarios` give each scenario a listed fixture and a start path on the preview.
+- A scenario's optional `expect` names the state its fixture must render before any model session. See [Preflight the rendered state](#preflight-the-rendered-state).
 - `work` links a work ID, as in `MW_ID`, to a scenario. A link wins over every feature.
 - `features` are checked in order. The first feature with a prefix that matches a path in `MW_UX_PATHS`, using the same rule as `InteractivePaths`, wins. A change that touches several features therefore always gets the same scenario. List the most specific feature first or add a work link.
 - `default` optionally names a scenario for items that match nothing. Without it such an item is blocked.
@@ -271,6 +272,31 @@ exec /opt/mainworks/qa/qa-interactive-wrapper.cjs --launcher /opt/mainworks/qa/s
 **Upgrade.** Install the new `qa-interactive.cjs`, `qa-layout.cjs` and `qa-interactive-wrapper.cjs` together. A wrapper that uses `--path` keeps its behaviour, and no project policy changes. The wrapper contract is unchanged except that the engine's limits `MW_QA_MAX_STEPS` and `MW_QA_RUN_MS` are now forwarded, so per-step observations and the `restart` action live entirely inside the driver. A custom wrapper or model adapter only needs the updated brief and reply protocol above; older models that never send `restart` keep working. To adopt scenarios, first update the launcher to honour `MW_QA_FIXTURE_DIR` and exit code 78, install the file and fixtures, change the wrapper script after current work finishes and run `node v3/tests/qa-interactive-wrapper.cjs`. Compare your scenario file with the release's example after each upgrade.
 
 **Test.** `node v3/tests/qa-interactive-wrapper.cjs` also checks the Mainworks example's selection and synthetic content, a work link, a feature match, a mixed change, a missing fixture, an unknown fixture, an item without a scenario, an invalid file, a launcher refusal and that no preview or driver starts for missing setup.
+
+#### Preflight the rendered state
+
+A configured fixture can still render the wrong state: seed data that never arrived, a table without the rows that matter, a missing or disabled action, or a start page that redirects. A scenario names the state it needs with `expect`, and the wrapper checks it before any model session:
+
+```json
+"scenarios": {
+  "lead": { "fixture": "shop-sample", "path": "/team", "expect": { "selector": "#lead [data-role=lead]", "text": "Sample Lead" } },
+  "hot-contacts": { "fixture": "shop-sample", "path": "/campaigns", "expect": { "selector": "#hot button.not-hot:not([disabled])", "min": 2 } }
+}
+```
+
+- `selector` is a CSS selector for a visible element of at least one pixel. The wrapper refuses markup, braces, semicolons, backslashes, unbalanced brackets or parentheses and dangling combinators before anything starts.
+- `text` is optional literal text that each counted element must contain.
+- `min` is optional, from 1 to 64 with a default of 1, and counts the visible matching elements. A visible table or panel alone proves nothing about its data, so point the selector at the rows or enabled controls the journey needs and set `min`.
+
+Expectations come only from the operator's scenario file. They are never read from the candidate, the work title or the criteria, and no script from the file or the candidate runs to check them. Scenarios without `expect` run exactly as before, and the shipped example files declare none, so add your own once your launcher renders the state. Point the selector at something the preview renders only when the fixture provides the data, such as a Lead role row that exists only when the fixture configures a Lead. A fragment that the app ignores selects nothing, so start on the route that really shows the view.
+
+**Preflight.** The wrapper writes the expectation to a private file and runs the driver with `--expect` against the chosen start path on the isolated preview. The driver confirms `/api/version`, opens the page and polls for up to 15 seconds, or the step limit if shorter. It checks the route, including query and fragment, on every poll and when it accepts the state, and the state must hold through a short settle, so a late render passes and a redirect or a fragment change never does. The preflight starts no model, records no screenshots or video and writes no observed revision. The session then runs with `--expect-session` and checks the same state in its own browser before its first model call, so the fresh QA verdict starts from the expected state. A scenario with `holds` checks its expectation in the preflight only, because its loading tour observes its own panels.
+
+**Setup failures.** A missing element, missing text, too few matches, a redirected start page, a selector the browser rejects, or a preflight that runs past `--preflight-seconds` (default 120) stops as a fixture setup failure. The result line adds `"setup": true` and a fixed reason that names only the scenario, such as `Setup missing: fixture for scenario lead did not show the expected element`; any other driver wording becomes `did not render its expected state`, so page content never reaches the log. Mainworks holds the item as `Interactive QA stopped on a fixture setup failure for scenario lead`, invokes no model, approves nothing and requests no product approval. The Lead investigation reads the same safe line before its usual summary. Fix the fixture or the launcher without changing the candidate, then run `mw qa-retry`. A wrong revision or an unavailable preview is no fixture fault and keeps its own reason.
+
+**Upgrade.** Install `qa-interactive.cjs` and `qa-interactive-wrapper.cjs` from the same release, because an older driver does not accept `--expect`. Existing scenario files, `--path` wrappers, holds, the Test Runner evidence and the independent interactive checks are unchanged. Add `expect` once current work finishes and run both tests below.
+
+**Test.** `node v3/tests/qa-interactive.cjs` checks the preflight in real Chromium: a late render passes, missing text, a missing Lead role, a table without enabled contacts, one contact where two are required, a client redirect and a fragment change exit 78 without a model call or evidence, an invalid expectation and a wrong revision stay plain blocks, and a session that opens the expected state still needs the model's own verdict. `node v3/tests/qa-interactive-wrapper.cjs` checks the expectation rules, that the shipped examples keep their scenarios, the synthetic content of their fixtures, the preflight before the session, a timeout, unrecognized driver wording and a session that loses the state. With a browser it also runs the real wrapper and driver with the shipped scenario files on a synthetic preview that renders only the chosen fixture directory: the Mainworks fixture with its Lead passes a Lead expectation and still needs a fresh model verdict, which can be a defect, the same fixture without its Lead invokes zero models, runnable and held work render while a higher minimum is a setup failure, and the reference report links its held regression, which links the work it regressed. The unrelated clinic app renders its own work and gets its own fresh verdict, and the Lead expectation it cannot satisfy invokes zero models. In Go, `TestFixtureSetupHold` covers the hold and the Lead's summary.
 
 ### Test Runner evidence
 

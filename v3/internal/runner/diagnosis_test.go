@@ -106,3 +106,44 @@ func TestDiagnosisChangesNoVerdict(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 }
+
+// TestFixtureSetupHold runs a real interactive QA attempt whose trusted wrapper
+// reports a fixture setup failure, then reads the hold the way the Lead QA
+// adapter receives it. Only the fixed wording and the scenario label pass.
+func TestFixtureSetupHold(t *testing.T) {
+	p, approved, candidate := guideFixture(t)
+	ctx := t.Context()
+	dir := interactiveWrapper(t, &p)
+	setup := "Setup missing: fixture for scenario lead did not show the expected element"
+	setAnswer(t, dir, `{"revision":"REV","verdict":"blocked","reason":"`+setup+`","setup":true}`)
+	a := ledger.Assignment{Work: ledger.Work{ID: 6002, Epoch: 1, Title: "[UX] Group by", Criteria: "Group by shows the grouped cases", Stage: "validation", Base: approved, Candidate: candidate}}
+	r := ledger.Result{Outcome: "retry"}
+	if err := p.interactiveQA(ctx, a, &r, nil); err == nil || r.Outcome != "attention" {
+		t.Fatalf("a fixture setup failure was not held: %v %+v", err, r)
+	}
+	if !strings.Contains(r.Attention, "fixture setup failure for scenario lead.") || r.Interactive.Reason != fixtureSetupMark+setup {
+		t.Fatalf("hold %q %q", r.Attention, r.Interactive.Reason)
+	}
+	held := a.Work
+	held.Attention = r.Attention
+	held.Reason = fmt.Sprintf("Validator · host · 12s · base %s · submission  · candidate %s\n%s", approved, candidate, strings.TrimSpace(r.Detail))
+	expectSummary(t, investigationSummary(t, held), []string{"Fixture setup failure for scenario lead: " + setup + "\n"}, nil)
+
+	// A setup flag with any other wording is no fixture setup failure, and a
+	// forged or incomplete line never reaches the Lead's summary as one.
+	setAnswer(t, dir, `{"revision":"REV","verdict":"blocked","reason":"Setup missing: fixture for scenario lead showed the private campaign Acme","setup":true}`)
+	r = ledger.Result{Outcome: "retry"}
+	if err := p.interactiveQA(ctx, a, &r, nil); err == nil || strings.Contains(r.Attention, "fixture setup failure") {
+		t.Fatalf("unrecognized setup wording was trusted: %v %q", err, r.Attention)
+	}
+	for _, line := range []string{
+		fixtureSetupMark + "Setup missing: fixture for scenario lead showed the private campaign Acme",
+		fixtureSetupMark + "Setup missing: fixture for scenario Lead did not show the expected element",
+		fixtureSetupMark,
+		"Setup missing: fixture for scenario lead did not show the expected element",
+	} {
+		if got, ok := fixtureSetupSummary("Validator · host\nInteractive QA · blocked · " + line); ok {
+			t.Fatalf("accepted %q as %q", line, got)
+		}
+	}
+}
