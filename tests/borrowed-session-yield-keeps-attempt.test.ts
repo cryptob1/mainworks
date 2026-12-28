@@ -57,7 +57,9 @@ after(() => { holder?.kill(); restoreEnv?.(); });
 
 test(`${proof} — a Builder session whose borrowed share is taken back goes on on this machine under the same lease, from its mirrored work`, { timeout: 300_000 }, async () => {
   const released: string[] = [];
-  const renew = async () => ({ lease: { epoch: 1, expiresAt: new Date(Date.now() + 120_000).toISOString() }, updatedAt: new Date().toISOString() });
+  let stopping = false;
+  let supervised: Promise<number> | undefined;
+  const renew = async () => ({ lease: stopping ? null : { epoch: 1, expiresAt: new Date(Date.now() + 120_000).toISOString() }, updatedAt: new Date().toISOString() });
   const here = join(worktree, '.ran-here');
   // The attempt's local form: it records that it started on this machine with the session's mirrored work, then waits for the test.
   const local = [process.execPath, '-e', `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(here)}, String(fs.existsSync('progress.txt'))); const t = setInterval(() => { if (fs.existsSync('.go')) { clearInterval(t); } }, 50);`];
@@ -67,7 +69,7 @@ test(`${proof} — a Builder session whose borrowed share is taken back goes on 
     const root = fileURLToPath(new URL('..', import.meta.url));
     const built = builtEntry(root, 'cli');
     const entry = built ? [built] : ['--import', createRequire(join(root, 'package.json')).resolve('tsx'), join(root, 'src', 'cli.ts')];
-    const supervised = supervise(process.execPath, [...entry, 'host', 'session', target, '--env', 'PATH', '--local', JSON.stringify(local), '--cli', cli, '--', join(worktree, 'bin', 'codex')], 1, renew as any,
+    supervised = supervise(process.execPath, [...entry, 'host', 'session', target, '--env', 'PATH', '--local', JSON.stringify(local), '--cli', cli, '--', join(worktree, 'bin', 'codex')], 1, renew as any,
       { session: { surrender: async cause => { released.push(cause); } } });
     const runs = join(hosts.home('sharehost'), '.mainworks', 'runs');
     const checkout = await until(() => existsSync(runs) ? readdirSync(runs).map(name => join(runs, name, 'repo')).find(repo => existsSync(join(repo, '.waiting'))) : undefined, 'the session starts on the host', 60_000, 25);
@@ -87,7 +89,16 @@ test(`${proof} — a Builder session whose borrowed share is taken back goes on 
     const code = await supervised;
     assert.equal(code, 0);
     assert.ok(!released.some(cause => /code 143/.test(cause)), `no ending reads as an agent exit 143: ${JSON.stringify(released)}`);
-  } finally { process.chdir(cwd); }
+  } finally {
+    process.chdir(cwd);
+    // A failed remote launch can already have started the local fallback while the
+    // test still awaits the remote marker. Release it even when that assertion fails.
+    stopping = true;
+    if (supervised) {
+      await writeFile(join(worktree, '.go'), '').catch(() => {});
+      await supervised.catch(() => {});
+    }
+  }
 });
 
 // The same ending as the build machine's helper writes it — the session started, wrote output, then the helper's

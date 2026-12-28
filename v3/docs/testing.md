@@ -47,6 +47,20 @@ The summary never changes an outcome, never replaces a required suite or the `Te
 
 When a defect reaches review, validation or live, add a test before closing the work. The test must fail on the defective revision and pass on the repair. Put it at the lowest layer that can observe the defect, and keep a journey check when a person could see it. Name the defect in the test so a later failure explains itself. The evidence is the recorded Test Runner or Validator verdict on each revision in the ledger.
 
+### Shared gate trials and teardown
+
+The TypeScript pipeline fixtures can record a verified commit while a release check or diagnostic trial is still running. Always await `world.close()` in `finally`. It stops the world's loops and cancels and joins their in-process trials before closing the HTTP server and database. The test file's cleanup hook can then remove the disposable checkout. A missing or invalid lock parent raises the filesystem error immediately. A contender for a live builder's directory waits for release, cancellation or its deadline and leaves the owner's files intact.
+
+Run `node --import tsx tests/helpers/run-tests.ts tests/trial-kept-lock-lifetime.test.ts tests/trial-kept-tree-released-on-failure.test.ts tests/trial-reuses-base-build.test.ts tests/pipeline-world-close.test.ts tests/breakage-catch-rate.test.ts` in the isolated test environment. Then repeat the full shared gate selection under its usual concurrency and file limits. Check that the breakage test child exits after both cases pass. Passing assertions alone cannot detect a surviving lock wait.
+
+If a remote session fixture reports a namespace creation failure, retain that failure in the verification evidence. Its local fallback must finish during teardown even when the remote startup assertion fails. A run interrupted by a sandbox failure leaves the remaining selection unverified.
+
+### History and transcript fixtures
+
+Run the knowledge card checks on the candidate with its real first-parent history. The lookup pages through up to 1,000 matching merge records. A checkout truncated to 300 commits can hide older component changes. Workers must transfer the history and changed trees needed by that lookup. Use the provisioned offline VM for suites that create their own namespaces. Keep the enclosing isolation and the original assertions.
+
+The native conversation fixtures exercise a real sparse transcript larger than 2 GiB. Retained records must preserve its exact bytes, logical length and pending input on filesystems without reflinks. Check both master-large-transcript-wake and master-session-resumes, including recovery on a small temporary volume.
+
 ### Example: a clipped campaign card
 
 A campaign card on a dashboard shows its title, budget and an **Edit** action. On a 390-pixel phone the card's content is wider than the card. The card hides overflow, so **Edit** is cut off. The page itself still fits: the document is no wider than the viewport and nothing scrolls sideways.

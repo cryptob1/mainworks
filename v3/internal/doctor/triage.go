@@ -60,6 +60,7 @@ type RetryStop struct {
 // Incident groups occurrences that share actor, stage and cause. Detail is
 // the bounded private wait description of the primary item.
 type Incident struct {
+	Gate                       *GateIncident
 	Key, Trigger, Stage, Actor string
 	Epoch                      int64
 	Host, Revision, Cause      string
@@ -98,9 +99,16 @@ func (inc Incident) HostFault() string {
 // the configured worker count: dispatchable queue work is only a candidate
 // stall while a configured worker is free.
 func Triage(state ledger.State, now time.Time, workers int) []Incident {
+	if state.Paused {
+		return nil
+	}
+	gates, covered := gateIncidents(state, now)
 	grouped := map[string]*Incident{}
 	var order []string
 	for _, o := range occurrences(state, now, workers) {
+		if covered[o.Work.ID] && o.Trigger == TriggerRecurring {
+			continue
+		}
 		key := Signature(o)
 		g, ok := grouped[key]
 		if !ok {
@@ -140,7 +148,7 @@ func Triage(state ledger.State, now time.Time, workers int) []Incident {
 		sort.Slice(g.Affected, func(i, j int) bool { return g.Affected[i] < g.Affected[j] })
 		out = append(out, *g)
 	}
-	return out
+	return append(gates, out...)
 }
 
 // Signature is the incident identity of an occurrence.
@@ -426,6 +434,8 @@ func classify(actor, reason string, workID int64) (string, bool) {
 		return f.Kind.String() + "|test:" + f.Test, false
 	case f.Location != "":
 		return f.Kind.String() + "|loc:" + f.Location, false
+	case f.Kind == diagnose.Timeout:
+		return f.Kind.String() + "|item-" + strconv.FormatInt(workID, 10), false
 	case f.Kind != diagnose.Unrecognized:
 		return f.Kind.String(), false
 	}

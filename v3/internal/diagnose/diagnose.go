@@ -203,6 +203,10 @@ var (
 	tapNoise  = regexp.MustCompile(`(?i)[ \t]#[ \t]*(?:SKIP|TODO)\b`)
 )
 
+// FailureEvidence filters passing and skipped test blocks for private parsers.
+// Its result still contains untrusted private data.
+func FailureEvidence(detail string) string { return failingEvidence(detail) }
+
 // failingEvidence drops the output of passing and skipped tests, so only
 // failing check evidence decides a cause:
 //   - a Go test's output between its "=== RUN" and its "--- PASS" or

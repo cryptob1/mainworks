@@ -14,7 +14,9 @@ import { until } from './until.js';
 import { bootstrapGate, gateRecordPath, readGateRecord, writeGateRecord, type GateRecord } from '../../src/batch-gate.js';
 import { defaultChildRun, type ChildRun } from '../../src/child-runner.js';
 import { runCycle } from '../../src/daemon/cycle.js';
-import { mergeWriterReads, type MergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
+import { mergeWriterIdle, mergeWriterReads, type MergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
+import { noteBatchGateStopping } from '../../src/daemon/cycle-batch-gate.js';
+import { batchGateFlights } from '../../src/daemon/trial-slots.js';
 import type { DaemonEffects } from '../../src/daemon/effects.js';
 import type { ArchitectureEffects } from '../../src/daemon/architecture-step.js';
 import { emptyDaemonState, type DaemonState } from '../../src/daemon/state.js';
@@ -62,7 +64,18 @@ function fixtureFiles(extra: Record<string, string>, port: number): Record<strin
   };
 }
 
+// Object spreads carry this ownership into each in-process loop. A separately started
+// loop process has its own lifetime and receives no controller through JSON.
+const lifetime = Symbol('pipeline world');
+interface WorldLifetime {
+  stop: AbortController;
+  states: Set<DaemonState>;
+  cycles: Set<Promise<unknown>>;
+  trials: Set<Promise<unknown>>;
+}
+
 export interface World {
+  [lifetime]?: WorldLifetime;
   root: string; origin: string; checkout: string; trials: string; url: string; database: string; config: MasterConfig;
   store: Store; engine: Engine; base: string;
   /** Every trial the loops in this process ran, by item key (`batch-gate` for the gate's). */
@@ -104,8 +117,11 @@ export async function pipelineWorld(label: string, extra: Record<string, string>
   const config = masterConfigSchema.parse({ version: 1, repository: repo, baseBranch: 'main', url, credentialFile: '/unused', cliPath: '/unused', githubAppId: 1, hostId: 'fixture',
     masterAgentName: 'fixture', workers: [], run: { mergeWriter: { deployKeyFile: join(root, 'unused-key'), parallel: 2 } } });
   let branches = 0;
+  const owned: WorldLifetime = { stop: new AbortController(), states: new Set(), cycles: new Set(), trials: new Set() };
+  let closing: Promise<void> | undefined;
   const work = async () => (await Promise.all((await store.list()).map(async item => (await store.workDocument(item.id))!)));
   return {
+    [lifetime]: owned,
     root, origin, checkout, trials, url, database, config, store, engine, base, trialLog: [], filings: [],
     work,
     main: () => git(origin, 'rev-parse', 'main'),
@@ -130,7 +146,24 @@ export async function pipelineWorld(label: string, extra: Record<string, string>
         throw new Error(`${item.key} is not ready to merge: ${JSON.stringify(item.gates)}`);
       return item;
     },
-    close: async () => { await closeHttp(); await store.close(); },
+    close: () => closing ??= (async () => {
+      // A verified checkpoint can precede the end of the gate and its diagnostic sweep.
+      // Keep the plane and scratch available through the trials' own cleanup.
+      for (const state of owned.states) noteBatchGateStopping(state);
+      owned.stop.abort();
+      try {
+        // A cycle already running may still register its background flights.
+        await Promise.allSettled(owned.cycles);
+        await Promise.allSettled([...owned.states].flatMap(state => {
+          noteBatchGateStopping(state);
+          const live = batchGateFlights.get(state);
+          return [live?.gate, live?.diagnostics, mergeWriterIdle(state)];
+        }));
+        await Promise.allSettled(owned.trials);
+      } finally {
+        try { await closeHttp(); } finally { await store.close(); }
+      }
+    })(),
   };
 }
 
@@ -185,7 +218,7 @@ const fixtureRun: ChildRun = async (command, args, options) => {
   return defaultChildRun(command, args, { ...options, wrapper: [] });
 };
 
-type Where = Pick<World, 'checkout' | 'trials' | 'url' | 'config'> & { snapshot(): Promise<Work[]>; trialLog?: World['trialLog']; filings?: World['filings'] };
+type Where = Pick<World, 'checkout' | 'trials' | 'url' | 'config' | typeof lifetime> & { snapshot(): Promise<Work[]>; trialLog?: World['trialLog']; filings?: World['filings'] };
 
 const post = (url: string, token: string, path: string, body: unknown, key: string) => apiOk(url, token, path, { method: 'POST', body, key });
 
@@ -199,9 +232,17 @@ export function loopReads(where: Where, options: { gate: boolean; attribute?: bo
     record: (work, event) => post(where.url, coordinatorToken, `work/${work.id}/merge-record`, event, randomUUID()),
   });
   const trial: MergeWriterReads['trial'] = async (mergeSha, ...rest) => {
+    const owned = where[lifetime], stop = owned?.stop.signal;
+    stop?.throwIfAborted();
+    if (stop) rest[7] = rest[7] ? AbortSignal.any([rest[7], stop]) : stop;
     const entry = { key: rest[1].key, mergeSha, startedAt: Date.now() } as World['trialLog'][number];
     where.trialLog?.push(entry);
-    try { return await reads.trial(mergeSha, ...rest); } finally { entry.endedAt = Date.now(); }
+    const running = reads.trial(mergeSha, ...rest);
+    owned?.trials.add(running);
+    try { return await running; } finally {
+      entry.endedAt = Date.now();
+      owned?.trials.delete(running);
+    }
   };
   const note: MergeWriterReads['note'] = (item, text, key) => post(where.url, coordinatorToken, `work/${item.id}/request`, { type: 'note', reason: text }, key);
   const createWork: MergeWriterReads['createWork'] = (input, key) => {
@@ -217,6 +258,9 @@ export function loopReads(where: Where, options: { gate: boolean; attribute?: bo
 /** One loop process: its own daemon state and effects over the world; `cycle()` runs one coordination cycle. `architecture` is the loop's architecture step over the world's checkout, posting to the world's plane. */
 export function pipelineLoop(where: Where, options: { gate: boolean; attribute?: boolean; wrapMergeWriter?: (reads: MergeWriterReads) => MergeWriterReads; architecture?: ArchitectureEffects; now?: () => number; planner?: DaemonEffects['planner'] }) {
   const state: DaemonState = emptyDaemonState(where.config);
+  const owned = where[lifetime];
+  owned?.stop.signal.throwIfAborted();
+  owned?.states.add(state);
   const lines: string[] = [], reworks: string[] = [];
   let gate = options.gate, lastSnapshot: Work[] = [];
   const effects = () => {
@@ -231,7 +275,12 @@ export function pipelineLoop(where: Where, options: { gate: boolean; attribute?:
     state, lines, reworks,
     get lastSnapshot() { return lastSnapshot; },
     gating: (on: boolean) => { gate = on; },
-    cycle: () => runCycle(where.config, state, effects(), options.now ?? Date.now, undefined, line => { lines.push(line); }),
+    cycle: async () => {
+      owned?.stop.signal.throwIfAborted();
+      const running = runCycle(where.config, state, effects(), options.now ?? Date.now, undefined, line => { lines.push(line); });
+      owned?.cycles.add(running);
+      try { return await running; } finally { owned?.cycles.delete(running); }
+    },
   };
 }
 

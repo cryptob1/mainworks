@@ -3,7 +3,11 @@ import { utf8 } from './source-facts.js';
 
 const mergeSubjectPattern = /^Merge\s+([A-Z][A-Z0-9]+-\d+):\s*(.+)$/;
 const recentItemLimit = 10;
-const recentLogLimit = 300;
+/** Candidate merges (subject `Merge KEY-N: ...`) read per page and in total when looking back through history; bounded however long a run of unrelated commits is. */
+const recentPageSize = 250;
+const recentMergeScanLimit = 1000;
+const mergeSubjectGrep = '^Merge[[:space:]]+[A-Z][A-Z0-9]+-[0-9]+:';
+const logArgs = ['-c', 'core.quotepath=false', 'log', '--first-parent', '-m', '--format=%x1e%H%x09%cI%x09%s', '--name-only'];
 
 function componentOwnsPath(component: Pick<Component, 'kind' | 'rule' | 'paths' | 'modules'>, file: string): boolean {
   if (component.kind === 'external') return false;
@@ -33,7 +37,28 @@ function parseFirstParentMerges(raw: string): (RecentItem & { files: string[] })
   return items;
 }
 
-/** Populates each non-external component's `recent` merged items from first-parent history, reusing `previous` incrementally when possible. */
+/** The newest merged items touching each component, read from first-parent history that Git filters to merge subjects, so a long run of unrelated commits costs nothing; pages stop once every component has its limit, and the scan never reads more than `recentMergeScanLimit` candidates. */
+async function scanRecent(git: Git, revision: string, components: Component[]): Promise<Map<Component, RecentItem[]>> {
+  const found = new Map(components.map(component => [component, [] as RecentItem[]]));
+  let pending = components.slice();
+  for (let skip = 0; skip < recentMergeScanLimit && pending.length; skip += recentPageSize) {
+    const count = Math.min(recentPageSize, recentMergeScanLimit - skip);
+    const raw = utf8(await git([...logArgs, '-E', `--grep=${mergeSubjectGrep}`, `--skip=${skip}`, '-n', String(count), revision]));
+    for (const item of parseFirstParentMerges(raw)) {
+      for (const component of pending) {
+        const recent = found.get(component)!;
+        if (recent.length < recentItemLimit && item.files.some(file => componentOwnsPath(component, file)) && !recent.some(entry => entry.sha === item.sha)) {
+          recent.push({ key: item.key, title: item.title, sha: item.sha, at: item.at });
+        }
+      }
+    }
+    pending = pending.filter(component => found.get(component)!.length < recentItemLimit);
+    if (raw.split('\x1e').filter(record => record.trim()).length < count) break;
+  }
+  return found;
+}
+
+/** Populates each non-external component's `recent` merged items from first-parent history, reusing `previous` incrementally when possible; a component left short of the limit (an older, shallower window, or a cold pass) is looked up again in history. */
 export async function populateRecent(git: Git, revision: string, previous: ArchitectureDocument | null, components: Component[]): Promise<void> {
   const internal = components.filter(component => component.kind !== 'external');
   if (!internal.length) return;
@@ -41,12 +66,10 @@ export async function populateRecent(git: Git, revision: string, previous: Archi
   const canIncrement = !!previous
     && internal.every(component => Array.isArray(prevById.get(component.id)?.recent))
     && (previous.revision === revision || await git(['merge-base', '--is-ancestor', previous.revision, revision]).then(() => true, () => false));
-  if (canIncrement) {
-    if (previous.revision === revision) {
-      for (const component of internal) component.recent = prevById.get(component.id)!.recent.slice(0, recentItemLimit);
-      return;
-    }
-    const raw = utf8(await git(['-c', 'core.quotepath=false', 'log', '--first-parent', '-m', '--format=%x1e%H%x09%cI%x09%s', '--name-only', `${previous.revision}..${revision}`]));
+  if (canIncrement && previous.revision === revision) {
+    for (const component of internal) component.recent = prevById.get(component.id)!.recent.slice(0, recentItemLimit);
+  } else if (canIncrement) {
+    const raw = utf8(await git([...logArgs, `${previous.revision}..${revision}`]));
     const added = parseFirstParentMerges(raw);
     for (const component of internal) {
       const prev = prevById.get(component.id)!.recent;
@@ -65,18 +88,11 @@ export async function populateRecent(git: Git, revision: string, previous: Archi
       }
       component.recent = merged;
     }
-    return;
+  } else {
+    for (const component of internal) component.recent = [];
   }
-  const raw = utf8(await git(['-c', 'core.quotepath=false', 'log', '--first-parent', '-m', '--format=%x1e%H%x09%cI%x09%s', '--name-only', '-n', String(recentLogLimit), revision]));
-  const merges = parseFirstParentMerges(raw);
-  for (const component of internal) {
-    const recent: RecentItem[] = [];
-    for (const item of merges) {
-      if (item.files.some(file => componentOwnsPath(component, file))) {
-        recent.push({ key: item.key, title: item.title, sha: item.sha, at: item.at });
-        if (recent.length >= recentItemLimit) break;
-      }
-    }
-    component.recent = recent;
-  }
+  const short = internal.filter(component => component.recent.length < recentItemLimit);
+  if (!short.length) return;
+  const scanned = await scanRecent(git, revision, short);
+  for (const component of short) component.recent = scanned.get(component)!;
 }

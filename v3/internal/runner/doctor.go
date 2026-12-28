@@ -255,6 +255,9 @@ func doctorRepairWaiting(stage string) bool {
 // doctorIncident deduplicates locally and across loops, asks the doctor at
 // most once and applies the verdict through authorized ledger paths only.
 func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.History, st ledger.State, inc doctor.Incident, now time.Time) error {
+	if inc.Gate != nil {
+		return p.doctorGate(ctx, s, h, inc, now)
+	}
 	acting, ok := p.doctorActing(ctx, s, inc)
 	if !ok {
 		return ErrDoctorSkip
@@ -522,6 +525,10 @@ func (p Project) publishDoctor(ctx context.Context, s *ledger.Store, work int64,
 	checked := r.RepairChecked
 	repair := r.Repair
 	switch {
+	case r.Outcome == doctor.OutcomeOperator && strings.Contains(r.Key, "|candidate-gate|"):
+		until = now.Add(doctorClosedWait)
+		checked = "closed"
+		repair = 0
 	case r.Resolved != nil && r.Outcome == doctor.OutcomeEscalated:
 		until = now.Add(escalatedWait)
 		checked = doctorEscalatedCheck

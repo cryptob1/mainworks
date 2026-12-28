@@ -62,7 +62,7 @@ test('e2e:master-large-transcript-wake — live native process receives incident
     broken = false;
     await runCycle(config, state, effects, () => now);
     assert.equal(retries, 4);
-    assert.equal(state.actions['master:continuity'].state, 'done');
+    assert.equal(state.actions['master:continuity'].state, 'done', state.actions['master:continuity'].detail);
     assert.equal(state.master.continuity?.current.nativeId, 'native');
     assert.equal(await captureConversation(state.master.continuity!.current), 'Keep this exact pending question', 'all fallback wakes retain automated origin identity after recovery');
     assert.equal(deliveries, 2);

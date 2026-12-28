@@ -2,7 +2,7 @@
 import { legacyPrefix } from '../../bin/legacy-names.mjs';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statfsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readlink, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, isAbsolute } from 'node:path';
 import { removeTree, verifyWorktreeRoot, volatileFilesystem, type FilesystemProbe } from '../install/worktree-root.js';
@@ -158,11 +158,23 @@ const claimKeptUse = async (entry: string) => {
 };
 const takeKeptLock = async (entry: string): Promise<string | null> => {
   const lock = `${entry}.lock`;
-  try { await mkdir(lock); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await ownerLive(lock)) return null;
-    await dropOwned(lock);
-    try { await mkdir(lock); } catch { return null; }
+  for (let retry = false; ; retry = true) {
+    try { await mkdir(lock); break; }
+    catch (error) {
+      // The session already allocated the parent. Losing it cannot be cured by waiting for a builder.
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const found = await lstat(lock).catch((cause: NodeJS.ErrnoException) => {
+        if (cause.code === 'ENOENT') return null;
+        throw cause;
+      });
+      if (!found) {
+        if (retry) return null;
+        continue;
+      }
+      if (!found.isDirectory()) throw error;
+      if (retry || await ownerLive(lock)) return null;
+      await dropOwned(lock);
+    }
   }
   await writeTempOwner(lock).catch(() => {});
   return lock;
@@ -187,9 +199,9 @@ export async function useKeptBaseBuild(base: string, sha: string): Promise<{ tre
 }
 const keptLockWaiters = new Map<string, Set<() => void>>();
 const notifyKeptLock = (entry: string) => { const set = keptLockWaiters.get(entry); if (!set) return; keptLockWaiters.delete(entry); for (const wake of set) wake(); };
-const waitKeptLock = (entry: string, signal?: AbortSignal) => new Promise<void>(resolve => {
+const waitKeptLock = (entry: string, remaining: number, signal?: AbortSignal) => new Promise<void>(resolve => {
   const set = keptLockWaiters.get(entry) ?? keptLockWaiters.set(entry, new Set()).get(entry)!, done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); set.delete(done); if (!set.size) keptLockWaiters.delete(entry); resolve(); };
-  set.add(done); const timer = setTimeout(done, 500); signal?.addEventListener('abort', done, { once: true });
+  set.add(done); const timer = setTimeout(done, Math.min(500, remaining)); signal?.addEventListener('abort', done, { once: true });
 });
 export async function acquireKeptBaseBuild(options: {
   base: string; sha: string; entry: string; needsExclusive: boolean; deadline: number; now: () => number; signal?: AbortSignal;
@@ -226,6 +238,7 @@ export async function acquireKeptBaseBuild(options: {
   };
   try {
     for (;;) {
+      signal?.throwIfAborted();
       if (!needsExclusive && existsSync(keptBaseBuildMarker(entry)) && !await lockLive(entry)) {
         heldUse = await claimKeptUse(entry);
         if (await ready()) { reused = true; break; }
@@ -242,9 +255,15 @@ export async function acquireKeptBaseBuild(options: {
         await gitRoot(['worktree', 'add', '--detach', near ? await readlink(entry) : entry, sha], signal);
         break;
       }
-      if (now() >= deadline) throw onTimeout(`waited for another pass to build ${sha.slice(0, 12)}`);
+      const timeout = () => onTimeout(`waited for another pass to build ${sha.slice(0, 12)}`);
+      const remaining = deadline - now();
+      if (remaining <= 0) throw timeout();
       signal?.throwIfAborted();
-      onWait?.(); await waitKeptLock(entry, signal);
+      onWait?.();
+      signal?.throwIfAborted();
+      await waitKeptLock(entry, remaining, signal);
+      signal?.throwIfAborted();
+      if (now() >= deadline) throw timeout();
     }
     const tree = await realpath(entry);
     if (basename(dirname(tree)).startsWith(keptBuildPlacePrefix)) await writeFile(keptPlaceEntry(dirname(tree)), entry).catch(() => {});

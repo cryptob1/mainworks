@@ -143,6 +143,39 @@ async function includesInput(kind: string, path: string, input: string) {
   return false;
 }
 
+// On filesystems without reflinks, copying a sparse transcript can allocate
+// every hole. Keep ordinary transcripts on the native fast path.
+async function stageTranscript(source: string, staged: string) {
+  const info = await stat(source);
+  if (info.blocks * 512 >= info.size || !info.isFile()) {
+    return copyFile(source, staged, constants.COPYFILE_FICLONE);
+  }
+  const input = await open(source, 'r');
+  try {
+    const { size } = await input.stat();
+    const output = await open(staged, 'wx', 0o600);
+    try {
+      const buffer = Buffer.allocUnsafe(1 << 20), zero = Buffer.alloc(16 << 10);
+      let offset = 0;
+      while (offset < size) {
+        const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length, size - offset), offset);
+        if (!bytesRead) throw new Error('Native transcript truncated during capture');
+        for (let i = 0; i < bytesRead; i += zero.length) {
+          const end = Math.min(i + zero.length, bytesRead);
+          if (buffer.subarray(i, end).equals(zero.subarray(0, end - i))) continue;
+          for (let pos = i; pos < end;) {
+            const { bytesWritten } = await output.write(buffer, pos, end - pos, offset + pos);
+            if (!bytesWritten) throw new Error('Incomplete native transcript write');
+            pos += bytesWritten;
+          }
+        }
+        offset += bytesRead;
+      }
+      await output.truncate(size); // A trailing hole still counts toward the file length.
+    } finally { await output.close(); }
+  } finally { await input.close(); }
+}
+
 /** Copy exactly the native transcript; associate recorded automated inputs by native event id. */
 async function conversationRecord(conversation: Conversation) {
   const origins = jsonLines(await readFile(conversation.origins, 'utf8').catch(() => ''));
@@ -152,7 +185,7 @@ async function conversationRecord(conversation: Conversation) {
   await mkdir(dirname(conversation.record), { recursive: true, mode: 0o700 });
   const staged = `${conversation.record}.${randomUUID()}`;
   try {
-    await copyFile(conversation.transcript, staged, constants.COPYFILE_FICLONE).catch(error => {
+    await stageTranscript(conversation.transcript, staged).catch(error => {
       // Keep the actionable paths stable across retry staging names.
       throw new Error(`Cannot retain native transcript ${conversation.transcript} at ${conversation.record}: ${error.code ?? error.message}`, { cause: error });
     });

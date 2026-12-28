@@ -213,6 +213,7 @@ func (r *AgentRecord) clean() *AgentRecord {
 }
 
 type State struct {
+	DoctorScope string `json:"-"`
 	QAEnabled bool          `json:"qa_enabled"`
 	Paused    bool          `json:"paused"`
 	Work      []Work        `json:"work"`
@@ -1171,6 +1172,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 
 func (s *Store) State(ctx context.Context) (State, error) {
 	state, _, err := s.snapshot(ctx, false, false, "")
+	state.DoctorScope = fmt.Sprintf("%x", sha256.Sum256([]byte(s.project)))
 	return state, err
 }
 

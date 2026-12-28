@@ -107,8 +107,7 @@ test('integration:master-large-transcript-wake — actual >2 GiB transcripts rec
     const root = await temporaryDirectory('large-native-record');
     const recordsParent = dirname(masterRecords(root));
     await mkdir(recordsParent, { recursive: true });
-    // Keep the native home on the same volume as master-records (as ~/.claude and ~/.local/share are)
-    // so COPYFILE_FICLONE can reflink instead of materializing 2 GiB across mounts six times (GY-4219).
+    // Keep the native home and the retained record on the same volume.
     const home = await temporaryDirectory('large-native-home', recordsParent);
     const folder = runtime === 'claude' ? join(home, 'projects', root.replace(/[^A-Za-z0-9]/g, '-')) : join(home, 'sessions');
     await mkdir(folder, { recursive: true });
@@ -128,6 +127,9 @@ test('integration:master-large-transcript-wake — actual >2 GiB transcripts rec
     assert.equal(await captureConversation(adopted.current), 'Exact unanswered question 🦊');
     const record = await stat(adopted.current.record);
     assert.ok(record.size > 2 ** 31);
+    if ((await stat(transcript)).blocks * 512 < record.size / 8) {
+      assert.ok(record.blocks * 512 < record.size / 8, 'retention preserves sparse storage without relying on reflinks');
+    }
     assert.equal(record.mode & 0o777, 0o400);
     assert.equal(await bytesEqual(adopted.current.record, transcript), true);
     // Resolve an inherited original input from the large read-only record too.

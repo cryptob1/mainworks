@@ -211,7 +211,8 @@ export async function gateSmokeSettingScenario(seam: ScenarioSeam = {}) {
     assert.deepEqual(casesOf(on.record), { ...otherCases, [smoke]: 'pass' }, 'the gate judged smoke: it passes now that main is fixed');
 
     // AC-4: the README names the setting in one paragraph: what it skips, that the daily run still covers smoke, and how to turn it back on.
-    const reference = readFileSync(join(import.meta.dirname, '..', '..', 'README.md'), 'utf8').split('## Release check without smoke\n')[1]?.split('\n## ')[0] ?? '';
+    // #6007: the V2 page, where this setting's paragraph lives, is README-v2.md once the V3 landing page takes the root.
+    const reference = readFileSync(join(import.meta.dirname, '..', '..', 'README-v2.md'), 'utf8').split('## Release check without smoke\n')[1]?.split('\n## ')[0] ?? '';
     assert.ok(!reference.includes('\n- '), reference);
     assert.match(reference, /lead config gateSmoke=off` leaves the shared smoke case out of each release check/);
     assert.match(reference, /The daily run still covers smoke/);

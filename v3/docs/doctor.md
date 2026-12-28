@@ -36,6 +36,29 @@ the private summary, and shared history stays unchanged.
 Normal retry backoff and live leases stay quiet. A later assignment, pass
 or verdict supersedes the retry stop. Inspection makes no Doctor call.
 
+## Shared candidate gate failures
+
+`mw doctor inspect` shows a `gate` on a recurring Validator failure. Two
+distinct items can establish recurrence even when each failed only once.
+The project, case, step number and named check with its AC number identify
+the incident. `failures` counts matching ledger events. `affected` lists
+current failures once each. The installed producer must report one failed
+case followed by its matching failed step. Passing tests, progress messages,
+output tails and generic exit codes cannot supply the identity.
+
+Doctor looks for the exact project goal `Doctor gate repair e2e:CASE step N
+CHECK AC-N` or an ordinary brief titled `Repair CASE step N CHECK AC-N`
+or `Fix CASE step N CHECK AC-N` (optional `e2e:` prefix on CASE). Inspect
+shows the repair ID, owner and status. Ambiguous, blocked, environmental
+or stale repairs go to the operator. Without a link, one reserved Doctor
+call can commission a normal brief. A restart during a reserved action
+requires operator review. Check the ledger before intervening.
+
+Only a Validator Live pass on the repair candidate after the latest matching
+failure can authorize one parked pilot through the Lead retry path. A bound
+pilot that moves stops recovery. All gates run again. Remaining items and
+any subsequent recurrence stay with their normal owners for review.
+
 ## Deduplication and protocol
 
 Same actor, stage and cause is one incident; infrastructure causes are scoped

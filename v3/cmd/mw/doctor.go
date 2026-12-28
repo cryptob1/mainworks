@@ -115,6 +115,7 @@ func doctorInspect(ctx context.Context, s *ledger.Store, p runner.Project) error
 		Affected []int64 `json:"affected"`
 		Trigger  string  `json:"trigger"`
 
+		Gate       *doctor.GateIncident       `json:"gate,omitempty"`
 		RetryStops map[int64]doctor.RetryStop `json:"retry_stops,omitempty"`
 	}
 	workers := max(p.Workers, 1)
@@ -122,7 +123,7 @@ func doctorInspect(ctx context.Context, s *ledger.Store, p runner.Project) error
 	for _, inc := range doctor.Triage(st, time.Now(), workers) {
 		triggers = append(triggers, trigger{Task: inc.Primary.ID, Stage: inc.Stage, Epoch: inc.Epoch,
 			Actor: inc.Actor, Cause: doctorCause(inc.Cause), Affected: inc.Affected, Trigger: inc.Trigger,
-			RetryStops: inc.RetryStops})
+			Gate: inc.Gate, RetryStops: inc.RetryStops})
 	}
 	history, err := p.DoctorHistory()
 	if err != nil {
