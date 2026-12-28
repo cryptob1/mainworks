@@ -77,7 +77,25 @@ entry.py adapter <project>   (also accepted: entry.py <project>)
       duplicate check is ever involved. A read request is never a
       verdict: it is never printed, never settles the job, and only a
       complete, well-shaped, revision-bound verdict is ever written to
-      stdout.
+      stdout. When no source bound to the job can serve a request and
+      the trusted caller-side transport is present (the in-band bind
+      header below), THIS process frames the request over the same
+      stdio channel - one {"mw-read": ...} line out, one
+      {"mw-source": ...} line in - and the trusted wrapper
+      (scripts/review-source) on the checkout holder's machine serves
+      the EXACT retained revision, inside the same job and its one
+      reservation. A read request that violates a SERVING bound (a bad
+      range, too many entries, duplicates, over-batch) is refused
+      BEFORE any frame is written with a bounded repair-feedback turn
+      inside the same reservation, so one malformed request never
+      strands the job after payment; an UNSAFE path is a security
+      refusal, not a bound - it fails the job closed immediately
+      (never framed, never repaired). The launch handshake: a trusted
+      caller may open with one {"mw-hello": true} line; THIS process
+      answers {"mw-ready": true} immediately, so the caller can
+      measure the real launch latency and put B's whole remaining
+      budget IN BAND in the bind header - B then ends strictly inside
+      the caller's window.
     - the trusted launcher protocol: one JSON object {"prompt", "schema",
       "revision"} with an optional per-launch "token" and an optional
       trusted "candidate_root" (scripts/review-launcher). The prompt is
@@ -211,6 +229,7 @@ import json
 import math
 import os
 import re
+import select
 import subprocess
 import sys
 import time
@@ -258,6 +277,41 @@ REQUEST_TIMEOUT_DEFAULT = 300.0
 ADAPTER_TOTAL_SECONDS = 220.0
 
 _START = time.monotonic()
+# Bytes already read past the last newline by the bounded stdin reader.
+_STDIN_BUFFER = b""
+# The IN-BAND binding from the trusted wrapper's {"mw-bind": ...} header
+# line (read right after the payload line), and the remaining-seconds
+# budget it carries. Environment variables do not survive the fixed
+# A-to-B ssh hop, so the job binding and the deadline travel IN BAND or
+# not at all. B anchors the budget at ITS OWN process start (_START),
+# so B's launch-side processing is charged to B, never added to the
+# caller's window.
+_BINDING = None
+_BIND_BUDGET = None
+_BIND_ANCHOR = None
+# How long the adapter waits for the (optional) bind header after the
+# payload line before concluding there is no source transport (a plain
+# single-shot caller). The wrapper writes payload and header back to
+# back in one flush, so a brief grace is ample.
+_BIND_HEADER_GRACE = 1.0
+# Largest accepted launch payload, ALL of stdin up to this documented
+# cap: the payload is ONE JSON document that may legitimately be
+# pretty-printed across many lines, so the bounded reader accumulates
+# until a complete JSON document parses, EOF, deadline - or this cap,
+# whichever comes first.
+MAX_PAYLOAD_BYTES = 1048576
+# When NO project is supplied anywhere (no argv project and no local
+# MW_REVIEW_PROJECT backstop), the launch is the trusted wrapper's
+# contract: its payload and bind header arrive back to back, so a SHORT
+# grace bounds the idle-stdin legacy usage case (exit 2) instead of the
+# full invocation budget.
+_NO_PROJECT_PAYLOAD_GRACE = 5.0
+_ACTIVE_PAYLOAD_GRACE = None
+# Bounded repair-feedback turns for a read request that violates a
+# bound: refused before any frame is written, the model is told the
+# reason and may retry INSIDE the same reservation. Bounded so a
+# looping model cannot extend the job forever.
+MAX_READ_REPAIRS = 2
 
 sys.path.insert(0, str(SCRIPT_DIR))
 try:
@@ -280,8 +334,31 @@ class Fail(Exception):
     """
 
 
+class BoundFail(Fail):
+    """A read request that is a READ request but violates a SERVING
+    bound (too many entries, a range out of bounds, duplicates, a batch
+    over the per-turn byte bound): refused before any frame is written,
+    and turned into a bounded repair-feedback turn inside the same
+    reservation instead of stranding the job after the reply that
+    carried it was paid for. Security refusals - an unsafe path above
+    all - stay plain Fail: fail-closed, never framed, never repaired,
+    exactly like the installed contract."""
+
+
 def _remaining_total():
-    """Seconds left of this invocation's overall caller budget."""
+    """Seconds left of this invocation's overall caller budget.
+
+    The IN-BAND budget from the wrapper's mw-bind header (already
+    reduced by the wrapper's measured launch-latency allowance) takes
+    precedence and is anchored at THIS process's start, so every bounded
+    stdin read and provider request on this machine ends strictly inside
+    the caller's window; the trusted launcher's MW_REQUEST_SECONDS
+    environment variable is the local fallback; a gateway-protocol
+    caller without either gets this adapter's own overall default
+    (ADAPTER_TOTAL_SECONDS, 220 s, inside the caller's command
+    timeout)."""
+    if _BIND_BUDGET is not None:
+        return max(0.0, _BIND_BUDGET - (time.monotonic() - _START))
     raw = os.environ.get("MW_REQUEST_SECONDS", "").strip()
     try:
         total = float(raw) if raw else 0.0
@@ -877,30 +954,100 @@ def check_verdict(content, revision):
 
 
 def parse_read_request(text, revision):
-    """The requested relative paths when the reply is a read request.
+    """The normalized bounded read requests, or None for any other reply.
 
     A read request is a JSON object with exactly the keys `revision` and
-    `read`, the exact assigned revision, and a bounded list of safe
-    relative paths. Anything else - including a MALFORMED read request -
-    returns None, so the reply faces the ordinary strict verdict shape
-    check; a read request is never parsed into a verdict and a
-    wrong-revision read request is never honored.
+    `read` (the exact assigned revision) or exactly the key `read`.
+    `read` holds a nonempty list of at most MAX_READ_PATHS entries; an
+    entry is either a plain relative path (a whole-file request) or an
+    object {"path", "offset", "length"} - a byte range of at most
+    MAX_READ_FILE_BYTES requested bytes, so a file larger than one chunk
+    stays reachable through repeated ranges (repeated ranges of ONE path
+    are distinct entries; only an identical path+offset+length is a
+    duplicate). The per-turn batch bound is enforced HERE, before any
+    read frame is emitted and before anything further is served or
+    paid, so it can never become a post-payment refusal: the turn's
+    EXPLICIT byte ranges count with their REQUESTED bytes, and EVERY
+    canonical whole-file entry (a bare path, or a {"path", "offset": 0,
+    "length": MAX_READ_FILE_BYTES} dict entry - exactly the shape the
+    trusted wrapper budgets as canonical) counts ONE reserved byte, so
+    up to MAX_READ_PATHS bare paths always fit one turn: the trusted
+    wrapper serves canonical entries out of the turn's remaining
+    served-byte budget with an equal share each (small files complete
+    in full; a file longer than its share is answered with the first
+    bounded chunk plus exact per-entry continuation guidance, never a
+    refusal). A turn whose explicit requested bytes plus the canonical
+    count would exceed MAX_READ_TOTAL_BYTES is refused right here - the
+    acceptance decision therefore matches EXACTLY what the wrapper will
+    serve, and no request this function accepts can ever be refused
+    (or charged again) only after the reply that carried it was paid
+    for. Anything else - including a MALFORMED read request or a
+    wrong-revision one - returns None, so the reply faces the ordinary
+    strict verdict shape check; a read request is never parsed into a
+    verdict and is never honored across revisions. A request that IS a
+    read request but violates a bound (unsafe path, bad range, too many
+    entries, duplicates, over-batch) raises Fail - it is refused before
+    any frame is written; the adapter turns it into a bounded
+    repair-feedback turn inside the same reservation, never a stranded
+    post-payment job.
     """
     try:
         reply = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(reply, dict) or set(reply) != READ_KEYS:
+    if not isinstance(reply, dict):
         return None
-    if reply["revision"] != revision:
-        return None
-    paths = reply["read"]
-    if not isinstance(paths, list) or not (1 <= len(paths) <= MAX_READ_PATHS):
-        return None
-    for path in paths:
-        if not _safe_relative(path):
+    if set(reply) == READ_KEYS:
+        if reply["revision"] != revision:
             return None
-    return paths
+    elif set(reply) != {"read"}:
+        return None
+    raw = reply["read"]
+    if not isinstance(raw, list) or not (1 <= len(raw) <= MAX_READ_PATHS):
+        raise BoundFail("the read request held a rejected number of"
+                        " entries")
+    requests = []
+    seen = set()
+    for item in raw:
+        if isinstance(item, str):
+            req = {"path": item, "offset": 0,
+                   "length": MAX_READ_FILE_BYTES}
+        elif isinstance(item, dict) \
+                and set(item) <= {"path", "offset", "length"} \
+                and "path" in item:
+            req = {"path": item["path"],
+                   "offset": item.get("offset", 0),
+                   "length": item.get("length", MAX_READ_FILE_BYTES)}
+        else:
+            return None
+        if not _safe_relative(req["path"]):
+            raise Fail("the requested read path was refused")
+        for name, low, high in (("offset", 0, None),
+                                ("length", 1, MAX_READ_FILE_BYTES)):
+            v = req[name]
+            if isinstance(v, bool) or not isinstance(v, int) or v < low \
+                    or (high is not None and v > high):
+                raise BoundFail("the read request range was out of bounds")
+        key = (req["path"], req["offset"], req["length"])
+        if key in seen:
+            raise BoundFail("the read request held a duplicate entry")
+        seen.add(key)
+        requests.append(req)
+    # The pre-payment turn bound, matching the trusted wrapper's served
+    # budget exactly: explicit requested bytes plus ONE reserved byte per
+    # canonical whole-file entry (so every canonical entry's served share
+    # is at least one byte and up to MAX_READ_PATHS bare paths fit one
+    # turn).
+    explicit = sum(r["length"] for r in requests
+                   if not (r["offset"] == 0
+                           and r["length"] == MAX_READ_FILE_BYTES))
+    canonical = sum(1 for r in requests
+                    if r["offset"] == 0
+                    and r["length"] == MAX_READ_FILE_BYTES)
+    if explicit + canonical > MAX_READ_TOTAL_BYTES:
+        raise BoundFail("the read request asked for more bytes than one"
+                        " turn of served budget can answer")
+    return requests
 
 
 def _safe_relative(path):
@@ -1118,6 +1265,458 @@ def read_files(paths, snapshot, root, revision):
     return "".join(blocks)
 
 
+def _source_transport_available():
+    """True when the wrapper announced the transport IN BAND.
+
+    The trusted caller-side wrapper (scripts/review-source) sends a
+    {"mw-bind": ...} header line on stdin immediately after the payload
+    line; its presence is the explicit, environment-independent opt-in
+    to the read continuation - an ssh hop cannot drop it the way it
+    drops forwarded environment variables, and detection never inspects
+    the channel state (which cannot distinguish idle from buffered
+    bytes once the bounded reader has consumed past the payload line).
+    """
+    return _BINDING is not None
+
+
+def transport_read(job, revision, requests):
+    """One bounded read turn over the caller channel, or fail the job.
+
+    Emits ONE {"mw-read": ...} frame on stdout - machine-readable framing
+    consumed by the trusted caller-side wrapper (scripts/review-source)
+    on the checkout holder's machine - and waits for ONE
+    {"mw-source": ...} reply line on stdin. The reply carries the job and
+    one {"path", "data", "total"} entry per requested range, in order
+    (repeated ranges of ONE path are distinct entries, so one turn can
+    cover a file longer than one chunk; an entry may carry "offset", the
+    byte position the content actually starts at - at most three bytes
+    before the requested offset, when the wrapper backed up to a UTF-8
+    character boundary). Anything else - a closed stdin
+    (no transport), a malformed frame, a reply for another revision or
+    job, a path not served exactly as requested, an undecodable or
+    oversized chunk, a batch beyond the byte bound - fails closed: no
+    content from elsewhere is ever accepted and no verdict can follow an
+    unavailable required read. The read frame is framing for the wrapper,
+    never verdict output; a failing job still never prints a verdict or
+    any partial verdict, and the whole turn stays inside the ONE
+    authorized job and its one-dollar reservation.
+    """
+    frame = json.dumps({"mw-read": {"revision": revision, "job": job,
+                                    "requests": requests}})
+    sys.stdout.write(frame + "\n")
+    sys.stdout.flush()
+    line = _bounded_line()
+    if not line:
+        raise Fail("no source transport answered the read request")
+    try:
+        reply = json.loads(line)
+    except ValueError:
+        raise Fail("the source reply was not valid JSON") from None
+    if not isinstance(reply, dict) or set(reply) != {"mw-source"}:
+        raise Fail("the source reply was not the expected frame")
+    inner = reply["mw-source"]
+    if not isinstance(inner, dict) or inner.get("revision") != revision:
+        raise Fail("the source reply named another revision")
+    if inner.get("job") != job:
+        raise Fail("the source reply named another job")
+    files = inner.get("files")
+    if not isinstance(files, list) or len(files) != len(requests):
+        raise Fail("the source reply did not serve exactly the requested"
+                   " entries")
+    served = []
+    batch = 0
+    # A served chunk whose start was backed up to a UTF-8 character
+    # boundary re-sends at most three already-seen bytes while keeping
+    # the SAME requested end, so it is at most three bytes longer than
+    # the requested length and a full batch at most 3 bytes per entry
+    # over the requested bound. The overlap is merged into the coverage
+    # ledger, never double-counted, and never extends past the
+    # requested ends. A start EARLIER than three bytes before the
+    # requested offset would credit unserved bytes as coverage: refused.
+    slack = 3 * len(requests)
+    for r, entry in zip(requests, files):
+        if not isinstance(entry, dict) or entry.get("path") != r["path"]:
+            raise Fail("the source reply did not serve exactly the"
+                       " requested entries")
+        data, total = entry.get("data"), entry.get("total")
+        if not isinstance(data, str) or isinstance(total, bool) \
+                or not isinstance(total, int) or total < 0:
+            raise Fail("the requested source could not be served")
+        start = entry.get("offset", r["offset"])
+        if isinstance(start, bool) or not isinstance(start, int) \
+                or start < max(0, r["offset"] - 3) or start > r["offset"]:
+            raise Fail("the served source named an unusable start offset")
+        try:
+            size = len(data.encode("utf-8"))
+        except UnicodeEncodeError:
+            # A lone-surrogate escape is not servable text: fail closed
+            # with a fixed reason, never a traceback.
+            raise Fail("the served source was not encodable text") from None
+        if size > MAX_READ_FILE_BYTES + 3 or total < start + size:
+            raise Fail("the served source exceeded the accepted size")
+        batch += size
+        if batch > MAX_READ_TOTAL_BYTES + slack:
+            raise Fail("the served batch exceeded the accepted size")
+        served.append((r["path"], start, data, total))
+    return served
+
+
+def record_coverage(coverage, served):
+    """Remember which byte ranges of which paths have actually been served.
+
+    Overlapping serves (a range backed up to a UTF-8 character boundary
+    re-sends at most three already-seen bytes) MERGE into the covered
+    set, never double-count it.
+    """
+    for path, offset, data, total in served:
+        start, end = offset, offset + len(data.encode("utf-8"))
+        prev_total, intervals = coverage.get(path, (0, []))
+        coverage[path] = (max(prev_total, total), intervals + [(start, end)])
+
+
+def require_full_coverage(coverage):
+    """Fail closed unless every transport-served path was served in FULL.
+
+    A whole-file request for a file longer than one chunk is answered
+    with the first bounded chunk plus explicit per-entry range guidance;
+    a verdict that arrives while any requested path still has unserved
+    bytes is a partial review and is never printed or settled: the
+    reviewer must request the remaining ranges (within the per-job
+    bounds) or the job fails closed. An unavailable required read can
+    never be answered by a later verdict. Overlapping serves are merged
+    first, so a backed-up continuation never leaves a false gap.
+    """
+    for path, (total, intervals) in coverage.items():
+        merged = []
+        for start, end in sorted(intervals):
+            if merged and start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        covered = sum(end - start for start, end in merged)
+        if covered < total:
+            raise Fail("requested source for " + path + " was only partly"
+                       " served; the remaining byte ranges must be read"
+                       " before any verdict")
+
+
+def render_served(revision, served, coverage):
+    """The user message carrying the served chunks as untrusted text.
+
+    The continuation guidance is PER ENTRY and states the exact next
+    byte offset that was actually served - never a static chunk size -
+    together with the EXACT remaining ranges of EVERY file requested in
+    this job that still has unserved bytes (cumulative coverage, not
+    only the chunks of this turn), so the reviewer can finish whole
+    files with compact explicit batch lengths inside the per-turn bound
+    and never loses track of a file truncated by an earlier turn. The
+    suggested ranges of ONE turn are bounded IN TOTAL across all
+    incomplete files - at most MAX_READ_PATHS entries and at most
+    MAX_READ_TOTAL_BYTES requested bytes - so the suggested request
+    always fits one next turn's entry and byte bounds and can never be
+    refused up front; when a file's remainder does not fit the remaining
+    budget of the suggested batch, the file gets no suggested entries at
+    all (never an empty request) and the rest fits a later turn. The
+    served end offset is always on a UTF-8 character boundary (the
+    wrapper shortens a chunk rather than splitting a sequence), and a
+    suggested start offset that lands inside a multibyte sequence is
+    served by the wrapper from the start of that sequence (an overlap of
+    at most three bytes), so following the guidance can never strand a
+    job; the offsets must still be followed exactly.
+    """
+    parts = ["Served source, byte-exact as it exists at the assigned"
+             " revision %s:" % revision]
+    follow = []
+    budget = MAX_READ_TOTAL_BYTES
+    slots = MAX_READ_PATHS
+    for path in sorted(coverage):
+        total, intervals = coverage[path]
+        merged = []
+        for start, end in sorted(intervals):
+            if merged and start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        ranges = []
+        cursor = 0
+        for start, end in merged:
+            gap = (cursor, start)
+            cursor = end
+            if gap[1] <= gap[0]:
+                continue
+            pos = gap[0]
+            while pos < gap[1] and len(ranges) < slots:
+                length = min(MAX_READ_FILE_BYTES, gap[1] - pos, budget)
+                if length <= 0:
+                    break
+                ranges.append('{"path": "%s", "offset": %d, "length": %d}'
+                              % (path, pos, length))
+                budget -= length
+                slots -= 1
+                pos += length
+        if cursor < total and len(ranges) < slots:
+            pos = cursor
+            while pos < total and len(ranges) < slots:
+                length = min(MAX_READ_FILE_BYTES, total - pos, budget)
+                if length <= 0:
+                    break
+                ranges.append('{"path": "%s", "offset": %d, "length": %d}'
+                              % (path, pos, length))
+                budget -= length
+                slots -= 1
+                pos += length
+        if ranges:
+            follow.append('{"read": [' + ", ".join(ranges) + "]}")
+    for path, offset, data, total in served:
+        parts.append("=== %s (bytes %d-%d of %d)\n%s"
+                     % (path, offset, offset + len(data.encode("utf-8")),
+                        total, data))
+    if follow:
+        parts.append(
+            "Some requested files are longer than one chunk and are"
+            " INCOMPLETE above. Request the remaining byte ranges"
+            " exactly as listed for each incomplete file: "
+            + "; ".join(follow)
+            + ". Up to %d entries and %d requested bytes of explicit"
+              " ranges fit in one turn IN TOTAL, and at most %d read"
+              " turns are served per job; repeated ranges of one path in"
+              " one turn are distinct entries. If ranges of a file remain"
+              " unlisted, they fit a later turn after the listed ones."
+              " The whole requested file must be served before any"
+              " verdict is accepted."
+            % (MAX_READ_PATHS, MAX_READ_TOTAL_BYTES, MAX_READ_TURNS))
+    return "\n\n".join(parts)
+
+
+def _bounded_line():
+    """One stdin line, bounded by the remaining invocation budget.
+
+    The launch payload line, the bind header and every awaited
+    {"mw-source": ...} reply are read through this bounded reader:
+    select() waits at most the remaining overall invocation time (the
+    IN-BAND request_seconds from the wrapper's mw-bind header, else
+    this adapter's own overall default), so a stalled, half-written or
+    never-arriving line can never hold the job open past the caller's
+    window - a plain single-shot caller's EOF simply ends the read. Any
+    timeout fails the job closed with a fixed reason; nothing is ever
+    printed for it.
+    """
+    global _STDIN_BUFFER
+    deadline = time.monotonic() + request_timeout()
+    fd = sys.stdin.fileno()
+    while b"\n" not in _STDIN_BUFFER:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Fail("a required stdin line did not arrive in time")
+        try:
+            ready, _, _ = select.select([fd], [], [], left)
+        except (OSError, ValueError):
+            raise Fail("stdin is not a readable channel") from None
+        if not ready:
+            raise Fail("a required stdin line did not arrive in time")
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            raise Fail("stdin could not be read") from None
+        if not data:
+            # EOF: whatever partial bytes exist are the line.
+            line, _STDIN_BUFFER = _STDIN_BUFFER, b""
+            return line.decode("utf-8", "replace")
+        _STDIN_BUFFER += data
+    line, _, _STDIN_BUFFER = _STDIN_BUFFER.partition(b"\n")
+    return line.decode("utf-8", "replace")
+
+
+def _bounded_payload():
+    """ONE complete JSON document from stdin, bounded and line-agnostic.
+
+    The launch payload may be a single line (the trusted caller-side
+    wrapper scripts/review-source, which keeps the channel open after
+    it) or pretty-printed across many lines (existing single-shot
+    callers that used `json.load(sys.stdin)`): this reader accumulates
+    bounded chunks with select() under the remaining invocation budget
+    and returns as soon as a COMPLETE JSON document parses, keeping any
+    bytes past the document (the trusted wrapper's mw-bind header line)
+    in the shared buffer for the next bounded read. A trusted caller may
+    FIRST send one {"mw-hello": true} line: this reader answers it with
+    one {"mw-ready": true} line on stdout immediately, so the caller can
+    measure the real launch latency before it sends the in-band bind
+    budget - B then ends strictly inside the caller's window - and
+    keeps reading for the actual payload. EOF before a complete document
+    still returns whatever partial bytes exist, exactly like the old
+    unbounded json.load on a closed pipe. A stalled or endless caller is
+    bounded by the same remaining invocation time and the documented
+    MAX_PAYLOAD_BYTES cap; either bound fails the job closed with a
+    fixed reason - it can never hold the job open past the caller's
+    window. When no project is bound (the no-argument legacy usage
+    case), a SHORT grace bounds the wait so `entry.py` with idle stdin
+    still returns its legacy usage exit promptly instead of blocking on
+    the invocation budget."""
+    global _STDIN_BUFFER
+    decoder = json.JSONDecoder()
+    budget = request_timeout()
+    if _ACTIVE_PAYLOAD_GRACE is not None:
+        budget = min(budget, _ACTIVE_PAYLOAD_GRACE)
+    deadline = time.monotonic() + budget
+    fd = sys.stdin.fileno()
+    while True:
+        # Skip leading whitespace, then try to decode one document.
+        idx = 0
+        while idx < len(_STDIN_BUFFER) and _STDIN_BUFFER[idx:idx + 1] \
+                in (b" ", b"\n", b"\r", b"\t"):
+            idx += 1
+        _STDIN_BUFFER = _STDIN_BUFFER[idx:]
+        if _STDIN_BUFFER:
+            try:
+                text = _STDIN_BUFFER.decode("utf-8")
+            except UnicodeDecodeError:
+                # Possibly a multibyte sequence split across read
+                # chunks: keep reading rather than mangling it. A truly
+                # undecodable payload ends at the deadline or the cap.
+                text = None
+            if text is not None:
+                try:
+                    obj, end = decoder.raw_decode(text)
+                    if isinstance(obj, dict) and obj == {"mw-hello": True}:
+                        # The launch handshake: answer immediately and
+                        # keep reading for the real payload.
+                        sys.stdout.write('{"mw-ready": true}\n')
+                        sys.stdout.flush()
+                        _STDIN_BUFFER = text[end:].encode("utf-8")
+                        deadline = time.monotonic() + budget
+                        continue
+                    # A complete document: keep the bytes past it (the
+                    # bind header line) for the next bounded read.
+                    _STDIN_BUFFER = text[end:].encode("utf-8")
+                    return text[:end]
+                except ValueError:
+                    pass
+                if len(text) > MAX_PAYLOAD_BYTES:
+                    raise Fail("the launch payload exceeded the "
+                               "accepted size") from None
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Fail("the launch payload did not arrive in time") from None
+        try:
+            ready, _, _ = select.select([fd], [], [], left)
+        except (OSError, ValueError):
+            raise Fail("stdin is not a readable channel") from None
+        if not ready:
+            raise Fail("the launch payload did not arrive in time") from None
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            raise Fail("stdin could not be read") from None
+        if not data:
+            # EOF: whatever partial bytes exist are the payload.
+            payload, _STDIN_BUFFER = _STDIN_BUFFER, b""
+            return payload.decode("utf-8", "replace")
+        if len(_STDIN_BUFFER) + len(data) > MAX_PAYLOAD_BYTES:
+            raise Fail("the launch payload exceeded the accepted size") \
+                from None
+        _STDIN_BUFFER += data
+
+
+def _read_bind_header():
+    """The optional in-band {"mw-bind": ...} opt-in line, or None.
+
+    The trusted caller-side wrapper (scripts/review-source) writes the
+    header on the same stdin pipe immediately after the payload line, in
+    one flush, so it is either already buffered or arrives within a
+    brief grace; anything else is a plain single-shot caller with no
+    source transport (its EOF simply ends the read). The read LOOPS
+    until a newline arrives or the grace expires, buffering every chunk:
+    a header split across channel packets (an ssh channel boundary, or
+    a large payload whose tail shares a chunk with the header's first
+    bytes) is accumulated instead of parsed partially, so the wrapper's
+    launch can never fail intermittently on a split header. A line that
+    IS completed but is not a valid header is a protocol violation,
+    never a silent legacy fallback. Detection consumes the buffered
+    bytes past the payload line, so it never mistakes buffered framing
+    for verdict text the way a channel-state probe would.
+    """
+    global _STDIN_BUFFER
+    # The bounded payload reader keeps everything past the JSON document
+    # verbatim, including the newline that separated it from this header
+    # line; skip leading whitespace so the header itself is next.
+    _STDIN_BUFFER = _STDIN_BUFFER.lstrip(b"\r\n\t ")
+    fd = sys.stdin.fileno()
+    deadline = time.monotonic() + _BIND_HEADER_GRACE
+    while b"\n" not in _STDIN_BUFFER:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        try:
+            ready, _, _ = select.select([fd], [], [], left)
+        except (OSError, ValueError):
+            return None
+        if not ready:
+            break
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            return None
+        if not data:
+            # EOF: no header, no transport.
+            break
+        _STDIN_BUFFER += data
+    if b"\n" not in _STDIN_BUFFER:
+        # No complete header line arrived within the grace: a plain
+        # single-shot caller with no source transport. Keep any partial
+        # bytes buffered (they are consumed by the next bounded read or
+        # simply never used).
+        return None
+    line, _, _STDIN_BUFFER = _STDIN_BUFFER.partition(b"\n")
+    line = line.decode("utf-8", "replace").strip()
+    if not line:
+        return None
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        raise Fail("the bind header was not valid JSON") from None
+    return obj
+
+
+def _validate_binding(header, revision, number_text):
+    """Validate the in-band binding against THIS payload, or fail.
+
+    The header's revision must equal the payload's assigned revision and
+    its job must be exactly project-review-number-revision for the
+    payload's number - all checked BEFORE anything is reserved or
+    spent. The header's project is the ONLY binding for the reservation
+    (an environment variable cannot survive the ssh hop, so it is never
+    trusted for this), and the header's request_seconds becomes this
+    invocation's whole remaining budget, anchored at THIS process's
+    start, so every bounded stdin read and provider request on this
+    machine ends strictly inside the caller's window even if the
+    wrapper's side of the channel dies."""
+    global _BINDING, _BIND_BUDGET, _BIND_ANCHOR
+    if header is None:
+        return None
+    if not isinstance(header, dict) or set(header) != {"mw-bind"}:
+        raise Fail("the bind header was not the expected frame")
+    inner = header["mw-bind"]
+    if not isinstance(inner, dict) or set(inner) != {"revision", "job",
+                                                    "project",
+                                                    "request_seconds"}:
+        raise Fail("the bind header did not carry the binding fields")
+    if inner["revision"] != revision:
+        raise Fail("the bind header named another revision")
+    project = inner["project"]
+    if project not in PROJECTS:
+        raise Fail("the bound project is not one of the served projects")
+    if inner["job"] != project + "-review-" + number_text + "-" + revision:
+        raise Fail("the bind header did not match the payload job")
+    rs = inner["request_seconds"]
+    if isinstance(rs, bool) or not isinstance(rs, (int, float)) or rs <= 0:
+        raise Fail("the bind header carried no usable request budget")
+    _BINDING = {"project": project, "job": inner["job"],
+                "revision": revision, "number": number_text}
+    _BIND_BUDGET = float(rs)
+    _BIND_ANCHOR = _START
+    return _BINDING
+
+
 def read_payload():
     """Read the caller payload in either installed contract.
 
@@ -1139,7 +1738,24 @@ def read_payload():
     verdict (it serves its own read turns from the checkout it runs in).
     """
     try:
-        payload = json.load(sys.stdin)
+        # Framing: the launch payload is ONE JSON document, which may be
+        # a single line (the trusted caller-side wrapper
+        # scripts/review-source, which keeps the channel open after it
+        # and sends ONE {"mw-bind": ...} header line) or pretty-printed
+        # across many lines (an existing single-shot caller using the
+        # old json.load form). The bounded payload reader accepts both,
+        # answers the trusted caller's {"mw-hello": true} launch
+        # handshake with one {"mw-ready": true} line, keeps any bytes
+        # past the document (the bind header line) for the next bounded
+        # read, and an already-closed stdin (a plain single-shot
+        # caller) simply means no source transport - a read request
+        # that no bound source can serve then fails closed.
+        payload_text = _bounded_payload()
+        if not payload_text.strip():
+            # Nothing at all on stdin (a legacy caller that closed the
+            # pipe immediately): the no-project usage case, exit 2.
+            raise Fail("the launch payload was empty")
+        payload = json.loads(payload_text)
     except ValueError:
         raise Fail("the launch payload was not valid JSON") from None
     if isinstance(payload, list):
@@ -1183,6 +1799,11 @@ def read_payload():
                     raise Fail("the context files snapshot holds a"
                                " non-text file")
             snapshot = files
+        # The IN-BAND binding header: read (optional) right after the
+        # payload line and validated against THIS revision and number
+        # before anything is reserved. A caller that sends no header is
+        # a plain single-shot caller with no source transport.
+        _validate_binding(_read_bind_header(), revision, number_text)
         return task, revision, number_text, None, ctx, True, snapshot, None
     if isinstance(payload, dict) and LAUNCHER_KEYS <= set(payload):
         # Trusted launcher protocol: one JSON object with the full
@@ -1235,10 +1856,24 @@ def write_spent(spent_path, cents, finish_reason):
 
 def adapter(project):
     """One priced adapter invocation, exclusively leased per job."""
-    if project not in PROJECTS:
+    if project is not None and project not in PROJECTS:
         raise Fail("the project is not one of the served projects")
     (task, revision, number_text, token, user_content, gateway,
      snapshot, trusted_root) = read_payload()
+    if _BINDING is not None:
+        # The IN-BAND binding (the wrapper's mw-bind header) is the ONE
+        # authority for the reservation's project: it traveled the same
+        # pipe as the payload and was validated against it before this
+        # point, so an ssh hop cannot have dropped it. An argv project
+        # that contradicts the binding is refused BEFORE anything is
+        # reserved or spent; a command with no project argument at all
+        # runs under the bound project.
+        if project is not None and project != _BINDING["project"]:
+            raise Fail("the adapter command names another project than"
+                       " the job it is bound to")
+        project = _BINDING["project"]
+    if project not in PROJECTS:
+        raise Fail("no project is bound to this adapter invocation")
     key = operator_key()
     if not key:
         raise Fail("no operator key is configured for the review adapter")
@@ -1363,7 +1998,18 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
     if not isinstance(content, str) or not content:
         raise Fail("the provider returned no reply content")
 
-    verdict = check_verdict(content, revision)
+    # Byte-range coverage of every transport-served path. A verdict is
+    # only accepted (through accept_verdict below) when every requested
+    # path was served in FULL: a prefix read can never approve.
+    coverage = {}
+
+    def accept_verdict(text):
+        accepted = check_verdict(text, revision)
+        if accepted is not None:
+            require_full_coverage(coverage)
+        return accepted
+
+    verdict = accept_verdict(content)
     if verdict is None and (gateway or trusted_root is not None):
         # Not a complete, well-shaped verdict for THIS revision. The ONE
         # authorized alternative is a read request: before its final
@@ -1384,13 +2030,97 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
         # ONLY when the launcher itself delegated its checkout through
         # candidate_root; otherwise the reply is returned verbatim and
         # the launcher keeps owning its read turns.
-        paths = parse_read_request(content, revision)
+        repairs = 0
+
+        def repaired_paths():
+            """(paths, early): the next bounded read requests, with a
+            bounded REPAIR loop for a request that violates a bound.
+
+            parse_read_request raises Fail for a read request that is a
+            protocol violation (unsafe path, bad range, too many
+            entries, duplicates, over-batch). Instead of ending the job
+            after the reply that carried the request was already paid
+            for, the refusal becomes a repair-feedback turn INSIDE the
+            same reservation: the model is told the fixed reason - no
+            frame was ever written, nothing was served, nothing extra
+            was charged - and may retry with a corrected request or
+            give the verdict. Bounded by MAX_READ_REPAIRS, so a looping
+            model cannot extend the job forever. When the repairs are
+            exhausted (or the invocation budget ran out) the original
+            Fail propagates: fail-closed with no verdict, as before.
+            """
+            nonlocal repairs, messages, content, finish_reason
+            while True:
+                try:
+                    return parse_read_request(content, revision), None
+                except BoundFail as e:
+                    if repairs >= MAX_READ_REPAIRS \
+                            or _remaining_total() < 1.0:
+                        raise
+                    repairs += 1
+                    messages = messages + [
+                        {"role": "assistant", "content": content},
+                        {"role": "user", "content":
+                         "Your read request was refused before any frame"
+                         " was written and nothing was served or charged: "
+                         + e.args[0] + " Reply with a corrected bounded"
+                         " read request, or the complete verdict object. A"
+                         " read request is never a verdict."},
+                    ]
+                    finish_reason, content, cents = provider_call(
+                        key, review, messages, job, prices,
+                        invocation_cents=invocation_cents)
+                    if finish_reason is None:
+                        if spent_path:
+                            return None, 75
+                        raise Fail("the provider request failed") from None
+                    early = finish_turn(finish_reason, content, cents)
+                    if early is not None:
+                        return None, early
+                    if finish_reason != "stop" \
+                            or not isinstance(content, str) or not content:
+                        raise Fail("the provider did not finish the"
+                                   " answer") from None
+
+        paths, early = repaired_paths()
+        if early is not None:
+            return early
+        if paths is None:
+            # Not a read request: the repaired (or original) reply faces
+            # the ordinary verdict acceptance, coverage included.
+            verdict = accept_verdict(content)
         root = None
         root_resolved = False
         turns = 0
         while paths is not None:
-            if snapshot is None or any(p not in (snapshot or {})
-                                       for p in paths):
+            ranged = any(r["offset"] != 0
+                         or r["length"] != MAX_READ_FILE_BYTES
+                         for r in paths)
+            names = [r["path"] for r in paths]
+            uncovered = snapshot is None or any(p not in (snapshot or {})
+                                                for p in names)
+            if ranged and not gateway:
+                # Under the launcher contract the launcher alone owns
+                # its read turns; a byte-ranged request is returned
+                # verbatim below like any non-verdict reply.
+                break
+            # The trusted caller-side transport (scripts/review-source)
+            # answers byte-ranged requests and any request no bound
+            # in-process source can serve - from the EXACT retained
+            # revision on the checkout holder's machine, inside THIS
+            # job and its one-dollar reservation. A caller without the
+            # in-band bind header has no transport: a byte-range
+            # request then fails the job closed right here, before any
+            # frame reaches stdout (a legacy caller is never held open
+            # waiting for a reply that cannot come), and an uncovered
+            # bare path takes the old fail-closed snapshot/binding path
+            # below unchanged.
+            use_transport = gateway and _source_transport_available() \
+                and (ranged or uncovered)
+            if ranged and gateway and not _source_transport_available():
+                raise Fail("byte-range reads need the trusted caller-side"
+                           " source transport")
+            if not use_transport and (snapshot is None or uncovered):
                 if not root_resolved:
                     root_resolved = True
                     if trusted_root is not None:
@@ -1411,18 +2141,33 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
                 raise Fail("the reviewer kept requesting file reads past"
                            " the bounded number of read turns")
             turns += 1
-            files = read_files(paths, snapshot, root, revision)
+            if use_transport:
+                served = transport_read(job, revision, paths)
+                record_coverage(coverage, served)
+                body = ("You requested candidate source. The bounded byte"
+                        " ranges below were read by the trusted caller-side"
+                        " wrapper from the EXACT assigned revision on the"
+                        " checkout holder's machine, inside this same job"
+                        " and its one reservation. Review the same exact"
+                        " candidate against the same full criteria. Reply"
+                        " with the verdict object once you have FULLY read"
+                        " every requested file, or request the remaining"
+                        " ranges the same way. A read request is never a"
+                        " verdict.\n\n"
+                        + render_served(revision, served, coverage))
+            else:
+                files = read_files(names, snapshot, root, revision)
+                body = ("You requested candidate files. Their contents follow,"
+                        " read by the trusted adapter from the candidate sources"
+                        " bound to this job (the caller's snapshot and the"
+                        " verified candidate checkout bound to this"
+                        " invocation). Review the same exact candidate against"
+                        " the same full criteria. Reply with the verdict"
+                        " object, or request more files the same way. A read"
+                        " request is never a verdict.\n\n" + files)
             messages = messages + [
                 {"role": "assistant", "content": content},
-                {"role": "user", "content":
-                 "You requested candidate files. Their contents follow,"
-                 " read by the trusted adapter from the candidate sources"
-                 " bound to this job (the caller's snapshot and the"
-                 " verified candidate checkout bound to this"
-                 " invocation). Review the same exact candidate against"
-                 " the same full criteria. Reply with the verdict"
-                 " object, or request more files the same way. A read"
-                 " request is never a verdict.\n\n" + files},
+                {"role": "user", "content": body},
             ]
             if _remaining_total() < 1.0:
                 raise Fail("the review ran out of its invocation time"
@@ -1460,10 +2205,16 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
             if finish_reason != "stop" or not isinstance(content, str) \
                     or not content:
                 raise Fail("the provider did not finish the answer")
-            verdict = check_verdict(content, revision)
+            verdict = accept_verdict(content)
             if verdict is not None:
                 break
-            paths = parse_read_request(content, revision)
+            paths, early = repaired_paths()
+            if early is not None:
+                return early
+            if paths is None:
+                verdict = accept_verdict(content)
+                if verdict is not None:
+                    break
         if verdict is None and gateway:
             # The gateway contract's callers read exit 0 as a validated
             # verdict, exactly like the installed adapter: a reply that
@@ -1505,6 +2256,54 @@ def main(argv):
     try:
         if len(argv) == 2 and argv[1] == "probe":
             return probe()
+        bound = os.environ.get("MW_REVIEW_PROJECT", "").strip()
+        if bound:
+            # OPTIONAL LOCAL fallback only: an environment variable does
+            # NOT survive the fixed A-to-B ssh hop, so the trusted
+            # caller-side wrapper sends its binding IN BAND (the
+            # mw-bind header line) and never relies on this. The same
+            # rules apply: a command argument naming a DIFFERENT
+            # project is refused before anything runs.
+            if bound not in PROJECTS:
+                raise Fail("the bound project is not one of the served"
+                           " projects")
+            for arg in argv[1:]:
+                if arg in PROJECTS and arg != bound:
+                    raise Fail("the adapter command names another"
+                               " project than the job it is bound to")
+            rest = list(argv[1:])
+            if rest and rest[0] == "adapter":
+                rest = rest[1:]
+            if not rest or (len(rest) == 1 and rest[0] in PROJECTS):
+                return adapter(bound)
+        if len(argv) == 1 or (len(argv) == 2 and argv[1] == "adapter"):
+            # The trusted caller-side wrapper contract: the project is
+            # supplied IN BAND by the mw-bind header line (validated
+            # against the payload inside adapter()); with no header the
+            # invocation fails closed before anything is reserved. A
+            # header-less invocation is the LEGACY no-project usage
+            # error (exit 2, nothing read into any ledger), never a
+            # failed review run. A short payload grace bounds the idle
+            # stdin case so the legacy usage error returns promptly.
+            # ONLY payload-phase failures map to the usage exit: once a
+            # project is bound and the job is running (a stalled read
+            # turn or source reply late in the job), a "did not arrive
+            # in time" failure is a failed review run (exit 1) with its
+            # own reservation and usage - never a false usage reason.
+            global _ACTIVE_PAYLOAD_GRACE
+            _ACTIVE_PAYLOAD_GRACE = _NO_PROJECT_PAYLOAD_GRACE
+            try:
+                return adapter(None)
+            except Fail as e:
+                msg = str(e.args[0])
+                if "no project is bound" in msg \
+                        or "the launch payload was" in msg:
+                    # Legacy usage contract preserved: exit 2, nothing
+                    # reserved, nothing spent.
+                    print("no project is bound to this adapter"
+                          " invocation", file=sys.stderr)
+                    return 2
+                raise
         if len(argv) == 3 and argv[1] == "adapter" and argv[2] in PROJECTS:
             return adapter(argv[2])
         if len(argv) == 2 and argv[1] in PROJECTS:

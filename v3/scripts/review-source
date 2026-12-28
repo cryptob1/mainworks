@@ -1,0 +1,786 @@
+#!/usr/bin/python3 -I
+"""Trusted caller-side invocation wrapper for the review adapter.
+
+This wrapper runs on the machine that HOLDS the candidate checkout (the
+SSH caller's machine A). There is no shared filesystem and no reverse
+route: only the existing fixed A-to-B channel exists. The wrapper is the
+ONE caller contract: it launches the adapter on machine B over the
+operator's configured command, forwards the launch payload, and answers
+the adapter's bounded read frames from the EXACT retained revision on
+this machine - all inside the one authorized job on B, over the same
+stdin/stdout pair that already carries the launch. Machine B needs
+nothing new beyond the adapter (scripts/entry.py, deployed with the
+trusted review module) and opens no connection of its own.
+
+Install under a versioned, operator-controlled path outside every
+checkout, for example /usr/local/lib/mw-review/review-source, owned by
+the service user, mode 0755. This is the only supported caller of the
+read continuation; a plain single-shot caller still works for jobs whose
+reviewer never asks to read, and any read request then fails closed on
+machine B (never a partial verdict, never an approval without source).
+
+Usage, replacing the plain adapter command in the entry:
+
+    review-source '<adapter command over the fixed A-to-B ssh>' < payload.json
+
+The adapter command is the operator's own deployed command string, and
+EVERYTHING the adapter needs on machine B travels in it (or in machine
+B's own environment): the command is interpreted by the remote shell,
+which is exactly where B-side configuration - the operator gateway key,
+the ledger location, the model - belongs. THIS wrapper forwards only a
+minimal environment to the command (PATH, HOME, TMPDIR, LANG, LC_ALL,
+TERM): the caller's full environment, and in particular any operator
+gateway key present on machine A, never reaches the adapter command or
+its children. NOTHING the adapter needs from this wrapper travels as an
+environment variable - an ssh hop does not carry the client environment
+unless the hosts are reconfigured, which is forbidden - so the job
+binding (project, number, revision) and the remaining-seconds budget
+travel IN BAND instead: immediately after the payload line the wrapper
+writes ONE {"mw-bind": ...} header line on the same stdin channel, and
+the adapter validates it against the payload BEFORE its first
+reservation.
+
+Environment (operator configuration on machine A, never candidate data):
+
+- MW_REVIEW_REVISION  required. The exact 40-hex revision assigned to
+                      this review job. The launch payload's ctx.revision
+                      and every read frame must equal it.
+- MW_REVIEW_JOB       required. The job name this wrapper is bound to
+                      (`project-review-number-revision`, project one of
+                      mainworks/opensdr/ohuck). It is computed PER LAUNCH
+                      in the entry - it is not a static environment
+                      export. The payload's number and revision must
+                      match it, and the project bound in the job name is
+                      sent to the adapter IN BAND (the mw-bind header's
+                      "project" field), so the adapter's reservation
+                      always lands under the bound project BY
+                      CONSTRUCTION; an adapter command that names several
+                      different projects is ambiguous and is refused
+                      outright. The binding is checked BEFORE the adapter
+                      is launched, so nothing is ever reserved or spent
+                      against a mismatched job.
+- MW_REVIEW_CHECKOUT  required. The trusted checkout directory on this
+                      machine holding the retained refs.
+- MW_REVIEW_SECONDS   optional WHOLE-invocation deadline in seconds;
+                      without it the built-in default (220 s, strictly
+                      inside the caller's 225 s command timeout) bounds
+                      the whole invocation. It is armed BEFORE the
+                      launch handshake, so it covers the pre-launch
+                      probes, the handshake, the payload forwarding,
+                      every read turn, the verdict stream and the final
+                      wait; on expiry the wrapper kills the local ssh
+                      client's whole process group and nothing is
+                      printed. The deadline is ABSOLUTE: it is armed
+                      exactly once and nothing - neither the pre-launch
+                      checks nor the launch itself - ever restarts or
+                      re-arms it (the watchdog reads the child from a
+                      slot that is filled in atomically, so no expiry
+                      can fall in a window where the adapter is not yet
+                      killable). The REMAINING time is measured AFTER
+                      the launch handshake completes and sent to the
+                      adapter IN BAND in the mw-bind header
+                      ("request_seconds"), reduced by a launch-latency
+                      allowance, so B's window ends strictly INSIDE
+                      A's for every latency of the fixed channel: B
+                      anchors the budget at its own process start, which
+                      is always earlier than the wrapper's post-handshake
+                      measurement, and every bounded stdin read and
+                      provider request on B sits inside this same window
+                      even if the local ssh client is killed - the
+                      remote side stops itself. A command that does not
+                      speak the handshake is still bounded: the wrapper
+                      waits for the ready line only for a bounded grace
+                      and then launches anyway, and B's window is the
+                      measured-at-send remaining time.
+
+Launch handshake (bounding BOTH ends, including startup):
+
+The wrapper writes ONE {"mw-hello": true} line on the adapter's stdin
+immediately after the launch and waits for ONE {"mw-ready": true} line
+on the adapter's stdout. When the ready line arrives, the WHOLE launch
+latency - ssh connect, remote shell, Python startup, payload-reader
+start - has elapsed and been MEASURED on A; the wrapper then sends the
+payload and the bind header with request_seconds = remaining-at-send
+minus a small transport allowance. Because B anchors that budget at its
+own process start (always earlier than the measurement), B's deadline
+is strictly earlier than A's whole-invocation deadline by at least the
+allowance: B can never outlive A's window, whatever the launch latency.
+An adapter that does not answer within the bounded ready grace is
+launched anyway (the legacy behaviour), and the deadline still bounds
+both ends through the watchdog and B's own at-send budget.
+
+Framing over the one channel:
+
+- stdin   ONE {"mw-hello": true} line, then the launch payload
+          [task, ctx, number] as ONE JSON document on ONE line
+          (forwarded verbatim to the adapter), then ONE {"mw-bind": ...}
+          header line.
+- adapter stdout  one {"mw-ready": true} line (the handshake, consumed
+          here and never forwarded), then one {"mw-read": ...} frame per
+          read turn, then the final verdict text. The verdict is
+          BUFFERED and printed only after the adapter has exited 0
+          inside the deadline with a nonempty verdict; an expiry or a
+          failure prints nothing.
+- adapter stdin  after the payload and header lines, one
+          {"mw-source": ...} reply line per read frame, written here.
+          The reply carries the job and one {"path", "offset", "data",
+          "total"} entry per requested range, in order (repeated ranges
+          of one path are distinct entries). "offset" is the byte
+          position the content actually starts at: it equals the
+          requested offset except when the requested start landed
+          inside a multibyte UTF-8 sequence, in which case the chunk
+          starts at the beginning of that sequence (an overlap of at
+          most three bytes; the adapter merges the overlap into its
+          coverage ledger).
+
+Source binding, fail-closed:
+
+- BEFORE the adapter is launched and before anything can be reserved or
+  spent, the retained ref refs/mw/candidates/<revision> or
+  refs/mw/submissions/<revision> of MW_REVIEW_CHECKOUT must exist and
+  `git rev-parse --verify` must resolve it to EXACTLY the assigned
+  revision; otherwise the wrapper refuses with no adapter run at all.
+  The commit object named by the verified revision is immutable, so the
+  later per-file `git show <revision>:<path>` cannot race this check
+  into serving some other builder head. The mutable checkout HEAD is
+  never consulted.
+- Files come from Git history (`git show <revision>:<path>`), never the
+  working tree, and only regular BLOBS are served: a directory path is
+  refused (`git cat-file -t` must answer "blob"), so a tree listing can
+  never pass as byte-exact source. Non-UTF-8 content is refused.
+- Chunks never split a UTF-8 sequence: when a multibyte character would
+  straddle the END of a chunk, the served chunk is shortened (never
+  split), so every served end offset is a real character boundary and
+  the guidance's offsets stay resumable; when a requested START offset
+  lands inside a multibyte sequence, the chunk starts at the beginning
+  of that sequence and the SERVED TAIL IS CORRESPONDINGLY SHORTENED -
+  a served frame is NEVER longer than the requested bounds (an overlap
+  of at most three bytes at the front is reported as the reply's
+  "offset"; the adapter merges the overlap into its coverage ledger) -
+  instead of being refused, so EVERY offset the adapter's guidance
+  names is servable and a job can never be stranded by following its
+  own guidance.
+- The same path rules as the adapter are re-checked here (defense in
+  depth): relative, no ".."/"." segments, no ".git" component, no
+  trailing slash, bounded length, a conservative set that still admits
+  ordinary tracked paths such as ".github/workflows/ci.yml" or
+  "_foo.py".
+- Bounds, re-checked here exactly as the adapter enforces them: at most
+  8 entries per turn (bare paths included - every entry is answered),
+  65536 bytes per served chunk (a backed-up chunk re-sends at most 3
+  already-seen bytes and never ends past the requested end), and at
+  most 4 read turns per job. The per-turn byte bound is enforced on the
+  bytes actually served, before any entry is written: explicit
+  byte-range entries are served IN FULL (the adapter already bounds
+  their requested total up front), and every canonical whole-file entry
+  (a bare path) is served with an equal share of the turn's remaining
+  served-byte budget - small files complete in full, a file longer than
+  its share is answered with the first bounded chunk plus the adapter's
+  exact per-entry continuation guidance - so a request the adapter
+  accepted is never refused here only after it was paid for, and at
+  least one byte of every canonical entry is always servable (the
+  adapter charges one reserved byte per canonical entry against the
+  same bound).
+- Every refusal kills the adapter's process group and exits with a
+  fixed stderr reason and an empty stdout: no verdict, no partial
+  output, no content of any other candidate. The wrapper never prints
+  source content itself.
+- A successful run propagates the adapter's exit status (0); a failed
+  run propagates the adapter's own non-zero exit status when it has one
+  (a signal death propagates the conventional 128+signal status), so
+  the caller's entry sees the real outcome.
+
+No live calls and no network beyond the operator's own configured
+adapter command; everything here is local Git and stdlib.
+"""
+import io
+import json
+import os
+import re
+import select
+import shlex
+import subprocess
+import sys
+import threading
+import time
+
+MAX_FILE_BYTES = 65536
+MAX_BATCH_BYTES = 262144
+MAX_PATHS_PER_TURN = 8
+MAX_READ_TURNS = 4
+DEFAULT_SECONDS = 220.0
+# Launch-handshake grace: how long the wrapper waits for the adapter's
+# {"mw-ready": true} line before concluding the command does not speak
+# the handshake and launching anyway. Bounded so a legacy command can
+# never stall the launch.
+READY_GRACE = 3.0
+# Launch-latency allowance subtracted from the in-band request budget
+# AFTER the handshake: it covers only the residual transport latency
+# between the wrapper's measurement and B's anchoring, because B anchors
+# the budget at its own (earlier) process start - so B's deadline is
+# strictly inside A's whatever the launch latency was.
+LAUNCH_LATENCY_ALLOWANCE = 1.5
+PROJECTS = ("mainworks", "opensdr", "ohuck")
+PATH_RE = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}\Z")
+REVISION_RE = re.compile(r"[0-9a-f]{40}")
+JOB_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}\Z")
+# Only these variables travel from the wrapper's environment to the
+# adapter command. Everything else - operator keys, secrets, shell
+# configuration - stays on machine A. The job binding and the remaining
+# deadline do NOT travel here: they are sent IN BAND in the mw-bind
+# header line, because an ssh hop does not forward client environment
+# variables.
+CHILD_ENV = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM")
+
+_start = time.monotonic()
+_timer = None
+_deadline = None
+_REVISION = None
+# The watchdog reads the adapter process from this slot. The slot is
+# created BEFORE the timer is armed and filled in atomically after the
+# Popen, so there is no window in which the deadline can expire without
+# the adapter's process group being killable.
+_child = {"proc": None}
+
+
+def refuse(reason, code=1):
+    print(reason, file=sys.stderr)
+    sys.stdout.flush()
+    sys.exit(code)
+
+
+def _kill_group(proc):
+    """Kill the adapter's WHOLE process group, not only the shell."""
+    if proc is None:
+        return
+    try:
+        os.killpg(os.getpgid(proc.pid), 9)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def start_watchdog(seconds):
+    """Arm the ONE absolute WHOLE-invocation deadline: kill the adapter,
+    print nothing. Armed exactly once, before the launch handshake is
+    even started; nothing ever restarts or re-arms it."""
+    def expire():
+        _kill_group(_child["proc"])
+        print("the adapter exceeded the invocation deadline", file=sys.stderr)
+        sys.stdout.flush()
+        os._exit(1)
+    global _timer
+    _timer = threading.Timer(seconds, expire)
+    _timer.daemon = True
+    _timer.start()
+
+
+def remaining():
+    """Seconds left of the ONE absolute whole-invocation deadline."""
+    return max(0.0, _deadline - time.monotonic())
+
+
+class LineReader:
+    """Line reads over the adapter's raw stdout pipe, bounded by select.
+
+    The whole adapter stdout is consumed through ONE reader (the ready
+    probe, every read frame, the verdict stream), so no byte is ever
+    lost between a probe and the main loop and no second reader can
+    race the first.
+    """
+
+    def __init__(self, fd):
+        self.fd = fd
+        self.buf = b""
+
+    def readline(self, timeout=None):
+        """One line without its newline, or None on EOF/deadline."""
+        deadline = None if timeout is None \
+            else time.monotonic() + max(timeout, 0.0)
+        while True:
+            if b"\n" in self.buf:
+                line, _, self.buf = self.buf.partition(b"\n")
+                return line.decode("utf-8", "replace")
+            left = None if deadline is None \
+                else deadline - time.monotonic()
+            if left is not None and left <= 0:
+                return None
+            try:
+                ready, _, _ = select.select([self.fd], [], [], left)
+            except (OSError, ValueError):
+                return None
+            if not ready:
+                if deadline is not None:
+                    return None
+                continue
+            try:
+                data = os.read(self.fd, 65536)
+            except OSError:
+                return None
+            if not data:
+                tail, self.buf = self.buf, b""
+                return tail.decode("utf-8", "replace") if tail else None
+            self.buf += data
+
+
+def safe_path(path):
+    """The adapter's path rules, re-checked here (defense in depth)."""
+    if not isinstance(path, str) or not PATH_RE.match(path):
+        return False
+    if path.endswith("/"):
+        return False
+    return not any(p in ("..", ".") or p == ".git" for p in path.split("/"))
+
+
+def git(checkout, *args):
+    # The operator key belongs to the gateway call on B, never to the
+    # local Git probes on A: it is stripped from every child environment
+    # this wrapper spawns for source serving.
+    env = {k: v for k, v in os.environ.items()
+           if k != "REVIEW_GATEWAY_KEY"}
+    return subprocess.run(["git", "-C", checkout] + list(args),
+                          capture_output=True, timeout=60, env=env)
+
+
+def retained_revision(checkout, revision):
+    """Verify a retained ref resolves to EXACTLY the assigned revision.
+
+    Only refs/mw/candidates/<revision> and refs/mw/submissions/<revision>
+    are consulted; the mutable checkout HEAD is never used. Called BEFORE
+    the adapter is launched, so a missing or mispointed retained ref
+    refuses the job with nothing reserved and nothing spent. The commit
+    named by the verified revision is immutable, so the later per-file
+    `git show <revision>:<path>` cannot race this check.
+    """
+    for ref in ("refs/mw/candidates/" + revision,
+                "refs/mw/submissions/" + revision):
+        got = git(checkout, "rev-parse", "--verify", ref)
+        if got.returncode != 0:
+            continue
+        if got.stdout.decode("ascii", "replace").strip() != revision:
+            refuse("a retained ref does not resolve to the assigned "
+                   "revision")
+        return
+    refuse("no retained ref for the assigned revision exists in the "
+           "trusted checkout")
+
+
+def retained_blob(checkout, revision, path):
+    """The tracked bytes of path at the EXACT retained revision, or None.
+
+    Only regular blobs are served: a directory (tree) or any non-blob
+    object at the path is refused, so a tree listing can never pass as
+    byte-exact source. The content must be valid UTF-8 as a whole; a
+    non-UTF-8 (binary) file is refused outright.
+    """
+    kind = git(checkout, "cat-file", "-t", revision + ":" + path)
+    if kind.returncode != 0:
+        return None
+    if kind.stdout.decode("ascii", "replace").strip() != "blob":
+        refuse("the requested path is not a file at the assigned revision")
+    shown = git(checkout, "show", revision + ":" + path)
+    if shown.returncode != 0:
+        return None
+    try:
+        shown.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        refuse("the requested source is not decodable text")
+    return shown.stdout
+
+
+def validate_requests(requests):
+    """The adapter's request bounds, re-checked here (defense in depth).
+
+    The entry count, the paths and the explicit range shapes are checked
+    before anything is served; the per-turn byte bound is enforced on the
+    bytes actually served (see serve_frame), never as a post-payment
+    refusal of an otherwise servable request.
+    """
+    if not isinstance(requests, list) or not requests \
+            or len(requests) > MAX_PATHS_PER_TURN:
+        refuse("the read frame asked for a rejected number of paths")
+    seen = set()
+    for r in requests:
+        if not isinstance(r, dict) or set(r) - {"path", "offset", "length"} \
+                or not safe_path(r.get("path")):
+            refuse("the read frame held a refused path")
+        offset = r.get("offset", 0)
+        length = r.get("length", MAX_FILE_BYTES)
+        for v, low, high in ((offset, 0, None), (length, 1, MAX_FILE_BYTES)):
+            if isinstance(v, bool) or not isinstance(v, int) or v < low \
+                    or (high is not None and v > high):
+                refuse("the read frame held an out-of-bounds range")
+        key = (r["path"], offset, length)
+        if key in seen:
+            refuse("the read frame held a duplicate entry")
+        seen.add(key)
+        r["offset"], r["length"] = offset, length
+
+
+def decode_chunk(blob, offset, length):
+    """(text, start) for the chunk: never splitting a multibyte sequence,
+    and NEVER serving more than the requested bounds.
+
+    The whole blob is already known to be valid UTF-8. A chunk END that
+    would split a sequence is shortened (the chunk shrinks, never
+    splits), so the served end offset is a real character boundary. A
+    START offset that lands INSIDE a multibyte sequence is served from
+    the START of that sequence and the served tail is correspondingly
+    SHORTENED: the served chunk is exactly `length` bytes from the
+    backed-up start at most - it NEVER extends past offset+length, so
+    the per-chunk and per-turn bounds hold whatever start the guidance
+    named. The adapter merges the at-most-three-byte overlap into its
+    coverage ledger.
+    """
+    start = offset
+    # Back up over at most three continuation bytes to the character
+    # start when the requested offset lands inside a sequence. An offset
+    # at (or past) the very end of the blob has nothing to read: it is
+    # served as an empty chunk with a fixed reason, never an index
+    # error.
+    if start >= len(blob):
+        return "", start
+    while start > 0 and (blob[start] & 0xC0) == 0x80:
+        start -= 1
+    # The served END is min(offset+length, len(blob)) as requested; when
+    # the backup plus the cap would push a full interior chunk past the
+    # per-chunk bound, the served end can fall SHORT of the requested
+    # end (never past it). The adapter's coverage ledger treats the
+    # actually served bytes as authoritative, so this is harmless for
+    # coverage; the frame NEVER extends past the requested bounds, and
+    # a range that ends at the end of the file is served in full even
+    # after the backup. The only cost of the backup is re-sending up to
+    # three already-seen bytes at the front (the adapter merges the
+    # overlap into its coverage ledger).
+    end = min(offset + length, len(blob))
+    chunk = blob[start:end]
+    if len(chunk) > MAX_FILE_BYTES:
+        chunk = blob[start:start + MAX_FILE_BYTES]
+    for _ in range(4):
+        try:
+            return chunk.decode("utf-8"), start
+        except UnicodeDecodeError:
+            chunk = chunk[:-1]
+    # Unreachable for valid UTF-8 input with a boundary-aligned start.
+    refuse("the requested range could not be served as text")
+
+
+def serve_frame(frame, revision, job, checkout, stdin):
+    """Answer one mw-read frame from the retained revision, or refuse.
+
+    The per-turn byte bound is enforced on the bytes ACTUALLY SERVED,
+    before any entry is written: explicit byte-range entries are served
+    in full, and every canonical whole-file entry (a bare path) is
+    served with an equal share of the turn's remaining served-byte
+    budget - small files complete in full, longer files get the first
+    bounded chunk plus the adapter's exact per-entry continuation
+    guidance - so a request the adapter accepted is never refused here
+    only after it was paid for, and every entry of a framed turn is
+    answered with at least one byte (the adapter charges one reserved
+    byte per canonical entry against the SAME bound up front).
+    """
+    inner = frame.get("mw-read")
+    if not isinstance(inner, dict) or inner.get("revision") != revision \
+            or inner.get("job") != job:
+        refuse("the read frame did not match the assigned job and revision")
+    requests = inner.get("requests")
+    validate_requests(requests)
+    blobs = []
+    natural = []
+    for r in requests:
+        blob = retained_blob(checkout, revision, r["path"])
+        if blob is None:
+            refuse("the requested path is not tracked at the assigned "
+                   "revision")
+        if r["offset"] > len(blob):
+            refuse("the requested range starts past the end of the file")
+        blobs.append(blob)
+        avail = max(0, len(blob) - r["offset"])
+        natural.append(min(r["length"], avail))
+    # Budget the turn on the bytes actually served. EXPLICIT byte-range
+    # entries are served IN FULL: the adapter already bounds their total
+    # requested bytes at MAX_BATCH_BYTES up front, so truncating them
+    # here could only manufacture pointless continuation loops. The
+    # remaining budget then goes to the whole-file entries (the canonical
+    # offset-0, 65536-length form, from bare paths and dict entries
+    # alike): an equal share each, then the leftover to the earlier
+    # capped entries in order. Up to MAX_PATHS_PER_TURN bare paths fit
+    # one turn (the adapter charges one reserved byte per canonical
+    # entry against the same bound), so every canonical entry's share
+    # here is always at least one byte and every entry is answered.
+    n = len(requests)
+    canon = [i for i in range(n) if requests[i]["offset"] == 0
+             and requests[i]["length"] == MAX_FILE_BYTES]
+    expl = [i for i in range(n) if i not in canon]
+    explicit_bytes = sum(natural[i] for i in expl)
+    if explicit_bytes > MAX_BATCH_BYTES:
+        refuse("the read frame's explicit ranges exceed one turn's "
+               "served-bytes bound")
+    shares = [0] * n
+    for i in expl:
+        shares[i] = natural[i]
+    budget = MAX_BATCH_BYTES - explicit_bytes
+    if canon:
+        m = len(canon)
+        for i in canon:
+            shares[i] = min(natural[i], budget // m)
+        left = budget - sum(shares[i] for i in canon)
+        for i in canon:
+            extra = min(natural[i] - shares[i], left)
+            shares[i] += extra
+            left -= extra
+    files = []
+    for i, r in enumerate(requests):
+        if shares[i] <= 0 and natural[i] > 0:
+            # Unreachable for a framed turn (the adapter guarantees at
+            # least one reserved byte per canonical entry); kept as
+            # fail-closed defense in depth.
+            refuse("the read frame asked for more entries than one turn "
+                   "of served bytes can answer")
+        text, start = decode_chunk(blobs[i], r["offset"], shares[i])
+        files.append({"path": r["path"], "offset": start, "data": text,
+                      "total": len(blobs[i])})
+    stdin.write(json.dumps({"mw-source": {"revision": revision,
+                                          "job": job,
+                                          "files": files}}) + "\n")
+    stdin.flush()
+
+
+def is_read_frame(line):
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return None
+    if isinstance(obj, dict) and set(obj) == {"mw-read"}:
+        return obj
+    return None
+
+
+def check_forwarded_revision(line, revision):
+    """Defense in depth on the first verdict line: when it parses as JSON
+    carrying a "revision", it must be the assigned one. The adapter
+    validates the complete verdict independently either way."""
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return
+    if isinstance(obj, dict) and "revision" in obj \
+            and obj["revision"] != revision:
+        refuse("the forwarded verdict named another revision")
+
+
+def bound_project(job, number_text):
+    """The project this job name binds to, or None for any mismatch."""
+    for p in PROJECTS:
+        if job == p + "-review-" + number_text + "-" + _REVISION:
+            return p
+    return None
+
+
+def project_of_command(adapter_command):
+    """The project tokens the adapter command names, if any.
+
+    The adapter's project is bound through the in-band mw-bind header
+    (entry.py trusts only that field for its project), so this check is
+    defense in depth, not the binding: zero project tokens is fine (the
+    adapter runs under the bound project); tokens naming SEVERAL
+    different projects are ambiguous and are refused outright - a
+    command must never be able to look like it launches one project
+    while running another.
+    """
+    try:
+        tokens = shlex.split(adapter_command)
+    except ValueError:
+        tokens = adapter_command.split()
+    named = {t for t in tokens if t in PROJECTS}
+    if len(named) > 1:
+        refuse("the adapter command names more than one project")
+    return named.pop() if named else None
+
+
+def main():
+    global _deadline, _REVISION
+    revision = os.environ.get("MW_REVIEW_REVISION", "").strip()
+    if not REVISION_RE.fullmatch(revision):
+        refuse("MW_REVIEW_REVISION is not 40 lowercase hex digits")
+    _REVISION = revision
+    job = os.environ.get("MW_REVIEW_JOB", "").strip()
+    if not JOB_RE.fullmatch(job):
+        refuse("MW_REVIEW_JOB is not a usable job name")
+    checkout = os.environ.get("MW_REVIEW_CHECKOUT", "").strip()
+    if not checkout or not os.path.isdir(checkout):
+        refuse("no trusted checkout is configured (MW_REVIEW_CHECKOUT)")
+    if len(sys.argv) < 2 or not " ".join(sys.argv[1:]).strip():
+        refuse("no adapter command was given")
+    adapter_command = " ".join(sys.argv[1:])
+    deadline = os.environ.get("MW_REVIEW_SECONDS", "").strip()
+    try:
+        seconds = float(deadline) if deadline else DEFAULT_SECONDS
+    except ValueError:
+        refuse("MW_REVIEW_SECONDS is not a number")
+    if seconds <= 0:
+        refuse("MW_REVIEW_SECONDS must be positive")
+    # The WHOLE-invocation deadline is armed FIRST, before the launch
+    # handshake is even started, and it is ABSOLUTE and armed exactly
+    # once: the pre-launch probes, the handshake, the dialogue and the
+    # final wait all sit inside the one clock, and the watchdog reaches
+    # the adapter through the atomic child slot, so no expiry window can
+    # miss it.
+    _deadline = time.monotonic() + seconds
+    start_watchdog(seconds)
+
+    # The launch payload must already name THIS revision and a number
+    # consistent with the bound job name: the whole job binding -
+    # project, number and revision - is checked BEFORE the adapter is
+    # launched, so nothing can ever be reserved or spent against a
+    # mismatched job.
+    payload_line = sys.stdin.readline()
+    try:
+        payload = json.loads(payload_line)
+        named = payload[1]["revision"]
+        raw_number = payload[2]
+    except (ValueError, IndexError, KeyError, TypeError):
+        refuse("the launch payload was not a [task, ctx, number] array "
+               "with a revision")
+    if named != revision:
+        refuse("the launch payload names another revision")
+    number_text = str(raw_number) if isinstance(raw_number, int) and not \
+        isinstance(raw_number, bool) else \
+        (raw_number if isinstance(raw_number, str) else "")
+    bound = bound_project(job, number_text)
+    if bound is None:
+        refuse("the launch payload number does not match the bound job")
+    command_project = project_of_command(adapter_command)
+    if command_project is not None and command_project != bound:
+        refuse("the adapter command does not name the bound project")
+
+    # The retained ref is verified BEFORE anything is launched or spent.
+    retained_revision(checkout, revision)
+
+    child_env = {k: os.environ[k] for k in CHILD_ENV if k in os.environ}
+    proc = subprocess.Popen(
+        ["/bin/sh", "-c", adapter_command],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=None, env=child_env,
+        bufsize=0, start_new_session=True)
+    stdin_text = io.TextIOWrapper(proc.stdin, encoding="utf-8",
+                                  write_through=True)
+    # Fill the watchdog's child slot atomically; the ONE armed timer
+    # covers the adapter from the first instant it exists.
+    _child["proc"] = proc
+    reader = LineReader(proc.stdout.fileno())
+    turns = 0
+    verdict_lines = None
+
+    def send(text):
+        # A command that exits early (a usage error, a fail-fast adapter)
+        # can close the pipe under us: the write is then simply lost.
+        # The read loop hits EOF and the returncode path below
+        # propagates the child's OWN exit status - the refusal is never
+        # the wrapper's "channel failed".
+        try:
+            stdin_text.write(text)
+            stdin_text.flush()
+        except (BrokenPipeError, OSError):
+            pass
+
+    try:
+        # LAUNCH HANDSHAKE: one hello line out, one ready line back.
+        # Whatever latency it measures (ssh connect, remote startup) is
+        # elapsed BEFORE the remaining budget is measured below, so B's
+        # in-band window always ends strictly inside this invocation's
+        # absolute deadline. Bounded by a grace so a command that does
+        # not speak the handshake still launches; a line that arrives
+        # but is not the ready line is the first output of a legacy
+        # command and is kept as the start of its stream.
+        send('{"mw-hello": true}\n')
+        ready = reader.readline(timeout=min(READY_GRACE,
+                                            max(remaining() / 4.0, 0.2)))
+        if ready is not None and ready.strip() != '{"mw-ready": true}':
+            # Not the handshake: the command printed first. Buffer it
+            # as the first verdict line unless it is a read frame.
+            if is_read_frame(ready) is not None:
+                refuse("the adapter framed a read before the launch "
+                       "payload arrived")
+            verdict_lines = [ready]
+        send(payload_line if payload_line.endswith("\n")
+             else payload_line + "\n")
+        # The IN-BAND binding header: project, job, revision and the
+        # remaining whole-invocation seconds travel on the same pipe as
+        # the payload, so an ssh hop cannot drop them the way it drops
+        # forwarded environment variables. The remaining budget is
+        # measured AFTER the handshake and reduced by a small transport
+        # allowance; B anchors it at its own (earlier) process start,
+        # so B's window ends strictly inside this invocation's absolute
+        # deadline whatever the launch latency was. The adapter
+        # validates this header against the payload BEFORE its first
+        # reservation, so the reservation always lands under the bound
+        # project.
+        budget = remaining() - min(LAUNCH_LATENCY_ALLOWANCE,
+                                   remaining() / 4.0)
+        send(json.dumps({"mw-bind": {
+            "revision": revision, "job": job, "project": bound,
+            "request_seconds": round(max(budget, 0.001), 3)}}) + "\n")
+        while True:
+            line = reader.readline()
+            if line is None:
+                break
+            line = line.rstrip("\n")
+            frame = is_read_frame(line)
+            if frame is not None:
+                turns += 1
+                if turns > MAX_READ_TURNS:
+                    refuse("the adapter asked for more read turns than "
+                           "are served per job")
+                serve_frame(frame, revision, job, checkout, stdin_text)
+                continue
+            # The verdict has started: BUFFER it. It is printed only
+            # after the adapter exits 0 inside the deadline with a
+            # nonempty verdict, so an expiry or a failure never prints
+            # a verdict or any partial verdict.
+            if verdict_lines is None:
+                verdict_lines = []
+            check_forwarded_revision(line, revision)
+            verdict_lines.append(line)
+        stdin_text.close()
+        proc.wait(timeout=max(remaining(), 1.0) + 30)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        proc.wait(timeout=30)
+        refuse("the adapter exceeded the invocation deadline")
+    except (BrokenPipeError, OSError):
+        _kill_group(proc)
+        proc.wait(timeout=30)
+        refuse("the adapter channel failed")
+    finally:
+        if _timer is not None:
+            _timer.cancel()
+        if proc.poll() is None:
+            _kill_group(proc)
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+    if proc.returncode != 0:
+        # Propagate the adapter's own exit status; the buffered verdict
+        # text is never printed for a failed run. A signal death (a
+        # negative returncode) propagates as the conventional
+        # 128+signal status so the caller always sees a documented,
+        # non-negative code - sys.exit(-9) would surface as 247.
+        code = proc.returncode
+        if code < 0:
+            code = 128 - code
+        refuse("the adapter produced no verdict", code=code)
+    if verdict_lines is None or not "\n".join(verdict_lines).strip():
+        # A short or empty stdout with exit 0 is not a verdict: fail
+        # closed, nothing is printed.
+        refuse("the adapter produced no verdict")
+    sys.stdout.write("\n".join(verdict_lines) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
