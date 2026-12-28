@@ -26,6 +26,13 @@ import (
 
 const SessionsBusy = "All eligible sessions busy"
 
+// Fixed notes a launch-classified retry records for Factory. Only these
+// exact sentences are kept, and only beside a validated launch code.
+const (
+	AlternateNote   = "An eligible alternate account can proceed on the retry."
+	NoAlternateNote = "No other eligible account is available right now. The retry may reuse this account."
+)
+
 type Work struct {
 	RetestFirst      bool     `json:"retest_first,omitempty"`
 	HoldReviewLane   bool     `json:"hold_review_lane,omitempty"`
@@ -54,6 +61,11 @@ type Work struct {
 	// Finish writes it from the trusted assignment. Any other Builder outcome
 	// clears it. Private, never shown in shared views.
 	RetryBuilders    []string `json:"retry_builders,omitempty"`
+	// Launches lists, oldest first, the aliases whose latest attempt failed
+	// to launch before any model request, from a validated launch code.
+	Launches         []string `json:"launches,omitempty"`
+	// LaunchNote is the fixed public note of the latest launch failure.
+	LaunchNote       string   `json:"launch_note,omitempty"`
 	Waiting          string   `json:"waiting,omitempty"`
 	Attention        string   `json:"attention,omitempty"`
 
@@ -160,6 +172,10 @@ type Event struct {
 
 	// TestTiming separates a Test Runner slot wait from its execution.
 	TestTiming *TestTiming `json:"test_timing,omitempty"`
+
+	// launch is the validated launch code of the event's result. It only
+	// selects the fixed public summary and is never serialized.
+	launch string
 }
 
 // AgentRecord is recorded once per assignment from trusted operator
@@ -332,6 +348,8 @@ type Result struct {
 	RolledBack  bool                             `json:"rolled_back,omitempty"`
 	Suites      *SuiteRecord                     `json:"suites,omitempty"`
 	Split       bool                             `json:"split,omitempty"`
+	Launch      string                           `json:"launch,omitempty"`
+	LaunchNote  string                           `json:"launch_note,omitempty"`
 	Outcome     string
 	Detail      string
 	Base        string
@@ -599,6 +617,7 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			}
 		}
 		a.Waiting, a.HoldReviewLane = "", false
+		a.LaunchNote = ""
 		a.WaitingSince = nil
 		if selected == nil {
 			a.Machine = ""
@@ -818,6 +837,15 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		w.Owner, w.Reason, w.Account, w.Machine = "", r.Detail, "", ""
 		w.TestWaitMS = 0
 		w.Harness, w.Model = "", ""
+		// Only a validated launch code on a building or review retry is kept,
+		// with one of the fixed notes. Raw output never classifies anything.
+		if r.Outcome != "retry" || (from != "building" && from != "review") || !diagnose.ValidLaunchCode(r.Launch) {
+			r.Launch = ""
+		}
+		if r.Launch == "" || (r.LaunchNote != AlternateNote && r.LaunchNote != NoAlternateNote) {
+			r.LaunchNote = ""
+		}
+		w.LaunchNote = r.LaunchNote
 		// A failure can come from the untested change underneath this one.
 		// Keep the exact failed result for replay, but wait for a tested base
 		// before assigning blame to this submission.
@@ -1067,6 +1095,11 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		default:
 			return errors.New("unknown outcome")
 		}
+		// A retry that reaches the limit parks the item with no automatic
+		// retry, so it never advertises an alternate account.
+		if w.Parked() {
+			w.LaunchNote = ""
+		}
 		// Builder failover memory from the trusted assignment, never from
 		// provider output. An infrastructure retry moves the alias to the end
 		// of RetryBuilders. A release before launch changes nothing. Any
@@ -1077,6 +1110,19 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.RetryBuilders = append(w.RetryBuilders, a.Account)
 			} else {
 				w.RetryBuilders = nil
+			}
+		}
+		// Launch failure memory from the validated structured code only. A
+		// passed attempt clears it, any other launched outcome clears that alias.
+		if action == "passed" {
+			w.Launches = nil
+		} else if (from == "building" || from == "review") && a.Account != "" && action != "waiting" {
+			w.Launches = slices.DeleteFunc(w.Launches, func(alias string) bool { return alias == a.Account })
+			if r.Launch != "" {
+				w.Launches = append(w.Launches, a.Account)
+				if len(w.Launches) > 8 {
+					w.Launches = w.Launches[len(w.Launches)-8:]
+				}
 			}
 		}
 		if _, err = tx.Exec(ctx, "UPDATE mw3_work SET principal=NULL,expires=NULL WHERE id=$1", w.ID); err != nil {
@@ -1152,7 +1198,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		}
 		rows, err := tx.Query(ctx, `SELECT CASE
  WHEN $3 AND body->>'stage'='live' THEN jsonb_build_object('id',id,'goal',body->>'goal','stage','live','title',body->>'title','feature',body->'feature','updated_at',body->'updated_at')
- WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
+ WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'launches'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
 		if err != nil {
 			return err
 		}
@@ -1182,7 +1228,8 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
  CASE WHEN e.actor='Validator' AND e.action='passed' AND e.stage IN ('approved','live') THEN e.result->'evidence' END,
  coalesce(e.result->>'Candidate',''),coalesce(e.result->>'environment',''),coalesce(e.result->>'observed_revision',''),coalesce(e.result->'qa','{}'::jsonb),e.result->'qa_interactive',e.agent,
  e.result->'test_timing',
- CASE WHEN e.actor IN ('Test Runner','Verifier') AND e.action='passed' THEN array_to_string(ARRAY(SELECT t.m[1] FROM regexp_matches(e.detail,'` + testTotalsPattern + `','g') AS t(m)),E'\n') ELSE '' END
+ CASE WHEN e.actor IN ('Test Runner','Verifier') AND e.action='passed' THEN array_to_string(ARRAY(SELECT t.m[1] FROM regexp_matches(e.detail,'` + testTotalsPattern + `','g') AS t(m)),E'\n') ELSE '' END,
+ coalesce(e.result->>'launch','')
  FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id WHERE w.project=$1 ORDER BY e.id`
 		if compact {
 			// The overview needs only the latest activity and the last verdict on each open item.
@@ -1193,7 +1240,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
  SELECT id FROM recent UNION
  SELECT (SELECT id FROM mw3_events WHERE work_id=w.id AND action NOT LIKE 'doctor %' ORDER BY epoch DESC,id DESC LIMIT 1)
  FROM mw3_work w WHERE project=$1 AND body->>'stage'<>'live')
- SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry','conflict') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb,e.agent,e.result->'test_timing',''::text
+ SELECT e.id,work_id,at,actor,action,stage,CASE WHEN $2 AND action NOT IN ('failed','retry','conflict') THEN '' ELSE detail END, NULL::jsonb, ''::text, ''::text, ''::text,'{}'::jsonb,NULL::jsonb,e.agent,e.result->'test_timing',''::text,coalesce(e.result->>'launch','')
  FROM wanted JOIN mw3_events e USING(id) ORDER BY e.id`
 		}
 		rows, err = tx.Query(ctx, events, s.project, shared)
@@ -1204,7 +1251,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		for rows.Next() {
 			var e Event
 			var totals string
-			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive, &e.Agent, &e.TestTiming, &totals); err != nil {
+			if err := rows.Scan(&e.ID, &e.WorkID, &e.At, &e.Actor, &e.Action, &e.Stage, &e.Detail, &e.Evidence, &e.Revision, &e.Environment, &e.Observed, &e.QARecord, &e.Interactive, &e.Agent, &e.TestTiming, &totals, &e.launch); err != nil {
 				return err
 			}
 			e.Agent = e.Agent.clean()
@@ -1264,7 +1311,7 @@ const summaryWorkers = 6
 // diagnosed once, and distinct ones are spread over at most workers
 // goroutines. Event order never changes and nothing is cached across calls.
 func summarize(events []Event, workers int) {
-	type key struct{ actor, action, stage, detail string }
+	type key struct{ actor, action, stage, detail, launch string }
 	index := map[key]int{}
 	var jobs []key
 	owners := make([]int, len(events))
@@ -1276,7 +1323,7 @@ func summarize(events []Event, workers int) {
 			e.Summary = ""
 			continue
 		}
-		k := key{e.Actor, e.Action, e.Stage, e.Detail}
+		k := key{e.Actor, e.Action, e.Stage, e.Detail, e.launch}
 		j, ok := index[k]
 		if !ok {
 			j = len(jobs)
@@ -1289,7 +1336,7 @@ func summarize(events []Event, workers int) {
 	workers = min(workers, len(jobs))
 	if workers <= 1 {
 		for j, k := range jobs {
-			results[j] = diagnose.Sentence(k.actor, k.action, k.stage, k.detail)
+			results[j] = publicSentence(k.actor, k.action, k.stage, k.detail, k.launch)
 		}
 	} else {
 		var mu sync.Mutex
@@ -1308,7 +1355,7 @@ func summarize(events []Event, workers int) {
 						return
 					}
 					k := jobs[j]
-					results[j] = diagnose.Sentence(k.actor, k.action, k.stage, k.detail)
+					results[j] = publicSentence(k.actor, k.action, k.stage, k.detail, k.launch)
 				}
 			}()
 		}
@@ -1320,6 +1367,17 @@ func summarize(events []Event, workers int) {
 		}
 		events[i].Detail = ""
 	}
+}
+
+// publicSentence prefers the fixed launch summary for a retry with a validated
+// launch code, and otherwise keeps the ordinary diagnosis.
+func publicSentence(actor, action, stage, detail, launch string) string {
+	if action == "retry" {
+		if verdict := diagnose.LaunchVerdict(actor, launch); verdict != "" {
+			return verdict
+		}
+	}
+	return diagnose.Sentence(actor, action, stage, detail)
 }
 
 // QAPath only resolves files attached to a completed attempt in this project.

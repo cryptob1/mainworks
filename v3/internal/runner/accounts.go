@@ -129,15 +129,7 @@ type reservation struct {
 }
 
 func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
-	var pool []string
-	role := "worker"
-	switch ledger.ActiveStage(w.Stage) {
-	case "building":
-		pool = p.BuilderAccounts
-	case "review":
-		pool = p.ReviewAccounts
-		role = "reviewer"
-	}
+	pool, role := p.stagePool(w.Stage)
 	if len(pool) == 0 {
 		return "", nil, "", nil
 	}
@@ -158,16 +150,7 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 	// Rotate only the independent, available reviewers. Otherwise every
 	// unavailable alias gives the following reviewer an extra turn.
 	if role == "reviewer" {
-		var eligible []string
-		for _, name := range pool {
-			if !slices.Contains(w.Builders, name) && p.reviewReady(accounts, host, name) {
-				eligible = append(eligible, name)
-			}
-		}
-		// Keep the normal wait reasons when nobody qualifies.
-		if len(eligible) > 0 {
-			pool = eligible
-		}
+		pool = p.independentReviewPool(w, pool, accounts, host)
 	}
 	names, withheld := p.rankCandidates(w, pool, accounts, host)
 	for _, name := range names {
@@ -180,23 +163,22 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 			return name, nil, "", nil
 		}
 		a := accounts[name]
-		if !slices.Contains(a.Roles, role) || a.Host == "" || a.Host != host {
+		admit, err := p.admitAccount(name, a, role, host)
+		if err != nil {
+			return "", nil, "", err
+		}
+		switch admit {
+		case admitRole:
 			if wait == "Waiting for an independent reviewer" {
 				wait = "No account eligible for this role on this machine"
 			}
 			continue
-		}
-		if !a.available() {
+		case admitHealth:
 			if wait != ledger.SessionsBusy {
 				wait = "No eligible account with current credit and health information"
 			}
 			continue
-		}
-		ok, err := p.budget(name, a, false)
-		if err != nil {
-			return "", nil, "", err
-		}
-		if !ok {
+		case admitBudget:
 			wait = "Account spending limit reached"
 			continue
 		}
@@ -215,6 +197,131 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 	return "", nil, wait, nil
 }
 
+// stagePool returns the alias pool and registry role a stage reserves from.
+func (p Project) stagePool(stage string) ([]string, string) {
+	switch ledger.ActiveStage(stage) {
+	case "building":
+		return p.BuilderAccounts, "worker"
+	case "review":
+		return p.ReviewAccounts, "reviewer"
+	}
+	return nil, "worker"
+}
+
+// independentReviewPool keeps the independent reviewers the registry reports
+// ready, so an unavailable alias never gives the following reviewer an extra
+// turn. When nobody qualifies it keeps the pool and the normal wait reasons.
+func (p Project) independentReviewPool(w ledger.Work, pool []string, accounts map[string]Account, host string) []string {
+	var eligible []string
+	for _, name := range pool {
+		if !slices.Contains(w.Builders, name) && p.reviewReady(accounts, host, name) {
+			eligible = append(eligible, name)
+		}
+	}
+	if len(eligible) > 0 {
+		return eligible
+	}
+	return pool
+}
+
+// Admission results shared by reserve and hasAlternate.
+const (
+	admitOK = iota
+	admitRole
+	admitHealth
+	admitBudget
+)
+
+// admitAccount applies the registry checks reserve makes before taking a
+// slot: role and host, then health and credit, then the spending limit.
+func (p Project) admitAccount(name string, a Account, role, host string) (int, error) {
+	if !slices.Contains(a.Roles, role) || a.Host == "" || a.Host != host {
+		return admitRole, nil
+	}
+	// Held after a proven missing runtime until the probe publishes again.
+	if p.runtimeHeld(name) {
+		return admitHealth, nil
+	}
+	if !a.available() {
+		return admitHealth, nil
+	}
+	ok, err := p.budget(name, a, false)
+	if err != nil {
+		return -1, err
+	}
+	if !ok {
+		return admitBudget, nil
+	}
+	return admitOK, nil
+}
+
+// hasAlternate reports whether the retry after a failed launch could proceed
+// on another alias. It simulates what Finish records for that retry, then
+// applies reserve's own pool, Build and Review switches, independent reviewer
+// pool, rankCandidates ordering with the registry snapshot (previous-Builder
+// preference and both last independent reviewer checks) and admission checks,
+// spending limits included. known is false without a readable registry or
+// when the retry parks the item, so unknown stays unknown.
+func (p Project) hasAlternate(a ledger.Assignment) (alt, known bool) {
+	pool, role := p.stagePool(a.Stage)
+	if a.Account == "" || p.Registry == "" || len(pool) == 0 {
+		return false, false
+	}
+	accounts, err := p.Accounts()
+	if err != nil {
+		return false, false
+	}
+	host, _ := os.Hostname()
+	others := func(list []string) []string {
+		return slices.DeleteFunc(slices.Clone(list), func(name string) bool { return name == a.Account })
+	}
+	w := a.Work
+	w.Retries++
+	// The retry that reaches the limit parks the item, so no automatic retry
+	// follows and no alternate can be advertised.
+	if w.Parked() {
+		return false, false
+	}
+	w.Launches = append(others(w.Launches), a.Account)
+	if role == "worker" {
+		w.RetryBuilders = append(others(w.RetryBuilders), a.Account)
+	}
+	pool = p.switchedOn(pool, role)
+	if role == "reviewer" {
+		pool = p.independentReviewPool(w, pool, accounts, host)
+	}
+	names, _ := p.rankCandidates(w, pool, accounts, host)
+	for _, name := range names {
+		if name == a.Account || role == "reviewer" && slices.Contains(w.Builders, name) {
+			continue
+		}
+		if admit, err := p.admitAccount(name, accounts[name], role, host); err == nil && admit == admitOK {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// demoteLaunchFailed moves aliases whose latest launch failed on this item to
+// the end of the order, keeping the relative order of everything else.
+func demoteLaunchFailed(names, failed []string) []string {
+	if len(failed) == 0 {
+		return names
+	}
+	ordered := make([]string, 0, len(names))
+	for _, name := range names {
+		if !slices.Contains(failed, name) {
+			ordered = append(ordered, name)
+		}
+	}
+	for _, name := range names {
+		if slices.Contains(failed, name) {
+			ordered = append(ordered, name)
+		}
+	}
+	return ordered
+}
+
 // reviewReady reports whether the registry currently lets name review on
 // host: the reviewer role is admitted here and the record is available
 // (state, slot limit, expiry, credit and budget). Transient slot occupancy is
@@ -223,7 +330,7 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 // alias counts. No probe or reservation is made.
 func (p Project) reviewReady(accounts map[string]Account, host, name string) bool {
 	a := accounts[name]
-	return p.Registry == "" || a.Admits("reviewer", host) && a.available()
+	return p.Registry == "" || a.Admits("reviewer", host) && a.available() && !p.runtimeHeld(name)
 }
 
 // candidates orders the aliases to try. A Builder retry prefers aliases that
@@ -254,7 +361,7 @@ func (p Project) rankCandidates(w ledger.Work, pool []string, accounts map[strin
 		rotated[i] = pool[(w.ID+int64(w.Retries+i))%int64(len(pool))]
 	}
 	if ledger.ActiveStage(w.Stage) != "building" {
-		return rotated, false
+		return demoteLaunchFailed(rotated, w.Launches), false
 	}
 	var prior, fresh, failed []string
 	for _, name := range w.RetryBuilders {
@@ -283,7 +390,7 @@ func (p Project) rankCandidates(w ledger.Work, pool []string, accounts map[strin
 		names = append(names, name)
 	}
 	names = append(names, failed...)
-	return names, withheld
+	return demoteLaunchFailed(names, w.Launches), withheld
 }
 
 // lastReviewer reports whether name is the only configured Code Reviewer that

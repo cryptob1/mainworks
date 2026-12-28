@@ -170,5 +170,7 @@ const readGoals=()=>Object.fromEntries([...document.querySelectorAll('#improveme
   }
  }finally{await browser.close()}
 // The browser harness runs this file, so it also exercises the interactive QA driver, the layout
-// observations it adds to every brief, and then the wrapper.
+// observations it adds to every brief, then the wrapper, and last the offline Factory launch
+// failure fixture over the real coordinator API at 1440 and 390 px.
 })().then(()=>require('./qa-interactive.cjs')).then(()=>require('./qa-layout.cjs')).then(()=>require('./qa-interactive-wrapper.cjs')).then(()=>require('./qa-holds-wrapper.cjs')).then(()=>require('./qa-holds.cjs'))
+ .then(()=>require('../internal/runner/testdata/launch-factory.cjs'))

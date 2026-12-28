@@ -991,6 +991,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			cmd.Env = append(cmd.Env, "MW_PREVIOUS_REVIEW="+previous)
 		}
 	}
+	// Account-backed roles may record one fixed launch reason code before
+	// any model request. Only exact codes count. See launch.go.
+	if a.Stage == "building" || a.Stage == "review" {
+		cmd.Env = append(cmd.Env, launchCodeEnv(home))
+	}
 	// Model-backed roles read guidance from an approved base, never the candidate.
 	if a.Stage == "building" || a.Stage == "review" || a.Stage == "validation" {
 		guide, summary, err := p.GuidanceContext(ctx, r.Base, home)
@@ -1287,6 +1292,10 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		if errors.As(err, &ex) && ex.ExitCode() == 1 && a.Stage != "merged" {
 			r.Outcome = "failed"
 		}
+		// A Builder or Code Reviewer retry that recorded one exact launch code
+		// stopped before its first model request. Exit statuses keep their
+		// meaning: only an attempt that is already a retry is classified.
+		p.classifyLaunch(a, home, launched, r)
 		return err
 	}
 	if flows != nil {

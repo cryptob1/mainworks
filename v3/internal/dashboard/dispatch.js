@@ -124,6 +124,8 @@ function describeDispatch(work,paused,now,queue){
   if(w.waiting)wait('capacity',w.waiting)
   if(expired)wait('expired',assignedRole(w.owner)+' assignment expired.')
   if(unmet.length)wait('dependency','Waiting for live checks on #'+unmet.join(', #')+'.')
+  // A parked item gets no automatic retry, so it never advertises an alternate.
+  if(w.launch_note&&!parkingLimits(w).length)wait('retry',w.launch_note)
   if(Date.parse(w.retry_at)>now)wait('retry','Automatic retry eligible after '+new Date(w.retry_at).toLocaleString()+'.')
   if(blocker)wait('release','Waiting for '+(blocker===merge?'merge':'release')+' #'+blocker.id+(expired?' before recovery.':' before proceeding.'))
   if(paused)wait('paused','New assignments paused for this project.')

@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import stat
 import tempfile
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
@@ -10,7 +11,38 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-def snapshot(rows, now):
+def load_runtimes(path):
+    """Read the operator's runtime bindings, alias to executable path.
+
+    Launch adapters read the same file through MW_RUNTIME_BINDINGS, so the
+    probe and the launcher check the same binding. A malformed file is a
+    configuration fault and nothing is published.
+    """
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    if not isinstance(doc, dict) or not all(isinstance(v, str) for v in doc.values()):
+        raise ValueError("runtime bindings must map each alias to an executable path")
+    return doc
+
+
+def runtime_present(path):
+    """True or False on explicit evidence, None when the check proves nothing.
+
+    Only a path that does not exist is missing. A relative path, a permission
+    or other error, or a file that is not executable proves nothing.
+    """
+    if not os.path.isabs(path):
+        return None
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    return True if stat.S_ISREG(info.st_mode) and os.access(path, os.X_OK) else None
+
+
+def snapshot(rows, now, runtimes=None):
     out = {}
     for row in rows:
         name = row["name"]
@@ -22,12 +54,17 @@ def snapshot(rows, now):
         limit = row.get("maxSessions")
         slots = max(0, (1 if limit is None else limit) - len(row["liveSessions"]))
         roles = {r["role"] for r in row["roles"]} - {r["role"] for r in row["held"]}
+        binary = (runtimes or {}).get(name)
+        present = runtime_present(binary) if binary else True
         state = "unavailable"
         if not observed or observed > now or until <= now:
             state = "stale"
         elif row["quota"] in ("exhausted", "broken"):
             state = row["quota"]
-        elif row["eligible"] and row.get("loggedIn") and row["quota"] == "available" and slots and roles:
+        elif present is False:
+            # The launcher would fail before its first request on this host.
+            state = "runtime_missing"
+        elif present is True and row["eligible"] and row.get("loggedIn") and row["quota"] == "available" and slots and roles:
             state = "available"
         out[name] = dict(state=state, slots=slots, valid_until=until.isoformat(),
                          roles=sorted(roles), host=row["host"])
@@ -39,6 +76,7 @@ def main():
     parser.add_argument("url", help="loopback URL of the V2 API")
     parser.add_argument("reader", type=Path, help="path to the reader token")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--runtimes", type=Path, help="JSON file binding each alias to the executable its launcher runs")
     args = parser.parse_args()
     url = urlsplit(args.url)
     if url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1") or url.path not in ("", "/"):
@@ -49,7 +87,8 @@ def main():
     response = conn.getresponse()
     if response.status != 200:
         raise SystemExit(f"registry returned HTTP {response.status}")
-    accounts = snapshot(json.load(response)["accounts"], datetime.now(timezone.utc))
+    runtimes = load_runtimes(args.runtimes) if args.runtimes else None
+    accounts = snapshot(json.load(response)["accounts"], datetime.now(timezone.utc), runtimes)
     if str(args.output) == "-":
         print(json.dumps(accounts))
         return
