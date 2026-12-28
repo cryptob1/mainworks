@@ -212,7 +212,11 @@ export async function gateSmokeSettingScenario(seam: ScenarioSeam = {}) {
 
     // AC-4: the README names the setting in one paragraph: what it skips, that the daily run still covers smoke, and how to turn it back on.
     // #6007: the V2 page, where this setting's paragraph lives, is README-v2.md once the V3 landing page takes the root.
-    const reference = readFileSync(join(import.meta.dirname, '..', '..', 'README-v2.md'), 'utf8').split('## Release check without smoke\n')[1]?.split('\n## ')[0] ?? '';
+    // The page is read relative to this file's URL and with its line endings normalized, so a checkout with CRLF endings or
+    // a runtime without import.meta.dirname still finds the section rather than reading an empty string.
+    const readme = readFileSync(new URL('../../README-v2.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const reference = readme.split(/^## Release check without smoke[ \t]*\n/m)[1]?.split('\n## ')[0] ?? '';
+    assert.ok(reference.trim(), 'README-v2.md holds a "## Release check without smoke" section');
     assert.ok(!reference.includes('\n- '), reference);
     assert.match(reference, /lead config gateSmoke=off` leaves the shared smoke case out of each release check/);
     assert.match(reference, /The daily run still covers smoke/);
