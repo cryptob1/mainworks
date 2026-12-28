@@ -46,7 +46,7 @@ const LEAD = `<!doctype html><title>Fixture</title><main><h1>Lead</h1>
 <section id=details hidden><p>Details visible</p><button>Close details</button></section></main>`
 function launcher(name, announce) {
   return script(name, `const fs = require('node:fs'), http = require('node:http')
-const grandchild = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+const grandchild = require('node:child_process').spawn(process.execPath, ['--disable-sigusr1', '-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
 fs.writeFileSync(${JSON.stringify(logOf(name))}, JSON.stringify({ pids: [process.pid, grandchild.pid], env: process.env }))
 const page = ${JSON.stringify(PAGE)}, lead = ${JSON.stringify(LEAD)}
 const server = http.createServer((req, res) => {
@@ -64,6 +64,7 @@ const silent = launcher('silent', '')
 function driver(name, body) {
   return script(name, `const fs = require('node:fs'), path = require('node:path')
 fs.writeFileSync(${JSON.stringify(logOf(name))}, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), env: process.env }))
+require('node:assert/strict').deepEqual(process.execArgv, ['--disable-sigusr1'])
 const at = name => path.join(process.env.MW_QA_DIR, name)
 const shot = n => fs.writeFileSync(at(n + '.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))
 const video = () => fs.writeFileSync(at('run.webm'), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0]))
@@ -81,7 +82,7 @@ const crash = driver('crash', 'process.exit(3)')
 const many = driver('many', "for (let n = 1; n <= 9; n++) shot(n); fs.writeFileSync(at('10.png'), 'not a png'); video(); observe(revision); say('pass', 'Long journey')")
 // Holds the run open and starts a helper in its own process group, as Chromium and model calls do.
 const slow = driver('slow', `shot(1)
-const helper = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true })
+const helper = require('node:child_process').spawn(process.execPath, ['--disable-sigusr1', '-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true })
 fs.writeFileSync(${JSON.stringify(logOf('slow-helper'))}, String(helper.pid))
 setInterval(() => {}, 1000)`)
 const model = script('model', "process.stdout.write('{}')")
@@ -96,6 +97,7 @@ const expect = flag ? JSON.parse(fs.readFileSync(args[1], 'utf8')) : null
 runs.push({ flag, expect, pid: process.pid })
 fs.writeFileSync(log, JSON.stringify(runs))
 const say = (verdict, reason, extra = {}, code = 0) => { console.log(JSON.stringify({ verdict, reason, ...extra })); process.exitCode = code }
+require('node:assert/strict').deepEqual(process.execArgv, ['--disable-sigusr1'])
 const at = name => path.join(process.env.MW_QA_DIR, name)
 const selector = expect && expect.selector
 if (flag === '--expect') {
@@ -146,7 +148,7 @@ function start(args, env = {}) {
     MW_OBSERVED_REVISION: path.join(dir, 'observed'), MW_QA_RESULT: path.join(dir, 'result.json'), ...env }
   for (const key of Object.keys(environment)) if (environment[key] === undefined) delete environment[key]
   const argv = typeof args === 'function' ? args(tree) : args
-  const child = spawn(process.execPath, [wrapper, ...argv], { cwd: dir, env: environment, stdio: ['ignore', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, ['--disable-sigusr1', wrapper, ...argv], { cwd: dir, env: environment, stdio: ['ignore', 'pipe', 'inherit'] })
   let out = ''
   child.stdout.on('data', chunk => { out += chunk })
   const done = new Promise((resolve, reject) => {
@@ -162,9 +164,9 @@ function start(args, env = {}) {
 const wrap = (args, env) => start(args, env).done
 const base = ['--launcher', preview, '--model', model, '--path', '/help']
 
-// Builds a driver entry outside any checkout that loads the real qa-interactive.cjs. With CHROMIUM set, as in the
-// offline browser harness, it checks that the driver requests the Chromium sandbox, launches that browser without it
-// and records no video, because the harness has neither. Returns null when no browser is available.
+// Load the real driver outside the checkout. Check and preserve the job's
+// sandbox mode when substituting the system browser and omitting video.
+// Returns null when no browser is available.
 function realDriver() {
   const real = path.join(__dirname, '../scripts/qa-interactive.cjs'), system = process.env.CHROMIUM || null
   if (!system) {
@@ -178,10 +180,11 @@ function realDriver() {
   fs.writeFileSync(file, `const real = ${JSON.stringify(real)}, system = ${JSON.stringify(system)}
 const { chromium } = require('node:module').createRequire(real)('playwright')
 if (system) {
+  const { chromiumSandbox } = require('node:module').createRequire(real)('./chromium-sandbox.cjs')
   const launch = chromium.launch.bind(chromium)
   chromium.launch = async options => {
-    if (options?.chromiumSandbox !== true) throw Error('Driver must request the Chromium sandbox')
-    const browser = await launch({ ...options, executablePath: system, chromiumSandbox: false })
+    if (options?.chromiumSandbox !== chromiumSandbox()) throw Error('Unexpected Chromium sandbox mode')
+    const browser = await launch({ ...options, executablePath: system })
     const newContext = browser.newContext.bind(browser)
     browser.newContext = ({ recordVideo, ...rest } = {}) => newContext(rest)
     return browser

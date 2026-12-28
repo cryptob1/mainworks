@@ -42,7 +42,17 @@ runner configuration gap (never retry a Builder for a runner fault):
   declared framework, a discovered file the static pattern omits, an
   invalid, empty or non-string ``MW_REQUIRED_SUITES``, a missing
   ``MW_REVISION``, ``MW_REQUIRED_SUITES`` given without ``MW_SUITE_RESULTS``,
-  an unwritable receipt, or a framework interpreter that cannot start.
+  an unwritable receipt, a framework interpreter that cannot start, a Node
+  framework command without ``--disable-sigusr1`` before ``{path}`` or with
+  an inspector flag, or a ``node`` that rejects ``--disable-sigusr1``.
+
+SIGUSR1 inspector activation (docs/testing.md#node-sigusr1-inspector-activation).
+Node frameworks use a fixed test command with ``--disable-sigusr1``. Before its first
+suite the runner starts ``node --disable-sigusr1`` once in a disposable
+directory; a ``node`` that rejects the flag (older than 22.14 or 23.7) is a
+setup fault, never a reason to run without it. ``node --test`` forwards the
+flag to each per-file test child, and suites receive only ``PATH`` and the
+``MW_SUITE_*`` values, so an outer ``NODE_OPTIONS`` never reaches them.
 
 A suite prints one ``ok <n>`` line per executed case. Exit 0 with at least
 one executed case counts as passed; exit 0 with only skipped ``ok`` lines (a
@@ -88,6 +98,10 @@ SUITE_TIMEOUT = 600
 CONFIG_EXIT = 75
 OWNER = "repair owner: the suites.json and Test Runner configuration owner, not a Builder"
 SKIP_DIRS = {".git", "node_modules"}
+# A node interpreter must never let SIGUSR1 start its inspector (see the docstring).
+NODE_SAFETY = "--disable-sigusr1"
+NODE_ARGS = [NODE_SAFETY, "--test", "--test-reporter=tap", "{path}"]
+PREFLIGHT_TIMEOUT = 60
 
 
 def config_error(message):
@@ -98,6 +112,11 @@ def config_error(message):
 
 def anchored(pattern):
     return isinstance(pattern, str) and pattern.startswith("^") and pattern.endswith("$")
+
+
+def is_node(argv):
+    """Whether a framework command runs the Node interpreter directly."""
+    return pathlib.PurePosixPath(argv[0]).name in ("node", "nodejs")
 
 
 def load_frameworks():
@@ -128,6 +147,10 @@ def load_frameworks():
         argv = fw.get("command")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv) or "{path}" not in argv:
             config_error(f"framework {identifier}: command must be a direct argv list naming {{path}}")
+        # An extra option can negate the flag or stop Node parsing it.
+        if identifier == "node" or is_node(argv):
+            if argv[0] not in ("node", "nodejs") or argv[1:] != NODE_ARGS:
+                config_error(f"framework {identifier}: expected node {' '.join(NODE_ARGS)}; {OWNER}")
         try:
             frameworks[identifier] = {"pattern": re.compile(pattern), "discover": re.compile(discover),
                                       "exclude": [re.compile(one) for one in exclude], "command": argv}
@@ -229,6 +252,32 @@ def write_summary(revision, suites, complete):
         print(f"run-suites: cannot write the suite summary {path}: {why}", file=sys.stderr)
 
 
+def node_preflight(frameworks, names):
+    """Confirm once per selected Node framework that its node honors --disable-sigusr1.
+
+    A refusal or start fault is a runner setup fault (exit 75): the suites never
+    run, and never run without the flag.
+    """
+    for name in sorted(names):
+        framework = frameworks.get(name)
+        if framework is None or not is_node(framework["command"]):
+            continue
+        node = framework["command"][0]
+        work = tempfile.mkdtemp(prefix="mw-preflight-")
+        try:
+            done = subprocess.run([node, NODE_SAFETY, "-e", "process.exit(process.execArgv.includes('--disable-sigusr1') ? 0 : 3)"],
+                                  cwd=work, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")}, text=True,
+                                  errors="replace", capture_output=True, timeout=PREFLIGHT_TIMEOUT)
+        except (OSError, ValueError, subprocess.SubprocessError) as why:
+            config_error(f"framework {name}: {node} {NODE_SAFETY} cannot start: {why}")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        if done.returncode != 0:
+            tail = " ".join(done.stderr.strip().splitlines()[-2:])
+            config_error(f"framework {name}: {node} rejects {NODE_SAFETY} (exit {done.returncode}: {tail}); "
+                         f"it needs Node 22.14, 23.7 or later, and suites never run without it; {OWNER}")
+
+
 def run_suite(framework, path):
     """Run one suite in a disposable fixture directory and report its result.
 
@@ -315,6 +364,7 @@ def coordinator(receipt_path, frameworks, required):
     if not ids:
         config_error("MW_REQUIRED_SUITES names no suite")
     write_summary(revision, [], False)
+    node_preflight(frameworks, {one.partition(":")[0] for one in ids})
     # Independent per-file suites do not share state, so they overlap.
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(ids), 8)) as pool:
         results = dict(pool.map(lambda one: run_required(one, frameworks), ids))
@@ -364,6 +414,7 @@ def local(frameworks):
     # Independent suites do not share state, so they overlap.
     revision = os.environ.get("MW_REVISION")
     write_summary(revision, [], False)
+    node_preflight(frameworks, {one.partition(":")[0] for one, _, _, _ in suites})
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(suites) or 1, 8)) as pool:
         ran = list(pool.map(lambda item: (item[0], item[3], run_suite(item[1], item[2])), suites))
     write_summary(revision, [summary_entry(one, result) for one, _, result in ran], True)

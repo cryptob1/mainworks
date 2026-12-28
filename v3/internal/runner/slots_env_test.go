@@ -54,12 +54,13 @@ exit "$rc"
 echo "d 1 1 99999999"
 `)
 	put("awk", `#!/bin/sh
-case "$2" in /proc/pressure/io) echo "${FIXTURE_PSI:-0}";; *) exec /usr/bin/awk "$@";; esac
+case "$2" in /proc/meminfo) echo 99999999;; /proc/pressure/io) echo "${FIXTURE_PSI:-0}";; *) exec /usr/bin/awk "$@";; esac
 `)
 	put("docker", `#!/bin/bash
 echo "$@" >> "$HOME/invocations"
 case "$1" in
 image) echo "${FIXTURE_IMAGE:-ready}";;
+inspect) echo 'false false 0';;
 rm) exit 0;;
 run)
 while [[ "$1" != -c ]]; do

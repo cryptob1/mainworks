@@ -1,15 +1,14 @@
 // Trusted V3 ScenarioProducer prerequisite. Start from the installed release, never the proposed tree.
 import { mkdtempSync, rmSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { availableParallelism } from 'node:os';
+import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { featureMapCaseId } from '../app-feature-check.js';
 import { gateChecks, gateLimitMs } from '../batch-gate.js';
 import { defaultChildRun } from '../child-runner.js';
 import { runMergeTrial, type MergeTrialInput } from '../merge-writer/executor.js';
 import { neverRan, type TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { readShardHosts, type HostReading } from '../merge-writer/remote-shards.js';
-import { knownToolchain, repositoryTrialImageTag, trialDockerfile } from '../merge-writer/repository-trial-image.js';
-import { trialImage } from '../merge-writer/trial-container.js';
+import { trialDockerfile } from '../merge-writer/repository-trial-image.js';
 import { gateTrialKey } from '../merge-writer/trial-load.js';
 import { maskSecrets } from '../redaction.js';
 import { releaseCore } from './batch-gate-ports.js';
@@ -68,27 +67,20 @@ function candidateRemote(hosts: readonly string[]): NonNullable<MergeTrialInput[
   };
 }
 
-// Only disposable checkout tags are removed at the end of a trial.
-async function installedTrial(input: MergeTrialInput) {
-  const file = await defaultChildRun('git', ['show', input.mergeSha + ':' + trialDockerfile], { cwd: input.root }).catch(() => null);
-  const tag = file === null || knownToolchain(file) ? null : repositoryTrialImageTag(input.root, trialImage(), file);
-  try {
-    return await runMergeTrial(input);
-  } finally {
-    if (tag) await defaultChildRun('docker', ['image', 'rm', tag], { timeoutMs: 60_000 }).catch(() => {});
-  }
-}
-
-export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, trial = installedTrial) {
-  const { MW_SCENARIO_TREE: tree, MW_REVISION: mergeSha, MW_ENVIRONMENT, MW_PROOFS } = env;
+export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, trial = runMergeTrial) {
+  const { MW_SCENARIO_TREE: tree, MW_REVISION: mergeSha, MW_ENVIRONMENT, MW_PROOFS, MW_SCENARIO_REPOSITORY: repository } = env;
   if (MW_ENVIRONMENT !== 'candidate' || !tree || !isAbsolute(tree) || !mergeSha || !sha.test(mergeSha) || !sha.test(baseTip))
     throw new Error('Expected a V3 candidate checkout and exact candidate and verified commit IDs');
+  if (repository !== undefined && (!isAbsolute(repository) || normalize(repository) !== repository))
+    throw new Error('Expected a canonical absolute MW_SCENARIO_REPOSITORY');
   // Validate before any checkout or dispatch. Never derive hosts from telemetry, candidate files or secrets.
   const hosts = candidateHosts(env.MW_CANDIDATE_HOSTS);
   const proofs: string[] = JSON.parse(MW_PROOFS ?? '');
   const bound = proofs.filter(p => p.startsWith('e2e:')).map(p => p.slice(4).replace(/@sha256:[0-9a-f]{64}$/, ''));
-  const scratch = mkdtempSync(join(tmpdir(), 'mw-candidate-gate-'));
+  // The coordinator owns the disposable scenario directory and removes it even if this producer exits early.
+  const scratch = mkdtempSync(join(dirname(tree), 'mw-candidate-gate-'));
   const root = join(scratch, 'repo');
+  const cleanup: (() => Promise<void>)[] = [];
   try {
     // Share only the private scenario Git store. Tracked paths such as node_modules cannot become host mounts.
     await defaultChildRun('git', ['-C', tree, 'worktree', 'add', '--quiet', '--no-checkout', '--detach', root, 'HEAD']);
@@ -117,6 +109,10 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
     }
     const input: MergeTrialInput = {
       key: gateTrialKey, root, base: join(scratch, 'worktrees'), baseTip, mergeSha,
+      candidateImage: {
+        repository: files.includes(trialDockerfile) ? undefined : repository,
+        onCleanup: release => cleanup.push(release), report: line => console.error(line),
+      },
       changedFiles: [], boundOnly: true, proofs: cases, proofFiles: [], e2eProofs: cases,
       // Default: no host and a reader that answers none. Configured: the approved aliases and a reader that probes only them.
       remote: candidateRemote(hosts), timeoutMs: gateLimitMs,
@@ -136,6 +132,7 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
     console.log('Candidate gate passed', mergeSha, ...cases);
     return 0;
   } finally {
+    for (const release of cleanup) await release().catch(() => console.error('Candidate image cleanup failed'));
     await defaultChildRun('git', ['-C', tree, 'worktree', 'remove', '--force', root]).catch(() => {});
     rmSync(scratch, { recursive: true, force: true });
   }

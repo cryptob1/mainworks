@@ -19,7 +19,7 @@ import tempfile
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "mw-candidate-worker"
 OLD, NEW, NEWER = "a" * 40, "b" * 40, "c" * 40
 NODE = r"""#!/bin/sh
-[ "$#" -eq 3 ] && [ "$1" = --import ] && [ "$2" = tsx ] && [ "$3" = scripts/v3-candidate-gate.ts ] || exit 9
+[ "$#" -eq 4 ] && [ "$1" = --disable-sigusr1 ] && [ "$2" = --import ] && [ "$3" = tsx ] && [ "$4" = scripts/v3-candidate-gate.ts ] || exit 9
 [ -f node_modules/tsx/package.json ] || exit 8
 if [ -e BROKEN ]; then echo 'SyntaxError: the worker cannot load' >&2; exit 1; fi
 echo 'Expected a V3 candidate checkout and exact candidate and verified commit IDs' >&2
@@ -168,7 +168,14 @@ def checks():
     producer.write_text('(cd /opt/mainworks-worker-e79ea8 && node --import tsx scripts/v3-candidate-gate.ts "$verified_sha")\n')
     result = expect(preflight(NEW, "--producer", str(producer)), 1)
     assert "worker-e79ea8" in result.stderr and "does not run" in result.stderr, result.stderr
+    assert "without node --disable-sigusr1" in result.stderr, result.stderr
     producer.write_text(f'(cd {INSTALL}/current/tree && node --import tsx scripts/v3-candidate-gate.ts "$verified_sha")\n')
+    result = expect(preflight(NEW, "--producer", str(producer)), 1)
+    assert "starts the gate without node --disable-sigusr1" in result.stderr, result.stderr
+    for flags in ("--disable-sigusr1 --no-disable-sigusr1", "--disable-sigusr1 --inspect", ""):
+        producer.write_text(f'(cd {INSTALL}/current/tree && node {flags} --import tsx scripts/v3-candidate-gate.ts "$verified_sha") # --disable-sigusr1\n')
+        expect(preflight(NEW, "--producer", str(producer)), 1)
+    producer.write_text(f'(cd {INSTALL}/current/tree && node --disable-sigusr1 --import tsx scripts/v3-candidate-gate.ts "$verified_sha")\n')
     expect(preflight(NEW, "--producer", str(producer)), 0)
 
     gate = INSTALL / "releases" / NEW / "tree" / "scripts" / "v3-candidate-gate.ts"

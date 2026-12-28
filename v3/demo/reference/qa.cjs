@@ -7,6 +7,7 @@
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
+const { chromiumSandbox } = require('../../scripts/chromium-sandbox.cjs')
 
 const env = process.env
 const VIEWPORTS = [['desktop', { width: 1280, height: 800 }], ['phone', { width: 390, height: 844 }]]
@@ -34,14 +35,13 @@ function board(tree, revision) {
   })
 }
 
-// Prefer Chromium's own sandbox. Hosts without user namespaces, such as the offline CI harness, cannot start it.
+// Select the mode once inside the job and preserve genuine launch failures.
 async function launch(chromium) {
   const executablePath = env.MW_REFERENCE_CHROMIUM || undefined
-  try {
-    return { browser: await chromium.launch({ executablePath, chromiumSandbox: true }), sandbox: true }
-  } catch {
-    return { browser: await chromium.launch({ executablePath, chromiumSandbox: false }), sandbox: false }
-  }
+  const sandbox = chromiumSandbox()
+  console.error(`Reference QA Chromium sandbox: ${sandbox ? 'native' : 'isolated runner'}`)
+  const browser = await chromium.launch({ executablePath, chromiumSandbox: sandbox })
+  return { browser, sandbox }
 }
 
 // The seeded multi-user search and edit journey, with the denied edit, as a person sees it.
@@ -114,7 +114,7 @@ async function main() {
     await browser.close()
   }
   fs.writeFileSync(env.MW_OBSERVED_REVISION, observed)
-  const where = `Chromium${sandbox ? '' : ' without its own sandbox, which this host cannot start,'} at 1280 and 390 px`
+  const where = `Chromium (${sandbox ? 'native sandbox' : 'isolated runner sandbox'}) at 1280 and 390 px`
   return problems.length ? { verdict: 'fail', reason: `${problems.join('; ')} (${where})` }
     : { verdict: 'pass', reason: `Seeded search, edit and denied edit behaved correctly in ${where}, ${shots.count} screenshots` }
 }
@@ -125,4 +125,7 @@ function report(result) {
   console.log(line)
 }
 
-main().then(report, error => report({ verdict: 'blocked', reason: `Browser QA could not run: ${String(error?.message || error).split('\n')[0]}` }))
+main().then(report, error => {
+  console.error(error)
+  report({ verdict: 'blocked', reason: `Browser QA could not run: ${String(error?.message || error).split('\n')[0]}` })
+})

@@ -47,6 +47,10 @@ func (p Project) protectedEvidence(ctx context.Context, a ledger.Assignment, r *
 			return nil, err
 		}
 		cmd.Env = append(cmd.Env, "MW_SCENARIO_TREE="+tree)
+		if filepath.IsAbs(p.Repo) {
+			// The coordinator's stable repository identity keys reused trial images, never the disposable tree.
+			cmd.Env = append(cmd.Env, "MW_SCENARIO_REPOSITORY="+filepath.Clean(p.Repo))
+		}
 	}
 	for _, proof := range a.Proofs {
 		name, digest, pinned := strings.Cut(proof, "@sha256:")

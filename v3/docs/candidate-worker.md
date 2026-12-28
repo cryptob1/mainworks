@@ -73,8 +73,9 @@ Repeat with `apply` to install. The tool unpacks into a staging directory,
 moves it to `releases/$rev/`, records the switch as pending, points
 `current` at it and checks it at activation: the link, the release record,
 `REVISION`, the content digest read through `current`, and a self-check
-that starts the installed gate with `--node` (default `/usr/bin/node`) and
-no candidate input. The gate must load its modules and refuse with exit 75
+that starts the installed gate with `--node` (default `/usr/bin/node`),
+`--disable-sigusr1` and no candidate input. A `node` that rejects the flag,
+older than 22.14 or 23.7, fails the self-check. The gate must load its modules and refuse with exit 75
 and `Expected a V3 candidate checkout`. It creates no checkout and starts
 no trial. On success the old worker becomes the recorded previous worker.
 On any failure the tool points `current` back at the old worker, verifies
@@ -100,7 +101,7 @@ newer candidate failure diagnostics. To migrate:
    ```sh
    if [ "$MW_ENVIRONMENT" = candidate ]; then
        /opt/mainworks-ops/bin/mw-candidate-worker preflight --root /opt/mainworks-candidate --expect "$worker_sha" || exit 75
-       (cd /opt/mainworks-candidate/current/tree && node --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
+       (cd /opt/mainworks-candidate/current/tree && node --disable-sigusr1 --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
    fi
    exec /opt/mainworks-ops/observe
    ```
@@ -108,6 +109,8 @@ newer candidate failure diagnostics. To migrate:
    Set `worker_sha` from the worker's release record and `verified_sha`
    from the last trusted release record, as before. Never take either
    from the proposed change.
+   Keep this exact Node invocation on one line for producer preflight. The fixed `--disable-sigusr1` prevents SIGUSR1 from starting
+   the gate's inspector. See [Node SIGUSR1 inspector activation](testing.md#node-sigusr1-inspector-activation).
 3. Check the script once with
    `mw-candidate-worker preflight --root /opt/mainworks-candidate --expect "$worker_sha" --producer /absolute/path/to/producer`.
 4. Keep the old directory until a candidate run has passed with the new
@@ -131,6 +134,7 @@ run instead of judging the candidate.
 | `mismatch: current points to` | The link was changed outside the tool. | Restore the recorded link. |
 | `mismatch: worker` | The release record, `REVISION` or content differs from the recorded digest. | Treat it as tampering. Inspect, then reinstall from a verified bundle. |
 | `mismatch:` … `does not run` | The producer does not use `current/tree`. | Fix the producer script. |
+| `mismatch:` … `without node --disable-sigusr1` | The producer starts the gate without the flag, so SIGUSR1 could start its inspector. | Add the flag as in section 3. |
 | `interrupted:` | An apply or rollback stopped during the switch. | Run `recover`. |
 
 `plan`, `apply`, `rollback` and `recover` exit 1 when a check refuses

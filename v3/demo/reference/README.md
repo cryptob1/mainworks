@@ -44,6 +44,37 @@ MW_REQUIRE_DATABASE_TESTS=1 MW_REQUIRE_BROWSER_TESTS=1 go test -count=1 -run '^T
 
 Nightly or other reporting must keep `synthetic: true` and the `agents` field with the result, so a scripted run is never presented as a model's work.
 
+## Chromium launch policy
+
+Reference QA and interactive QA select a single launch mode inside the job before starting Chromium. The restrictive `mw-gate-isolated` and migration or rehearsal profiles use `--unshare-all --unshare-user --disable-userns`. They bind `/dev/null` read-only at `/mw-chromium-outer-sandbox` on their private read-only root. The helper checks the device and both mounts in the current mount namespace. Both current and legacy profiles require a read-only root, a single-user mapping, no effective capabilities, no new privileges and loopback alone. The enclosing job retains its filesystem, network, process and user isolation.
+
+Older approved full-gate adapters can run independently of the repository wrappers. For compatibility the helper also recognizes a private PID 1 running the installed Bubblewrap binary with the three restrictive switches in its leading options. It stops reading flags before command arguments. Verify this profile inside the actual job before starting a browser. An adapter that hides the supervisor or orders its options differently should receive the explicit read-only mount at its next reviewed installation. Keep the mount out of host roots and capable profiles.
+
+Ordinary hosts and the nested-worker profile retain Chromium's native sandbox. A failed namespace probe alone cannot exclude a usable setuid sandbox. Environment flags and executable selection cannot authorize a downgrade. Launch failures block QA after one attempt. Keep the original private diagnostics and structured verdict. Leave core collection, helper permissions and host namespace settings unchanged.
+
+### Launcher audit
+
+- `demo/reference/run` copies the driver and helper outside the board checkout. The benchmark still checks the seeded defect, denied edits, revision observations and rendered screenshots at both widths.
+- `scripts/qa-interactive.cjs` runs through the offline driver, holds, reusable wrapper and Go real-browser fixtures. The system-browser shims check and preserve the selected mode. Install the helper beside the driver.
+- `scripts/qa-dashboard.cjs` captures an operator-selected candidate or live origin. `scripts/guide-tour.cjs` records a separate walkthrough. `scripts/story/check.cjs`, `render.cjs` and `slides.cjs` serve the standalone presentation build. These launchers retain their native sandbox requests.
+- `demo/math/validate.mts` runs the extracted legacy verifier with `@playwright/test`. It selects the system executable per seed and supplies a warm browser. Its launch options are unchanged.
+
+### Offline checks
+
+Run `node --disable-sigusr1 --test v3/tests/chromium-sandbox.mjs` from the repository root. Disposable children exercise both drivers with synthetic kernel views and a failing Playwright stub. They check exact launch counts and options, capable and restricted profiles, misleading inputs, inaccessible evidence, blocked verdicts and original diagnostics.
+
+On a disposable provisioned Linux host run `MW_TEST_BWRAP=1 go test -count=1 -run '^TestIsolatedGate$' -v ./cmd/mw-gate` from `v3` to check the actual mount and isolation. Inside the approved job run `node --disable-sigusr1 -p "require('./scripts/chromium-sandbox.cjs').chromiumSandbox()"` from `v3`. Require `false` in the restricted profile and `true` in the capable profile. Stop before launching browsers if the profile differs. Run the required database and browser benchmark above and the interactive browser fixtures. A skipped prerequisite leaves verification incomplete.
+
+### Post-install acceptance on the isolated test host
+
+The paired SIGABRT cores and their attribution are operator reports. The designated operator owns the separate acceptance run after normal privacy preflight, release gates and approved installation. Keep machine and operator identities in private records.
+
+1. Record the host, boot ID, full installed runner and tested revisions, adapter version, job ID, service or cgroup and exact full-suite command. Verify the selected mode inside the installed job. Confirm journal access and normal core collection.
+2. Before starting, save `date -u --iso-8601=ns`, `journalctl -b -n 1 --show-cursor --no-pager` and a baseline `coredumpctl --no-pager list`. Record the start cursor and UTC time with the job identity.
+3. Run the normal full Mainworks test job with database and browser tests required. Save the exit status, complete log, reference summary, launch mode, run ID, engine and board revisions, QA verdict and desktop and phone screenshot evidence. Require a passing `TestReferenceBenchmark` with no skip.
+4. After all descendants exit and pending core processing completes, capture the UTC end time and end journal cursor the same way. Save `journalctl -b --after-cursor="$start_cursor" --until="$end" --no-pager -o verbose` and `coredumpctl --since="$start" --until="$end" --no-pager list` for the whole host. Check for delayed entries before signing off.
+5. Correlate every core by executable, signal, timestamp, PID, command line, unit or cgroup and job logs. Include Chromium subprocesses. Report unrelated host cores separately with attribution evidence. Missing journal coverage or ambiguous ownership leaves acceptance open. Require a passing full job and zero Chromium cores attributable to it. Preserve genuine crashes and diagnostics for investigation.
+
 ## Use a real model
 
 Set `MW_REFERENCE_INTERACTIVE_QA` to an operator wrapper around [qa-interactive-wrapper.cjs](../../scripts/qa-interactive-wrapper.cjs) whose launcher starts `board.py` from `MW_SCENARIO_TREE` and prints its loopback origin. See [Use the reusable wrapper](../../docs/qa.md#use-the-reusable-wrapper). The summary then reports the operator wrapper and an unknown model call count. Such a run needs an approved model budget and stays out of normal CI.

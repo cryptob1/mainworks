@@ -40,6 +40,7 @@ type Work struct {
 	NeedsTestedBase  bool     `json:"needs_tested_base,omitempty"`
 	Isolated         bool     `json:"isolated,omitempty"`
 	Suspect          string   `json:"suspect,omitempty"`
+	FailedGate       string   `json:"failed_gate,omitempty"`
 	NoBatchCredit    bool     `json:"no_batch_credit,omitempty"`
 	Group            string   `json:"group,omitempty"`
 	LeadReviewed     bool     `json:"lead_reviewed,omitempty"`
@@ -331,6 +332,7 @@ func (w Work) CheckEvidence(e *Evidence) error {
 // TestTiming separates the Test Runner's slot wait from its final execution
 // attempt. A nil execution time means no execution attempt was observed.
 type TestTiming struct {
+	Cause       string `json:"cause,omitempty"`
 	WaitMS      int64  `json:"wait_ms"`
 	ExecutionMS *int64 `json:"execution_ms,omitempty"`
 }
@@ -380,6 +382,11 @@ CREATE TABLE IF NOT EXISTS mw3_goals(project text, goal text, plan jsonb NOT NUL
 CREATE TABLE IF NOT EXISTS mw3_work (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  project text NOT NULL, body jsonb NOT NULL, principal text, expires timestamptz
+);
+CREATE TABLE IF NOT EXISTS mw3_builder_watch (
+ work_id bigint PRIMARY KEY REFERENCES mw3_work ON DELETE CASCADE,
+ epoch bigint NOT NULL, principal text NOT NULL, host text NOT NULL, generation text NOT NULL,
+ heartbeat_until timestamptz NOT NULL
 );
 CREATE TABLE IF NOT EXISTS mw3_events (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, work_id bigint NOT NULL REFERENCES mw3_work,
@@ -926,6 +933,11 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.Candidate, w.Base = r.Candidate, r.Base
 				w.Suspect = ""
 			}
+			// Passing the gate it failed, or validation, lifts the hold on
+			// queued entrants. See unstableClear in queue.go.
+			if from == "validation" || from == w.FailedGate {
+				w.FailedGate = ""
+			}
 			if from == "approved" && s.lanes > 1 {
 				if err = s.recordPublication(ctx, tx, &w); err != nil {
 					return err
@@ -947,6 +959,15 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.QueueBase, w.QueueAfter = "", 0
 			}
 			w.Stage, w.Lane = "queued", 0
+		case "execution-timeout":
+			if from != "verifying" || r.Candidate == "" || r.Base == "" || r.Head != w.Head ||
+				w.Candidate != "" && (r.Candidate != w.Candidate || r.Base != w.Base) ||
+				r.TestTiming == nil || r.TestTiming.Cause != action || r.TestTiming.ExecutionMS == nil || *r.TestTiming.ExecutionMS <= 0 ||
+				r.Suites != nil || r.Flows != nil {
+				return errors.New("invalid Test Runner execution timeout")
+			}
+			w.Isolated = true
+			fallthrough
 		case "retry", "slot":
 			if r.Outcome == "slot" && w.Stage != "verifying" {
 				return errors.New("unexpected slot refusal")
@@ -965,6 +986,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		case "failed":
 			switch w.Stage {
 			case "building", "verifying", "review", "validation":
+				individual := w.Group == ""
 				w.Stage = "rework"
 				w.Candidate = ""
 				w.Suspect = ""
@@ -979,6 +1001,13 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 					w.Stage, w.Isolated = "queued", true
 					w.Failures--
 					w.Reason = "The shared candidate failed a check. Requeued for an individual run.\n" + r.Detail
+				}
+				// An individual candidate that passed verification and then
+				// failed review or validation stays unstable until it passes
+				// its furthest failed gate again. Shared candidates keep the
+				// batch rules.
+				if individual && (from == "validation" || (from == "review" && w.FailedGate != "validation")) {
+					w.FailedGate = from
 				}
 				w.Group = ""
 			case "merged":
@@ -1320,6 +1349,20 @@ func summarize(events []Event, workers int) {
 	for i := range events {
 		e := &events[i]
 		owners[i] = -1
+		if e.Actor == "Test Runner" && e.Action == "execution-timeout" {
+			e.Summary = "Test execution timed out. Unfinished cases are unjudged."
+			continue
+		}
+		if e.Actor == "Test Runner" && e.Action == "retry" && e.TestTiming != nil {
+			switch e.TestTiming.Cause {
+			case "memory-shortage":
+				e.Summary = "Insufficient host memory before launch. No test verdict."
+				continue
+			case "oom":
+				e.Summary = "The test container ran out of memory. Unfinished cases are unjudged."
+				continue
+			}
+		}
 		if e.Action != "failed" && e.Action != "retry" && e.Action != "conflict" {
 			// Sentence returns nothing for other actions.
 			e.Summary = ""

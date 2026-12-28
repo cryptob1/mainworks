@@ -15,6 +15,40 @@ The next Builder sees `MW_RESUMED=1`, the same title, criteria, original repair 
 
 Recovery carries regular file contents, executable bits and deletions. It skips ignored untracked files, symlinks, Git metadata, hooks, local config, the temporary home, common credential paths and recognized key or token patterns. Some legitimate files matching these filters may need recreation. Never place secrets in the checkout, brief or command output. Pattern matching cannot identify arbitrary credentials or sanitize code intentionally committed for submission. This feature is for trusted single-host projects. It does not provide isolation, cross-machine transfer or backup.
 
+## Native Builders on a scratch copy
+
+Some Builders copy the checkout into disposable scratch, for example with `scripts/worker-scratch`, and edit only that copy. The Coordinator checkout then looks clean, so a SIGKILL, timeout, reboot or Coordinator restart would save nothing. `BuilderSnapshots` is the documented opt-in for such adapters. Without it nothing changes: no variable is set, no export directory exists and checkpoints keep their exact shape.
+
+1. With `"BuilderSnapshots": true` in the project file each Builder assignment gets a private export directory beside its checkout, `<repo>.mw-recovery/<work-id>/export`, outside the tree, the temporary home and any scratch. Before launch the Coordinator replaces that directory and writes `binding.json` with the project repository, work ID, brief digest, original base, prior submission and assignment epoch. The Builder receives `MW_SNAPSHOT_DIR` and `MW_SNAPSHOT_BINDING`.
+2. The reference adapter `scripts/scratch-snapshot` runs beside the native Builder. Every 30 seconds by default, and never less often than every 60, it compares the scratch copy with the original base through a temporary Git index and exports tracked changes, safe new files, executable bits and deletions. It writes a temporary file, syncs it, checks the binding again and renames it to `snapshot.json`, so an interrupted write keeps the previous complete snapshot. It changes nothing in scratch and rewrites nothing while the edits are unchanged. It skips ignored files, symlinks, Git metadata and the private names and contents listed under Boundaries, keeps at most 32 MiB of file data and reports omissions as counts only. It exits 3 once the binding changes or disappears, so a writer from an earlier assignment stops.
+3. After a timeout, crash, SIGKILL or unsuccessful exit, and on the next claim after the Coordinator died, capture reads the checkout first. Only when the checkout holds no edits does it read `snapshot.json`. It refuses a snapshot whose binding differs in any field, which rejects stale writes from an earlier epoch, an incomplete or unreadable file, a symlink, any hash mismatch and more than 32 MiB of data. It filters names and contents again, writes the edits into the checkpoint and only then deletes the export directory, so a snapshot restores once. The next eligible Builder, with any account or adapter, receives `MW_RESUMED=1` and a fresh checkout of the original base with the edits unstaged. Its assignment detail records a count-only note such as `Restored 3 scratch snapshot files, 2 omitted for privacy or limits` or `Scratch snapshot ignored: written for another assignment`.
+4. A successful submission removes the recovery directory with its export. A new brief replaces the export before launch.
+
+Snapshots are recovery only. They never approve, test or credit work, never count as a submission and never skip the Test Runner, Code Reviewer, Validator or any other gate. Builder history, reviewer independence, retry limits and account failover apply unchanged. The setting stays outside the policy key like `LeadQA`, because it changes no check.
+
+### Adopt scratch snapshots
+
+1. Keep credentials out of scratch. The filters cannot recognize arbitrary secrets.
+2. Wrap the native Builder so it starts the adapter after copying the checkout and stops it before bringing results back. On resume (`MW_RESUMED=1`) copy the restored checkout, which already holds the edits, instead of starter files.
+
+```sh
+. /opt/mainworks/v3/scripts/worker-scratch
+worker_scratch /srv/mw-scratch || exit $?
+cp -a . "$work/tree"
+python3 -I /opt/mainworks/v3/scripts/scratch-snapshot --parent $$ "$work/tree" &
+snapshot=$!
+(cd "$work/tree" && native-builder) && status=0 || status=$?
+kill -TERM "$snapshot"; wait "$snapshot" || :
+[ "$status" = 0 ] || exit "$status"
+# Bring the result back into this checkout and commit here as usual.
+```
+
+3. Add `"BuilderSnapshots": true` to the project file and restart the `mw` processes, which load the project once. A checkpoint written before the switch keeps its legacy behavior until its next assignment.
+4. Prove it offline before relying on it: `python3 v3/tests/scratch-snapshot.py` and `v3/scripts/verify-runner`, which runs `TestScratchSnapshotSigkill`, `TestScratchSnapshotCoordinatorRestart`, `TestScratchSnapshotRejects`, `TestScratchSnapshotRepeatedInterrupt` and `TestScratchSnapshotLegacy` on disposable repositories and scratch copies. `TestScratchSnapshotRepeatedInterrupt` proves that repeated interruptions keep the newest complete export and that a missing export keeps the edits already restored. Neither touches a live service.
+5. To stop, remove the setting and restart `mw`. Remaining export directories disappear with their recovery directories.
+
+Clean up by hand only while no runner holds the work lock (`<repo>.mw-recovery/<work-id>.lock`). Removing `<repo>.mw-recovery/<work-id>/export` deletes only snapshots and the binding; never delete `checkpoint.json` while the work is unfinished.
+
 ## Account failover
 
 With named Builder accounts, a retry prefers an alias that already built the item, so ordinary rework keeps its context. When that alias is unavailable at resume, for example out of credit, dispatch tries the other eligible Builders in pool order. The new alias receives `MW_RESUMED=1` and the saved edits. Every alias that built the item stays recorded and can never review it. A new Builder is withheld while it is the last independent Code Reviewer. Without an independent reviewer, review waits and nothing launches.
@@ -107,3 +141,27 @@ mw resume
 ```
 
 Confirm independently that the source work's Live check covers what the feedback asked for before running the command. With an installed engine that predates this command, build the CLI from main as in the bootstrap above. A refusal names the failed condition and leaves the ledger unchanged. `TestRetireObsoleteFeedback`, `TestRetireObsoleteFeedbackRefusesWithoutChange` and `TestRetireFeedbackArgs` rehearse this on disposable PostgreSQL and Git: the archived evidence, a repeated retirement, pause and drain, dependents, owned, unheld and ordinary holds, investigations, pending repairs, publications, missing, foreign and shared links, unrelated, failing, unreviewed and not yet live sources, drift, stale inputs, a source off main and an unknown ancestry.
+
+### Recover local Builders after a hard stop
+
+For a dedicated Linux cgroup v2 service, first enable and test scratch snapshots.
+For a scratch directory without Git metadata, give the private exporter
+`--git-dir /path/to/trusted/base.git`. Keep that directory and the snapshot
+destination outside the candidate sandbox. At restart, an unchanged checkout,
+including files restored from a previous attempt, can receive the newest complete
+export. New checkout edits take precedence.
+
+Set `LocalBuilderAccounts` to the exact local Builder aliases whose entire
+execution stays within that service cgroup. The default is empty. Exclude SSH,
+detached launchers and workers that can leave the service cgroup. Use a unique
+machine ID per host. Leave the option off on cloned hosts with shared machine IDs.
+
+The coordinator registers a 60-second heartbeat before launch, renews every 20
+seconds and scans every 20 seconds. A lost heartbeat alone cannot shorten the
+assignment. A replacement loop must identify the same host and service and
+verify a different kernel boot or a recreated service cgroup. It must take the
+work lock and recheck the current epoch, principal, heartbeat and pause state
+before expiring that one Builder assignment. Same-generation or uncertain
+workers retain their original deadline. Heartbeats never extend that deadline.
+The next ordinary claim records the recovery and restores private inputs.
+The original review, verification and publication gates still apply.

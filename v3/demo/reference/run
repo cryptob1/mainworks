@@ -68,7 +68,7 @@ echo "live $MW_ID" >> @LOG@/roles
 """,
     # Mainworks runs InteractiveQA without arguments and with a fixed environment, so this fixes the browser setup.
     "qa": """export MW_REFERENCE_PLAYWRIGHT=@PLAYWRIGHT@ MW_REFERENCE_CHROMIUM=@CHROMIUM@
-exec @NODE@ @TRUSTED@/qa.cjs
+exec @NODE@ --disable-sigusr1 @TRUSTED@/demo/reference/qa.cjs
 """,
 }
 # Finds a Chromium for Playwright: an explicit setting, Playwright's own download or a system browser.
@@ -179,11 +179,11 @@ def browser():
     node = shutil.which("node")
     if not node:
         raise Stop("blocked", "browser QA unavailable: install Node.js 24 or later")
-    module = os.environ.get("MW_REFERENCE_PLAYWRIGHT") or sh([node, "-e", "process.stdout.write(require.resolve('playwright'))"],
+    module = os.environ.get("MW_REFERENCE_PLAYWRIGHT") or sh([node, "--disable-sigusr1", "-e", "process.stdout.write(require.resolve('playwright'))"],
                                                              cwd=CHECKOUT, check=False).stdout.strip()
     if not module or not os.path.isabs(module):
         raise Stop("blocked", "browser QA unavailable: run npm ci at the repository root to install Playwright")
-    found = sh([node, "-e", PROBE, module], check=False)
+    found = sh([node, "--disable-sigusr1", "-e", PROBE, module], check=False)
     if found.returncode or not found.stdout.strip():
         raise Stop("blocked", "browser QA unavailable: install Playwright's Chromium or set MW_REFERENCE_CHROMIUM")
     return node, module, found.stdout.strip()
@@ -218,8 +218,10 @@ def setup(root, spec, node, playwright, chromium):
     git("-C", seed, "add", ".")
     git("-C", seed, "-c", "user.name=Seed", "-c", "user.email=seed@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "Frozen task board tests")
     git("clone", "-q", "--bare", seed, repo)
-    for name in ("acceptance.py", "qa.cjs"):
-        write(trusted / name, (HERE / name).read_text())
+    write(trusted / "acceptance.py", (HERE / "acceptance.py").read_text())
+    # Preserve the driver's relative import outside the disposable board checkout.
+    for name in ("demo/reference/qa.cjs", "scripts/chromium-sandbox.cjs"):
+        write(trusted / name, (HERE.parents[1] / name).read_text())
     for name in ("board.py", "HELP.md"):
         write(agent / name, (HERE / "agent" / name).read_text())
     write(root / "plan.json", json.dumps(spec["plan"]))

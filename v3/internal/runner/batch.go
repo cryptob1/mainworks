@@ -331,7 +331,7 @@ func (p Project) verifyGroup(ctx context.Context, s *ledger.Store, limit time.Du
 		err = p.executeAssigned(job, &combined, &shared, nil, s)
 	}
 	if err != nil {
-		shared.Detail += "\n" + err.Error()
+		shared.Detail += "\n" + neutralizeOOMClaims(err.Error())
 	} else {
 		shared.Outcome = "passed"
 	}
@@ -345,12 +345,16 @@ func (p Project) verifyGroup(ctx context.Context, s *ledger.Store, limit time.Du
 		case conflict:
 			r.Outcome = "isolate"
 			r.Detail = "Conflicts with the shared candidate. Requeued for an individual run.\n" + r.Detail
-		case r.Outcome == "failed" && len(ids) > 1:
-			// Never blame one member for a combined failure.
+		case (r.Outcome == "failed" || r.Outcome == "execution-timeout") && len(ids) > 1:
+			reason := "failed"
+			if r.Outcome == "execution-timeout" {
+				reason = "timed out"
+			}
+			// Never blame one member for a combined failure or timeout.
 			r.Outcome = "isolate"
 			// One failed shared candidate. The ledger counts it once per group.
 			r.Split = true
-			r.Detail = "Shared candidate for work " + strings.Join(ids, ", ") + " failed. Requeued for an individual run.\n" + r.Detail
+			r.Detail = "Shared candidate for work " + strings.Join(ids, ", ") + " " + reason + ". Requeued for an individual run.\n" + r.Detail
 		}
 		r.Detail = fmt.Sprintf("%s · %s · %s · base %s · submission %s · candidate %s\n%s", a.Owner, host, elapsed, r.Base, r.Head, r.Candidate, strings.TrimSpace(r.Detail))
 		results[i] = r

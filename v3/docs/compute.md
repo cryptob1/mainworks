@@ -79,3 +79,33 @@ The Docker Test Runner requires an existing pinned image. It streams committed f
 The trade-off is lower peak concurrency for heavy tests sharing one account. Builders can continue in parallel. The slot does not bind other accounts, old V2 trials, arbitrary commands or Docker build services. Existing volumes, images, workspaces and backups remain separate. Do not count Docker’s reported reclaimable bytes as space already recovered. Check free space, actual writes, time stalled, and time to a verified delivery separately.
 
 In a real contention drill, another Docker check skipped an occupied slot. The fallback machine required interactive authorization so the check returned a retry. The next attempt passed all 11 checks after the original job released the slot. This demonstrates admission and retry. It does not demonstrate that V3 has reduced production disk pressure.
+
+## Per-job cgroup memory containment
+
+On a local Linux host, add `-cgroup-parent /sys/fs/cgroup/mw-test` to the direct, operator-owned `mw-test` command before `--`. Use an already delegated, dedicated cgroup v2 subtree. The adapter needs permission to create and remove groups, configure their controllers, read hierarchical `memory.events` and kill descendants. The parent must offer and enable `memory`, `cpu` and `pids`. Verify `cgroup.controllers` and `cgroup.subtree_control` at the parent. Prefer a kernel with `cgroup.kill` (Linux 5.14 or newer). Otherwise the account must be able to signal every container UID.
+
+Use a local Docker daemon with cgroup v2 and the cgroupfs driver. Check both with `docker info`. The daemon must resolve the requested parent under the same cgroup root, and the adapter must see the daemon's host PIDs. A systemd driver uses slice names and is unsupported. With containment configured, remote entries in `-hosts` are skipped. Without it, the Docker memory, swap, CPU and PID limits still apply.
+
+Each attempt creates a fresh group, enables the controllers for Docker's child scope, verifies `memory.max` against `-memory`, disables swap and reads the initial `oom_kill` count. The supervisor starts only the pinned image's trusted preamble. It checks the container's init PID from Docker against `cgroup.procs` in the bounded subtree before releasing the Git archive. A failed setup or placement check withholds candidate code and returns an infrastructure retry.
+
+The kernel's hierarchical `oom_kill` count takes precedence over an apparent assertion or expired execution budget. It can include a host-wide OOM kill, so check host pressure as well as the job's memory needs. Exit 82 and a private receipt bound to the candidate identify the verified cgroup kill to the Test Runner. The ledger records a bounded infrastructure retry with no verdict or code-failure charge. Three retries park the work. The recurring incident is `infra-oom`. Exit 137 and candidate output cannot certify a cause. See [results and interruption](remote.md#results-and-interruption) for Docker state and deadline handling.
+
+Cleanup runs on cancellation too. The Coordinator gives the adapter process group six seconds after SIGTERM before escalating. The supervisor removes the named container, reads the counter and kills, drains and removes remaining groups bottom-up. Missing counter evidence or failed group cleanup prevents a verdict. If an adapter is killed outright, the next attempt reaps `mw-test-<random>-<adapter-pid>` groups whose owning process has gone.
+
+### Offline rehearsal
+
+Run from `v3` with disposable PostgreSQL available and `MW_TEST_DATABASE_URL` unset.
+
+```sh
+go test -race ./cmd/mw-test ./internal/job -skip TestRealMemoryExhaustion
+go test ./internal/runner -run 'TestVerifiedOOM|TestUncontainedExit|TestForgedOOM|TestForgedVerified|TestContainedAdapterFlag|TestExecutionDeadlineLedger|TestCoordinatorDeadlineLatencyTimeout'
+go test ./internal/diagnose ./internal/doctor -run 'TestParseVerifiedOOM|TestTriageVerifiedOOM'
+```
+
+These tests use a simulated runtime. For a real kernel rehearsal, use a disposable delegated subtree with all three controllers enabled. Run from a sibling leaf under that parent with permission to migrate across their common ancestor. The parent itself must be empty. Setting the variable from outside the delegation is insufficient.
+
+```sh
+MW_CGROUP_PARENT=/sys/fs/cgroup/mw-test go test -count=1 -v ./internal/job -run '^TestRealMemoryExhaustion$'
+```
+
+The helper joins a leaf inside a 2 MiB group before allocating 64 MiB. Require a passing run with a measured kernel kill and successful removal. A skip leaves enforcement unverified. On the intended runtime, also verify Docker placement with a disposable assignment and check for leftover containers and job groups after cancellation. Keep host configuration unchanged during the rehearsal.

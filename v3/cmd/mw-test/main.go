@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +31,8 @@ const (
 	hostSkipped  = 76
 	slotBusy     = 76
 	slotDeclined = 77
+	memoryLow    = 80
+	oomKilled    = 81
 )
 
 // launchMargin is the least remaining budget in which a new placement may
@@ -53,6 +56,10 @@ type config struct {
 	cpus, minFree, maxPSI                          int
 	slots                                          int
 	timeout                                        time.Duration
+	// cgParent is the operator-configured delegated cgroup v2 parent on the
+	// local test host. Empty keeps the historical container limits only.
+	cgParent string
+	cgLimit  int64
 
 	// reused is the validated MW_REUSED_SUITES JSON array, passed as data.
 	reused string
@@ -130,6 +137,7 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 	f.StringVar(&c.image, "image", "", "preloaded image@sha256:digest or sha256:imageID")
 	f.IntVar(&c.cpus, "cpus", 2, "CPU limit")
 	f.StringVar(&c.memory, "memory", "2g", "memory limit including tmpfs")
+	f.StringVar(&c.cgParent, "cgroup-parent", "", "delegated cgroup v2 parent on the local host for per-job memory containment and verified OOM attribution; empty keeps container limits only")
 	f.StringVar(&c.scratch, "scratch", "1g", "tmpfs limit")
 	f.DurationVar(&c.timeout, "timeout", 5*time.Minute, "placement and execution deadline")
 	f.IntVar(&c.minFree, "min-free-gib", 10, "minimum free GiB on /home")
@@ -144,7 +152,19 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 		return retry
 	}
 	c.revision, c.script = revision, f.Arg(0)
-	deadline := start.Add(c.timeout)
+	limit, limitErr := memoryBytes(c.memory)
+	if limitErr != nil {
+		fmt.Fprintln(log, "Invalid memory limit:", limitErr)
+		return retry
+	}
+	if c.cgParent != "" {
+		if c.cgParent != filepath.Clean(c.cgParent) || !filepath.IsAbs(c.cgParent) {
+			fmt.Fprintln(log, "cgroup-parent must be a canonical absolute path on the local test host")
+			return retry
+		}
+		c.cgLimit = limit
+	}
+	deadline := time.UnixMilli(start.Add(c.timeout).UnixMilli())
 	if raw := os.Getenv(job.TestDeadlineEnv); raw != "" {
 		ms, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
@@ -202,6 +222,7 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 	}
 	for delay := 250 * time.Millisecond; ; delay = min(2*delay, 4*time.Second) {
 		other := false
+		shortage := false
 		for _, host := range list {
 			if !open() {
 				return stopped(other)
@@ -215,7 +236,30 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 			}
 			progress.Attempt = time.Now().UnixMilli()
 			report()
-			code := c.execute(ctx, host, stdout, log, deadline)
+			code := c.execute(parent, ctx, host, stdout, log, deadline)
+			switch code {
+			case memoryLow:
+				shortage, other = true, true
+				progress.Attempt = 0
+				continue
+			case oomKilled, job.CgroupOOMExit:
+				progress.Revision, progress.Cause = revision, job.OutOfMemory
+				report()
+				if code == job.CgroupOOMExit {
+					return code
+				}
+				fmt.Fprintln(log, "Docker reported an OOM kill. Unfinished cases are unjudged.")
+				return retry
+			case job.TestTimeoutExit:
+				if parent.Err() != nil || time.Now().Before(deadline) {
+					return retry
+				}
+				progress.Revision, progress.Cause = revision, job.ExecutionTimeout
+				progress.Deadline = deadline.UnixMilli()
+				report()
+				fmt.Fprintln(log, "Execution timeout. Unfinished cases are unjudged.")
+				return job.TestTimeoutExit
+			}
 			// Only an explicit refusal before launch permits another
 			// placement. A lost or ambiguous response after a possible
 			// launch ends placement and is never retried here.
@@ -229,6 +273,9 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 			other = other || code == hostSkipped
 		}
 		if other {
+			if shortage && parent.Err() == nil {
+				progress.Revision, progress.Cause = revision, job.MemoryShortage
+			}
 			report()
 			fmt.Fprintln(log, "No eligible Test Runner host")
 			return retry
@@ -253,6 +300,25 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+// memoryBytes parses the configured -memory limit (k, m or g) into bytes.
+var sizeValue = regexp.MustCompile(`^([1-9][0-9]*)([kKmMgG])$`)
+
+func memoryBytes(s string) (int64, error) {
+	m := sizeValue.FindStringSubmatch(s)
+	if m == nil {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	unit := map[string]int64{"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[strings.ToLower(m[2])]
+	if n > (1<<63-1)/unit {
+		return 0, fmt.Errorf("size %q overflows bytes", s)
+	}
+	return n * unit, nil
+}
 
 func hostCommand(ctx context.Context, host, script string) *exec.Cmd {
 	if host == "local" {
@@ -299,11 +365,19 @@ func (c config) ready(parent context.Context, host string, log io.Writer) bool {
 // Only the test command's explicit exit 1 becomes a defect. Reserve 42 for
 // this verdict on the wire so a failed shell, SSH or Docker setup cannot vote.
 const inside = `mkdir /tmp/src && cd /tmp/src && tar -xf - && cat >/dev/null || exit 75
+printf '\001' || exit 75
 /bin/sh -ec "$1" </dev/null
 case $? in 0) exit 0;; 1) exit 42;; *) exit 75;; esac`
 
-func (c config) command(host string, deadline time.Time) string {
-	name := "mw-test-" + rand.Text()
+func (c config) command(host string, deadline time.Time, name, cgRel, cgDir string) string {
+	cgArgs := ""
+	preamble := inside
+	if cgRel != "" {
+		preamble = `printf '\002' || exit 75
+` + inside
+		cgArgs = "--cgroup-parent=" + quote(cgRel) + " "
+
+	}
 	// An in-container deadline survives a disconnected SSH client. The host
 	// also bounds Docker startup and removes the named container on interruption.
 	// Lock the host inode before sampling again and hold it through container
@@ -344,6 +418,14 @@ if ! timeout -s KILL 6 /bin/sh -c %[5]s; then
   echo %[6]s >&2
   exit 76
 fi
+available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) || exit 76
+case "$available" in ''|*[!0-9]*) exit 76;; esac
+if ! awk -v free="$available" -v limit=%[10]s 'BEGIN {
+  unit=tolower(substr(limit,length(limit))); n=substr(limit,1,length(limit)-1)
+  exit !(free >= n * (unit=="g" ? 1048576 : unit=="m" ? 1024 : 1))
+}'; then
+  echo 'Insufficient available host memory before launch' >&2; exit 80
+fi
 now=$(date +%%s%%3N) || exit 75
 case "$now" in ''|*[!0-9]*) exit 75;; esac
 left=$((%[8]d - now))
@@ -351,29 +433,100 @@ if ! test "$left" -gt %[9]d; then
   echo 'Test Runner budget ended before launch' >&2
   exit 75
 fi
-budget=$(printf '%%d.%%03d' "$((left / 1000))" "$((left %% 1000))") || exit 75
+backstop=$((left + 2000))
+budget=$(printf '%%d.%%03d' "$((backstop / 1000))" "$((backstop %% 1000))") || exit 75
 echo %[7]s >&2
 `, c.slots, quote(c.lock), quote("Skip "+host+": admission lock unavailable"), quote("Skip "+host+": Test Runner slot unavailable"),
 		quote(c.probe(host)), quote("Skip "+host+": locked pressure or image check failed"),
-		quote(fmt.Sprintf("Running on %s revision=%s image=%s", host, c.revision, c.image)), deadline.UnixMilli(), launchMargin.Milliseconds())
-	return admit + fmt.Sprintf(`trap 'timeout -s KILL 3 %[1]s rm --force %[2]s >/dev/null 2>&1 || true' EXIT
-trap 'exit 75' HUP INT TERM
-timeout -s KILL %[3]s %[1]s run --rm -i --name %[2]s --pull=never --init --no-healthcheck --log-driver=none \
+		quote(fmt.Sprintf("Running on %s revision=%s image=%s", host, c.revision, c.image)), deadline.UnixMilli(), launchMargin.Milliseconds(), quote(c.memory))
+	// Retain Docker state through inspection and hold the slot through removal.
+	return admit + fmt.Sprintf(`exec python3 -I -c %[3]s %[13]d %[2]s %[14]s %[1]s run -i --name %[2]s --pull=never --init --no-healthcheck %[15]s--log-driver=none \
  --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 --pids-limit=256 \
  --cpus=%[4]d --memory=%[5]s --memory-swap=%[5]s --ipc=none --tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777,size=%[6]s \
  --workdir=/tmp --env HOME=/tmp --env MW_REVISION=%[7]s --env MW_REUSED_SUITES=%[12]s --entrypoint=/bin/sh %[8]s \
- -c 'exec timeout -s KILL "$@"' sh %[9]s /bin/sh -c %[10]s sh %[11]s
-case $? in 0) exit 0;; 42) exit 42;; *) exit 75;; esac`,
-		c.docker(host), name, `"$budget"`, c.cpus, c.memory, c.scratch, c.revision, quote(c.image), `"$budget"`, quote(inside), quote(c.script), quote(c.reused))
+ -c 'exec timeout -s KILL "$@"' sh %[9]s /bin/sh -c %[10]s sh %[11]s`,
+		c.docker(host), name, quote(hostSupervisor), c.cpus, c.memory, c.scratch, c.revision, quote(c.image), `"$budget"`, quote(preamble), quote(c.script), quote(c.reused), deadline.UnixMilli(), quote(cgDir), cgArgs)
 }
 
-func (c config) execute(ctx context.Context, host string, stdout, log io.Writer, deadline time.Time) int {
+func (c config) execute(parent, ctx context.Context, host string, stdout, log io.Writer, deadline time.Time) int {
 	// Never start a placement after cancellation or near the deadline.
 	if ctx.Err() != nil || time.Until(deadline) < launchMargin {
 		fmt.Fprintln(log, "Test Runner budget ended before launch on "+host)
 		return retry
 	}
-	archive := exec.CommandContext(ctx, "git", "--no-replace-objects", "archive", "--format=tar", c.revision)
+	name := "mw-test-" + rand.Text()
+	// Per-job memory containment, owned by this trusted adapter before any
+	// untrusted process starts. Configured containment never falls back to
+	// an unbounded run: setup on the delegated parent must succeed, or the
+	// attempt is an infrastructure retry before launch.
+	var cg *job.Cgroup
+	var cgRel string
+	if c.cgParent != "" {
+		if host != "local" {
+			// Skip this host and let the placement continue with the next
+			// host in the list instead of failing the whole attempt: the
+			// operator configured containment for the local test host, so a
+			// remote host in front of it in -hosts is skipped, not a hard
+			// retry.
+			fmt.Fprintln(log, "Skip "+host+": cgroup containment runs on the local test host only; keep -cgroup-parent unset for remote hosts or run the adapter on the host itself")
+			return hostSkipped
+		}
+		if _, err := job.CgroupRelative(c.cgParent); err != nil {
+			fmt.Fprintln(log, "Skip "+host+": memory containment unavailable:", err)
+			return retry
+		}
+		group, err := job.EnterCgroup(c.cgParent, name, c.cgLimit)
+		if err != nil {
+			fmt.Fprintln(log, "Skip "+host+": memory containment unavailable:", err)
+			return retry
+		}
+		cg = group
+		rel, relErr := job.CgroupRelative(cg.Path())
+		if relErr != nil || rel == "" {
+			cg.Release()
+			if relErr == nil {
+				relErr = fmt.Errorf("group %s resolves to the cgroup mount root; the container cannot join it by --cgroup-parent", cg.Path())
+			}
+			fmt.Fprintln(log, "Skip "+host+": memory containment unavailable:", relErr)
+			return retry
+		}
+		cgRel = rel
+	}
+	var cgDir string
+	if cg != nil {
+		cgDir = cg.Path()
+	}
+	code := c.place(parent, ctx, host, stdout, log, deadline, name, cgRel, cgDir)
+	if cg == nil {
+		return code
+	}
+	// The kernel counter survives the runtime removing its nested scope.
+	// Read it before removing our group, including after deadline cleanup.
+	oom, oomErr := cg.OOMKills()
+	if err := cg.Release(); err != nil {
+		fmt.Fprintln(log, "cgroup cleanup failed", err)
+		return retry
+	}
+	if parent.Err() != nil {
+		return retry
+	}
+	if oomErr != nil {
+		fmt.Fprintln(log, "cgroup memory.events unreadable; refusing to attribute this attempt:", oomErr)
+		return retry
+	}
+	if oom > 0 {
+		fmt.Fprintf(log, "Verified OOM: the job cgroup recorded %d kernel out-of-memory kill(s) in memory.events; no verdict\n", oom)
+		return job.CgroupOOMExit
+	}
+	return code
+}
+
+func (c config) place(parent, ctx context.Context, host string, stdout, log io.Writer, deadline time.Time, name, cgRel, cgDir string) int {
+	// The host stops execution at deadline. Collection and cleanup remain
+	// bounded by the caller's cancellation and hard limit.
+	collect, cancel := context.WithDeadline(parent, deadline.Add(5*time.Second))
+	defer cancel()
+	archive := exec.CommandContext(collect, "git", "--no-replace-objects", "archive", "--format=tar", c.revision)
 	var archiveError strings.Builder
 	archive.Stderr = &archiveError
 	pipe, err := archive.StdoutPipe()
@@ -385,19 +538,27 @@ func (c config) execute(ctx context.Context, host string, stdout, log io.Writer,
 		fmt.Fprintln(log, err)
 		return retry
 	}
-	cmd := hostCommand(ctx, host, c.command(host, deadline))
+	cmd := hostCommand(collect, host, c.command(host, deadline, name, cgRel, cgDir))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pipe, stdout, log
-	cmd.WaitDelay = time.Second
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 4 * time.Second
 	err = cmd.Run()
 	pipe.Close()
 	archiveErr := archive.Wait()
+	if collect.Err() != nil {
+		return retry
+	}
 	if cmd.ProcessState != nil {
 		switch code := cmd.ProcessState.ExitCode(); code {
-		case hostSkipped, slotDeclined:
+		case hostSkipped, slotDeclined, memoryLow:
 			return code
+		case job.TestTimeoutExit, oomKilled:
+			if archiveErr == nil {
+				return code
+			}
 		}
 	}
-	// A cancelled or expired assignment is an interruption, never a verdict.
+	// A late ordinary exit cannot attest either completion or expiry.
 	if ctx.Err() != nil {
 		fmt.Fprintln(log, "Test Runner interrupted", ctx.Err())
 		return retry

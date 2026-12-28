@@ -166,3 +166,27 @@ git -c user.email=builder@localhost -c user.name=Builder commit -qm "item-$MW_ID
 		}
 	}
 }
+
+// Only an explicit -cgroup-parent (one or two dashes, flag or = form) marks
+// the trusted adapter as contained: exit 82 is honored for this exact
+// operator configuration and for no other command.
+func TestContainedAdapterFlag(t *testing.T) {
+	repo := "/srv/repo.git"
+	for _, tc := range []struct {
+		name, script string
+		want         bool
+	}{
+		{"single dash flag", `/opt/mw/bin/mw-test -cgroup-parent /outside/cg2/mw-test -hosts local -- 'true'`, true},
+		{"double dash flag", `/opt/mw/bin/mw-test --cgroup-parent /outside/cg2/mw-test -hosts local -- 'true'`, true},
+		{"equals single", `/opt/mw/bin/mw-test -cgroup-parent=/outside/cg2/mw-test -- 'true'`, true},
+		{"equals double", `/opt/mw/bin/mw-test --cgroup-parent=/outside/cg2/mw-test -- 'true'`, true},
+		{"no flag", `/opt/mw/bin/mw-test -hosts local -- 'true'`, false},
+		{"empty value", `/opt/mw/bin/mw-test --cgroup-parent= -- 'true'`, false},
+		{"value missing", `/opt/mw/bin/mw-test --cgroup-parent`, false},
+		{"untrusted command with flag", `./mw-test --cgroup-parent /outside/cg2/mw-test -- 'true'`, false},
+	} {
+		if got := containedAdapter(tc.script, repo); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"mainworks.local/v3/internal/diagnose"
 	"mainworks.local/v3/internal/ledger"
 )
 
@@ -273,3 +274,29 @@ func TestUnrecognizedFailuresNeverMergeAcrossItems(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// A verified OOM keeps its own incident bucket apart from any other host
+// fault, and its HostFault name routes the operator advice. It is the
+// Coordinator's typed line, not verdict prose, so a verdict-actor stage —
+// including a Validator — triages as the host fault it is.
+func TestTriageVerifiedOOM(t *testing.T) {
+	actor := "Test Runner"
+	reason := "\n" + diagnose.VerifiedOOMLine + "\n"
+	if got, _ := classify(actor, reason, 12); got != "infra:oom" {
+		t.Fatalf("classify = %q", got)
+	}
+	if got, _ := classify("Validator", reason, 12); got != "infra:oom" {
+		t.Fatalf("validator classify = %q", got)
+	}
+	if inc := (Incident{Trigger: TriggerRecurring, Actor: "Validator", Cause: "infra:oom", Detail: diagnose.VerifiedOOMLine}); inc.HostFault() != "infra-oom" {
+		t.Fatalf("HostFault = %q", inc.HostFault())
+	}
+	// The same sentence captured from candidate output is not infrastructure.
+	if got, _ := classify(actor, "\nok 12\nthe job cgroup's memory.events counter recorded a kernel out-of-memory kill\n", 12); got == "infra:oom" {
+		t.Fatalf("captured sentence must not classify as infra:oom")
+	}
+	// Ordinary verdict prose from a verdict actor still stays a verdict.
+	if got, _ := classify("Validator", "\nbroken verdict detail\n", 12); got == "infra:oom" {
+		t.Fatalf("verdict prose misclassified: %q", got)
+	}
+}

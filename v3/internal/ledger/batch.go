@@ -13,11 +13,13 @@ import (
 )
 
 // Items that may share one Test Runner candidate. Solo work, isolated
-// items, audited or resumed intake, source-check work and live repairs
-// always run individually.
+// items, unstable items awaiting a previously failed gate, audited or
+// resumed intake, source-check work and live repairs always run
+// individually.
 const batchable = ` AND body->>'stage'='queued'
  AND NOT coalesce((body->>'solo')::boolean,false)
  AND NOT coalesce((body->>'isolated')::boolean,false)
+ AND coalesce(body->>'failed_gate','')=''
  AND coalesce(body->>'rehearsal_base','')='' AND coalesce(body->>'resumed_from','')=''
  AND coalesce((body->>'repairs')::int,0)=0
  AND coalesce(jsonb_array_length(body->'source_checks'),0)=0
@@ -243,7 +245,7 @@ func (s *Store) BatchCandidates(ctx context.Context, lead int64, builders []stri
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT body`+s.eligible()+batchable+conflictResolved("w")+` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$3::text::jsonb
+	rows, err := s.db.Query(ctx, `SELECT body`+s.eligible()+batchable+conflictResolved("w")+unstableClear+` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$3::text::jsonb
  AND ($4::int IS NULL OR (body->>'priority')::int>$4 OR ((body->>'priority')::int=$4 AND id>$5))
  ORDER BY (body->>'priority')::int,id LIMIT $6`, s.project, lead, string(history), afterPriority, afterID, size)
 	if err != nil {
@@ -254,7 +256,7 @@ func (s *Store) BatchCandidates(ctx context.Context, lead int64, builders []stri
 
 func (s *Store) joinBatch(ctx context.Context, lead Assignment, ttl time.Duration, limit int, keys map[int64]BatchKey, classified []int64, ceiling ...int) ([]Assignment, error) {
 	if limit < 2 || ttl <= 0 || lead.principal == "" || lead.Stage != "verifying" || lead.Group != "" ||
-		lead.Solo || lead.Isolated || lead.RehearsalBase != "" || lead.ResumedFrom != "" ||
+		lead.Solo || lead.Isolated || lead.FailedGate != "" || lead.RehearsalBase != "" || lead.ResumedFrom != "" ||
 		lead.Repairs > 0 || len(lead.SourceChecks) > 0 {
 		return nil, nil
 	}
@@ -278,7 +280,7 @@ func (s *Store) joinBatch(ctx context.Context, lead Assignment, ttl time.Duratio
 		if principal != lead.principal || leader.Epoch != lead.Epoch || leader.Stage != "verifying" {
 			return ErrStale
 		}
-		if leader.Group != "" {
+		if leader.Group != "" || leader.FailedGate != "" {
 			return nil
 		}
 		// Each member's reviewer must be independent of every Builder in the
@@ -292,7 +294,7 @@ func (s *Store) joinBatch(ctx context.Context, lead Assignment, ttl time.Duratio
 		// cap, so the member limit is applied after compatibility filtering:
 		// later compatible work passes an incompatible neighbor instead of
 		// waiting behind it. Every row is re-checked under the row lock.
-		query := `SELECT body` + s.eligible() + batchable + conflictResolved("w") + ` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$4::text::jsonb`
+		query := `SELECT body` + s.eligible() + batchable + conflictResolved("w") + unstableClear + ` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$4::text::jsonb`
 		var rows pgx.Rows
 		var qerr error
 		if keys == nil {

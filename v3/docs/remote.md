@@ -30,7 +30,7 @@ The container has no external network, a read-only root filesystem, a 256-proces
 
 ## Slot contention and installed runners
 
-Each execution account shares one exclusive `flock` per configured slot across projects and both adapters. Set `MW_TEST_SLOTS=1` for a serial host. A host whose slots are all held yields immediately to the next configured host. Only a complete round in which every eligible host reported occupied slots starts a wait. The adapter then rechecks the ordered list after 250 ms, doubling to at most four seconds. Git, probes, admission and execution share one budget: the earlier of `-timeout` and the assignment deadline the Coordinator passes in `MW_TEST_DEADLINE_MS`, which keeps 150 ms to collect the result. No placement starts after cancellation or within 200 ms of that deadline, and the host shell checks the remaining budget again under the lock. Pressure, free space and the pinned image are rechecked under the lock as before. Keep host clocks synchronized and install GNU `date` and `timeout` and util-linux `flock` with `-E` support on every host.
+Each execution account shares one exclusive `flock` per configured slot across projects and both adapters. Set `MW_TEST_SLOTS=1` for a serial host. A host whose slots are all held yields immediately to the next configured host. Only a complete round in which every eligible host reported occupied slots starts a wait. The adapter then rechecks the ordered list after 250 ms, doubling to at most four seconds. Git, probes, admission and execution share one budget: the earlier of `-timeout` and the assignment deadline the Coordinator passes in `MW_TEST_DEADLINE_MS`, which reserves up to five seconds (or half of a shorter remaining limit) to collect the verdict and clean up before the hard stop. No placement starts after cancellation or within 200 ms of that deadline, and the host shell checks the remaining budget again under the lock. Pressure, free space and the pinned image are rechecked under the lock as before. Keep host clocks synchronized and install GNU `date` and `timeout` and util-linux `flock` with `-E` support on every host.
 
 Factory shows an active all-busy wait as a capacity wait, not as running work. The Testing detail card has a separate Test Runner timing block with the slot wait, the execution time and a fixed safe reason, on phone and desktop widths. Short activity histories render inline so every entry is visible on a phone; longer histories keep their own scroller and say how many entries it holds. The Coordinator passes the private progress path only to a direct, operator-owned `mw-test` command outside the candidate repository, and stores it outside the candidate checkout and the job `HOME`. Custom runners and gate wrappers never receive that channel. They keep the existing exit 76 handling, and Factory shows their slot capacity as unknown. Both paths share the same retry budget: only the first all-busy report on an assignment is uncharged, and later reports count toward the retry limit that auto-parks the item after three. An interruption after a wait stays an infrastructure result. Output text is never permission to repeat a command.
 
@@ -39,9 +39,16 @@ To upgrade an installed runner, pause dispatch and drain running assignments. Fr
 ## Results and interruption
 
 - Exit 0 means the test passed. An explicit test exit 1 reports a defect.
+- Exit 78 is reserved for a confirmed execution timeout. The Coordinator also requires a private `MW_TEST_PROGRESS` receipt with `Cause` equal to `execution-timeout`, the exact `Revision`, a placement `Attempt` and an elapsed `Deadline` in Unix milliseconds. A bare exit, a progress timestamp, test output and a suite summary cannot establish expiry. Unfinished cases remain unjudged and provide no suite receipts. The ledger records `execution-timeout`, closes the automatic retry budget and releases the lane. Inspect the command and budget before authorizing a fresh isolated run through the usual parked-work recovery path.
 - Exit 76 means every listed host still reported only occupied Test Runner slots (`MW_TEST_SLOTS`, default two) when the budget ended. Nothing ran. For the first such report the Coordinator waits one minute without charging an attempt, then counts further 76 reports toward the retry limit, which auto-parks the item after three. See [Per-host slot capacity](compute.md#per-host-slot-capacity).
-- Other test exits, an unavailable fleet, a timeout or a lost connection return 75 for retry. A mix of busy slots and any other refusal, such as an unreachable host, disk or I/O pressure, a missing image, a missing `flock` or an unwritable lock directory, also returns 75. Once execution starts, the adapter never launches a second copy on another host. A disconnected job may still be running.
-- The container runs its own deadline even after an SSH disconnect. Docker auto-removes it on exit. A host-side timeout and exit trap also request removal by unique name. A dead host or an unresponsive daemon can prevent immediate cleanup. Check for leftover `mw-test-` containers after an outage.
+- Exit 82 reports an increased kernel `oom_kill` count under `-cgroup-parent`. The Test Runner requires the matching private `oom` receipt for that candidate. It records an infrastructure retry with no verdict.
+- Other test exits, cancellation, setup expiry, memory shortage, Docker-reported OOM, unavailable hosts and uncertain transport or cleanup return 75 for bounded infrastructure recovery. A possible launch ends placement. A disconnected job may still be running.
+
+Install Python 3 with its standard library on each trusted Docker host. The operator account needs Docker `inspect`, `kill` and `rm` access on the same endpoint as `run`. Upgrade the Coordinator and adapter together using the procedure above. Keep the project deadline above the adapter budget with the documented transport and cleanup margin. The outer deadline remains a hard stop. Losing the supervisor before it can attest the cause leaves the attempt unjudged.
+
+Under the slot lock, the adapter checks Linux `MemAvailable` against the requested memory. This reading cannot reserve RAM. Keep the Docker CPU, memory, swap, PID and scratch limits enabled. Verify cgroup enforcement on every worker. The host watches the absolute deadline after the trusted archive preamble, checks Docker state before killing a running container and checks `OOMKilled` on exit before forced removal. A job-specific OOM event takes precedence over elapsed time. Missing or ambiguous state cannot certify a timeout. The image still enforces its own deadline on disconnect. Check for leftover `mw-test-` containers after a daemon or host outage.
+
+Exercise the offline paths with `go test ./cmd/mw-test -run 'TestHostTerminationEvidence|TestVerdicts|TestSlotContention'` and `go test ./internal/runner -run 'TestExecutionDeadlineLedger|TestCoordinatorDeadlineLatencyTimeout|TestCustomRunnerCannotSpoofSlot|TestTrustedAdapterSlotWaitParks'` with disposable PostgreSQL available for the ledger tests. Keep the full verification gate unchanged.
 
 Run `go test -race ./cmd/mw-test` for real Git and tar tests using simulated Docker and SSH. These tests do not establish that a particular daemon enforces limits or that a fleet improves throughput.
 
@@ -70,9 +77,11 @@ Host worker-east-compute
 
 ```sh
 if [ "$MW_ENVIRONMENT" = candidate ]; then
-    (cd /opt/mainworks && MW_CANDIDATE_HOSTS='worker-east-compute' node --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
+    (cd /opt/mainworks && MW_CANDIDATE_HOSTS='worker-east-compute' node --disable-sigusr1 --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
 fi
 ```
+
+Keep `--disable-sigusr1` in this command, so SIGUSR1 never starts the gate's inspector. See [Node SIGUSR1 inspector activation](testing.md#node-sigusr1-inspector-activation).
 
 Each entry must start with a letter or digit, contain only letters, digits, `.`, `_` and `-`, have at most 63 characters and appear once. Options such as `-oProxyCommand=…`, `user@host`, ports, URLs, paths, commas, tabs, `..` and the names `local` and `localhost` are refused. One invalid entry makes the installed command exit 75 before it creates a checkout or starts any trial. Put the user in the SSH alias, never in the list. Never build the list from a command, a candidate file or a secret.
 
@@ -82,7 +91,7 @@ An unset or blank `MW_CANDIDATE_HOSTS` keeps the whole trial on the producer mac
 
 ### Verification
 
-In the Mainworks checkout run `node --import tsx --test tests/v3-candidate-gate.test.ts`, `npm run typecheck` and `npm run build`. The tests cover the default path, configured aliases, the reader refusing ambient names through `computeLaneHosts`, malformed lists, the installed command's exit 75 and failing trials. One test drives the real `runMergeTrial` with `MW_FLEET` and a host registry set, unset and configured, and checks the hosts consulted and dispatched to. `tests/merge-trial-counts-remote-proofs.test.ts` shows a shard dispatched to a named host through the shim. Then probe each alias as above and run the producer once on a known candidate. The gate prints `Candidate gate passed` with the commit and cases, and the producer continues to the observer.
+In the Mainworks checkout run `node --disable-sigusr1 --import tsx --test tests/v3-candidate-gate.test.ts`, `npm run typecheck` and `npm run build`. The tests cover the default path, configured aliases, the reader refusing ambient names through `computeLaneHosts`, malformed lists, the installed command's exit 75 and failing trials. One test drives the real `runMergeTrial` with `MW_FLEET` and a host registry set, unset and configured, and checks the hosts consulted and dispatched to. `tests/merge-trial-counts-remote-proofs.test.ts` shows a shard dispatched to a named host through the shim. Then probe each alias as above and run the producer once on a known candidate. The gate prints `Candidate gate passed` with the commit and cases, and the producer continues to the observer.
 
 ### Rollback
 
@@ -194,3 +203,5 @@ The local low-disk cleanup can reclaim generated Go toolchain images labeled
 `org.mainworks.cache=go-toolchain-v1`. It runs when heavy jobs are idle
 and preserves container references and protected images. Older unlabeled
 repository images still need operator inspection.
+
+On a local host with a delegated cgroup v2 subtree, add `-cgroup-parent /sys/fs/cgroup/mw-test` to bind each job to its own cgroup group and verify out-of-memory kills from the kernel counter instead of exit codes or text. See [per-job cgroup memory containment](compute.md#per-job-cgroup-memory-containment).

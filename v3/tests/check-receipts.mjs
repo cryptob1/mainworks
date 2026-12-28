@@ -2,7 +2,7 @@
 // (docs/premerge.md): v3/tests/suites.json claims every
 // v3/tests/*.mjs file for the node framework (no check- prefix requirement,
 // so a newly added unprefixed file can never be silently omitted), and
-// v3/tests/run-suites.py runs it through `node --test --test-reporter=tap`,
+// v3/tests/run-suites.py runs it through `node --disable-sigusr1 --test --test-reporter=tap`,
 // which turns every test here into one counted `ok <n>` case. It builds its
 // own disposable fixture directory and cleans up in a finally block.
 import test from 'node:test';

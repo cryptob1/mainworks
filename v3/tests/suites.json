@@ -11,7 +11,7 @@
       "id": "node",
       "pattern": "^v3/tests/[^/]+\\.mjs$",
       "discover": "^v3/tests/[^/]+\\.mjs$",
-      "command": ["node", "--test", "--test-reporter=tap", "{path}"]
+      "command": ["node", "--disable-sigusr1", "--test", "--test-reporter=tap", "{path}"]
     }
   ]
 }

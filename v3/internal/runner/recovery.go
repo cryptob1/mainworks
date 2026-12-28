@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,12 @@ type checkpoint struct {
 	Brief, Base, Reason string
 	Active              bool
 	Edits               []edit
+	// Binding is set only for BuilderSnapshots projects. It names the
+	// assignment whose scratch export may supply the edits.
+	Restored string          `json:",omitempty"`
+	Binding  *scratchBinding `json:",omitempty"`
+	// Note is a fixed, count-only report of the latest snapshot restore.
+	Note string `json:",omitempty"`
 }
 
 type edit struct {
@@ -96,7 +103,22 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 	if err = c.restore(tree); err != nil {
 		return c, false, err
 	}
+	c.Restored = ""
+	if p.BuilderSnapshots && len(c.Edits) > 0 {
+		c.Restored = editDigest(c.Edits)
+	}
 	c.Active, c.Edits = true, nil
+	if p.BuilderSnapshots {
+		// A fresh binding per assignment. Replacing the export directory
+		// drops any snapshot an earlier or stale writer left behind.
+		b := scratchBinding{Project: filepath.Clean(p.Repo), Work: a.ID, Brief: brief, Base: c.Base, Previous: a.Head, Epoch: a.Epoch}
+		if err = writeScratchBinding(root, b); err != nil {
+			return c, false, err
+		}
+		c.Binding = &b
+	} else {
+		c.Binding = nil
+	}
 	return c, resume, c.save(root)
 }
 
@@ -163,11 +185,38 @@ func (c *checkpoint) capture(ctx context.Context, repo, root string) error {
 		}
 		c.Edits = append(c.Edits, e)
 	}
+	c.Note = ""
+	if c.Binding != nil && editDigest(c.Edits) == c.Restored {
+		edits, note := readScratchExport(root, *c.Binding, scratchLimit)
+		c.Note = note
+		if edits != nil {
+			c.Edits = edits
+		}
+	}
 	c.Active = false
 	if err = c.save(root); err != nil {
 		return err
 	}
+	if c.Binding != nil {
+		if err = os.RemoveAll(scratchDir(root)); err != nil {
+			return err
+		}
+	}
 	return os.RemoveAll(tree)
+}
+
+// Distinguish actual checkout edits from files that the last recovery
+// restored. Only an unchanged checkout may yield to a newer scratch export.
+func editDigest(edits []edit) string {
+	if len(edits) == 0 {
+		return ""
+	}
+	slices.SortFunc(edits, func(a, b edit) int { return strings.Compare(a.Name, b.Name) })
+	h := sha256.New()
+	for _, e := range edits {
+		fmt.Fprintf(h, "%q %d %x\n", e.Name, e.Mode, sha256.Sum256(e.Data))
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 func (c checkpoint) restore(tree string) error {
@@ -177,6 +226,14 @@ func (c checkpoint) restore(tree string) error {
 	}
 	defer dst.Close()
 	for _, e := range c.Edits {
+		if !filepath.IsLocal(e.Name) || filepath.Clean(e.Name) != e.Name {
+			return errors.New("invalid recovery path")
+		}
+		for dir := filepath.Dir(e.Name); dir != "."; dir = filepath.Dir(dir) {
+			if info, statErr := dst.Lstat(dir); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+				return errors.New("unsafe recovery parent symlink")
+			}
+		}
 		if err = dst.Remove(e.Name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

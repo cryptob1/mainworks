@@ -31,6 +31,9 @@ REQUIRED = ("REVISION", "package.json", "scripts/v3-candidate-gate.ts", "src/dae
 # A producer line naming a fixed worker directory, such as /opt/mainworks-worker-e79ea8, bypasses the managed link.
 PINNED = re.compile(r"worker-[0-9a-f]{6,64}")
 REFUSAL = "Expected a V3 candidate checkout"
+# Every gate start passes this flag, so SIGUSR1 never starts the Node inspector (Node 22.14, 23.7 or later).
+SIGUSR1 = "--disable-sigusr1"
+GATE = "scripts/v3-candidate-gate.ts"
 
 
 class Refused(Exception):
@@ -201,10 +204,13 @@ def verify_release(record, base):
 
 
 def self_check(tree, node):
-    """Start the installed gate without candidate input. It must load and refuse with exit 75."""
+    """Start the installed gate with --disable-sigusr1 and no candidate input. It must load and refuse with exit 75.
+
+    A node that rejects the flag fails the check, so the worker is never activated without it.
+    """
     home = tempfile.mkdtemp(prefix="mw-candidate-worker-")
     try:
-        result = subprocess.run([node, "--import", "tsx", "scripts/v3-candidate-gate.ts"], cwd=tree, stdin=subprocess.DEVNULL,
+        result = subprocess.run([node, "--disable-sigusr1", "--import", "tsx", "scripts/v3-candidate-gate.ts"], cwd=tree, stdin=subprocess.DEVNULL,
                                 env={"PATH": f"{os.path.dirname(node)}:/usr/bin:/bin", "HOME": home, "LANG": "C.UTF-8"},
                                 capture_output=True, text=True, timeout=180)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -401,6 +407,12 @@ def preflight(ix, expect, producer):
             problems.append(f"stale: {producer} names a release directory instead of {ix.current}/tree")
         if f"{ix.current}/tree" not in text:
             problems.append(f"mismatch: {producer} does not run {ix.current}/tree")
+        # Check the supported one-line invocation, not a flag in a comment or script arguments.
+        commands = [line.partition("#")[0] for line in text.splitlines()]
+        prefixes = [line.partition(GATE)[0].split() for line in commands if GATE in line]
+        if not prefixes or any(args[-4:] not in (["node", SIGUSR1, "--import", "tsx"],
+                                                ["/usr/bin/node", SIGUSR1, "--import", "tsx"]) for args in prefixes):
+            problems.append(f"mismatch: {producer} starts the gate without node {SIGUSR1}")
     for problem in problems:
         print(f"mw-candidate-worker: {problem}", file=sys.stderr)
     if problems:

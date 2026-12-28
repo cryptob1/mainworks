@@ -116,6 +116,8 @@ set -- "$@" \
     --setenv TMPDIR /var/tmp \
     --setenv MW_GATE_NESTED 1 \
     --setenv MW_BASE "${MW_BASE-}" --setenv MW_REVISION "${MW_REVISION-}" \
+    --setenv MW_BASELINE_RUNNER "${MW_BASELINE_RUNNER-}" \
+    --setenv MW_CANDIDATE_BASELINE "${MW_CANDIDATE_BASELINE-}" \
     --setenv MW_PROOFS "${MW_PROOFS-}" \
     --setenv MW_REUSED_SUITES "${MW_REUSED_SUITES-}"
 

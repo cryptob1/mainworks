@@ -59,7 +59,7 @@ func dropsDescendants(from string, r Result, w Work) bool {
 		return false
 	}
 	switch r.Outcome {
-	case "failed", "conflict", "base-moved", "isolate", "attention", "slot":
+	case "failed", "conflict", "base-moved", "isolate", "attention", "slot", "execution-timeout":
 		return true
 	case "retry":
 		return from == "verifying" || w.Retries >= 3
@@ -145,7 +145,7 @@ func (s *Store) automaticFilter() string {
 	if s.lanes <= 1 {
 		return automatic
 	}
-	return automaticBase + orderedGate(s.lanes) + suspectClear + laneWriter
+	return automaticBase + orderedGate(s.lanes) + suspectClear + unstableClear + laneWriter
 }
 
 // suspectClear holds automatic entry of a queued item while a suspect, a
@@ -156,6 +156,19 @@ func (s *Store) automaticFilter() string {
 const suspectClear = ` AND (w.body->>'stage'<>'queued' OR coalesce(w.body->>'suspect','')<>'' OR NOT EXISTS
  (SELECT FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id AND r.body->>'stage'='verifying'
   AND coalesce(r.body->>'suspect','')<>''` + inFlight + `))`
+
+// unstableClear holds automatic entry of a queued item while an individual
+// predecessor that passed verification and then failed review or validation
+// (failed_gate, set in Finish) is verifying (including after candidate
+// preparation) or back in review or validation. An entrant would build on
+// its candidate and fall with it again, so its descendants are dropped at
+// most once per failure streak. The hold lifts once it passes its furthest
+// failed gate, or leaves the pipeline: parked, held, waiting without its
+// lane, requeued or merged. Work already in flight, Builders, other gates,
+// retest order and explicit steps are unaffected.
+const unstableClear = ` AND (w.body->>'stage'<>'queued' OR NOT EXISTS
+ (SELECT FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id
+  AND r.body->>'stage' IN ('verifying','review','validation') AND coalesce(r.body->>'failed_gate','')<>''` + inFlight + `))`
 
 // automaticBase carries the defect bounds shared by both gates. The lane
 // count never changes how failures, retries or backoff park work.

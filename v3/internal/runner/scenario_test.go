@@ -47,11 +47,16 @@ func TestMappedInvoiceFileReceipt(t *testing.T) {
 	p.Validate = "test -z \"${MW_EVIDENCE-}\""
 	p.Live = fmt.Sprintf("cp %q \"$MW_OBSERVED_REVISION\"", filepath.Join(tree, "revision"))
 	p.ScenarioProducer = filepath.Join(root, "operator-producer")
-	write(p.ScenarioProducer, `#!/bin/sh -e
+	repository := ""
+	if filepath.IsAbs(p.Repo) {
+		repository = filepath.Clean(p.Repo)
+	}
+	write(p.ScenarioProducer, fmt.Sprintf(`#!/bin/sh -e
 test "$MW_PROOFS" = '["invoice:access","unit:invoice"]'
 case "$MW_ENVIRONMENT" in
 candidate)
   fixture="$MW_SCENARIO_TREE"
+  test "${MW_SCENARIO_REPOSITORY-}" = '%[1]s'
   revision=$(git -C "$fixture" rev-parse HEAD);;
 live)
   fixture="$(dirname "$0")/fixture"
@@ -63,9 +68,9 @@ test "$(cat "$fixture/owner")" = 'Invoice 123'
 test -f "$fixture/other"
 bytes=$(wc -c < "$fixture/other")
 test "$bytes" -eq 0
-printf '{"revision":"%s","environment":"%s","passed":{"invoice:access":"other body bytes=%d","unit:invoice":"owner body=Invoice 123"}}\n' \
+printf '{"revision":"%%s","environment":"%%s","passed":{"invoice:access":"other body bytes=%%d","unit:invoice":"owner body=Invoice 123"}}\n' \
   "$revision" "$MW_ENVIRONMENT" "$bytes" > "$MW_EVIDENCE"
-`, 0700)
+`, repository), 0700)
 	for _, phase := range []struct{ stage, environment string }{{"validation", "candidate"}, {"released", "live"}} {
 		t.Run(phase.environment, func(t *testing.T) {
 			// These names are the successful handoff asserted by TestCutoverPinnedScenario.

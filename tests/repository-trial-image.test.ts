@@ -389,3 +389,113 @@ test('e2e:repository-trial-image — the dashboard trial image checks jq as node
   assert.deepEqual(runtime.match(/^USER .+$/gm), ['USER root', 'USER node']);
   assert.match(runtime, /^USER node\nRUN jq --version\nRUN echo '\{"ok":true\}' \| jq -e \.ok$/m);
 });
+
+// V3 uses a real Git store per assignment and a disposable Docker stand-in.
+// The tags deliberately outlive individual calls, just as on a trial host.
+test('unit:tests/repository-trial-image.test.ts — V3 shares only pinned inputs, protects active tags and releases temporary aliases', async () => {
+  const fixture = await repository({ [trialDockerfile]: readFileSync(trialDockerfile, 'utf8'), 'v3/go.mod': 'module example\n', 'v3/go.sum': 'original\n' });
+  const second = await temporaryDirectory('candidate-image-copy');
+  git(second, 'clone', '--quiet', '--local', fixture.root, '.');
+  const images = new Map<string, string>(), reports: string[] = [];
+  let donor = 'sha256:' + 'a'.repeat(64), builds = 0, fail = false, lost = false;
+  const run: ChildRun = (command, args, options) => {
+    if (command === 'git') return defaultChildRun(command, args, options);
+    assert.equal(command, 'docker');
+    const name = args.at(-1)!;
+    if (args[0] === 'images') {
+      assert.ok(args.includes('label=org.mainworks.cache=v3-candidate-v1'));
+      return [...images.keys()].reverse().filter(key => key.startsWith('mainworks-trial-repo:')).map(key => key.split(':')[1]).join('\n');
+    }
+    if (args[1] === 'inspect') {
+      if (name === trialImage()) return donor;
+      if (lost) throw Error('Docker interrupted');
+      if (images.has(name)) return images.get(name)!;
+      throw Error('No such image');
+    }
+    if (args[0] === 'tag') {
+      const from = args[1]!;
+      assert.ok(from === donor || images.has(from), 'source of every tag exists');
+      images.set(name, images.get(from) ?? from);
+    } else if (args[0] === 'build') {
+      builds++;
+      const target = args[args.indexOf('--tag') + 1]!;
+      assert.match(target, /:v3-use-/);
+      const pinned = args[args.indexOf('--build-arg') + 1]!.split('=')[1]!;
+      assert.equal(images.get(pinned), donor);
+      assert.equal(existsSync(join(name, '.git')), false);
+      const label = args.find(arg => arg.startsWith('org.mainworks.v3-trial-key='))!;
+      images.set(target, label.split('=')[1]!);
+      if (fail) throw Error('interrupted build');
+    } else if (args[1] === 'rm') images.delete(name);
+    else assert.fail(args.join(' '));
+    return '';
+  };
+  const use = async (root: string, tip = fixture.tip, repository: string | undefined = '/project/a.git') => {
+    const releases: Array<() => Promise<void>> = [];
+    const tag = await repositoryTrialImage({ root, tip, scratch: fixture.base, env: {}, timeoutMs: 30_000, run,
+      candidateImage: { repository: repository || undefined, onCleanup: cleanup => releases.push(cleanup), report: line => reports.push(line) } });
+    assert.ok(tag);
+    return { tag, release: () => releases[0]!() };
+  };
+  const [a, b] = await Promise.all([use(fixture.root), use(second)]);
+  assert.equal(a.tag, b.tag);
+  assert.equal(builds, 1);
+  assert.match(reports.join('\n'), /Candidate image hit/);
+  const activeTags = () => [...images.keys()].filter(tag => tag.includes(':v3-use-'));
+  assert.equal(activeTags().length, 2);
+  await b.release();
+  assert.equal(activeTags().length, 1, 'one user cannot release another user’s alias');
+  lost = true;
+  await assert.rejects(use(second), /Docker interrupted/);
+  assert.equal(builds, 1, 'an uncertain lookup cannot overwrite an active image');
+  lost = false;
+  const valid = images.get(a.tag)!;
+  images.set(a.tag, 'unrelated-label');
+  await assert.rejects(use(second), /Mismatched V3 candidate image label/);
+  images.set(a.tag, valid);
+  const other = await use(second, fixture.tip, '/project/b.git');
+  assert.notEqual(other.tag, a.tag);
+  await other.release();
+  const transient = await use(second, fixture.tip, '');
+  assert.match(transient.tag, /:v3-use-/);
+  await transient.release();
+  assert.ok(!images.has(transient.tag));
+  const changed = head(fixture.root, 'modules', root => writeFileSync(join(root, 'v3/go.sum'), 'changed\n'));
+  const modules = await use(fixture.root, changed);
+  assert.notEqual(modules.tag, a.tag);
+  await modules.release();
+  donor = 'sha256:' + 'b'.repeat(64);
+  const moved = await use(second);
+  assert.notEqual(moved.tag, a.tag);
+  await moved.release();
+  const recipe = head(fixture.root, 'other recipe', root => {
+    writeFileSync(join(root, trialDockerfile), baseDockerfile);
+    writeFileSync(join(root, 'gofake'), gofake);
+  });
+  const generic = await use(fixture.root, recipe);
+  const copy = head(fixture.root, 'change COPY source', root => writeFileSync(join(root, 'gofake'), gofake + '# new'));
+  const updated = await use(fixture.root, copy);
+  assert.notEqual(generic.tag, updated.tag);
+  await generic.release();
+  await updated.release();
+  fail = true;
+  const before = new Map(images);
+  await assert.rejects(use(second, fixture.tip, '/project/failing.git'), /interrupted build/);
+  assert.deepEqual(images, before, 'no published tag or leaked alias after failure');
+  fail = false;
+  donor = 'mutable:tag';
+  await assert.rejects(use(second), /immutable donor/);
+  donor = 'sha256:' + 'b'.repeat(64);
+  const foreign = activeTags()[0]!.replace(/:v3-use-\d+-\d+-/, ':v3-use-0-99999999-').replace(/[0-9a-f]{64}$/, images.get(other.tag)!);
+  const dead = activeTags()[0]!.replace(/(:v3-use-\d+-)\d+-/, '$199999999-');
+  images.set(foreign, images.get(other.tag)!);
+  images.set(dead, valid);
+  for (let i = 0; i < 12; i++) await (await use(second, fixture.tip, '/project/' + i)).release();
+  assert.ok(images.has(foreign) && images.has(other.tag), 'a foreign PID namespace cannot be tested for liveness');
+  assert.ok(!images.has(dead), 'a dead owner in the same namespace loses its alias');
+  images.delete(foreign);
+  assert.ok(images.has(a.tag), 'oldest image remains available until the last active user exits');
+  await a.release();
+  assert.equal(images.size, 8);
+  for (const tag of images.keys()) assert.match(tag, /^mainworks-trial-repo:v3-[0-9a-f]{64}$/);
+});

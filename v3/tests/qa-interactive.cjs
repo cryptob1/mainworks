@@ -56,7 +56,7 @@ async function orchestrate() {
   const runGroup = name => new Promise(resolve => {
     const report = path.join(root, name + '.json'), begun = Date.now()
     const env = { ...process.env, MW_QA_INTERACTIVE_GROUP: name, MW_QA_INTERACTIVE_ROOT: root, MW_QA_INTERACTIVE_REPORT: report }
-    const child = spawn(process.execPath, [__filename], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, ['--disable-sigusr1', __filename], { env, stdio: ['ignore', 'pipe', 'pipe'] })
     live.add(child)
     prefix(child.stdout, process.stdout, name)
     prefix(child.stderr, process.stderr, name)
@@ -112,14 +112,14 @@ const system = process.env.CHROMIUM
 const want = name => group === name
 let drives = 0
 
-// The harness disables nested user namespaces, so Chromium's own sandbox cannot start there.
-// This preload checks that the driver still requests the sandbox, then launches the system Chromium without it.
+// Substituting the system executable must preserve the job's sandbox mode.
+const expectedSandbox = require('../scripts/chromium-sandbox.cjs').chromiumSandbox()
 const shim = path.join(work, 'system-chromium.cjs')
 fs.writeFileSync(shim, `const { chromium } = require(${JSON.stringify(require.resolve('playwright'))})
 const launch = chromium.launch.bind(chromium)
 chromium.launch = options => {
-  if (options?.chromiumSandbox !== true) throw Error('Driver must request the Chromium sandbox')
-  return launch({ ...options, executablePath: process.env.CHROMIUM, chromiumSandbox: false })
+  if (options?.chromiumSandbox !== ${expectedSandbox}) throw Error('Unexpected Chromium sandbox mode')
+  return launch({ ...options, executablePath: process.env.CHROMIUM })
 }
 `)
 
@@ -584,7 +584,7 @@ process.stdout.write(JSON.stringify(plan ? plan() : { action: 'blocked', reason:
 const former = journey(false), formerMobile = journey(true)
 // Starts a descendant that holds the reply pipe open, and never answers.
 const pidFile = path.join(work, 'grandchild.pid')
-const stubborn = fake('stubborn', `const grandchild = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'inherit', 'ignore'] })
+const stubborn = fake('stubborn', `const grandchild = require('node:child_process').spawn(process.execPath, ['--disable-sigusr1', '-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'inherit', 'ignore'] })
 require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid))
 setInterval(() => {}, 1000)`)
 const alive = pid => { try { return !/^\d+ \(.*\) Z /s.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')) } catch { return false } }
@@ -608,7 +608,7 @@ function drive(model, { video = false, stepMs, maxSteps, start = '/settings', ev
   }
   const args = [...(system ? ['--require', shim] : []), driver, ...flag('expect', expect), ...flag('expect-session', expectSession), origin + start, model]
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'] })
+    const child = spawn(process.execPath, ['--disable-sigusr1', ...args], { cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'] })
     const guard = setTimeout(() => { child.kill('SIGKILL'); reject(Error('Driver did not exit')) }, 90000)
     let out = ''
     child.stdout.on('data', chunk => { out += chunk })

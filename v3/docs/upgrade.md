@@ -4,6 +4,8 @@
 
 The script plans by default. `apply` and `rollback` are explicit. It never resumes work, switches writers, deploys an application, changes project policy, edits the database, downloads anything or updates itself. It touches only the two matching units, `./mw`, `./dashboard.env`, the private `.mw-upgrade/` directory and, for a deck, `help-decks/REVISION/`.
 
+ Service restart ordering is supported on reboot and upgrade: `mw serve` and the coordinator's `mw loop` probe the configured database before serving or dispatching, bounded by `MW_DATABASE_READY_TIMEOUT`, and recover through the supervisor's retries when PostgreSQL starts later. See [startup readiness](operations.md#startup-readiness).
+
 For an existing self-hosted dual-path gate with unfinished items, follow [the existing-binding procedure](migration-checks.md#existing-binding-with-unfinished-work) before adoption. A reviewed `MW_LEGACY_ISOLATED_POLICY` pin allows a paused engine upgrade without finishing the queue or changing project policy. Qualify both the upgrade and rollback before enabling automatic updates.
 
 ## Before adopting 3.1.50-dev

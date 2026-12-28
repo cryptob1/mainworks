@@ -66,6 +66,26 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 			refreshAccounts(stop, p, time.Minute)
 		}()
 	}
+	if args[0] == "loop" && p.BuilderSnapshots && len(p.LocalBuilderAccounts) > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tick := time.NewTicker(20 * time.Second)
+			defer tick.Stop()
+			for {
+				pass, end := context.WithTimeout(stop, 10*time.Second)
+				if err := p.ReapLocalBuilders(pass, s); err != nil && stop.Err() == nil {
+					fmt.Fprintln(os.Stderr, "Local Builder recovery unavailable:", err)
+				}
+				end()
+				select {
+				case <-stop.Done():
+					return
+				case <-tick.C:
+				}
+			}
+		}()
+	}
 	// The approved goals list is operator-owned input for loops. A bad path
 	// is configuration, refuse it before any loop starts.
 	if args[0] == "loop" {

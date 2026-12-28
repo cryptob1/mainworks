@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -89,11 +90,15 @@ func clean(revision string) error {
 var plain = regexp.MustCompile(`^[a-zA-Z0-9_./:=,@+ -]+$`)
 
 func command(text string, args []string) (*exec.Cmd, error) {
+	return commandContext(context.Background(), text, args)
+}
+
+func commandContext(ctx context.Context, text string, args []string) (*exec.Cmd, error) {
 	argv := strings.Fields(text)
 	if len(argv) == 0 || !plain.MatchString(text) {
 		return nil, fmt.Errorf("expected a direct command, got %q", text)
 	}
-	return exec.Command(argv[0], append(argv[1:], args...)...), nil
+	return exec.CommandContext(ctx, argv[0], append(argv[1:], args...)...), nil
 }
 
 func plan(base, proofs string, required, paths []string, log io.Writer) ([]check, *nestedWorker, error) {
@@ -419,10 +424,20 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 		// Keep verbose passing suites from displacing the coverage summary
 		// in the bounded report that the Code Reviewer receives.
 		output := &tail{}
-		cmd.Stdout, cmd.Stderr = output, output
+		var capture *baselineOutput
+		if c.Selection != nil && os.Getenv("MW_CANDIDATE_BASELINE") == "1" {
+			capture = &baselineOutput{}
+			combined := io.MultiWriter(output, capture)
+			cmd.Stdout, cmd.Stderr = combined, combined
+		} else {
+			cmd.Stdout, cmd.Stderr = output, output
+		}
 		if err = cmd.Run(); err != nil {
 			fmt.Fprintln(log, output.report())
 			if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
+				if os.Getenv("MW_CANDIDATE_BASELINE") == "1" {
+					baselineReport(base, revision, c, selected, capture, log)
+				}
 				return &failed{fmt.Errorf("FAIL %s", c.Check)}
 			}
 			return fmt.Errorf("%s: %w", c.Check, err)

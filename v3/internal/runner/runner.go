@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"mainworks.local/v3/internal/diagnose"
@@ -60,6 +61,13 @@ type Project struct {
 	Preflight, PostMerge                                      string            `json:",omitempty"`
 	Repo, Builder, TestRunner, Review, Validate, Deploy, Live string
 	Seconds                                                   int
+
+	// BuilderSnapshots lets a native Builder that edits a disposable copy
+	// export bounded scratch snapshots for recovery. Like LeadQA it is
+	// outside the policy key: it restores edits only and never changes a
+	// gate, a check or a credit. See docs/recovery.md.
+	BuilderSnapshots     bool     `json:",omitempty"`
+	LocalBuilderAccounts []string `json:",omitempty"`
 
 	// Interactive candidate validation. Both settings bind into the project policy.
 	InteractiveQA    string   `json:",omitempty"`
@@ -628,6 +636,13 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	}
 	job, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	if err == nil {
+		var done func()
+		done, err = p.watchBuilder(job, s, a)
+		if done != nil {
+			defer done()
+		}
+	}
 	// A sibling's verdict can revoke a parallel review's lease, and a
 	// competing merge can conclusively obsolete a running review or candidate
 	// validation. Stop the obsolete process instead of waiting for Finish to
@@ -721,11 +736,46 @@ func (p Project) execute(ctx context.Context, a ledger.Assignment, r *ledger.Res
 // the slot path without charging a Builder retry. See docs/premerge.md.
 const gateNestedNeeded = 79
 
+// verifiedOOMLine is the fixed typed detail line the Coordinator mints for
+// a verified OOM, reusing diagnose.VerifiedOOMLine verbatim. It is
+// prepended after every other write to the detail, so it is the first line
+// below the identity header that step composes.
+const verifiedOOMLine = "\n" + diagnose.VerifiedOOMLine + "\n"
+
+// oomClaim starts the typed line. Any captured line that starts with it,
+// after whitespace or NUL bytes the detail composition strips, is quoted so
+// it can never reach the position diagnose reads as verified.
+const oomClaim = "Verified memory limit:"
+
+func neutralizeOOMClaims(s string) string {
+	s = strings.ReplaceAll(s, "\x00", "")
+	if !strings.Contains(s, oomClaim) {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimLeftFunc(l, unicode.IsSpace), oomClaim) {
+			lines[i] = "> " + l
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *ledger.Result, slot *reservation) error {
 	return p.executeAssigned(ctx, &a, r, slot, nil)
 }
 func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignment, r *ledger.Result, slot *reservation, s *ledger.Store) (result error) {
 	a := *assignment
+	// Captured output never carries the typed OOM line: every claim in the
+	// detail is quoted on the way out, and only a verified OOM minted below
+	// prepends the trusted line, last of all.
+	minted := false
+	defer func() {
+		r.Detail = neutralizeOOMClaims(r.Detail)
+		if minted {
+			r.Detail = verifiedOOMLine + r.Detail
+		}
+	}()
 	var err error
 	var script, revision, dir string
 
@@ -758,6 +808,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			}
 		}()
 		r.Base, a.Reason = c.Base, c.Reason
+		if resumed && c.Note != "" {
+			r.Detail += "\n" + c.Note
+		}
 		revision, script = r.Base, p.Builder
 	case "verifying":
 		if a.Group != "" && r.Candidate != "" {
@@ -1033,6 +1086,12 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	if resumed {
 		cmd.Env = append(cmd.Env, "MW_RESUMED=1")
 	}
+	// Only BuilderSnapshots projects tell a native Builder where to export
+	// its scratch copy. The directory sits beside the checkout, never in it.
+	if a.Stage == "building" && p.BuilderSnapshots {
+		export := scratchDir(p.recovery(a.ID))
+		cmd.Env = append(cmd.Env, "MW_SNAPSHOT_DIR="+export, "MW_SNAPSHOT_BINDING="+filepath.Join(export, "binding.json"))
+	}
 	if a.Head != "" && (a.Stage == "review" || a.Stage == "validation") {
 		cmd.Env = append(cmd.Env, "MW_SUBMISSION="+a.Head)
 	}
@@ -1122,6 +1181,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			check.Env = append(check.Env, proofEnv...)
 			if i == len(names) {
 				check.Env = append(check.Env, "MW_CHECK_CONTEXT="+checkContext)
+				if !historical && os.Getenv("MW_CANDIDATE_BASELINE") == "1" {
+					check.Env = append(check.Env, "MW_CANDIDATE_BASELINE=1", "MW_BASELINE_RUNNER="+runnerIdentity())
+				}
 			}
 			check.Stdout, check.Stderr = &out, &out
 			r.Detail += "\nRequired check " + name
@@ -1190,6 +1252,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	// adapter summary, rendered ahead of the bounded output. See report.go.
 	var summary string
 	if a.Stage == "verifying" {
+		if os.Getenv("MW_CANDIDATE_BASELINE") == "1" {
+			cmd.Env = append(cmd.Env, "MW_CANDIDATE_BASELINE=1", "MW_BASELINE_RUNNER="+runnerIdentity())
+		}
 		cmd.Env = append(cmd.Env, flows.env()...)
 		summary = filepath.Join(home, "suite-summary.json")
 		cmd.Env = append(cmd.Env, summaryEnv+"="+summary)
@@ -1235,9 +1300,10 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 				progressPath := filepath.Join(progressDir, "progress.json")
 				cmd.Env = append(slices.Clone(baseEnv), job.TestProgressEnv+"="+progressPath)
 				if deadline, ok := ctx.Deadline(); ok {
-					cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%d", job.TestDeadlineEnv, deadline.Add(-150*time.Millisecond).UnixMilli()))
+					margin := testDeadlineMargin(time.Until(deadline))
+					cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%d", job.TestDeadlineEnv, deadline.Add(-margin).UnixMilli()))
 				}
-				err = runTestCommand(ctx, cmd, progressPath, started, a, s, r)
+				err = p.runTestCommand(ctx, cmd, progressPath, started, a, s, r)
 			}
 		} else {
 			err = job.Run(cmd)
@@ -1276,7 +1342,8 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	}
 	if summary != "" {
 		// Ahead of the raw output, so the omitted middle can never drop it.
-		r.Detail += suiteSummary(summary, revision, ctx.Err() != nil, err)
+		interrupted := ctx.Err() != nil || r.Outcome == job.ExecutionTimeout || r.TestTiming != nil && r.TestTiming.Cause != ""
+		r.Detail += suiteSummary(summary, revision, interrupted, err)
 	}
 	r.Detail += out.String()
 	if ctx.Err() != nil {
@@ -1296,6 +1363,26 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		}
 		if errors.As(err, &ex) && ex.ExitCode() == 76 && a.Stage == "verifying" && !a.Slot && a.Retries == 0 {
 			r.Outcome = "slot"
+		}
+		// A verified OOM from a contained Test Runner or Validator stays a
+		// bounded infrastructure retry: no verdict, no assertion or
+		// code-budget charge. The exit code is honored only when this
+		// stage's command is the trusted mw-test adapter explicitly
+		// configured with -cgroup-parent; the typed detail line is written
+		// here by the trusted Coordinator, prepended ahead of captured
+		// output so untrusted text can never forge it.
+		if errors.As(err, &ex) && ex.ExitCode() == job.CgroupOOMExit {
+			contained := false
+			switch a.Stage {
+			case "verifying":
+				contained = !routedNested && r.TestTiming != nil && r.TestTiming.Cause == job.OutOfMemory
+			case "validation":
+				contained = containedAdapter(p.Validate, p.Repo)
+			}
+			if contained {
+				r.Outcome = "retry"
+				minted = true
+			}
 		}
 		if errors.As(err, &ex) && ex.ExitCode() == 1 && a.Stage != "merged" {
 			r.Outcome = "failed"

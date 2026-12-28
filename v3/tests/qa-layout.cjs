@@ -96,23 +96,27 @@ async function main() {
   }
 }
 
-// Deployment: the docs copy the driver and its companion probe into /opt/mainworks/qa together,
-// and the driver loads the probe from its own directory. Copy both files into a fresh directory
-// exactly as an installation would and check the copied driver still finds its probe there.
+// Resolve both helpers relative to a fresh installation of the driver.
 function checkInstall() {
   const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'mw-qa-install-'))
   try {
-    for (const name of ['qa-interactive.cjs', 'qa-layout.cjs'])
+    for (const name of ['qa-interactive.cjs', 'qa-layout.cjs', 'qa-interactive-wrapper.cjs', 'chromium-sandbox.cjs'])
       fs.copyFileSync(path.join(__dirname, '../scripts', name), path.join(fresh, name))
+    const installed = require('node:module').createRequire(path.join(fresh, 'qa-interactive.cjs'))
     // Resolve exactly as the copied driver's require('./qa-layout.cjs') would.
     const probePath = require.resolve('./qa-layout.cjs', { paths: [fresh] })
     assert.equal(path.dirname(probePath), fresh, 'copied probe sits beside the copied driver')
     const copied = require(probePath)
     assert.equal(typeof copied.observeLayout, 'function', 'copied probe exports observeLayout')
-    // The docs' install and upgrade steps must name all three files, new and upgraded installations alike.
+    const policyPath = installed.resolve('./chromium-sandbox.cjs')
+    assert.equal(path.dirname(policyPath), fresh, 'copied policy sits beside the copied driver')
+    assert.equal(typeof installed('./chromium-sandbox.cjs').chromiumSandbox, 'function')
+    // Both installation and upgrade instructions must include the policy helper.
     const docs = fs.readFileSync(path.join(__dirname, '../docs/qa.md'), 'utf8')
     assert.match(docs, /Copy `qa-interactive\.cjs`, `qa-layout\.cjs` and `qa-interactive-wrapper\.cjs`/, 'install step names all three scripts')
     assert.match(docs, /Install the new `qa-interactive\.cjs`, `qa-layout\.cjs` and `qa-interactive-wrapper\.cjs`/, 'upgrade step names all three scripts')
+    assert.match(docs, /\*\*Install the scripts\.\*\*[^\n]*`chromium-sandbox\.cjs`/, 'install includes the policy helper')
+    assert.match(docs, /\*\*Upgrade\.\*\* Install the new `qa-interactive\.cjs`[^\n]*`chromium-sandbox\.cjs`/, 'upgrade includes the policy helper')
   } finally { fs.rmSync(fresh, { recursive: true, force: true }) }
 }
 
@@ -122,7 +126,7 @@ module.exports = (async () => {
   // Regression: a failed Chromium launch must exit 1 promptly, not hang on the open listener.
   // The child re-runs this file and skips spawning its own child, so the guard cannot recurse.
   if (!process.env.MW_QA_LAYOUT_CHILD) {
-    const child = spawn(process.execPath, [__filename], {
+    const child = spawn(process.execPath, ['--disable-sigusr1', __filename], {
       env: { ...process.env, MW_QA_LAYOUT_CHILD: '1', CHROMIUM: '/missing' }, stdio: 'ignore' })
     const code = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { child.kill('SIGKILL'); reject(Error('qa-layout did not exit after launch failure')) }, 30000)

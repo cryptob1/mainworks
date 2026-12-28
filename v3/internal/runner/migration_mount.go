@@ -105,6 +105,9 @@ func (s *MigrationSandbox) mount(home string) ([]string, error) {
 		size = s.TempMiB
 	}
 	args := []string{"--size", fmt.Sprint(int64(size) << 20), "--tmpfs", "/tmp", "--dir", "/tmp/home"}
+	// This mount list is used inside the restrictive --disable-userns job.
+	// Its read-only root keeps the capability outside candidate control.
+	args = append(args, "--ro-bind", "/dev/null", "/mw-chromium-outer-sandbox")
 	if s == nil || s.Dependencies == "" {
 		return args, nil
 	}

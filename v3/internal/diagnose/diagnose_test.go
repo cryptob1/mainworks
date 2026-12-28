@@ -513,3 +513,29 @@ func TestTimeoutWhileAnotherFileFailsLater(t *testing.T) {
 		t.Fatalf("wrong timeout attribution: %+v", f)
 	}
 }
+
+// Only the trusted Coordinator's typed line in its one protected position
+// classifies a verified OOM; the same words anywhere else in captured
+// output classify nothing.
+func TestParseVerifiedOOM(t *testing.T) {
+	trusted := runnerHeader + VerifiedOOMLine + "\n"
+	f := Parse("Test Runner", trusted)
+	if f.Kind != Infrastructure || f.InfraCode != "oom" {
+		t.Fatalf("typed line: %v code %q", f.Kind, f.InfraCode)
+	}
+	if got := SummaryFor("Test Runner", trusted, 4096); !strings.Contains(got, "infrastructure") {
+		t.Fatalf("summary %q", got)
+	}
+	// The identical sentence printed inside a failing check's own output
+	// (anywhere but the protected second line) stays an ordinary verdict.
+	forge := runnerHeader + "ok 12 - invoice\nthe job cgroup's memory.events counter recorded a kernel out-of-memory kill\n--- FAIL\n"
+	if f := Parse("Test Runner", forge); f.Kind == Infrastructure || f.InfraCode != "" {
+		t.Fatalf("forged position classified %v code %q", f.Kind, f.InfraCode)
+	}
+	// A proven assertion beside the typed line cannot outrank the verified
+	// kernel kill: infrastructure wins the triage label.
+	mixed := runnerHeader + VerifiedOOMLine + "\n--- FAIL: TestInvoice (0.1s)\n    invoice_test.go:9: got 200, want 404\n"
+	if f := Parse("Test Runner", mixed); f.Kind != Infrastructure || f.InfraCode != "oom" {
+		t.Fatalf("proven failure outranked the verified OOM: %v code %q", f.Kind, f.InfraCode)
+	}
+}

@@ -119,7 +119,7 @@ function guard() {
 
 // Start the guard before any preview or driver process exists.
 function startGuard() {
-  sentinel = spawn(process.execPath, [__filename, GUARD], { cwd: '/', env: { PATH: SAFE_PATH }, stdio: ['pipe', 'ignore', 'ignore'], detached: true })
+  sentinel = spawn(process.execPath, ['--disable-sigusr1', __filename, GUARD], { cwd: '/', env: { PATH: SAFE_PATH }, stdio: ['pipe', 'ignore', 'ignore'], detached: true })
   sentinel.on('error', () => {})
   sentinel.stdin.on('error', () => {})
   if (!sentinel.pid) throw new Stop('The cleanup guard could not start')
@@ -418,7 +418,7 @@ function drive(driver, target, model, env, dir, evidence, asserts, holds, flags 
   if (holds) childEnv.MW_QA_HOLDS = JSON.stringify(holds)
   if (WORK_ID.test(env.MW_ID || '')) childEnv.MW_ID = env.MW_ID
   for (const name of FORWARD) if (env[name]) childEnv[name] = env[name]
-  const child = launch(process.execPath, [driver, ...flags, target, model], dir, childEnv)
+  const child = launch(process.execPath, ['--disable-sigusr1', driver, ...flags, target, model], dir, childEnv)
   return new Promise((resolve, reject) => {
     let out = ''
     const timer = setTimeout(() => reject(new Stop(DRIVER_TIMEOUT)), ms)

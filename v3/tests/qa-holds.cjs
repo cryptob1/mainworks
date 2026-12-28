@@ -14,12 +14,13 @@ const driver = path.join(__dirname, '../scripts/qa-interactive.cjs')
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mw-qa-holds-'))
 const system = process.env.CHROMIUM
 
+const expectedSandbox = require('../scripts/chromium-sandbox.cjs').chromiumSandbox()
 const shim = path.join(work, 'system-chromium.cjs')
 fs.writeFileSync(shim, `const { chromium } = require(${JSON.stringify(require.resolve('playwright'))})
 const launch = chromium.launch.bind(chromium)
 chromium.launch = options => {
-  if (options?.chromiumSandbox !== true) throw Error('Driver must request the Chromium sandbox')
-  return launch({ ...options, executablePath: process.env.CHROMIUM, chromiumSandbox: false })
+  if (options?.chromiumSandbox !== ${expectedSandbox}) throw Error('Unexpected Chromium sandbox mode')
+  return launch({ ...options, executablePath: process.env.CHROMIUM })
 }
 `)
 
@@ -90,7 +91,7 @@ function drive(model, config = holdsConfig, { raw = false, maxSteps = 6 } = {}) 
     MW_QA_MAX_STEPS: String(maxSteps), MW_QA_RUN_MS: '120000', MW_QA_HOLDS: JSON.stringify(raw ? config : checkHolds(config)) }
   const args = [...(system ? ['--require', shim] : []), driver, origin + '/settings', model]
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'] })
+    const child = spawn(process.execPath, ['--disable-sigusr1', ...args], { cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'] })
     const guard = setTimeout(() => { child.kill('SIGKILL'); reject(Error('Driver did not exit')) }, 110000)
     let out = ''
     child.stdout.on('data', chunk => { out += chunk })

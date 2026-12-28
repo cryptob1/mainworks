@@ -47,9 +47,12 @@ fi
     --ro-bind /usr/lib /usr/lib --ro-bind /usr/share /usr/share \
     --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
     --proc /proc --dev /dev --size 536870912 --tmpfs /tmp --dir /tmp/home \
+    --ro-bind /dev/null /mw-chromium-outer-sandbox \
     --ro-bind "$root" /work --ro-bind "$1" /mw-gate --remount-ro / --chdir /work \
     --setenv PATH /usr/bin:/bin --setenv HOME /tmp/home --setenv LANG C.UTF-8 \
     --setenv MW_BASE "${MW_BASE-}" --setenv MW_REVISION "${MW_REVISION-}" \
+    --setenv MW_BASELINE_RUNNER "${MW_BASELINE_RUNNER-}" \
+    --setenv MW_CANDIDATE_BASELINE "${MW_CANDIDATE_BASELINE-}" \
     --setenv MW_PROOFS "${MW_PROOFS-}" \
     --setenv MW_REUSED_SUITES "${MW_REUSED_SUITES-}" \
     -- /bin/sh -c '

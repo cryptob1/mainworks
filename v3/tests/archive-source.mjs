@@ -17,7 +17,8 @@ function capture(items){
    document:{criteria:[],goal:fields.goal,id,key:fields.key,revision:1,stage:fields.stage,title:fields.title},id}))}],
   takenAt:'2026-12-13T22:19:36Z'}
  backup.digest='sha256:'+createHash('sha256').update(JSON.stringify(backup)).digest('hex')
- return JSON.parse(execFileSync(process.execPath,[backupMjs,'--history'],
+ // --disable-sigusr1 first: process.execPath alone forwards no flag to the helper.
+ return JSON.parse(execFileSync(process.execPath,['--disable-sigusr1',backupMjs,'--history'],
   {input:JSON.stringify(backup)}))
 }
 

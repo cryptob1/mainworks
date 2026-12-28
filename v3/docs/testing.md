@@ -43,6 +43,73 @@ The contract, shared by every Test Runner adapter:
 
 The summary never changes an outcome, never replaces a required suite or the `TestFlows` receipt in `MW_SUITE_RESULTS`, and never turns a partial run into a pass: only the command's exit status and the flow check decide. The output budget and its UTF-8 cuts are unchanged, short output still reaches the reviewer whole, and the summary stays inside the private Test Runner report like the rest of the output. The `mw-test` and `mw-gate-isolated` containers do not receive `MW_TEST_SUMMARY`, so their reports say `MISSING` until an adapter outside the container writes the file, and the sandboxed migration path renders no summary. `v3/internal/runner/report_test.go` checks the reviewer's actual `MW_TEST_REPORT` with a 1.5 MB mixed suite, a middle pytest summary, forged candidate text and an incomplete run, and checks that the summary leaves every diagnosis unchanged.
 
+## Node SIGUSR1 inspector activation
+
+On Linux and macOS a Node process that receives SIGUSR1 normally starts its inspector on loopback, so any local process allowed to signal a test or evidence producer could attach a debugger to it. `--disable-sigusr1` turns that off. This section lists every V3 test and evidence Node launch the audit found: the repository entrypoints that pass the flag, the operator-owned producers that adopt it, and the launches this change does not cover.
+
+### Covered repository entrypoints
+
+These launches pass `--disable-sigusr1`, and only these:
+
+- The `node` framework of `v3/tests/run-suites.py`, declared in `v3/tests/suites.json` as `node --disable-sigusr1 --test --test-reporter=tap <file>`. It runs every `v3/tests/*.mjs` suite in Coordinator and local mode, and `v3/scripts/verify-v3` reaches it through `run-suites.py`.
+- The per-file test child that `node --test` starts for each file. It inherits the flag through `process.execArgv`.
+- The Node processes V3 suites start with `process.execPath`: `v3/scripts/export-cases.mjs` from `v3/tests/architecture-source.mjs`, `v3/internal/migrate/backup.mjs` from `v3/tests/archive-source.mjs`, and the repository suite `tests/v3-candidate-gate.test.ts`, which `v3/tests/v3-candidate-gate.test.ts` runs from the repository root with `--disable-sigusr1 --import tsx --test`. Each passes `--disable-sigusr1` as its first argument, because `process.execPath` alone forwards no flag. The wrapper starts the repository suite with every `NODE_TEST_*` variable removed from its environment, so that suite's own `node --test` really runs its files even when the wrapper itself runs under `node --test`, and the per-file children that runner starts inherit the flag. The repository suite also passes the flag to both installed-command probes. The Chromium policy suite passes it to the reference and interactive drivers.
+- The browser discovery probes and scripted reference QA driver in `v3/demo/reference/run`. The interactive wrapper passes the flag directly to its cleanup guard, preflight and session driver. The local QA test files also pass the flag to their Node subprocesses launched via `process.execPath`.
+- The activation self-check of `v3/scripts/mw-candidate-worker`, which runs `node --disable-sigusr1 --import tsx scripts/v3-candidate-gate.ts` in the installed worker with no candidate input.
+
+`run-suites.py` enforces this. The `node` framework and any direct Node framework must use `node` or `nodejs` from the runner’s trusted PATH with exactly `--disable-sigusr1 --test --test-reporter=tap {path}`. Alternate interpreters, paths and additional flags stop the run with exit 75 before any suite starts. Before the first suite of a Node framework it runs `node --disable-sigusr1` once in a disposable directory and checks that the flag reached the process. A `node` that rejects the flag, or a wrapper that drops it, is a setup fault, exit 75, and the suites never run without it. Suites receive only `PATH` and the `MW_SUITE_*` values, so an outer `NODE_OPTIONS` never reaches them.
+
+`mw-candidate-worker` has no fallback either. A `node` that rejects the flag fails the self-check, so the tool never activates a worker with it. On a first install `apply` exits 1 and no worker is active. With an active worker, `apply` and `rollback` exit 3, because restoring the previous worker runs the same self-check: `current` points at the previous worker again, `state.json` keeps the pending switch, and `preflight` refuses until `recover` succeeds with a `node` that accepts the flag.
+
+### Adopt it in an external producer
+
+The candidate gate, the visual and interactive QA programs and the operator's `Validate` command are evidence producers that the operator installs and runs outside the candidate. The repository does not change those adapters. It defines the supported invocation below, and the operator adopts it. In each case a `node` that rejects the flag exits with status 9 before the script loads, so the producer fails closed and never runs without the flag.
+
+- **Candidate gate.** The candidate branch of the operator's `ScenarioProducer`, which `v3/internal/runner/scenario.go` runs for each item with required proofs, starts `scripts/v3-candidate-gate.ts`. The supported command, shown in [the candidate gate](v3-candidate-gate.md), [the candidate worker guide](candidate-worker.md#3-migrate-the-producer-from-a-fixed-directory) and, for the fixed-directory form with workers, [Let the V3 candidate gate use approved Docker workers](remote.md#let-the-v3-candidate-gate-use-approved-docker-workers), is:
+
+  ```sh
+  (cd /opt/mainworks-candidate/current/tree && node --disable-sigusr1 --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
+  ```
+
+  V3 treats every producer exit other than 0 and 1 as a producer error, never as a failed candidate, so a rejected flag never judges a candidate. `mw-candidate-worker preflight --producer` reports `mismatch: <producer> starts the gate without node --disable-sigusr1` for a producer script whose gate line omits the flag.
+- **Repository candidate gate suite.** A `Validate` command or proof that runs `v3/tests/v3-candidate-gate.test.ts` from `v3/` starts it as:
+
+  ```sh
+  (cd v3 && node --disable-sigusr1 --import tsx --test tests/v3-candidate-gate.test.ts)
+  ```
+
+  The wrapper clears the inherited node:test context, runs the repository suite with the flag and fails unless that suite exits 0 with at least one passing test, no failed test and no `skipping running files` notice. It reports the nested counts as the diagnostic `repository candidate gate suite: pass N fail 0`.
+- **Visual QA capture.** The Validator runs `QACapture` (`v3/internal/runner/qa.go`) on the candidate and on the live revision. `v3/scripts/qa-dashboard.cjs` starts with `#!/usr/bin/node`, which passes no flag, so the capture wrapper in [Visual QA](qa.md#capture-the-journey) ends with:
+
+  ```sh
+  exec /usr/bin/node --disable-sigusr1 /opt/mainworks/qa/qa-dashboard.cjs "$origin"
+  ```
+
+  A rejected flag is a capture error, never a visual QA pass. The capture starts Chromium through Playwright and no further Node process.
+- **Interactive QA driver and wrapper.** Start `qa-interactive.cjs` or `qa-interactive-wrapper.cjs` the same way, as the examples in [Interactive candidate validation](qa.md#interactive-candidate-validation) do:
+
+  ```sh
+  exec /usr/bin/node --disable-sigusr1 /opt/mainworks/qa/qa-interactive-wrapper.cjs --launcher /opt/mainworks/qa/start-preview --model /opt/mainworks/qa/explore --path /
+  ```
+
+  The wrapper starts its driver and guard with the flag even in a fresh environment. Any wrapper or driver error blocks approval.
+
+Keep the executable, PATH and arguments in the trusted adapter. Exclude candidate-supplied `NODE_OPTIONS`, preload modules and arguments. Never drop the flag when `node` refuses it. Apply it at every separate Node launch, including model and preview launchers that use Node.
+
+### Not covered by this change
+
+- `.cjs` suites started directly, such as `node v3/tests/qa-interactive.cjs` and `node v3/tests/metrics.cjs`, when invoked without the flag. They are developer entry points outside `run-suites.py`.
+- Operator-owned preview launchers and model executables. The wrapper cannot set runtime flags for those executables.
+- Node processes inside the trial containers that the candidate gate launches, and processes that the covered helpers start themselves.
+- Go tests that start a bare `node` for local fixtures include `v3/internal/runner/launch_test.go`, the model and preview fixture scripts in `v3/internal/runner/interactive_test.go`, `v3/cmd/mw/daily10_browser_test.go`, `v3/cmd/mw/installations_serve_test.go` and `v3/cmd/mw-gate/tail_test.go`. They run under `go test` as short-lived local fixtures.
+- `v3/scripts/dashboard-producer` starts no Node process. `v3/scripts/entry.py` and the review scripts are Python. The V2 TypeScript suites under the root `tests/` are outside V3, apart from `tests/v3-candidate-gate.test.ts` when V3 starts it as above.
+
+### Compatibility and proof
+
+`--disable-sigusr1` exists from Node 22.14.0 and 23.7.0. The repository requires Node 24 or later in `package.json`, and the control-plane and trial images build on `node:24` images. The `mw-go-test` image has no Node and runs no Node suite. On an older `node` the runner exits 75, the worker self-check refuses and the documented producer commands exit before their script loads, instead of running unprotected.
+
+`v3/tests/node-sigusr1.py` runs offline in a disposable directory. It signals a `node --disable-sigusr1` process and the test child of the configured `node --test` command and finds no inspector, checks that a control without the flag does start one, checks that every `process.execPath` launch in `v3/tests/*.mjs` and `v3/tests/*.test.ts`, the worker self-check and the documented gate, gate suite and QA producer commands in this guide, [the candidate gate](v3-candidate-gate.md), [the candidate worker guide](candidate-worker.md), [remote.md](remote.md) and [Visual QA](qa.md) pass the flag, runs the documented repository candidate gate suite command from `v3/` and checks that the nested repository suite really ran, with a nonzero pass count and no `skipping running files` notice (reported as a skip when `tsx` is not installed), runs a passing and a failing suite through a copy of `run-suites.py` with exit 0 and 1, checks exit 75 for a command without the flag, with an overridden or misplaced flag, an alternate interpreter, an inspector option or a `node` that rejects the flag, and checks that every process it started is gone. `v3/tests/mw-candidate-worker.py` pins the self-check argv and the producer preflight. This describes the repository entrypoints and the documented invocations. It does not show that any installed host or operator adapter has adopted the flag.
+
 ## Regression tests
 
 When a defect reaches review, validation or live, add a test before closing the work. The test must fail on the defective revision and pass on the repair. Put it at the lowest layer that can observe the defect, and keep a journey check when a person could see it. Name the defect in the test so a later failure explains itself. The evidence is the recorded Test Runner or Validator verdict on each revision in the ledger.

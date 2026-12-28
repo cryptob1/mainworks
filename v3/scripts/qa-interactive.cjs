@@ -3,8 +3,8 @@
 // --expect only checks the scenario's rendered state and never calls the model. See v3/docs/qa.md#preflight-the-rendered-state.
 // Isolated synthetic previews only. See v3/docs/qa.md for the model protocol and network isolation.
 const { chromium } = require('playwright')
-// The layout probe ships beside the driver and is loaded from the driver's own directory,
-// so both files must be installed together (see v3/docs/qa.md, "Install the scripts").
+// Install both helpers beside the driver from the same release.
+const { chromiumSandbox } = require('./chromium-sandbox.cjs')
 const { observeLayout } = require('./qa-layout.cjs')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
@@ -581,7 +581,7 @@ async function run(argv) {
   const tour = holds ? holds.widths.length + 2 : 0
   if (holds && tour + 2 > MAX_STEPS) throw new Stop(`Step limit of ${MAX_STEPS} is too small for a loading tour of ${tour} screenshots and interactive QA`)
   const deadline = Date.now() + RUN_MS
-  const browser = await chromium.launch({ chromiumSandbox: true })
+  const browser = await chromium.launch({ chromiumSandbox: chromiumSandbox() })
   let context = null, recording = null
   // Held requests are kept per kind, so script and API can be released separately. Each group holds from the
   // start of the loading tour until its own release.

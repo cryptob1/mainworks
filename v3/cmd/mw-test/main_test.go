@@ -60,7 +60,7 @@ exec /bin/sh -c "$3"
 echo "d 1 1 ${FIXTURE_FREE:-99999999}"
 `)
 	put("awk", `#!/bin/sh
-case "$2" in /proc/pressure/io) echo "${FIXTURE_PSI:-0}";; *) exec /usr/bin/awk "$@";; esac
+case "$2" in /proc/meminfo) echo "${FIXTURE_MEMORY:-99999999}";; /proc/pressure/io) echo "${FIXTURE_PSI:-0}";; *) exec /usr/bin/awk "$@";; esac
 `)
 	put("sudo", `#!/bin/sh
 test "$1 $2 $3 $4 $5 $6 $7" = "-n -u gy-compute -H docker -H unix:///run/user/1001/docker.sock" || exit 2
@@ -71,14 +71,33 @@ exec docker "$@"
 echo "$@" >> "$HOME/invocations"
 case "$1" in
 image) echo "${FIXTURE_IMAGE:-ready}";;
-rm) exit 0;;
+inspect)
+  [[ -z "$FIXTURE_LOST" ]] || exit 1
+  if [[ -n "$FIXTURE_OOM" ]]; then echo 'false true 137'; exit 0; fi
+  cat "$HOME/${!#}.state";;
+kill)
+  name=${!#}
+  kill -KILL -- "-$(cat "$HOME/$name.pid")" || exit 1;;
+rm)
+  name=${!#}
+  if [[ -f "$HOME/$name.pid" ]]; then kill -KILL -- "-$(cat "$HOME/$name.pid")" 2>/dev/null || :; fi
+  exit 0;;
 run)
 while [[ "$1" != -c ]]; do
+  if [[ "$1" == --name ]]; then name=$2; fi
   case "$1" in MW_REVISION=*|MW_REUSED_SUITES=*) export "$1";; esac
   shift
 done
 args=("${@//\/tmp\/src/$HOME\/work}")
-exec /bin/sh "${args[@]}";;
+echo 'true false 0' > "$HOME/$name.state"
+exec 3<&0
+setsid /bin/sh "${args[@]}" <&3 &
+child=$!
+echo "$child" > "$HOME/$name.pid"
+wait "$child"
+rc=$?
+echo "false false $rc" > "$HOME/$name.state"
+exit "$rc";;
 *) exit 2;;
 esac
 `)
@@ -106,7 +125,7 @@ printf '%s' "$MW_REVISION"`
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"--rm", "--network=none", "--read-only", "--cpus=2", "--memory=2g", "--tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777,size=1g", "--pull=never", "--cap-drop=ALL", "rm --force mw-test-"} {
+	for _, s := range []string{"inspect --format", "--network=none", "--read-only", "--cpus=2", "--memory=2g", "--tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777,size=1g", "--pull=never", "--cap-drop=ALL", "rm --force mw-test-"} {
 		if !bytes.Contains(b, []byte(s)) {
 			t.Fatalf("missing %q in %s", s, b)
 		}
@@ -120,7 +139,10 @@ func TestVerdicts(t *testing.T) {
 	}{
 		{"defect", "local", "exit 1", 1},
 		{"infrastructure", "worker-east", "exit 75", 75},
-		{"deadline", "local", "sleep 20", 75},
+		{"deadline", "local", "sleep 20", 78},
+		{"slow progress", "local", "echo starting; sleep .3; echo done", 0},
+		{"forged timeout", "local", "echo execution-timeout; exit 78", 75},
+		{"candidate kill status", "local", "exit 137", 75},
 		{"lost ssh", "lost,local", "exit 0", 75},
 		{"no capacity", "disk,io", "exit 0", 75},
 	} {

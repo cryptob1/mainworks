@@ -1,0 +1,222 @@
+#!/usr/bin/python3
+"""Reference scratch snapshot adapter for native Mainworks V3 Builders.
+
+A native Builder that copies its checkout into disposable scratch, for
+example with scripts/worker-scratch, leaves the Coordinator checkout clean,
+so a SIGKILL, timeout or reboot would lose every edit. With BuilderSnapshots
+enabled, the Builder receives MW_SNAPSHOT_DIR and MW_SNAPSHOT_BINDING. Run
+this adapter beside it:
+
+    python3 -I /opt/mainworks/v3/scripts/scratch-snapshot --parent $$ "$scratch" &
+
+Every round, 30 seconds by default and never longer than 60, it compares the
+scratch copy with the original base through a temporary Git index. It exports
+tracked changes, safe new files, executable bits and deletions to
+MW_SNAPSHOT_DIR/snapshot.json through a synced temporary file and an atomic
+rename, so an interrupted write keeps the previous complete snapshot. It never
+changes the scratch copy, its index or refs. It applies the Coordinator's
+privacy filters and 32 MiB limit, reports omissions as counts only and stops
+once the binding changes or disappears. The Coordinator filters again, checks
+every hash and the binding, and restores the snapshot once.
+
+Exit statuses: 0 finished, 3 the assignment binding changed or vanished,
+64 not enabled, 75 the scratch copy or export could not be read or written.
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+LIMIT = 32 << 20
+MAX_INTERVAL = 60.0
+FIELDS = {"project", "work", "brief", "base", "previous", "epoch"}
+# Keep these identical to privateName and privateData in internal/runner/recovery.go.
+PRIVATE_NAME = re.compile(r"(?i)(^|/)(\.git|\.gitconfig|\.env[^/]*|\.ssh|\.aws|\.config|\.docker|\.gnupg|\.kube|\.codex|\.claude|\.npmrc|\.netrc|\.pypirc|\.git-credentials|id_[^/]*|[^/]*(secret|credential|password|token)[^/]*|[^/]*\.(pem|key|p12|pfx))(/|$)")
+PRIVATE_DATA = re.compile(rb"(?i)(-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-|AKIA)[a-z0-9_-]{16,}|(?:api[_-]?key|password|secret|token)\s*[:=]\s*['\"]?[^\s'\"]{8,})")
+
+
+class Stale(Exception):
+    """The Coordinator moved the binding to another assignment."""
+
+
+def say(message):
+    print(f"scratch-snapshot: {message}", file=sys.stderr, flush=True)
+
+
+def read_binding(path):
+    """The current assignment binding, or None once it is gone or invalid."""
+    try:
+        with open(path, "rb") as handle:
+            data = json.loads(handle.read(65536))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or set(data) != FIELDS:
+        return None
+    return data
+
+
+def git(scratch, index, git_dir, *args):
+    """Read the scratch copy through a private index, never its own."""
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.path.dirname(index),
+           "GIT_INDEX_FILE": index, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    env.update(GIT_DIR=git_dir, GIT_WORK_TREE=scratch)
+    command = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", scratch, *args]
+    return subprocess.run(command, env=env, check=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL).stdout
+
+
+def open_regular(root, name):
+    # A candidate may replace a parent directory with a symlink mid-scan.
+    # Never follow it or block on a FIFO swapped in for a regular file.
+    parts = name.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        raise OSError("unsafe path")
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    parent = os.open(root, flags | os.O_DIRECTORY)
+    try:
+        for component in parts[:-1]:
+            child = os.open(component, flags | os.O_DIRECTORY, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        return os.open(parts[-1], flags | os.O_NONBLOCK, dir_fd=parent)
+    finally:
+        os.close(parent)
+
+
+def collect(scratch, base, limit, git_dir):
+    """Changed, new and deleted files in scratch against base, and the omitted count."""
+    with tempfile.TemporaryDirectory(prefix="mw-snapshot-") as tmp:
+        index = os.path.join(tmp, "index")
+        git(scratch, index, git_dir, "read-tree", base)
+        names = git(scratch, index, git_dir, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+    files, omitted, room, seen = [], 0, limit, set()
+    for raw in names.split(b"\0"):
+        if not raw or raw in seen:
+            continue
+        seen.add(raw)
+        try:
+            name = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            omitted += 1
+            continue
+        if PRIVATE_NAME.search(name):
+            omitted += 1
+            continue
+        try:
+            fd = open_regular(scratch, name)
+        except FileNotFoundError:
+            files.append({"name": name, "deleted": True})
+            continue
+        except OSError:
+            omitted += 1
+            continue
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > room:
+                omitted += 1
+                continue
+            data = handle.read(room + 1)
+        if len(data) > room or PRIVATE_DATA.search(data):
+            omitted += 1
+            continue
+        room -= len(data)
+        files.append({"name": name, "executable": bool(info.st_mode & 0o100),
+                      "data": base64.b64encode(data).decode("ascii"),
+                      "sha256": hashlib.sha256(data).hexdigest()})
+    return files, omitted
+
+
+def publish(export, binding_path, binding, document):
+    """Replace snapshot.json atomically, only while the binding still holds."""
+    fd, temporary = tempfile.mkstemp(prefix=".snapshot-", suffix=".tmp", dir=export)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(document)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if read_binding(binding_path) != binding:
+            raise Stale()
+        os.replace(temporary, os.path.join(export, "snapshot.json"))
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    directory = os.open(export, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Export a native Builder's scratch edits for Mainworks recovery.")
+    parser.add_argument("scratch", help="the disposable copy the Builder edits")
+    parser.add_argument("--git-dir", help="trusted base repository for copies without Git metadata")
+    parser.add_argument("--interval", type=float, default=30.0, help="seconds between rounds, at most 60")
+    parser.add_argument("--once", action="store_true", help="export one snapshot and exit")
+    parser.add_argument("--parent", type=int, help="stop after this process exits")
+    parser.add_argument("--limit", type=int, default=LIMIT, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    export, binding_path = os.environ.get("MW_SNAPSHOT_DIR"), os.environ.get("MW_SNAPSHOT_BINDING")
+    if not export or not binding_path:
+        say("not enabled: the project needs BuilderSnapshots")
+        return 64
+    binding = read_binding(binding_path)
+    if binding is None:
+        say("no assignment binding, nothing to export")
+        return 3
+    interval = min(max(args.interval, 1.0), MAX_INTERVAL)
+    limit = min(max(args.limit, 0), LIMIT)
+    scratch = os.path.abspath(args.scratch)
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
+    last = None
+    while True:
+        if read_binding(binding_path) != binding:
+            say("the assignment ended or moved, stopping")
+            return 3
+        try:
+            files, omitted = collect(scratch, str(binding["base"]), limit,
+                                     os.path.abspath(args.git_dir) if args.git_dir else os.path.join(scratch, ".git"))
+        except (OSError, subprocess.CalledProcessError):
+            say("cannot read the scratch copy")
+            if args.once:
+                return 75
+        else:
+            document = json.dumps({"version": 1, "binding": binding, "complete": True,
+                                   "files": files, "omitted": omitted}, sort_keys=True).encode()
+            digest = hashlib.sha256(document).digest()
+            if digest != last:
+                try:
+                    publish(export, binding_path, binding, document)
+                except Stale:
+                    say("the assignment moved before the write finished, stopping")
+                    return 3
+                except OSError:
+                    say("cannot write the snapshot")
+                    if args.once:
+                        return 75
+                else:
+                    last = digest
+                    say(f"saved {len(files)} files, omitted {omitted}")
+        if args.once or stopping:
+            return 0
+        if args.parent and not os.path.exists(f"/proc/{args.parent}"):
+            return 0
+        deadline = time.monotonic() + interval
+        while not stopping and time.monotonic() < deadline:
+            time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

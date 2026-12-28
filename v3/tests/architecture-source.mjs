@@ -91,7 +91,8 @@ test('export-cases.mjs generates the map only when the extractor is present',()=
  const script=fileURLToPath(new URL('../scripts/export-cases.mjs',import.meta.url))
  const env={...process.env,MW_PROJECT:join(p.root,'project.json'),MW_ARCHITECTURE_MAP:p.out}
  // No DATABASE_URL: the export itself fails, but the map was refreshed first.
- const run=cwd=>spawnSync(process.execPath,[script,'owner/repo','2026-12-13T22:00:00Z'],{cwd,encoding:'utf8',env})
+ // --disable-sigusr1 first: process.execPath alone forwards no flag to the helper.
+ const run=cwd=>spawnSync(process.execPath,['--disable-sigusr1',script,'owner/repo','2026-12-13T22:00:00Z'],{cwd,encoding:'utf8',env})
  const withExtractor=run(checkout)
  assert.equal(withExtractor.stdout,'')
  assert.match(withExtractor.stderr,/"status":"updated"/)

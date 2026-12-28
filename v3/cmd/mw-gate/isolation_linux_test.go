@@ -58,6 +58,10 @@ assert not Path('/home').exists() and not Path('/run').exists()
 assert not Path('/etc').exists()
 assert not os.access('probe.py',os.W_OK)
 assert not os.access('/',os.W_OK)
+marker = Path('/mw-chromium-outer-sandbox')
+assert marker.is_char_device() and marker.lstat().st_rdev == os.makedev(1, 3)
+mounts = [line.split() for line in Path('/proc/self/mountinfo').read_text().splitlines()]
+assert all(any(m[4] == path and 'ro' in m[5].split(',') for m in mounts) for path in ('/', str(marker)))
 (Path.home()/'scratch').write_text('private temporary output')
 assert [name for _,name in socket.if_nameindex()] == ['lo']
 try:

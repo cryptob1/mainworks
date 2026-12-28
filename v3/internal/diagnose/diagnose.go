@@ -166,11 +166,24 @@ func Parse(actor, detail string) Failure {
 	if m := missingStep.FindStringSubmatch(detail); m != nil {
 		f.Missing = safe(m[1])
 	}
+	// A verified OOM is infrastructure whatever the captured output shows:
+	// even a proven assertion beside it cannot turn a kernel kill of the
+	// contained job into a verdict. The anchor is the trusted Coordinator's
+	// own typed line in the protected position, never captured text. The
+	// kernel's oom_kill counter also counts host-wide kills, so the
+	// classification is infrastructure either way.
+	if verifiedOOMAnchored(detail) {
+		f.Infrastructure = "the contained job's cgroup recorded a kernel out-of-memory kill"
+		f.InfraCode = "oom"
+	}
 	blocked := qaBlocked.FindStringSubmatch(detail)
 	if blocked != nil && f.Missing == "" {
 		f.QAReason = safe(blocked[1])
 	}
 	f.Kind = classify(f.Role, evidence, f.Infrastructure != "", blocked != nil)
+	if verifiedOOMAnchored(detail) {
+		f.Kind = Infrastructure
+	}
 	return f
 }
 
@@ -520,6 +533,30 @@ func head(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// VerifiedOOMLine is the fixed typed detail line the trusted Coordinator
+// prepends for a verified OOM: the contained job's own memory.events
+// counter recorded a kernel out-of-memory kill. It is anchored to the one
+// protected position — the second line, right after the identity header
+// the runner composes after every run — where captured candidate text can
+// never appear, because the runner quotes every captured claim that starts
+// the sentence before the detail is recorded. The identical sentence
+// anywhere else in captured output classifies nothing.
+const VerifiedOOMLine = "Verified memory limit: the job cgroup's memory.events counter recorded a kernel out-of-memory kill. No verdict; the work recovers through the bounded infrastructure retry."
+
+// VerifiedOOMAnchored reports whether the typed line sits in its protected
+// position: the second line of the detail, right under the identity header
+// the trusted runner composes. Only the Coordinator can put it there.
+func VerifiedOOMAnchored(detail string) bool { return verifiedOOMAnchored(detail) }
+
+// verifiedOOMAnchored reports the typed line in its protected position.
+func verifiedOOMAnchored(detail string) bool {
+	lines := strings.SplitN(detail, "\n", 3)
+	if len(lines) < 2 {
+		return false
+	}
+	return strings.TrimSuffix(lines[1], "\r") == VerifiedOOMLine
 }
 
 // clean makes one bounded line of private text for the Builder summary.

@@ -17,7 +17,7 @@ import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, takeHostLaneSlot, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
 import { HostBusyError, HostDroppedError, HostGoneError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, readyHost, computeLaneHosts, trialShardHosts, type HostReading, type PlacedHost } from './remote-shards.js';
-import { TrialRepositoryImageError } from './repository-trial-image.js';
+import { TrialRepositoryImageError, type CandidateTrialImage } from './repository-trial-image.js';
 import { startCheckServices } from '../compose-preview.js';
 import { containerWaitSteps, gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
 import { maskSecrets } from '../redaction.js';
@@ -63,6 +63,7 @@ export interface TrialRunMetrics {
 }
 export interface RunTrialInput {
   ensureTrialImage?: () => Promise<void>;
+  candidateImage?: CandidateTrialImage;
   root: string;
   base: string;
   mergeSha: string;

@@ -35,13 +35,12 @@ let hosts: ShardHostsFixture, repo: { root: string; sha: string }, port: number;
 before(async () => {
   hosts = await shardHosts('gy-3952-hosts', ['current', 'modern', 'oldest', 'shared'],
     Object.fromEntries([trialImage, ...tips, ...v1Tips, otherFamily, ...sharedTags.x, ...sharedTags.y].map(name => [name, id(name)])));
-  // The live machines' helpers: their verbs line, and (at worst) every older image of the family gone on each upload.
+  // Advertise the two legacy helper protocols. Model their eviction behavior in the disposable Docker state below.
   for (const name of ['modern', 'oldest'] as const) {
     const script = fixtureShim(hostShimScript, hosts.root)
       .replace(/^ {4}echo "shim [0-9a-f]{64}"$/m, `    echo "shim ${(name === 'modern' ? 'a' : 'b').repeat(64)}"`)
       .replace(/^ {4}echo "verbs .*"$/m, `    echo "verbs ${liveVerbs[name]}"`)
-      .replace("<= set(request) <= {'files', 'argv', 'cpus', 'deadline', 'nonce'}", '== set(request)')
-      .replace('< 3600:', '< 0:');
+      .replace("<= set(request) <= {'files', 'argv', 'cpus', 'deadline', 'nonce'}", '== set(request)');
     await writeFile(join(hosts.root, `shim-${name}`), script); await chmod(join(hosts.root, `shim-${name}`), 0o755);
   }
   const ssh = await readFile(join(hosts.bin, 'ssh'), 'utf8');
@@ -66,7 +65,17 @@ const check = async (host: string, image: string, verbs: readonly string[]) => {
 
 test(`${proof} — after three base tips are uploaded, a check on the first tag runs on every live helper version, re-sent where it was dropped`, { timeout: 120_000 }, async () => {
   for (const [host, verbs, images] of [['current', hostShimVerbs, tips], ['modern', liveVerbs.modern.split(' '), tips], ['oldest', liveVerbs.oldest.split(' '), v1Tips]] as const) {
-    for (const image of images) await upload(host, image);
+    for (const [index, image] of images.entries()) {
+      await upload(host, image);
+      assert.ok(held(host).includes(image), `${host} loaded ${image}`);
+      // Older helpers can evict the preceding tag on each upload, even across distinct v1 locks.
+      // Use only this fixture host's stand-in so the real shim's retention rules stay intact.
+      if (host !== 'current' && index > 0) {
+        await run(join(hosts.root, 'hosts', host, 'bin', 'docker'), ['image', 'rm', images[index - 1]!], { timeoutMs: 30_000 });
+      }
+    }
+    assert.equal(dockerCount(hosts.state(host), 'load'), 3, `${host} loaded all three uploads before the check`);
+    assert.equal(held(host).includes(images[0]!), host === 'current', `${host} first tag retention before the check`);
     const end = await check(host, images[0], verbs);
     assert.equal(end.status, 0, `${host}: ${end.out}`);
     assert.doesNotMatch(end.out, /Unable to find image/, host);

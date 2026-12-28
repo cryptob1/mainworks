@@ -33,6 +33,22 @@ Limits: imports from outside the named directory, and installed modules not desc
 
 To deploy, rebuild from `v3/` with `go build -o bin/mw-gate ./cmd/mw-gate`, run `go test ./cmd/mw-gate -run 'TestSelectorTrust|TestSelectorOutputRefused|TestRequiredCoverage|TestNoFalsePass|TestGateNeedsNestedHost'`, and once current work finishes replace the binary at the operator-controlled path the `TestRunner` command names, directly or through `scripts/mw-gate-isolated` or `scripts/mw-gate-nested`. The configured command is unchanged, so the ledger identity is too. Rollback is restoring the previous binary.
 
+## Compare failed files with the recorded base
+
+Set `MW_CANDIDATE_BASELINE=1` on the V3 worker to enable comparison in the isolated and nested `mw-gate` Test Runner wrappers. Leave it unset to disable it. The check still fails with exit 1. No result grants coverage, changes review or affects a gate. Plain checks and scenario proofs receive no comparison.
+
+A failed selection check adds one local disposable Git checkout of `MW_BASE` inside the same sandbox. It uses the same installed `node_modules`, the same environment with `MW_REVISION` set to the base, and the same trusted command. Only selected files with comparable failures and a counterpart on the base run, together in one batch. The extra work costs up to 15 minutes within the enclosing job limit. An output stream over 8 MiB is too large to compare. The usual private diagnostic excerpts remain bounded independently.
+
+The private Builder and Lead feedback includes a count and a label per identified failing file.
+
+- **Pre-existing** means the base failed with the same diagnostic. Track the repair on main.
+- **New** means this file explicitly passed at the base. Investigate the candidate.
+- **Unknown** means the evidence was missing, changed, skipped, ambiguous or timed out. Investigate the failure before assigning a cause. A successful command without a per-file pass gives no answer.
+
+The bounded Node runner supplies a failure block with a test location and error. The comparison removes test durations and checkout prefixes in stack frames and compares a digest of the remaining block. A simple line-based runner can report `not ok FILE REASON` and `ok FILE`. Generic failure markers alone do not identify the same failure. The comparison reports file outcomes, not individual assertions. Raw base logs stay inside the gate.
+
+With a pinned `MW_RUNNER_IDENTITY`, a gate process remembers its last complete base result for the same checkout, base, check, command, environment and failed files. Change the pin whenever the runner or installed dependencies change. The one-shot wrappers share no cache between jobs. A separate job repeats the comparison so candidate code never receives a writable shared cache.
+
 ## Required suites for a journey
 
 A test planner can select only the suite a patch edits. It can then leave out sibling suites that the same user journey needs. The operator closes that gap with `TestFlows` in the project file. Each flow names the suite IDs its journey requires. `Paths` lists optional repository file or directory prefixes. A flow without `Paths` applies to every candidate.
@@ -104,7 +120,7 @@ A journey link cannot catch a test nobody linked. On Mainworks #6053 a Builder a
 
 #### Repository runner example
 
-`v3/tests/run-suites.py` is a documented runner example wired to the shared verification above. `v3/tests/suites.json` beside it declares the repository's test frameworks: the Python suites (every `.py` file directly under `v3/tests/`, excluding only the runner script itself) and a second framework example, Node (`node --test --test-reporter=tap` over every `.mjs` file directly under `v3/tests/`). Each suite runs in its own disposable temporary fixture directory with `MW_SUITE_FILE`, `MW_SUITE_ROOT` and `MW_SUITE_TMP` set, prints one `ok <n>` line per executed case, and never receives a shell string: commands are direct argv lists with `{path}` replaced by the suite file. Set the project's `TestRunner` to a wrapper that forwards the variables to it, for example `python3 v3/tests/run-suites.py`. Without the variables it runs every file the frameworks claim and prints a plain summary, so `python3 v3/tests/run-suites.py` works locally too.
+`v3/tests/run-suites.py` is a documented runner example wired to the shared verification above. `v3/tests/suites.json` beside it declares the repository's test frameworks: the Python suites (every `.py` file directly under `v3/tests/`, excluding only the runner script itself) and a second framework example, Node (`node --disable-sigusr1 --test --test-reporter=tap` over every `.mjs` file directly under `v3/tests/`; a Node command without `--disable-sigusr1` stops the run with exit 75, see [Node SIGUSR1 inspector activation](testing.md#node-sigusr1-inspector-activation)). Each suite runs in its own disposable temporary fixture directory with `MW_SUITE_FILE`, `MW_SUITE_ROOT` and `MW_SUITE_TMP` set, prints one `ok <n>` line per executed case, and never receives a shell string: commands are direct argv lists with `{path}` replaced by the suite file. Set the project's `TestRunner` to a wrapper that forwards the variables to it, for example `python3 v3/tests/run-suites.py`. Without the variables it runs every file the frameworks claim and prints a plain summary, so `python3 v3/tests/run-suites.py` works locally too.
 
 Each framework has a static `pattern`, its suite selector, and a broader `discover` pattern (default: the pattern). The runner reconciles the two instead of treating a file absent from the static selection as "not a test": a file that `discover` claims but `pattern` omits is still executed in its own disposable fixture and reported as `MISSED <framework>:<path>` with its repair owner, the owner of `suites.json` and the Test Runner configuration. A missed file that passes ends the run with exit 75, a runner configuration gap that never sends the item back to a Builder; a missed file that fails is an actual failed test with exit 1. `exclude` names deliberate non-suite files. A requested per-file ID whose framework neither selects nor discovers it is still surfaced as `MISSED <framework>:<path>` with its repair owner and exit 75, never a pass.
 

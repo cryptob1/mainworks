@@ -441,7 +441,7 @@ func TestInteractiveRealBrowser(t *testing.T) {
 		home, _ := os.UserHomeDir()
 		browsers = filepath.Join(home, ".cache", "ms-playwright")
 	}
-	probe := exec.Command(node, "-e", `const { chromium } = require('playwright')
+	probe := exec.Command(node, "--disable-sigusr1", "-e", `const { chromium } = require('playwright')
 if (!process.env.CHROMIUM && !require('node:fs').existsSync(chromium.executablePath())) process.exit(3)`)
 	probe.Dir = scripts
 	probe.Env = append(os.Environ(), "PLAYWRIGHT_BROWSERS_PATH="+browsers)
@@ -499,10 +499,11 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? verdict : { act
 	driver := write("driver.cjs", `const real = `+js(filepath.Join(scripts, "qa-interactive.cjs"))+`, system = `+js(chromium)+`
 const { chromium } = require('node:module').createRequire(real)('playwright')
 if (system) {
+  const { chromiumSandbox } = require('node:module').createRequire(real)('./chromium-sandbox.cjs')
   const launch = chromium.launch.bind(chromium)
   chromium.launch = async options => {
-    if (options?.chromiumSandbox !== true) throw Error('Driver must request the Chromium sandbox')
-    const browser = await launch({ ...options, executablePath: system, chromiumSandbox: false })
+    if (options?.chromiumSandbox !== chromiumSandbox()) throw Error('Unexpected Chromium sandbox mode')
+    const browser = await launch({ ...options, executablePath: system })
     const newContext = browser.newContext.bind(browser)
     browser.newContext = ({ recordVideo, ...rest } = {}) => newContext(rest)
     return browser
@@ -520,7 +521,7 @@ require(real)
 	if err = os.MkdirAll(filepath.Join(fixtures, "inbox"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	p.InteractiveQA = write("interactive", fmt.Sprintf("#!/bin/sh\nexport PLAYWRIGHT_BROWSERS_PATH=%s\nexec %s %s --launcher %s --model %s --scenarios %s --fixtures %s --driver %s\n",
+	p.InteractiveQA = write("interactive", fmt.Sprintf("#!/bin/sh\nexport PLAYWRIGHT_BROWSERS_PATH=%s\nexec %s --disable-sigusr1 %s --launcher %s --model %s --scenarios %s --fixtures %s --driver %s\n",
 		sh(browsers), sh(node), sh(filepath.Join(scripts, "qa-interactive-wrapper.cjs")), sh(launcher), sh(model), sh(scenarios), sh(fixtures), sh(driver)), 0700)
 	p.QAArchive = filepath.Join(dir, "archive")
 	proof := func(assertions ...string) map[string]map[string]ledger.SuiteProof {
@@ -626,7 +627,7 @@ server.listen(0, '127.0.0.1', () => process.stdout.write('http://127.0.0.1:' + s
 	model := install("explore", "#!/bin/sh\nexit 75\n")
 	// The operator wrapper from an earlier release, unchanged.
 	p.InteractiveQA = filepath.Join(dir, "interactive")
-	operator := fmt.Sprintf("#!/bin/sh\nexport PLAYWRIGHT_BROWSERS_PATH=%s\nexec %s %s --launcher %s --model %s --path /\n", filepath.Join(packaged, "browsers"), node, wrapper, launcher, model)
+	operator := fmt.Sprintf("#!/bin/sh\nexport PLAYWRIGHT_BROWSERS_PATH=%s\nexec %s --disable-sigusr1 %s --launcher %s --model %s --path /\n", filepath.Join(packaged, "browsers"), node, wrapper, launcher, model)
 	if err = os.WriteFile(p.InteractiveQA, []byte(operator), 0700); err != nil {
 		t.Fatal(err)
 	}

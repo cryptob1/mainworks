@@ -44,8 +44,10 @@ case "$MW_ENVIRONMENT" in
   live) origin=http://127.0.0.1:18081 ;;
   *) exit 75 ;;
 esac
-exec /opt/mainworks/qa/qa-dashboard.cjs "$origin"
+exec /usr/bin/node --disable-sigusr1 /opt/mainworks/qa/qa-dashboard.cjs "$origin"
 ```
+
+`--disable-sigusr1` keeps SIGUSR1 from starting the capture's Node inspector. The script's own `#!/usr/bin/node` line passes no flag, so start it through `node` as shown. A `node` that rejects the flag exits before the capture runs, which the Validator reports as a capture error, never as a QA pass. See [Node SIGUSR1 inspector activation](testing.md#node-sigusr1-inspector-activation), which also covers the interactive QA commands below.
 
 The script checks `/api/version` against `MW_REVISION` before and after the journey. It writes the confirmed revision to `MW_OBSERVED_REVISION` once recording finishes. A custom capture must write one to eight numbered screenshots to `MW_QA_DIR` starting at `1.png` with no gaps, each up to 8 MiB. A single `run.webm` video up to 128 MiB is optional. The QA agent receives the screenshots and brief. The recording stays in the private archive for human playback.
 
@@ -66,13 +68,15 @@ A **pass** explains what looked correct. A **fail** identifies the image and the
 
 ## Explore interactively
 
+Install `chromium-sandbox.cjs` beside `qa-interactive.cjs` on every install and upgrade. Chromium uses its native sandbox by default. The [isolated job policy](../demo/reference/README.md#chromium-launch-policy) covers the restricted offline test harness. Its system-browser fixtures check and preserve the selected mode. `CHROMIUM` selects an executable and grants no exemption.
+
 [qa-interactive.cjs](../scripts/qa-interactive.cjs) lets a model drive the browser. Use it only with an isolated candidate preview that holds synthetic records. Mainworks supplies the driver and its layout probe, `qa-layout.cjs` beside it, which the driver loads from its own directory. Install both beside `qa-dashboard.cjs`. Run it from a trusted wrapper that fixes the preview URL and the model executable.
 
 ```sh
 #!/bin/sh
 export PLAYWRIGHT_BROWSERS_PATH=/opt/mainworks/qa/browsers
 [ "$MW_ENVIRONMENT" = candidate ] || exit 75
-exec /opt/mainworks/qa/qa-interactive.cjs http://127.0.0.1:18080/help /opt/mainworks/qa/explore
+exec /usr/bin/node --disable-sigusr1 /opt/mainworks/qa/qa-interactive.cjs http://127.0.0.1:18080/help /opt/mainworks/qa/explore
 ```
 
 The driver checks `/api/version` against `MW_REVISION` before and after the run. It opens sandboxed Chromium at 1280 by 800 pixels. Before each step it saves a viewport screenshot to `MW_QA_DIR`, from `1.png` up to the step limit. Set `MW_QA_VIDEO=1` to keep `run.webm`. When the run finishes, the driver writes `MW_OBSERVED_REVISION` and prints `{"verdict": ..., "reason": ...}` on stdout.
@@ -125,7 +129,7 @@ expect(Math.max(0, ...overflow)).toBeLessThanOrEqual(0)
 
 Keep the document-width rule from the UX standard; it catches page-level sideways scroll. The element check above catches what it misses, and `v3/tests/qa-layout.cjs` proves the difference on offline Chromium fixtures at 390 and 1280 px: a long unbroken label in a nested table and an `overflow: hidden` box report as `clipped` with a zero document width, an intentional scroller reports as `scrollable`, and correctly wrapped content reports nothing. The offline browser harness runs this check after `v3/tests/qa-interactive.cjs`.
 
-To check the driver, run `node v3/tests/qa-interactive.cjs`. It uses local fixtures and fake models, and it records a video. On a disposable profile form a scripted model completes a journey of 14 steps at 1280 pixels and 15 at 390 pixels: an invalid email is rejected, a valid entry saves, the values survive a reload, a cleared name is caught and the entry recovers, and a native select is set without opening it. The form also holds a password field and a `billing CC-Number` card field that must never be offered. An unrelated details page checks a single click plus history and restart. A second fixture replaces a listed Search field with a `billing cc-number` input, disqualifies another in place, redirects focus on focus, focusin or a timer, and swaps a listed button for an impostor on pointerenter, while the model thinks: the write and the click stop at 1280 and 390 pixels and nothing reaches the excluded field or the impostor. Key presses on a password, a card field, a one-time-code field and an obscured unlisted button are refused. Against a draft page with a sticky header, the fake model places the partially hidden note field with a precise scroll, taps 85px below its top on the visible area, verifies focus, label and first-line clearance, walks focus away with Shift+Tab and back with Tab, checks the draft is retained and that there is no overflow at both the 390x844 and 390x460 heights, and screenshots every step. A second model that taps the hidden 10px strip behind the header is refused as a blocked verdict with the screenshots retained. The test also covers the eight-step default, an action on the wrong control, a premature pass, a malformed reply, a reload-only run, a model timeout and a wrong revision. Against a synthetic export page it checks the download start: only the export click's own entry says `download: "started"`, an inert click and a stray download on a real scroll — whose stray really fired, proven by a status message the fake model checks — stay silent, a load-timer download that fires while the driver waits for the model, and a late download that fires after every click window has closed (each inert click schedules one 400 ms after its own window closes by construction, so the run proves it really fired) are never attributed to any click, nothing is saved into the QA directory, and missing or stale mapped proof blocks the pass. The offline browser harness runs this check after `v3/tests/metrics.cjs` with `CHROMIUM` set. That harness cannot nest user namespaces, so Chromium's own sandbox cannot start there. In that case the test confirms that the driver requests the sandbox. It then launches that browser without the sandbox and skips the video.
+To check the driver, run `node v3/tests/qa-interactive.cjs`. It uses local fixtures and fake models, and it records a video. On a disposable profile form a scripted model completes a journey of 14 steps at 1280 pixels and 15 at 390 pixels: an invalid email is rejected, a valid entry saves, the values survive a reload, a cleared name is caught and the entry recovers, and a native select is set without opening it. The form also holds a password field and a `billing CC-Number` card field that must never be offered. An unrelated details page checks a single click plus history and restart. A second fixture replaces a listed Search field with a `billing cc-number` input, disqualifies another in place, redirects focus on focus, focusin or a timer, and swaps a listed button for an impostor on pointerenter, while the model thinks: the write and the click stop at 1280 and 390 pixels and nothing reaches the excluded field or the impostor. Key presses on a password, a card field, a one-time-code field and an obscured unlisted button are refused. Against a draft page with a sticky header, the fake model places the partially hidden note field with a precise scroll, taps 85px below its top on the visible area, verifies focus, label and first-line clearance, walks focus away with Shift+Tab and back with Tab, checks the draft is retained and that there is no overflow at both the 390x844 and 390x460 heights, and screenshots every step. A second model that taps the hidden 10px strip behind the header is refused as a blocked verdict with the screenshots retained. The test also covers the eight-step default, an action on the wrong control, a premature pass, a malformed reply, a reload-only run, a model timeout and a wrong revision. Against a synthetic export page it checks the download start: only the export click's own entry says `download: "started"`, an inert click and a stray download on a real scroll — whose stray really fired, proven by a status message the fake model checks — stay silent, a load-timer download that fires while the driver waits for the model, and a late download that fires after every click window has closed (each inert click schedules one 400 ms after its own window closes by construction, so the run proves it really fired) are never attributed to any click, nothing is saved into the QA directory, and missing or stale mapped proof blocks the pass. The offline browser harness runs this check after `v3/tests/metrics.cjs` with `CHROMIUM` set. The fixture checks the driver's selected sandbox mode, substitutes the system executable and skips video.
 
 To check the reusable wrapper, run `node v3/tests/qa-interactive-wrapper.cjs`. The offline browser harness runs it after the driver test. See [Use the reusable wrapper](#use-the-reusable-wrapper).
 
@@ -191,7 +195,7 @@ The wrapper starts the operator's preview launcher, runs the existing [qa-intera
 
 Follow these steps on a new V3 installation. After an upgrade, repeat the first step and the test at the end.
 
-**Install the scripts.** Copy `qa-interactive.cjs`, `qa-layout.cjs` and `qa-interactive-wrapper.cjs` from the same release into `/opt/mainworks/qa`, beside `qa-dashboard.cjs` and Playwright, and make them executable. The driver loads `qa-layout.cjs` from its own directory, so interactive QA fails to start without it. Install Playwright's Chromium and FFmpeg into `/opt/mainworks/qa/browsers`. Replace all three scripts together when you upgrade.
+**Install the scripts.** Copy `qa-interactive.cjs`, `qa-layout.cjs` and `qa-interactive-wrapper.cjs` from the same release into `/opt/mainworks/qa`, beside `qa-dashboard.cjs` and Playwright, and make the entry points executable. Copy `chromium-sandbox.cjs` from that release into the same directory. The driver loads both helpers from its own directory. Install Playwright's Chromium and FFmpeg into `/opt/mainworks/qa/browsers`. Replace all four files together when you upgrade.
 
 **Provide a trusted test environment.** Write a preview launcher outside the candidate repository, for example `/opt/mainworks/qa/start-preview`. It receives only `PATH`, a private `HOME`, `MW_SCENARIO_TREE` and `MW_REVISION`. It must:
 
@@ -209,7 +213,7 @@ The wrapper accepts only `http` or `https` origins on `localhost`, `127.0.0.0/8`
 ```sh
 #!/bin/sh
 export PLAYWRIGHT_BROWSERS_PATH=/opt/mainworks/qa/browsers
-exec /opt/mainworks/qa/qa-interactive-wrapper.cjs --launcher /opt/mainworks/qa/start-preview \
+exec /usr/bin/node --disable-sigusr1 /opt/mainworks/qa/qa-interactive-wrapper.cjs --launcher /opt/mainworks/qa/start-preview \
   --model /opt/mainworks/qa/explore --path /
 ```
 
@@ -265,11 +269,11 @@ The launcher additionally receives `MW_QA_SCENARIO`, `MW_QA_FIXTURE` and `MW_QA_
 ```sh
 #!/bin/sh
 export PLAYWRIGHT_BROWSERS_PATH=/opt/mainworks/qa/browsers
-exec /opt/mainworks/qa/qa-interactive-wrapper.cjs --launcher /opt/mainworks/qa/start-preview \
+exec /usr/bin/node --disable-sigusr1 /opt/mainworks/qa/qa-interactive-wrapper.cjs --launcher /opt/mainworks/qa/start-preview \
   --model /opt/mainworks/qa/explore --scenarios /opt/mainworks/qa/scenarios.json --fixtures /opt/mainworks/qa/fixtures
 ```
 
-**Upgrade.** Install the new `qa-interactive.cjs`, `qa-layout.cjs` and `qa-interactive-wrapper.cjs` together. A wrapper that uses `--path` keeps its behaviour, and no project policy changes. The wrapper contract is unchanged except that the engine's limits `MW_QA_MAX_STEPS` and `MW_QA_RUN_MS` are now forwarded, so per-step observations and the `restart` action live entirely inside the driver. A custom wrapper or model adapter only needs the updated brief and reply protocol above; older models that never send `restart` keep working. To adopt scenarios, first update the launcher to honour `MW_QA_FIXTURE_DIR` and exit code 78, install the file and fixtures, change the wrapper script after current work finishes and run `node v3/tests/qa-interactive-wrapper.cjs`. Compare your scenario file with the release's example after each upgrade.
+**Upgrade.** Install the new `qa-interactive.cjs`, `qa-layout.cjs` and `qa-interactive-wrapper.cjs` together. Install `chromium-sandbox.cjs` beside them from the same release. A wrapper that uses `--path` keeps its behaviour, and no project policy changes. The wrapper contract is unchanged except that the engine's limits `MW_QA_MAX_STEPS` and `MW_QA_RUN_MS` are now forwarded, so per-step observations and the `restart` action live entirely inside the driver. A custom wrapper or model adapter only needs the updated brief and reply protocol above; older models that never send `restart` keep working. To adopt scenarios, first update the launcher to honour `MW_QA_FIXTURE_DIR` and exit code 78, install the file and fixtures, change the wrapper script after current work finishes and run `node v3/tests/qa-interactive-wrapper.cjs`. Compare your scenario file with the release's example after each upgrade.
 
 **Test.** `node v3/tests/qa-interactive-wrapper.cjs` also checks the Mainworks example's selection and synthetic content, a work link, a feature match, a mixed change, a missing fixture, an unknown fixture, an item without a scenario, an invalid file, a launcher refusal and that no preview or driver starts for missing setup.
 

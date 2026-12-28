@@ -275,6 +275,12 @@ func (w *Work) record(outcome string) {
 		w.RetryAt = &next
 		return
 	}
+	if outcome == "execution-timeout" {
+		// Close the automatic retry budget immediately. A manual claim or
+		// Lead decision can authorize another run after inspection.
+		w.Retries = 3
+		return
+	}
 	if outcome == "retry" {
 		w.Retries++
 		next := w.Updated.Add(time.Duration(w.Retries) * time.Minute)
@@ -417,12 +423,18 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 	var testing, testingLane int64
 	verifyBase := map[string]int64{}
 	inFlightBase := map[string]bool{}
+	var unstable, unstableLane int64
+	var unstableStage string
 	for _, w := range st.Work {
 		stages[w.ID] = w.Stage
 		if (w.Stage == "verifying" || w.Stage == "review" || w.Stage == "validation" || w.Stage == "approved") &&
 			!w.Parked() && w.Attention == "" && (w.Waiting == "" || w.HoldReviewLane) {
 			if w.Candidate != "" {
 				inFlightBase[w.Candidate] = true
+			}
+			if w.FailedGate != "" && (w.Stage == "verifying" || w.Stage == "review" || w.Stage == "validation") &&
+				(unstable == 0 || w.Lane < unstableLane || w.Lane == unstableLane && w.ID < unstable) {
+				unstable, unstableLane, unstableStage = w.ID, w.Lane, w.Stage
 			}
 			if w.Stage == "verifying" {
 				lane := int64(w.Lane)
@@ -516,6 +528,12 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 			r.Reason = "assigned"
 		case ready[w.ID]:
 			r.Reason = "next"
+		case s.lanes > 1 && open[w.ID] && unstable != 0:
+			// An individual predecessor failed review or validation after
+			// passing verification and is verifying or back in that gate.
+			// No queued item builds on it until it passes. See unstableClear
+			// in queue.go.
+			r.Reason, r.Blocker, r.BlockerStage = "unstable", unstable, unstableStage
 		case s.lanes > 1 && open[w.ID] && !inFlightBase[w.QueueBase] && turn != 0:
 			// The ordered gate keeps this queued item out for an isolated
 			// retest's fair turn: name that retest and its recorded stage,

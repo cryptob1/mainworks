@@ -75,7 +75,7 @@ type Incident struct {
 // identified by triage. Verdict text, retry summaries and generic sandbox
 // errors cannot establish that the host needs intervention.
 func (inc Incident) HostFault() string {
-	if inc.Trigger != TriggerRecurring || verdictActors[inc.Actor] {
+	if inc.Trigger != TriggerRecurring || verdictActor(inc.Actor, inc.Detail) {
 		return ""
 	}
 	cause := inc.Cause
@@ -89,6 +89,8 @@ func (inc Incident) HostFault() string {
 		return "infra-network"
 	case "infra:disk":
 		return "infra-disk"
+	case "infra:oom":
+		return "infra-oom"
 	default:
 		return ""
 	}
@@ -398,11 +400,22 @@ func triggerRank(t string) int {
 // authoritative incident of the work it rejected.
 var verdictActors = map[string]bool{"Code Reviewer": true, "Validator": true}
 
+// verdictActor reports whether the actor's detail is its own verdict prose.
+// The Coordinator's typed verified-OOM line is not prose: it is minted by
+// the trusted runner after the run, so a Validator or Code Reviewer stage
+// killed by a verified kernel OOM still triages as the host fault it is.
+// The runner quotes every captured claim that starts the typed sentence, so
+// candidate text can never open a detail with the trusted line.
+func verdictActor(actor, detail string) bool {
+	trustedOOM := diagnose.VerifiedOOMAnchored(detail) || strings.HasPrefix(detail, diagnose.VerifiedOOMLine)
+	return verdictActors[actor] && !trustedOOM
+}
+
 // infraFault reports one failure an operational role classified as
 // infrastructure.
 func infraFault(e ledger.Event) bool {
 	actor, _, _ := eventRole(e, "")
-	return !verdictActors[actor] && diagnose.Parse(actor, e.Detail).Kind == diagnose.Infrastructure
+	return !verdictActor(actor, e.Detail) && diagnose.Parse(actor, e.Detail).Kind == diagnose.Infrastructure
 }
 
 // classify reduces a failure to its deterministic cause with the existing
@@ -412,7 +425,7 @@ func infraFault(e ledger.Event) bool {
 func classify(actor, reason string, workID int64) (string, bool) {
 	f := diagnose.Parse(actor, reason)
 	switch {
-	case f.Kind == diagnose.Infrastructure && !verdictActors[actor]:
+	case f.Kind == diagnose.Infrastructure && !verdictActor(actor, reason):
 		// The fixed code keeps a sandbox namespace fault apart from a
 		// network or disk fault on the same host.
 		code := f.InfraCode

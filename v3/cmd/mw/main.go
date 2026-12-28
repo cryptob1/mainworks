@@ -131,6 +131,15 @@ func run(args []string) error {
 	}
 	ctx := context.Background()
 	db := os.Getenv("MW_DATABASE_URL")
+	switch args[0] {
+	case "loop", "serve", "operator":
+		// Wait for PostgreSQL readiness on cold starts before dispatch or
+		// serving, see docs/operations.md, Startup readiness. One-shot
+		// commands keep their immediate behavior.
+		if err := waitForDatabase(ctx, db); err != nil {
+			return err
+		}
+	}
 	p, s, err := runner.OpenBound(ctx, os.Getenv("MW_PROJECT"), db)
 	if err != nil {
 		return err

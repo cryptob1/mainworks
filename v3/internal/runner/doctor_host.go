@@ -33,6 +33,8 @@ func hostAdvice(fault string) string {
 		return "Check DNS resolution and permitted connectivity from the runner."
 	case "infra-disk":
 		return "Check free disk space, inodes and workspace quotas."
+	case "infra-oom":
+		return "The kernel killed a process in the job cgroup. Check host memory pressure and the configured -memory limit."
 	}
 	return ""
 }

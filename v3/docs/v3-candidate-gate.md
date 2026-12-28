@@ -13,10 +13,12 @@ from the worker's release record.
 ```sh
 if [ "$MW_ENVIRONMENT" = candidate ]; then
     /opt/mainworks-ops/bin/mw-candidate-worker preflight --root /opt/mainworks-candidate --expect "$worker_sha" || exit 75
-    (cd /opt/mainworks-candidate/current/tree && node --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
+    (cd /opt/mainworks-candidate/current/tree && node --disable-sigusr1 --import tsx scripts/v3-candidate-gate.ts "$verified_sha") || exit $?
 fi
 exec /opt/mainworks-ops/observe
 ```
+
+The fixed `--disable-sigusr1` stops SIGUSR1 from starting the inspector in the gate process. It needs Node 22.14, 23.7 or later. A `node` that rejects it exits with status 9 before the gate loads, which V3 treats as a producer error, never as a failed candidate. Never drop the flag. See [Node SIGUSR1 inspector activation](testing.md#node-sigusr1-inspector-activation).
 
 Keep the existing protected observer in place of the example `observe`.
 It still writes the evidence receipt and checks the deployed revision
@@ -47,3 +49,37 @@ failure says `failed at` with its failing step and the last few output
 lines. Each line drops terminal escapes, masks credentials with the
 shared redaction rule and is cut to a fixed length. Keep this stderr in
 the private producer log. Never publish it.
+
+## Measuring candidate image reuse
+
+The Coordinator supplies `MW_SCENARIO_REPOSITORY` from its configured
+absolute repository path. Keep this variable in the trusted producer.
+Run gates sharing a local Linux Docker daemon with the same host image
+lock directory and PID namespace. Only the operator should be able to
+publish image tags. A candidate that changes `mainworks.trial.Dockerfile`
+or lacks the configured identity gets a temporary image.
+
+The key includes that project identity, the inspected donor image ID,
+the recipe and a version for the build settings. The audited Go recipe
+uses the Git entries for both module files and Docker ignore files.
+Other recipes use the full committed tree. Docker builds against a
+temporary alias of the donor ID. Only successful builds publish a
+`mainworks-trial-repo:v3-…` tag. A hit requires a matching key label.
+
+For a cold run, use a new set of inputs on a disposable trial host.
+Validate the same candidate and verified base twice in fresh checkouts.
+Compare the producer's private stderr lines `Candidate image built KEY
+in Nms` and `Candidate image hit KEY in Nms`. The key should match. The
+elapsed time covers waiting for the image lock and local provisioning.
+It excludes transfers. Count hits divided by hits plus builds. Record
+the host, commits and donor ID alongside both times. Check that changing
+a module file or donor ID produces a different key. Keep the same remote
+hosts and dependency checks for both runs.
+
+List owned images with
+`docker images mainworks-trial-repo --filter label=org.mainworks.cache=v3-candidate-v1`.
+A `v3-use-` alias protects each active user through the entire trial.
+Cleanup keeps eight idle families plus active users. It removes a stale
+alias only after the owner's PID has gone in the same PID namespace.
+After an interrupted run, check the next gate cleanup. Investigate
+foreign namespaces and failed removals before reclaiming any image.

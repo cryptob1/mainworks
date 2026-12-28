@@ -20,6 +20,40 @@ func (p Project) trustedTestAdapter() bool {
 	return isTrustedMWTest(p.TestRunner, p.Repo)
 }
 
+// containedAdapter reports whether the given stage command is a direct
+// operator-owned mw-test outside the candidate repository that is also
+// explicitly configured for per-job cgroup memory containment via
+// -cgroup-parent. Only this operator configuration lets the Coordinator
+// honor the adapter's verified-OOM wire code: a runner that ran candidate
+// code directly could otherwise let that code mint a verified OOM with a
+// self-chosen exit status.
+func containedAdapter(script, repo string) bool {
+	if !isTrustedMWTest(script, repo) {
+		return false
+	}
+	words, ok := splitSafeShellWords(script)
+	if !ok {
+		return false
+	}
+	for i, w := range words {
+		if w == "--" {
+			break // everything past the separator is the job's own argument
+		}
+		bare := strings.TrimLeft(w, "-")
+		if bare == "cgroup-parent" && i+1 < len(words) && !strings.HasPrefix(words[i+1], "-") {
+			return true
+		}
+		if strings.HasPrefix(bare, "cgroup-parent=") && strings.TrimPrefix(bare, "cgroup-parent=") != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (p Project) containedTestAdapter() bool {
+	return containedAdapter(p.TestRunner, p.Repo)
+}
+
 func isTrustedMWTest(script, repo string) bool {
 	words, ok := splitSafeShellWords(script)
 	if !ok || len(words) == 0 {
@@ -126,7 +160,7 @@ func splitSafeShellWords(s string) ([]string, bool) {
 
 // The adapter alone decides whether another placement is safe. The
 // Coordinator observes progress but never repeats a TestRunner command.
-func runTestCommand(ctx context.Context, cmd *exec.Cmd, path string, start time.Time, a ledger.Assignment, s *ledger.Store, r *ledger.Result) error {
+func (project Project) runTestCommand(ctx context.Context, cmd *exec.Cmd, path string, start time.Time, a ledger.Assignment, s *ledger.Store, r *ledger.Result) error {
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -158,7 +192,7 @@ func runTestCommand(ctx context.Context, cmd *exec.Cmd, path string, start time.
 			}
 		}
 	}()
-	err := job.Run(cmd)
+	err := job.RunGrace(cmd, 6*time.Second)
 	end := time.Now().UnixMilli()
 	close(done)
 	<-stopped
@@ -176,6 +210,25 @@ func runTestCommand(ctx context.Context, cmd *exec.Cmd, path string, start time.
 			timing.ExecutionMS = &execution
 		}
 		var exit *exec.ExitError
+		if ctx.Err() == nil && p.Revision == r.Candidate && r.Candidate != "" && errors.As(err, &exit) {
+			switch {
+			case p.Cause == job.ExecutionTimeout && exit.ExitCode() == job.TestTimeoutExit:
+				limit, bounded := ctx.Deadline()
+				if !bounded || p.Deadline <= limit.Add(-150*time.Millisecond).UnixMilli() {
+					r.Outcome = job.ExecutionTimeout
+					timing.Cause = p.Cause
+					execution := p.Deadline - p.Attempt
+					timing.ExecutionMS = &execution
+					r.Detail += "\nTest Runner execution timeout. Unfinished cases are unjudged. Review the execution budget before rerunning.\n"
+				}
+			case exit.ExitCode() == 75 && p.Cause == job.MemoryShortage:
+				timing.Cause = p.Cause
+				r.Detail += "\nInsufficient host memory before launch. No test verdict.\n"
+			case (exit.ExitCode() == 75 || exit.ExitCode() == job.CgroupOOMExit && project.containedTestAdapter()) && p.Cause == job.OutOfMemory:
+				timing.Cause = p.Cause
+				r.Detail += "\nContainer OOM kill. Unfinished cases are unjudged.\n"
+			}
+		}
 		busy := p.Waiting != 0 && p.Attempt == 0 && ((p.Busy && errors.As(err, &exit) && exit.ExitCode() == 76) || ctx.Err() == context.DeadlineExceeded)
 		// Only the first all-busy report of a fresh assignment is uncharged,
 		// exactly like the custom runner guard. Later reports stay retries,
@@ -185,5 +238,27 @@ func runTestCommand(ctx context.Context, cmd *exec.Cmd, path string, start time.
 		}
 		r.TestTiming = &timing
 	}
+	if ctx.Err() == context.Canceled {
+		r.Outcome = "retry"
+		r.Detail += "\nTest Runner cancelled. Unfinished cases are unjudged.\n"
+	} else if err != nil && r.Outcome == "retry" && (r.TestTiming == nil || r.TestTiming.Cause == "") {
+		var ex *exec.ExitError
+		if !errors.As(err, &ex) || ex.ExitCode() != 1 && ex.ExitCode() != 76 && ex.ExitCode() != gateNestedNeeded {
+			r.Detail += "\nTest Runner interrupted. Cause unconfirmed, no test verdict.\n"
+		}
+	}
 	return err
+}
+
+// testCollectMargin matches mw-test's post-deadline collection and cleanup
+// window so the Coordinator does not SIGKILL the adapter before it records
+// an attested execution timeout. Short deadlines reserve up to half of the
+// remaining budget so bounded tests still have time to start and collect.
+const testCollectMargin = 5 * time.Second
+
+func testDeadlineMargin(remaining time.Duration) time.Duration {
+	if remaining <= 300*time.Millisecond {
+		return 150 * time.Millisecond
+	}
+	return min(testCollectMargin, remaining/2)
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { candidateGate } from '../src/daemon/v3-candidate-gate.js';
@@ -13,7 +13,8 @@ import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 async function fixture() {
-  const root = await temporaryDirectory('v3-gate');
+  const root = join(await temporaryDirectory('v3-gate'), 'candidate');
+  mkdirSync(root);
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd: root, encoding: 'utf8' }).trim();
   const write = (name: string, value: unknown) => writeFileSync(join(root, name), JSON.stringify(value));
   git('init', '-q');
@@ -38,7 +39,10 @@ async function fixture() {
 test('e2e:v3-candidate-gate — use the verified and proposed release cases, bound cases and web guard in one trial', async () => {
   const { env, base } = await fixture();
   // The outer E2E runner is already confined. Inspect the exact request at the Docker trial boundary.
+  let scratch = '';
   const code = await candidateGate(base, env, async input => {
+    scratch = dirname(input.root);
+    assert.equal(dirname(scratch), dirname(env.MW_SCENARIO_TREE));
     assert.equal(input.key, 'batch-gate');
     assert.equal(input.baseTip, base);
     assert.equal(input.mergeSha, env.MW_REVISION);
@@ -48,6 +52,7 @@ test('e2e:v3-candidate-gate — use the verified and proposed release cases, bou
     return { build: 'pass', tests: { files: 0, failed: [], passed: 0 }, e2e, files: [], proofs: {}, durationMs: 1, logTail: '' };
   });
   assert.equal(code, 0);
+  assert.equal(existsSync(scratch), false);
 });
 
 test('unit:tests/v3-candidate-gate.test.ts — reject failed, missing and unexecuted cases, live requests and wrong revisions', async () => {
@@ -94,7 +99,7 @@ test('unit:tests/v3-candidate-gate.test.ts — name each failed case and its ste
 
 test('integration:v3-candidate-gate — the installed command refuses cases needing secrets before launching a trial', async () => {
   const { env, base } = await fixture();
-  const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/v3-candidate-gate.ts', base], {
+  const result = spawnSync(process.execPath, ['--disable-sigusr1', '--import', 'tsx', 'scripts/v3-candidate-gate.ts', base], {
     env: { PATH: process.env.PATH, ...env, MW_PROOFS: '["e2e:protected"]' }, encoding: 'utf8',
   });
   assert.equal(result.status, 75, result.stderr);
@@ -159,7 +164,7 @@ test('unit:tests/v3-candidate-gate.test.ts — reject options and malformed host
 
 test('integration:v3-candidate-gate — the installed command exits 75 on a malformed host list before launching a trial', async () => {
   const { env, base } = await fixture();
-  const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/v3-candidate-gate.ts', base], {
+  const result = spawnSync(process.execPath, ['--disable-sigusr1', '--import', 'tsx', 'scripts/v3-candidate-gate.ts', base], {
     env: { PATH: process.env.PATH, ...env, MW_CANDIDATE_HOSTS: 'worker-east -oProxyCommand=sh' }, encoding: 'utf8',
   });
   assert.equal(result.status, 75, result.stderr);
@@ -224,4 +229,27 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
     if (!value) assert.deepEqual([...asked, ...commands], [], 'the default trial consults and dispatches to no host');
     else assert.ok([...asked, ...commands].some(entry => entry.includes(value)), 'the trial consulted the approved alias');
   }
+});
+
+test('unit:tests/v3-candidate-gate.test.ts — only the configured project can reuse the verified recipe and every gate releases its image', async () => {
+  const { base, env } = await fixture();
+  const repository = '/trusted/project.git';
+  await assert.rejects(candidateGate(base, { ...env, MW_SCENARIO_REPOSITORY: 'relative' }), /MW_SCENARIO_REPOSITORY/);
+  assert.equal(await candidateGate(base, env, passing(input => assert.equal(input.candidateImage?.repository, undefined))), 0);
+  let released = 0;
+  await assert.rejects(candidateGate(base, { ...env, MW_SCENARIO_REPOSITORY: repository }, async input => {
+    assert.equal(input.candidateImage?.repository, repository);
+    input.candidateImage.onCleanup(async () => { released++; });
+    throw Error('trial interrupted');
+  }), /trial interrupted/);
+  assert.equal(released, 1);
+  const tree = env.MW_SCENARIO_TREE;
+  writeFileSync(join(tree, 'mainworks.trial.Dockerfile'), 'ARG MAINWORKS_TRIAL_IMAGE\nFROM ${MAINWORKS_TRIAL_IMAGE}\n');
+  execFileSync('git', ['-C', tree, 'add', 'mainworks.trial.Dockerfile']);
+  execFileSync('git', ['-C', tree, '-c', 'user.name=Test', '-c', 'user.email=t@t', 'commit', '-qm', 'candidate recipe']);
+  const edited = execFileSync('git', ['-C', tree, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  assert.equal(await candidateGate(base, { ...env, MW_REVISION: edited, MW_SCENARIO_REPOSITORY: repository }, passing(input => {
+    assert.ok(input.candidateImage);
+    assert.equal(input.candidateImage.repository, undefined);
+  })), 0);
 });
