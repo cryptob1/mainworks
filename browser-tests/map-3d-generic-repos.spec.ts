@@ -11,7 +11,7 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, mainworksOnlyNames, pointRepositoryRoot, storeRepository, warehouseRepository } from './map-world';
-import { clickBuilding, expectedRoads, hoverBuilding, mainBuildings, noSideScroll, sceneState, expectLabelsPlaced, webglRefusedAtFirstAsk, wholeBase } from './map-scene';
+import { building, clickBuilding, expectedRoads, mainBuildings, noSideScroll, sceneState, settled, expectLabelsPlaced, webglRefusedAtFirstAsk, wholeBase } from './map-scene';
 
 // e2e:map-3d-generic-repos — GY-5117 AC-2. Repositories that are not this one, in another language and
 // layout (Python services started from their own directories and plain packages), through a real
@@ -212,16 +212,29 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
     const tooltip = page.locator('[data-map-tooltip]');
     const panel = page.locator('[data-map-panel="building"]');
     const slowest = { hover: 0, click: 0 };
+    const slowestSettle = { hover: 0, click: 0 };
     const targets = districtIds.flatMap(district => scene.buildings.filter(entry => entry.district === district).slice(0, 2)).map(entry => entry.id);
     for (const [index, id] of targets.entries()) {
+      const target = building(page, id);
+      // Let the camera settle before timing each pointer action and its UI response.
+      let settling = Date.now();
+      await settled(page, target);
+      slowestSettle.hover = Math.max(slowestSettle.hover, Date.now() - settling);
       let started = Date.now();
-      await hoverBuilding(page, id);
+      await target.hover({ force: true });
       await expect(tooltip).toContainText(components.get(id)!.name);
       slowest.hover = Math.max(slowest.hover, Date.now() - started);
       await apart(page, `hovering ${components.get(id)!.name}`);
       if (index % 2 === 0) {
+        settling = Date.now();
+        await settled(page, target);
+        // The pointer is already over this building. Verify its identity before pressing
+        // so the click measures the real down/up and panel response without a second hover.
+        await expect(tooltip).toHaveAttribute('data-map-hover-card', id);
+        slowestSettle.click = Math.max(slowestSettle.click, Date.now() - settling);
         started = Date.now();
-        await clickBuilding(page, id);
+        await page.mouse.down();
+        await page.mouse.up();
         await expect(panel).toHaveAttribute('data-building', id);
         slowest.click = Math.max(slowest.click, Date.now() - started);
         // Back to the whole base for the next measurement.
@@ -229,6 +242,7 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
         await page.mouse.move(2, 2);
       }
     }
+    console.log(`map-3d-generic-repos: fixture settling before hover ${slowestSettle.hover} ms, before click ${slowestSettle.click} ms (maxima, diagnostic only)`);
     console.log(`map-3d-generic-repos: slowest hover ${slowest.hover} ms, slowest click ${slowest.click} ms over ${targets.length} buildings`);
     expect(slowest.hover, 'a hover answers within 2 seconds').toBeLessThan(2000);
     expect(slowest.click, 'a click answers within 2 seconds').toBeLessThan(2000);

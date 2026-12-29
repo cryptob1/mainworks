@@ -11,6 +11,7 @@ import type { ArchitectureReply } from '../web/pages/map';
 import { apiOk } from '../tests/helpers/api';
 import { checkoutServer, cliCheckout, cliRun, localRecord, olderGenerationRevision, repositoryRoot, schemaOf } from '../tests/helpers/cli-checkout';
 import { git as gitIn, gitRepo } from '../tests/helpers/git-repo';
+import { historicalCliCheckout } from '../tests/helpers/historical-fixtures';
 import { loopConfig, loopEffects, loopState } from '../tests/helpers/loop-fixture';
 import { databaseUrl } from '../tests/helpers/postgres';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
@@ -34,7 +35,7 @@ test('e2e:upgrade-builds-map — upgraded fixture install builds knowledge base 
 
   const newer = gitIn(repositoryRoot, 'rev-parse', 'HEAD');
   const older = olderGenerationRevision(repositoryRoot, newer, 4);
-  const oldRoot = (await cliCheckout(older.revision, 'upgrade-map-old')).root;
+  const oldRoot = (await historicalCliCheckout(older.revision, 'upgrade-map-old')).root;
   const cliRoot = (await cliCheckout(newer, 'upgrade-map-cli')).root;
   const dbUrl = await databaseUrl('upgrade-builds-map');
   const directory = await temporaryDirectory('upgrade-builds-map');

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { rm, symlink } from 'node:fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { join, resolve } from 'node:path';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
@@ -21,10 +21,15 @@ test('e2e:master-page-terminal-refused — when the terminal cannot start, the L
   test.setTimeout(60_000);
   const site = await temporaryDirectory('refused-terminal');
   await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
+  // Shadow host installations before the resolver tries its standard fallback paths.
+  // The missing interpreter makes the real terminal spawn fail with ENOENT.
+  const bin = join(site, 'bin');
+  await mkdir(bin);
+  await writeFile(join(bin, 'herdr'), `#!${join(bin, 'missing-interpreter')}\n`, { mode: 0o755 });
   const database = await signInDatabase();
-  // No herdr on the server's PATH or in its home, and no host supervisor connected.
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: join(site, 'empty'), HOME: site, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: bin, HOME: site, MAINWORKS_HERDR_BIN: '', MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '',
+      MAINWORKS_TEST_BRIDGE_STATE: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   try {
     const { code } = await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } })).json() as { code: string };
@@ -34,6 +39,7 @@ test('e2e:master-page-terminal-refused — when the terminal cannot start, the L
     await page.goto(`${url}/#sign-in=${code}&master`);
     await openLiveSession(page);
     await expect(page.getByRole('status')).toContainText('herdr is not installed', { timeout: 25_000 });
+    await expect(page.locator('.live-terminal')).toHaveAttribute('data-terminal', 'refused');
     await expect(page.getByRole('status')).not.toContainText('Detached');
     // An unanswered initial upgrade may retry before refusal. Once refused, no new attempt
     // may start, even after the maximum reconnect delay (as for the expired token below).

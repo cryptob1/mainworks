@@ -5,6 +5,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import { serveSeed } from '../src/e2e/realistic-seed';
 import { ensureDashboardBuilt } from '../tests/helpers/run-tests';
 import { signIn } from './signed-in';
+import { serveXterm } from './xterm';
 
 // GY-5268: One generic page guard for every dashboard route the navigation links to, on the GY-5264
 // realistic seed as the owner, in one theme. No per-page assertions: load each route once, resize in
@@ -482,6 +483,15 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
       }
     });
 
+    // Lead loads the integrity-pinned xterm stylesheet and script when its terminal mounts.
+    const xtermBase = 'https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/';
+    const pendingXterm = new Set([`${xtermBase}css/xterm.css`, `${xtermBase}lib/xterm.js`]);
+    page.on('response', response => {
+      if (response.ok()) pendingXterm.delete(response.url());
+    });
+    // Register last so the local files take precedence before the first navigation.
+    await serveXterm(page);
+
     // Sign in as the owner (admin human principal) and wait for shell + navigation to appear.
     await page.goto(`${seeded.url}/?sign-in#overview`, { waitUntil: 'domcontentloaded' });
     await signIn(page, null, seeded.ownerToken);
@@ -642,6 +652,7 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
         .join('\n');
       expect(finalFailures, `page-guard failures:\n${summary}`).toEqual([]);
     }
+    expect([...pendingXterm], 'the walk received both pinned xterm assets').toEqual([]);
     expect(elapsedMs, `page-guard must finish in under 60 seconds (took ${(elapsedMs / 1000).toFixed(1)}s)`).toBeLessThan(60_000);
   } finally {
     await seeded?.close();

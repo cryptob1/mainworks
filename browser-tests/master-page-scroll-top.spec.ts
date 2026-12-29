@@ -100,6 +100,7 @@ async function scrollsToTheTop(page: Page, up: () => Promise<void>, down: () => 
   await expect.poll(firstLineBelowHeader, { timeout: 10_000 }).toBe(true);
   // The view stays where the user scrolled while new live output arrives.
   const held = await scroll(page);
+  expect(held.top).toBe(0);
   await expect.poll(async () => (await scroll(page)).length).toBeGreaterThan(held.length);
   await page.waitForTimeout(400);
   expect((await scroll(page)).top).toBe(held.top);
@@ -123,6 +124,9 @@ test('e2e:master-page-scroll-top — wheel, touch drag and keyboard reach the to
     await page.keyboard.down('Alt');
     await page.mouse.wheel(0, up ? -600 : 600);
     await page.keyboard.up('Alt');
+    // Playwright returns before wheel scrolling finishes. Let xterm process the wheel
+    // and render its viewport before the loop reads the position or sends another notch.
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   };
   // A finger dragged down the terminal moves the history down with it: one screen-length drag,
   // dispatched move by move as a real finger arrives (one frame each).
