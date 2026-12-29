@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -122,5 +123,54 @@ func TestDaily10OnArchive(t *testing.T) {
 	h(rec, httptest.NewRequest("GET", "/other", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatal("archive serves other paths", rec.Code)
+	}
+}
+
+// Guide links stay private by default. Only a listener whose document reader
+// still shares the exact blob serves a link. Blobs and conflicts never leave.
+func TestDaily10GuideLinks(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.Local)
+	if got := Daily10GuideLink("docs/guide notes.md"); got != "/product/guide?doc=docs%2Fguide+notes.md" {
+		t.Fatal("link", got)
+	}
+	src := []Daily10Source{{Path: "docs/guide.md", Line: 2, Guide: Daily10GuideLink("docs/guide.md"), Blob: "b10b"}, {Path: "src/notes.js", Line: 1}}
+	f := Daily10File{Set: &Daily10Set{Day: "2026-12-24", Revision: "rev", Questions: []Daily10Question{{ID: "a", Question: "Q?", Options: []string{"x", "y", "z"}, Sources: src}}},
+		Conflicts: []Daily10Conflict{{Path: "docs/clash.md", Digest: "d1", Revision: "rev"}}}
+	encode := func(v Daily10View) string {
+		t.Helper()
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	shared := func(path, blob string) bool { return path == "docs/guide.md" && blob == "b10b" }
+	moved := func(path, blob string) bool { return path == "docs/guide.md" && blob == "other" }
+	for name, body := range map[string]string{"legacy": encode(Daily10Public(f, now)), "moved": encode(Daily10PublicLinked(f, now, moved))} {
+		if strings.Contains(body, "/product/guide") || strings.Contains(body, "b10b") || strings.Contains(body, "clash") {
+			t.Fatal(name, "serves a link, a blob or a conflict", body)
+		}
+	}
+	if body := encode(Daily10PublicLinked(f, now, shared)); !strings.Contains(body, `"guide":"/product/guide?doc=docs%2Fguide.md"`) || strings.Count(body, `"guide"`) != 1 || strings.Contains(body, "b10b") || strings.Contains(body, "clash") {
+		t.Fatal("linked view", body)
+	}
+	if src[0].Blob != "b10b" || src[0].Guide == "" {
+		t.Fatal("the public view changed the cached set")
+	}
+	path := filepath.Join(t.TempDir(), "daily10.json")
+	data, err := json.Marshal(f)
+	if err == nil {
+		err = os.WriteFile(path, data, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := func() time.Time { return now }
+	for link, h := range map[bool]http.HandlerFunc{false: Daily10Handler(path, clock), true: Daily10HandlerLinked(path, clock, shared)} {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest("GET", "/api/daily10", nil))
+		if body := rec.Body.String(); rec.Code != 200 || strings.Contains(body, "/product/guide") != link || strings.Contains(body, "b10b") || strings.Contains(body, "clash") {
+			t.Fatal("handler", link, rec.Code, body)
+		}
 	}
 }

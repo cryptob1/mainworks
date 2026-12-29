@@ -68,6 +68,8 @@ type daily10Request struct {
 	ChangedPaths     []string `json:"changed_paths"`
 	RecentChanges    []string `json:"recent_changes"`
 	Guidance         []string `json:"guidance"`
+	Guides           []string `json:"guides"`
+	Exclude          []string `json:"exclude"`
 	Avoid            []string `json:"avoid"`
 	Count            int      `json:"count"`
 	Instruction      string   `json:"instruction"`
@@ -171,9 +173,13 @@ func runDaily10(ctx context.Context, s daily10Pauser, p runner.Project, adapter,
 	}
 	limit := daily10Timeout()
 	gen, cancel := context.WithTimeout(ctx, limit)
-	set, err := generateDaily10(gen, p, adapter, f, today, daily10Avoid(f))
+	set, conflicts, err := generateDaily10(gen, p, adapter, f, today, daily10Avoid(f))
 	timedOut := errors.Is(gen.Err(), context.DeadlineExceeded)
 	cancel()
+	// A conflicting guide is reported once, also on a failed day.
+	if ctx.Err() == nil {
+		reportDaily10Conflicts(&f, conflicts)
+	}
 	if err != nil {
 		// A stopping loop is not a failed day.
 		if ctx.Err() != nil {
@@ -197,13 +203,14 @@ func runDaily10(ctx context.Context, s daily10Pauser, p runner.Project, adapter,
 // generateDaily10 checks out main into a disposable directory, asks the
 // adapter there and keeps the set only when every check passes. Project code
 // is never executed: only git reads the bare repository.
-func generateDaily10(ctx context.Context, p runner.Project, adapter string, prev dashboard.Daily10File, today string, avoid []string) (*dashboard.Daily10Set, error) {
+func generateDaily10(ctx context.Context, p runner.Project, adapter string, prev dashboard.Daily10File, today string, avoid []string) (*dashboard.Daily10Set, []dashboard.Daily10Conflict, error) {
 	base, err := p.Base(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	docs := readDaily10Docs(ctx, p.Repo, base)
 	req := daily10Request{Mode: "daily-10", Day: today, Revision: base, ChangedPaths: []string{}, RecentChanges: []string{},
-		Guidance: []string{}, Avoid: avoid, Count: daily10Count, Instruction: daily10Instruction, Output: daily10Output}
+		Guidance: []string{}, Guides: []string{}, Exclude: []string{}, Avoid: avoid, Count: daily10Count, Instruction: daily10Instruction, Output: daily10Output}
 	if req.Avoid == nil {
 		req.Avoid = []string{}
 	}
@@ -211,9 +218,18 @@ func generateDaily10(ctx context.Context, p runner.Project, adapter string, prev
 		req.PreviousRevision = prev.Set.Revision
 		req.ChangedPaths = daily10Changed(ctx, p.Repo, prev.Set.Revision, base)
 	}
-	for _, path := range daily10Guidance {
-		if flowGitObject(ctx, p.Repo, base, path) != "" {
+	for _, path := range daily10GuidancePaths(p) {
+		if flowGitObject(ctx, p.Repo, base, path) != "" && (docs == nil || !docs.Excluded[path]) {
 			req.Guidance = append(req.Guidance, path)
+		}
+	}
+	var conflicts []dashboard.Daily10Conflict
+	if docs != nil {
+		conflicts = docs.Conflicts
+		req.Guides = daily10Sorted(docs.Current)
+		req.Exclude = daily10Sorted(docs.Excluded)
+		if len(req.Guides) > 0 {
+			req.Instruction += " " + daily10GuideInstruction
 		}
 	}
 	if subjects, err := gitops.ReadMirror(ctx, p.Repo)("", "log", "-8", "--format=%s", base); err == nil {
@@ -225,24 +241,24 @@ func generateDaily10(ctx context.Context, p runner.Project, adapter string, prev
 	}
 	input, err := json.Marshal(req)
 	if err != nil {
-		return nil, err
+		return nil, conflicts, err
 	}
 	out, revision, err := runAdapter(ctx, p, adapter, base, bytes.NewReader(input), "Daily 10 failed", "MW_ADAPTER_MODE=daily-10")
 	if err != nil {
-		return nil, err
+		return nil, conflicts, err
 	}
 	if out.Len() > 1<<20 {
-		return nil, errors.New("adapter output exceeds 1 MiB")
+		return nil, conflicts, errors.New("adapter output exceeds 1 MiB")
 	}
 	res, err := readDaily10Result(out)
 	if err != nil {
-		return nil, err
+		return nil, conflicts, err
 	}
-	questions, err := checkDaily10(ctx, p.Repo, revision, res.Questions, avoid)
+	questions, err := checkDaily10Docs(ctx, p.Repo, revision, res.Questions, avoid, docs)
 	if err != nil {
-		return nil, err
+		return nil, conflicts, err
 	}
-	return &dashboard.Daily10Set{Day: today, Revision: revision, GeneratedAt: time.Now().UTC().Format(time.RFC3339), Questions: questions}, nil
+	return &dashboard.Daily10Set{Day: today, Revision: revision, GeneratedAt: time.Now().UTC().Format(time.RFC3339), Questions: questions}, conflicts, nil
 }
 
 // readDaily10Result accepts exactly one JSON object with known fields.
@@ -262,6 +278,15 @@ func readDaily10Result(r io.Reader) (daily10Result, error) {
 // checkDaily10 validates the whole set. One bad question rejects the set, so
 // a partial answer is never cached and the previous set stays visible.
 func checkDaily10(ctx context.Context, repo, revision string, got []daily10Question, avoid []string) ([]dashboard.Daily10Question, error) {
+	return checkDaily10Docs(ctx, repo, revision, got, avoid, nil)
+}
+
+// checkDaily10Docs also applies a documentation review made at this exact
+// revision. Without one it checks exactly like checkDaily10.
+func checkDaily10Docs(ctx context.Context, repo, revision string, got []daily10Question, avoid []string, docs *daily10Docs) ([]dashboard.Daily10Question, error) {
+	if docs != nil && docs.Revision != revision {
+		return nil, errors.New("the guide review is for another revision than the one checked out")
+	}
 	if len(got) != daily10Count {
 		return nil, fmt.Errorf("expected %d questions, got %d", daily10Count, len(got))
 	}
@@ -307,6 +332,9 @@ func checkDaily10(ctx context.Context, repo, revision string, got []daily10Quest
 				return nil, fmt.Errorf("question %d source %q: %w", i+1, s, err)
 			}
 			sources = append(sources, src)
+		}
+		if err := docs.check(ctx, repo, revision, sources); err != nil {
+			return nil, fmt.Errorf("question %d: %w", i+1, err)
 		}
 		id := daily10ID(q)
 		if seen[id] || slices.Contains(avoid, id) {

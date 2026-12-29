@@ -87,6 +87,20 @@
   button.setAttribute('aria-expanded','false')
   button.focus()
  }
+ // Sources stay text. A document this listener shares at the set's revision,
+ // or an authorized guide link, becomes a link to Product, Project guide.
+ function sources(q){
+  const list=q.sources||[],p=el('p',list.length?'Source: ':'Source withheld','meta')
+  list.forEach((s,i)=>{
+   if(i)p.append(', ')
+   const text=s.path+(s.line?':'+s.line:'')
+   const href=data.documents?.includes(s.path)?'/product/guide?doc='+encodeURIComponent(s.path):typeof s.guide==='string'&&s.guide.startsWith('/product/guide?doc=')?s.guide:''
+   if(href){const a=el('a',text);a.href=href;p.append(a)}
+   else p.append(text)
+  })
+  p.append(' at revision '+data.set.revision.slice(0,7))
+  return p
+ }
  function render(){
   const a=load(),qs=questions(),set=data.set,head=el('div',null,'daily10-head'),title=el('h2','Daily 10'),close=el('button','Close')
   title.tabIndex=-1
@@ -154,18 +168,7 @@
    const feedback=el('div',null,'daily10-feedback')
    feedback.tabIndex=-1
    feedback.setAttribute('role','status')
-   const sources=el('p',q.sources?.length?'Source: ':'Source withheld','meta')
-   for(const [i,s] of (q.sources||[]).entries()){
-    if(i)sources.append(', ')
-    const label=s.path+(s.line?':'+s.line:'')
-    if(data.documents?.includes(s.path)){
-     const a=el('a',label)
-     a.href='/product/guide?doc='+encodeURIComponent(s.path)
-     sources.append(a)
-    }else sources.append(label)
-   }
-   sources.append(' at revision '+data.set.revision.slice(0,7))
-   feedback.append(el('b',chosen===q.answer?'Correct.':'Not quite. The answer is '+letter(q.answer)+'. '+q.options[q.answer]+'.'),el('p',q.explanation),sources)
+   feedback.append(el('b',chosen===q.answer?'Correct.':'Not quite. The answer is '+letter(q.answer)+'. '+q.options[q.answer]+'.'),el('p',q.explanation),sources(q))
    wrap.append(feedback)
   }
   const target=nextOpen(index,a),move=el('button',done?(target<0?'See your score':'Next question'):'Skip for now'),actions=el('div',null,'daily10-actions')

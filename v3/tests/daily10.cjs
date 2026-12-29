@@ -8,7 +8,7 @@ const assert=require('node:assert/strict')
 const url=path=>new URL('/'+path,process.env.MW_URL).href
 const real=process.env.MW_DAILY10_REAL==='1'
 const today='2026-12-23'
-function set(day){return {day,revision:'0123456789abcdef0123456789abcdef01234567',generated_at:new Date().toISOString(),questions:Array.from({length:10},(_,i)=>({id:'q'+i,question:'A user saves note '+(i+1)+' and reloads. What do they see?',options:['The saved note','An empty list','An error page'],answer:0,explanation:'Notes are stored when saved, so they stay after a reload.',sources:[{path:'src/notes.js',line:i+1}]}))}}
+function set(day){return {day,revision:'0123456789abcdef0123456789abcdef01234567',generated_at:new Date().toISOString(),questions:Array.from({length:10},(_,i)=>({id:'q'+i,question:'A user saves note '+(i+1)+' and reloads. What do they see?',options:['The saved note','An empty list','An error page'],answer:0,explanation:'Notes are stored when saved, so they stay after a reload.',sources:[{path:'src/notes.js',line:i+1},...(i===0?[{path:'docs/guide.md',guide:'/product/guide?doc=docs%2Fguide.md'}]:i===1?[{path:'README.md',guide:'https://example.com/guide'}]:[])]}))}}
 async function open(browser,width,reply,init){
  // A real operator listener asks for its temporary password; tests pointed at
  // one set MW_USER and MW_PASS.
@@ -26,7 +26,7 @@ const option=(tab,text)=>tab.locator('.daily10-options button',{hasText:text})
 const fits=tab=>tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)
 async function mocked(browser,width){
  const fixture=set(today),doc='briefs/Product brief.md'
- fixture.questions[1].sources=[{path:doc,line:3},{path:'src/other.js'}]
+ fixture.questions[1].sources=[{path:doc,line:3},{path:'src/other.js'},{path:'README.md',guide:'https://example.com/guide'}]
  const tab=await open(browser,width,{enabled:true,today,set:fixture,documents:[doc]}),link=tab.locator('#daily10-link')
  await tab.goto(url('overview'))
  await link.waitFor()
@@ -36,7 +36,10 @@ async function mocked(browser,width){
  await tab.getByRole('heading',{name:/Question 1 of 10/}).waitFor()
  await option(tab,'An empty list').click()
  await tab.getByText('Not quite. The answer is A.').waitFor()
- assert((await tab.locator('.daily10-feedback').textContent()).includes('Source: src/notes.js:1 at revision 0123456'))
+ assert((await tab.locator('.daily10-feedback').textContent()).includes('Source: src/notes.js:1, docs/guide.md at revision 0123456'))
+ // An approved guide links to Product, Project guide. Nothing else becomes a link.
+ assert.equal(await tab.locator('.daily10-feedback a').count(),1)
+ assert.equal(await tab.locator('.daily10-feedback a').getAttribute('href'),'/product/guide?doc=docs%2Fguide.md')
  assert.equal(await link.textContent(),'Daily 10 · 1/10')
  // The first answer counts. A second click changes nothing.
  await option(tab,'The saved note').click({force:true})
