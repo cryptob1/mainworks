@@ -420,9 +420,13 @@ export async function runUp(request: UpRequest, deps: UpDependencies): Promise<U
     const tryHerdr = async <T>(fn: () => Promise<T>): Promise<T | null> => {
       try { return await fn(); }
       catch (error) {
-        if (!(error instanceof HerdrSetupFailure)) throw error;
-        await persist({ noHerdr: true, herdrFailure: error.message });
-        note(`Herdr is left out of this install: ${error.message}. Workers start from the CLI; fix it and rerun ${rerun()} to set Herdr up.`);
+        // An UpStop is a step's own failure (the plugin relink reruns control-plane); anything else Herdr
+        // throws leaves Herdr out instead of ending the run between preflight and the remaining steps.
+        if (error instanceof UpStop) throw error;
+        const message = error instanceof HerdrSetupFailure ? error.message : `Herdr setup failed: ${firstLine(error, 300)}`;
+        await persist({ noHerdr: true, herdrFailure: message });
+        herdrAttach = null;
+        note(`Herdr is left out of this install: ${message}. Workers start from the CLI; fix it and rerun ${rerun()} to set Herdr up.`);
         return null;
       }
     };
@@ -481,7 +485,7 @@ export async function runUp(request: UpRequest, deps: UpDependencies): Promise<U
         ? `the mainworks plugin in the host's main Herdr is bound to ${server} but Herdr still reports it disabled after enabling it`
         : `the mainworks plugin in the host's main Herdr is ${wrong} after the install linked it, not to ${server ?? "this install's server"}`);
     });
-    if (herdrHost && !state.noHerdr) { await herdrHost.record(herdrWorkspace); herdrAttach = herdrAttachCommand(null); note(`Watch this install's agents in Herdr: ${herdrAttach}`); }
+    if (herdrHost && !state.noHerdr) await tryHerdr(async () => { await herdrHost.record(herdrWorkspace); herdrAttach = herdrAttachCommand(null); note(`Watch this install's agents in Herdr: ${herdrAttach}`); });
 
     await step('host-supervisor', async () => {
       const token = await deps.masterToken();
