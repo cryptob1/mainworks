@@ -1002,12 +1002,24 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 					w.Failures--
 					w.Reason = "The shared candidate failed a check. Requeued for an individual run.\n" + r.Detail
 				}
-				// An individual candidate that passed verification and then
-				// failed review or validation stays unstable until it passes
-				// its furthest failed gate again. Shared candidates keep the
-				// batch rules.
-				if individual && (from == "validation" || (from == "review" && w.FailedGate != "validation")) {
-					w.FailedGate = from
+				// Hold only through the furthest failed gate. A test failure
+				// earns this hold only if it discarded another item's work.
+				if individual {
+					switch {
+					case from == "validation", from == "review" && w.FailedGate != "validation":
+						w.FailedGate = from
+					case from == "verifying" && discarded != "" && w.FailedGate == "":
+						var followers bool
+						err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM mw3_work WHERE project=$1 AND id<>$2
+ AND body->>'queue_base'=$3 AND body->>'stage' IN ('verifying','review','validation','approved','queued'))`,
+							s.project, w.ID, discarded).Scan(&followers)
+						if err != nil {
+							return err
+						}
+						if followers {
+							w.FailedGate = from
+						}
+					}
 				}
 				w.Group = ""
 			case "merged":

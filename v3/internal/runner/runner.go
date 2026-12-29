@@ -139,6 +139,7 @@ type Project struct {
 	// Set only after opening an existing, operator-approved binding.
 	// Never deserialize this capability from a project file.
 	legacyIsolatedPolicy string
+	legacyTestProgress   bool
 }
 
 func Load(path string) (Project, string, error) {
@@ -787,9 +788,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		}
 	}()
 	resumed := false
+	var c checkpoint
 	switch a.Stage {
 	case "building":
-		var c checkpoint
 		c, resumed, err = p.prepare(ctx, a)
 		if err != nil {
 			return err
@@ -964,7 +965,8 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			return err
 		}
 	}
-	// Supply a prior submission for explicit repair, without applying stale edits.
+	// Supply the prior submission as a writable reference copy. The repair
+	// checkout already holds it reconciled onto the current base.
 	if a.Stage == "building" && a.Head != "" {
 		if err = gitops.Checkout(ctx, p.Repo, a.Head, filepath.Join(home, "previous")); err != nil {
 			return err
@@ -1091,6 +1093,19 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	if a.Stage == "building" && p.BuilderSnapshots {
 		export := scratchDir(p.recovery(a.ID))
 		cmd.Env = append(cmd.Env, "MW_SNAPSHOT_DIR="+export, "MW_SNAPSHOT_BINDING="+filepath.Join(export, "binding.json"))
+	}
+	repairKeep := filepath.Join(home, "repair-keep")
+	if a.Stage == "building" && c.Prior != "" {
+		cmd.Env = append(cmd.Env, "MW_PRIOR_SUBMISSION="+c.Prior, "MW_REPAIR_START="+c.Start)
+		r.Detail += "\nRepair reconciled prior submission " + c.Prior + " onto base " + c.Base
+		if len(c.Conflicts) > 0 {
+			conflicts := filepath.Join(home, "repair-conflicts")
+			if err = os.WriteFile(conflicts, []byte(strings.Join(c.Conflicts, "\n")+"\n"), 0600); err != nil {
+				return err
+			}
+			cmd.Env = append(cmd.Env, "MW_REPAIR_CONFLICTS="+conflicts, "MW_REPAIR_KEEP="+repairKeep)
+			r.Detail += fmt.Sprintf(" with %d conflicted paths for the Builder: %s", len(c.Conflicts), strings.Join(c.Conflicts, ", "))
+		}
 	}
 	if a.Head != "" && (a.Stage == "review" || a.Stage == "validation") {
 		cmd.Env = append(cmd.Env, "MW_SUBMISSION="+a.Head)
@@ -1288,10 +1303,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		started := time.Now()
 		loop := p.superviseLoop(ctx, a, revision, progress)
 		baseEnv := cmd.Env
-		// Only a direct operator-owned mw-test receives the private progress
-		// channel and the assignment budget. Custom runners keep the legacy
-		// guard and show unknown slot capacity.
-		if a.Stage == "verifying" && p.trustedTestAdapter() {
+		// A legacy adapter needs separate operator approval for progress.
+		// Historical and source checks never inherit this capability.
+		if a.Stage == "verifying" && (p.trustedTestAdapter() || legacyFresh && p.legacyTestProgress) {
 			progressDir, mkErr := os.MkdirTemp("", "mw-test-progress-")
 			if mkErr != nil {
 				err = mkErr
@@ -1366,9 +1380,8 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		}
 		// A verified OOM from a contained Test Runner or Validator stays a
 		// bounded infrastructure retry: no verdict, no assertion or
-		// code-budget charge. The exit code is honored only when this
-		// stage's command is the trusted mw-test adapter explicitly
-		// configured with -cgroup-parent; the typed detail line is written
+		// code-budget charge. Test Runners require a matching private
+		// receipt from an approved supervisor. The typed detail line is written
 		// here by the trusted Coordinator, prepended ahead of captured
 		// output so untrusted text can never forge it.
 		if errors.As(err, &ex) && ex.ExitCode() == job.CgroupOOMExit {
@@ -1419,6 +1432,60 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		if err == nil && r.Head == r.Base {
 			r.Outcome = "failed"
 			return errors.New("Builder made no commit")
+		}
+		if err == nil && c.Tree != "" {
+			same, e := gitops.SameRepairTree(ctx, p.Repo, r.Head, c.Tree)
+			if e != nil {
+				return e
+			}
+			if same {
+				r.Outcome = "failed"
+				return errors.New("Builder made no repair commit: the submission only repeats the reconciled prior submission")
+			}
+		}
+		if err == nil && len(c.Conflicts) > 0 {
+			left, e := gitops.UnresolvedRepairPaths(ctx, p.Repo, r.Head, c.Prior, c.Conflicts)
+			if e != nil {
+				return e
+			}
+			if len(left) > 0 {
+				r.Outcome = "failed"
+				return fmt.Errorf("conflict markers from reconciling the prior submission remain in %s", strings.Join(left, ", "))
+			}
+		}
+		if err == nil && len(c.Conflicts) > 0 {
+			keep, e := readRepairKeep(repairKeep)
+			if e != nil {
+				r.Outcome = "failed"
+				return e
+			}
+			left, e := c.leftAsReceived(ctx, p.Repo, p.recovery(a.ID), r.Head, keep)
+			if e != nil {
+				return e
+			}
+			if len(left) > 0 {
+				r.Outcome = "failed"
+				return fmt.Errorf("conflicts from reconciling the prior submission were committed as received in %s: resolve each conflict, or list a path deliberately kept as received in $MW_REPAIR_KEEP", strings.Join(left, ", "))
+			}
+			var kept []string
+			for _, name := range c.Conflicts {
+				if keep[name] {
+					kept = append(kept, name)
+				}
+			}
+			if len(kept) > 0 {
+				r.Detail += "\nBuilder kept conflicted paths as received: " + strings.Join(kept, ", ")
+			}
+			if c.Tree == "" {
+				same, e := gitops.SameRepairTree(ctx, p.Repo, r.Head, c.Snapshot)
+				if e != nil {
+					return e
+				}
+				if same {
+					r.Outcome = "failed"
+					return errors.New("Builder made no repair commit: the submission only repeats the reconciled checkout as received")
+				}
+			}
 		}
 		if err == nil && p.Preflight != "" {
 			return p.snapshotCheck(ctx, a, r, "preflight", p.Preflight, r.Head)

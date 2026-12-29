@@ -367,3 +367,26 @@ func TestCleanParallelTrainUnbounded(t *testing.T) {
 	}
 	t.Logf("clean parallel train: 3 candidates in flight, 0 requeues")
 }
+
+func TestUnstableVerificationWithDiscardedFollowers(t *testing.T) {
+	s, ids, must := laneStore(t, 3, 3)
+	ctx := t.Context()
+	a, b, c := ids[0], ids[1], ids[2]
+	va, err := s.ClaimAutomatic(ctx, a, time.Minute)
+	must(err)
+	va.Base, va.Candidate = "m1", sha(t, "first")
+	must(s.PrepareCandidates(ctx, []Assignment{va}, va.Base, va.Candidate))
+	candB := passVerify(t, s, b, va.Candidate)
+	passVerify(t, s, c, candB)
+	must(s.Finish(ctx, va, Result{Outcome: "failed", Detail: "offline test failed"}))
+	if n := unstableRequeues(t, s, ids); n != 2 {
+		t.Fatalf("want both speculative followers requeued, got %d", n)
+	}
+	unstableRebuild(t, s, a, "repair")
+	fixed := unstableVerify(t, s, a, "m2", "repaired", []int64{b, c})
+	vb, err := s.ClaimAutomatic(ctx, b, time.Minute)
+	must(err)
+	if vb.QueueAfter != a || vb.QueueBase != fixed || vb.Failures != 0 {
+		t.Fatalf("expected fresh verification against repair, got %d %s failures=%d", vb.QueueAfter, vb.QueueBase, vb.Failures)
+	}
+}

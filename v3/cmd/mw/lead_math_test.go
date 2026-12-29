@@ -138,6 +138,9 @@ echo retry
 
 // lmBuilder always submits the sign bug first. With repair it fixes the
 // bug when the Coordinator supplies the rejected submission for rework.
+// Each faulty attempt carries its attempt number in a comment, so every
+// rework is a distinct deliberate edit that still keeps the sign bug and
+// reaches the Test Runner instead of resubmitting the reconciled tree.
 func lmBuilder(repair bool) string {
 	fixed := "false"
 	if repair {
@@ -152,7 +155,9 @@ if ` + fixed + `; then
 cat > calc.py <<'PY'
 ` + lmGoodCalc + `PY
 else
-cat > calc.py <<'PY'
+attempt=$(grep -c '^builder$' @LOG@/roles)
+printf '# faulty attempt %s\n' "$attempt" > calc.py
+cat >> calc.py <<'PY'
 ` + lmBadCalc + `PY
 fi
 git add calc.py

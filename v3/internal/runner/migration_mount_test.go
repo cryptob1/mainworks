@@ -255,6 +255,50 @@ fi`
 		t.Fatal("execution accepted changed command")
 	}
 
+	t.Run("private progress requires separate approval", func(t *testing.T) {
+		t.Setenv("MW_LEGACY_TEST_PROGRESS_POLICY", changed.policyKey())
+		refuse()
+		t.Setenv("MW_LEGACY_TEST_PROGRESS_POLICY", key)
+		enabled, dbh, err := OpenBound(ctx, path, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dbh.Close()
+		head, err := enabled.Base(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh := ledger.Assignment{Work: ledger.Work{Stage: "verifying", Head: head}}
+		for _, tc := range []struct {
+			project  Project
+			revision string
+			code     int
+			verified bool
+		}{
+			{upgraded, "$MW_REVISION", 82, false},
+			{enabled, "stale", 82, false},
+			{enabled, "$MW_REVISION", 75, false},
+			{enabled, "$MW_REVISION", 82, true},
+		} {
+			script := `#!/bin/sh
+echo "OOM kill"
+if [ -n "$MW_TEST_PROGRESS" ]; then
+ printf '{"Attempt":%s,"Revision":"%s","Cause":"oom"}' "$(date +%s%3N)" "` + tc.revision + `" > "$MW_TEST_PROGRESS"
+fi
+exit ` + fmt.Sprint(tc.code)
+			if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			r := ledger.Result{Outcome: "retry"}
+			err := tc.project.execute(ctx, fresh, &r)
+			attested := r.TestTiming != nil && r.TestTiming.Cause == "oom"
+			if err == nil || r.Outcome != "retry" || (r.TestTiming != nil) != tc.project.legacyTestProgress ||
+				attested != tc.verified || strings.HasPrefix(r.Detail, verifiedOOMLine) != tc.verified {
+				t.Fatalf("exit %d approved %v revision %q: %v %+v", tc.code, tc.project.legacyTestProgress, tc.revision, err, r)
+			}
+		}
+	})
+
 	t.Run("whole offline gate and historical checks", func(t *testing.T) {
 		requireSandbox(t)
 		head, err := upgraded.Base(ctx)

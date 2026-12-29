@@ -29,6 +29,7 @@ fi
 fi
 python3 -m py_compile invoice.py
 git add invoice.py
+if [ -n "$MW_PRIOR_SUBMISSION" ] && git diff --cached --quiet "$MW_PRIOR_SUBMISSION" -- invoice.py; then echo '# rebuilt' >> invoice.py; git add invoice.py; fi
 git -c user.email=builder@localhost -c user.name=Builder commit -qm "$MW_TITLE"''',
     TestRunner="""python3 -c 'from invoice import invoice; assert invoice("Alice","123")== (200,b"Invoice 123"); assert invoice("Alice","444")[0]==404'""",
     Review='test "$(git diff --name-only "$MW_BASE" HEAD)" = invoice.py && git diff --check "$MW_BASE" HEAD || exit 1',

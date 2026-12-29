@@ -70,6 +70,7 @@ func batchProject(t *testing.T, strategy string, titles ...string) (Project, *le
 	p.ReleaseStrategy = strategy
 	p.Builder = `printf '%s' "$MW_TITLE" > "item-$MW_ID"
 git add "item-$MW_ID"
+if [ -n "$MW_PRIOR_SUBMISSION" ] && git diff --cached --quiet "$MW_PRIOR_SUBMISSION" -- "item-$MW_ID"; then printf '\nrepaired\n' >> "item-$MW_ID"; git add "item-$MW_ID"; fi
 git -c user.email=builder@localhost -c user.name=Builder commit -qm "$MW_TITLE"`
 	p.TestRunner = `echo "$MW_REVISION" >> '` + filepath.Join(dir, "tests") + `'
 if grep -q broken item-* 2>/dev/null; then exit 1; fi`

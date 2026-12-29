@@ -114,10 +114,15 @@ func TestConflictReturnsToBuilderWithFailureCountIntact(t *testing.T) {
 	// The Builder resolves on the new base; a clean main advancement never
 	// counts a defect and every gate reruns on the resolved commit.
 	previous := w.Head
+	// The repair checkout reconciles the prior submission onto current main
+	// and exposes the conflict explicitly: the path is listed and carries
+	// markers naming the prior submission, never silently resolved.
 	p.Builder = `test "$(cat "$HOME/previous/item-$MW_ID")" = solo
-test "$(cat "item-$MW_ID")" = 'competing edit'
+grep -qx "item-$MW_ID" "$MW_REPAIR_CONFLICTS"
+grep -qx ">>>>>>> $MW_PRIOR_SUBMISSION" "item-$MW_ID"
+test "$(git show "$MW_BASE:item-$MW_ID")" = 'competing edit'
 test "$(cat other)" = 'clean competing change'
-printf '%s\n%s\n' "$(cat "item-$MW_ID")" "$(cat "$HOME/previous/item-$MW_ID")" > "item-$MW_ID"
+printf '%s\n%s\n' "$(git show "$MW_BASE:item-$MW_ID")" "$(cat "$HOME/previous/item-$MW_ID")" > "item-$MW_ID"
 git add "item-$MW_ID"
 git -c user.email=builder@localhost -c user.name=Builder commit -qm resolved`
 	moveMain("other", "clean competing change")
@@ -462,8 +467,10 @@ func TestConflictRebaseSummaryAndCleanMerge(t *testing.T) {
 	}
 
 	p.Builder = `test "$(cat "$HOME/previous/item-$MW_ID")" = solo
-test "$(cat "item-$MW_ID")" = 'competing main'
-printf '%s\n%s\n' "$(cat "item-$MW_ID")" "$(cat "$HOME/previous/item-$MW_ID")" > "item-$MW_ID"
+grep -qx "item-$MW_ID" "$MW_REPAIR_CONFLICTS"
+grep -qx ">>>>>>> $MW_PRIOR_SUBMISSION" "item-$MW_ID"
+test "$(git show "$MW_BASE:item-$MW_ID")" = 'competing main'
+printf '%s\n%s\n' "$(git show "$MW_BASE:item-$MW_ID")" "$(cat "$HOME/previous/item-$MW_ID")" > "item-$MW_ID"
 git add "item-$MW_ID"
 git -c user.email=builder@localhost -c user.name=Builder commit -qm resolved`
 	if r, err := p.Automatic(ctx, s, id); err != nil || r.Outcome != "passed" {

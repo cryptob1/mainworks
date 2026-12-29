@@ -54,6 +54,12 @@ A browser opens the dashboard without signing in. On the server itself you are t
 
 A server has no desktop keyring, and nothing needs one: `gh` keeps its login in its own files, and each agent account's sign-in lives under that account's home — a cursor account's at `~/.config/cursor/auth.json` — where its confined sessions read it.
 
+### Temporary login copies
+
+A session borrows its account's login into a private folder in memory, `/dev/shm/mainworks-login-XXXXXX` beside its owner marker; memory-backed storage and swap are left as they are. The folder goes when the session ends, fails or is stopped, and a later session removes one a killed session left. A copy whose conversation files never reached the login home keeps them alone.
+
+For an older installation, first list what would go, changing nothing: `mainworks host login-home clean --dry-run --unmarked`. Then run it without `--dry-run`: unmarked copies quiet for six hours that no process uses lose their login and cache files. Once nothing in a kept copy is needed, add `--discard-unsynced`. Cleanup never follows a link and never touches an account's own home, another user's folder, a mounted folder or one a live process uses.
+
 ## Data kept outside Git
 
 No credential is ever committed. Run `mainworks paths [--install NAME]` to print an install's real config directory, credentials file, deploy env file, units, pinned CLI release, checkout and inbox (fresh installs use `~/.config/mainworks/<install>/` and `.mainworks/`, legacy installs keep `~/.config/mainworks/<install>/` and `.mainworks/`); each Master's coordinator credential lives under its config home's `masters/`, and shared tailnet facts under `machine/`.

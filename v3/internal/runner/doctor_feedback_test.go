@@ -442,3 +442,26 @@ func TestDoctorFeedbackConflictRecoversOnce(t *testing.T) {
 		t.Fatal("the recovery was not counted once:", n, err)
 	}
 }
+
+func TestDoctorFeedbackRejectedSubmission(t *testing.T) {
+	ctx, s, _, _ := doctorSetup(t)
+	w, err := s.Create(ctx, "Check SSH permissions", "Reject insecure includes\nKeep  two spaces", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Head, w.FailedGate, w.Reason = "rejected-head", "review", "private-review-output"
+	v := doctor.Verdict{Code: "review", Diagnosis: "Missed criterion", RegressionCheck: "Run SSH test"}
+	_, id, err := doctorFeedbackApply(ctx, s, ledger.State{}, w, v, "incident", "review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doctorPreviewW(t, ctx, s, id).Criteria
+	for _, want := range []string{w.Title, w.Head, w.Criteria, v.RegressionCheck} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, w.Reason) {
+		t.Fatal("copied private report")
+	}
+}

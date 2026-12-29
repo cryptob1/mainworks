@@ -1,6 +1,7 @@
 import { legacyName } from '../bin/legacy-names.mjs';
 import { test, after } from 'node:test';
 import { mainworksUpstreamUrl } from '../src/release.js';
+import { redactString } from '../src/redaction.js';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtEntry } from '../bin/built-entry.mjs';
 import { databaseUrl } from './helpers/postgres.js';
-import { listen } from './helpers/http-server.js';
+import { freePort, listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { upSteps } from '../src/up.js';
@@ -38,6 +39,7 @@ function publisherFresh() {
 /** A local npm registry: what `npm publish` puts is what `npx` gets. */
 async function npmRegistry() {
   const packages = new Map<string, any>(), tarballs = new Map<string, Buffer>();
+  const downloads: string[] = [];
   const { url } = await listen(async (request, response) => {
     const path = decodeURIComponent(new URL(request.url!, 'http://registry').pathname);
     if (request.method === 'PUT') {
@@ -48,11 +50,14 @@ async function npmRegistry() {
       packages.set(put.name, held);
       return response.writeHead(201, { 'content-type': 'application/json' }).end('{}');
     }
-    if (tarballs.has(path)) return response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(tarballs.get(path));
+    if (tarballs.has(path)) {
+      if (request.method === 'GET') downloads.push(path);
+      return response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(tarballs.get(path));
+    }
     const held = packages.get(path.slice(1));
     response.writeHead(held ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(held ?? {}));
   }, { after });
-  return { url: `${url}/`, packages };
+  return { url: `${url}/`, packages, downloads };
 }
 
 /** A local image registry + in-process docker daemon state so `docker` image commands need no Node startup per call. */
@@ -308,14 +313,32 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/mainworks up 
   assert.equal(npm.packages.get('@cryptob1/mainworks')['dist-tags'].latest, outcome.version);
 
   const tmpDir = process.env.TMPDIR ?? '/tmp';
-  const env = { HOME: home, PATH: tools.path, LANG: 'C.UTF-8', TMPDIR: tmpDir, NODE_COMPILE_CACHE: join(base, 'compile-cache'), NODE_OPTIONS: `--require=${JSON.stringify(clock)}`, ...published };
+  // Reproduce the isolated runner's offline default even on a developer host. A cold
+  // npm cache needs HTTP access to the fixture's loopback registry for the first npx.
+  await writeFile(join(home, '.npmrc'), `offline=true\n@cryptob1:registry=${npm.url}\n`);
+  const env = {
+    HOME: home, PATH: tools.path, LANG: 'C.UTF-8', TMPDIR: tmpDir, NODE_COMPILE_CACHE: join(base, 'compile-cache'), NODE_OPTIONS: `--require=${JSON.stringify(clock)}`,
+    ...published, npm_config_cache: join(home, '.npm'), npm_config_offline: 'false',
+  };
 
   const mainworks = (...args: string[]) => run('npx', ['--yes', '@cryptob1/mainworks', ...args], { cwd: repository, env });
   after(() => { for (const pid of [join(home, '.config', 'mainworks', 'owner-scratch', 'compose', 'server.pid')]) { try { process.kill(Number(readFileSync(pid, 'utf8'))); } catch { /* never started */ } } });
 
   // The README's one command, with the agent flags a session without a terminal passes.
-  const up = await mainworks('up', '--repo', 'owner/scratch', '--agent', '--wait', '1');
-  const result = JSON.parse(up.stdout.slice(up.stdout.indexOf('{')));
+  npm.downloads.length = 0;
+  // The pinned regression also runs this scenario. Each fresh home has
+  // its own credentials, so its health and login checks need its own server.
+  const port = await freePort();
+  const up = await mainworks('up', '--repo', 'owner/scratch', '--agent', '--wait', '1', '--port', String(port));
+  const result = (() => {
+    const start = up.stdout.indexOf('{');
+    if (start >= 0) {
+      try { return JSON.parse(up.stdout.slice(start)); } catch { /* report the CLI failure below */ }
+    }
+    assert.fail(`npx @cryptob1/mainworks up returned no valid JSON (exit ${up.code})\n${redactString(up.stderr.trim() || up.stdout.trim())}`);
+  })();
+  const publishedTarball = decodeURIComponent(new URL(npm.packages.get('@cryptob1/mainworks').versions[outcome.version].dist.tarball).pathname);
+  assert.ok(npm.downloads.includes(publishedTarball), `cold-cache npx downloaded the published package from the local registry (expected ${publishedTarball}, got ${JSON.stringify(npm.downloads)})`);
   const events = up.stderr.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
   assert.deepEqual(result.completed, upSteps.slice(0, upSteps.indexOf('accounts')), `${up.stderr.slice(-4000)}\n${result.next}`);
   // A fresh account has signed in to no AI coding account yet: that is the one step left to its person, at the Setup link.
@@ -339,6 +362,7 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/mainworks up 
 
   // The dashboard is served by the published commit, and the README's next commands work the same way. None writes, so they run together.
   const server = new URL(result.setupUrl).origin;
+  assert.equal(new URL(server).port, String(port));
   const [healthRes, dashboard, status, master, plan] = await Promise.all([
     fetch(`${server}/healthz`),
     fetch(server),
@@ -361,6 +385,7 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/mainworks up 
   const item = JSON.parse(status.stdout);
   assert.deepEqual([item.key, item.stage !== 'done', !!item.submission], ['GY-1', true, true], 'the onboarding change is submitted and waits for review');
   assert.ok(!status.stderr.includes('Fetching Mainworks'), 'the release is fetched once');
+  assert.equal(master.code, 0, redactString(master.stderr));
   assert.equal(JSON.parse(master.stdout).controlPlane.reachable, true, master.stderr);
   assert.equal(plan.code, 0, plan.stderr);
   assert.ok(plan.stdout.includes(`git -C "${release}/" checkout --detach`), plan.stdout);

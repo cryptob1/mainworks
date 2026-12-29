@@ -18,7 +18,7 @@ import { temporaryDirectory } from './temp-dirs.js';
 import { git, gitRepo } from './git-repo.js';
 import { hostShimScript } from '../../src/host-shim.js';
 import { helperSigner } from '../../src/hosts.js';
-import { harnessModules } from '../../src/merge-writer/trial-container.js';
+import { harnessModules, trialHarness } from '../../src/merge-writer/trial-container.js';
 
 const executable = async (path: string, text: string) => { await writeFile(path, text); await chmod(path, 0o755); };
 
@@ -384,10 +384,19 @@ elif command == 'create':
     readonly = '--read-only' in args and os.path.exists(os.path.join(STATE, 'read-only-root'))
     if mapped_bind or readonly:
         # Real bind aliases preserve cwd and socket paths; read-only fixtures also enforce Docker's writable boundaries.
-        isolate = ['bwrap', '--die-with-parent', '--unshare-pid', '--ro-bind' if readonly else '--bind', '/', '/', '--dev', '/dev', '--proc', '/proc'] + (['--unshare-net'] if isolate else [])
+        # A real local trial mounts the trusted harness at the image root. Build those
+        # mount points on a private tmpfs, never on the machine's root filesystem.
+        trial = any(flag == '--mount' and ',dst=${trialHarness}/' in value for flag, value in zip(args, args[1:]))
+        if trial:
+            root = ['--tmpfs', '/']
+            for tool in ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc/passwd', '/etc/group']:
+                root += ['--ro-bind-try', tool, tool]
+        else:
+            root = ['--ro-bind' if readonly else '--bind', '/', '/']
+        isolate = ['bwrap', '--die-with-parent', '--unshare-pid', *root, '--dev', '/dev', '--proc', '/proc'] + (['--unshare-net'] if isolate else [])
         binds = []
         for flag, value in zip(args, args[1:]):
-            if flag == '--tmpfs' and readonly:
+            if flag == '--tmpfs' and (trial or readonly):
                 isolate += ['--tmpfs', value.split(':')[0]]
             if flag == '--mount':
                 mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
@@ -404,6 +413,8 @@ elif command == 'create':
         # As Docker does, shallower destinations mount first, so the run under /mnt/s-… stays mounted over the shard root.
         for bind in sorted(binds, key=lambda bind: len(os.path.normpath(bind[2]).split('/'))):
             isolate += bind
+        if trial:
+            isolate += ['--remount-ro', '/']
         isolate += ['--chdir', workdir, '--']
     else:
         for flag, value in zip(args, args[1:]):

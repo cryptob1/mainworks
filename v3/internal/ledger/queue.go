@@ -157,11 +157,9 @@ const suspectClear = ` AND (w.body->>'stage'<>'queued' OR coalesce(w.body->>'sus
  (SELECT FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id AND r.body->>'stage'='verifying'
   AND coalesce(r.body->>'suspect','')<>''` + inFlight + `))`
 
-// unstableClear holds automatic entry of a queued item while an individual
-// predecessor that passed verification and then failed review or validation
-// (failed_gate, set in Finish) is verifying (including after candidate
-// preparation) or back in review or validation. An entrant would build on
-// its candidate and fall with it again, so its descendants are dropped at
+// unstableClear holds automatic entry of queued work behind a failed
+// review, failed validation or failed verification that cost followers
+// their candidates. Descendants of a repeating failure are dropped at
 // most once per failure streak. The hold lifts once it passes its furthest
 // failed gate, or leaves the pipeline: parked, held, waiting without its
 // lane, requeued or merged. Work already in flight, Builders, other gates,

@@ -126,7 +126,7 @@ echo "%s $MW_ID end $(date +%%s%%N)" >> %s
 		"TestLanes": lanes,
 		"Seconds":   30,
 		"Builder": `echo "build $MW_ID" >> ` + logs.write() + `
-echo "change $MW_ID" > "change-$MW_ID.txt"
+echo "change $MW_ID" >> "change-$MW_ID.txt"
 git add -A
 git -c user.email=b@l -c user.name=B commit -qm "work $MW_ID"`,
 		"TestRunner": log("test"),

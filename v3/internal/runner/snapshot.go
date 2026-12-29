@@ -35,12 +35,13 @@ const (
 
 // scratchBinding names exactly one Builder assignment.
 type scratchBinding struct {
-	Project  string `json:"project"`
-	Work     int64  `json:"work"`
-	Brief    string `json:"brief"`
-	Base     string `json:"base"`
-	Previous string `json:"previous"`
-	Epoch    int64  `json:"epoch"`
+	Project    string `json:"project"`
+	Work       int64  `json:"work"`
+	Brief      string `json:"brief"`
+	Base       string `json:"base"`
+	RepairTree string `json:"repair_tree,omitempty"`
+	Previous   string `json:"previous"`
+	Epoch      int64  `json:"epoch"`
 }
 
 type scratchFile struct {

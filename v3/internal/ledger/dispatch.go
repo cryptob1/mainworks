@@ -529,8 +529,7 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 		case ready[w.ID]:
 			r.Reason = "next"
 		case s.lanes > 1 && open[w.ID] && unstable != 0:
-			// An individual predecessor failed review or validation after
-			// passing verification and is verifying or back in that gate.
+			// An individual predecessor is retrying a failed gate.
 			// No queued item builds on it until it passes. See unstableClear
 			// in queue.go.
 			r.Reason, r.Blocker, r.BlockerStage = "unstable", unstable, unstableStage

@@ -29,6 +29,10 @@ func (p Project) directoryRunner() bool {
 // Plain Load remains strict, including for proposed policy extensions.
 func OpenBound(ctx context.Context, path, db string) (Project, *ledger.Store, error) {
 	approved := os.Getenv("MW_LEGACY_ISOLATED_POLICY")
+	progress := os.Getenv("MW_LEGACY_TEST_PROGRESS_POLICY")
+	if progress != "" && progress != approved {
+		return Project{}, nil, errors.New("legacy Test Runner progress requires the same approved isolated policy")
+	}
 	p, key, err := loadProject(path, approved)
 	if err != nil {
 		return Project{}, nil, err
@@ -51,6 +55,7 @@ func OpenBound(ctx context.Context, path, db string) (Project, *ledger.Store, er
 	}
 	if approved != "" {
 		p.legacyIsolatedPolicy = key
+		p.legacyTestProgress = progress != ""
 		fmt.Fprintln(os.Stderr, "Using approved legacy isolated full Test Runner for fresh candidates under policy", key)
 	}
 	return p, s, nil

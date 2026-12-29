@@ -51,7 +51,7 @@ func containedAdapter(script, repo string) bool {
 }
 
 func (p Project) containedTestAdapter() bool {
-	return containedAdapter(p.TestRunner, p.Repo)
+	return p.legacyTestProgress || containedAdapter(p.TestRunner, p.Repo)
 }
 
 func isTrustedMWTest(script, repo string) bool {
@@ -224,9 +224,9 @@ func (project Project) runTestCommand(ctx context.Context, cmd *exec.Cmd, path s
 			case exit.ExitCode() == 75 && p.Cause == job.MemoryShortage:
 				timing.Cause = p.Cause
 				r.Detail += "\nInsufficient host memory before launch. No test verdict.\n"
-			case (exit.ExitCode() == 75 || exit.ExitCode() == job.CgroupOOMExit && project.containedTestAdapter()) && p.Cause == job.OutOfMemory:
+			case (exit.ExitCode() == 75 && !project.legacyTestProgress || exit.ExitCode() == job.CgroupOOMExit && project.containedTestAdapter()) && p.Cause == job.OutOfMemory:
 				timing.Cause = p.Cause
-				r.Detail += "\nContainer OOM kill. Unfinished cases are unjudged.\n"
+				r.Detail += "\nTest Runner OOM kill. Unfinished cases are unjudged.\n"
 			}
 		}
 		busy := p.Waiting != 0 && p.Attempt == 0 && ((p.Busy && errors.As(err, &exit) && exit.ExitCode() == 76) || ctx.Err() == context.DeadlineExceeded)

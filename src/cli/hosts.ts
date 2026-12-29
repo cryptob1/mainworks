@@ -30,6 +30,8 @@ export const hostCommands = defineCommands([{
     '                                a persistent systemd user unit)',
     '  host login-home run --url URL --host HOST --account NAME --home DIR [--token-file FILE] [--home-var VAR] -- COMMAND ARGS',
     '                                Run one command with an account login borrowed in memory from the login home',
+    '  host login-home clean [--dry-run] [--root DIR] [--unmarked] [--discard-unsynced]',
+    '                                Remove the temporary login copies ended sessions left in memory; --dry-run lists only',
     '  host remove USER@HOST         Stop reading the host',
     '  host list                     The recorded hosts, and whether turbo or boost is off on each',
   ],
@@ -44,7 +46,7 @@ export const hostCommands = defineCommands([{
       console.log(remove ? `Unshared ${host} from ${name}.` : `Shared ${host} with ${name}: that install can now run mainworks host add ${host}.`);
       return;
     }
-    const [{ addHost, hostBench, hostPrepareScript, localPublicKey, probeHost, readHosts, removeHost, sessionHelperProblem, setHostSessions, sessionCooldown, syncClusterHosts }, { runRemoteSession }, { createLoginHomeClient, defaultLoginHomeDirs, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, injectMemoryHomeIntoBwrap, borrowedEnvironment, LoginUnavailableError, loginHomeUnitContent, withBorrowedLogin }, { startLoginHomeServer }, { stripHostAdd }, { setting }, { loadMasterConfig }] = await Promise.all([
+    const [{ addHost, hostBench, hostPrepareScript, localPublicKey, probeHost, readHosts, removeHost, sessionHelperProblem, setHostSessions, sessionCooldown, syncClusterHosts }, { runRemoteSession }, { createLoginHomeClient, defaultLoginHomeDirs, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, injectMemoryHomeIntoBwrap, borrowedEnvironment, borrowedLoginRoot, LoginUnavailableError, loginHomeUnitContent, recoverBorrowedLogins, withBorrowedLogin }, { startLoginHomeServer }, { stripHostAdd }, { setting }, { loadMasterConfig }] = await Promise.all([
       import('../hosts.js'), import('../remote-session.js'), import('../login-home.js'), import('../login-home-service.js'), import('../model/machine-load.js'), import('../setting.js'), import('../master/config.js'),
     ]);
     const currentFactory = async () => setting('REPOSITORY') ?? (await loadMasterConfig(process.cwd()).catch(() => null))?.repository ?? undefined;
@@ -138,11 +140,17 @@ export const hostCommands = defineCommands([{
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
       });
+    } else if (context.id === 'login-home' && target === 'clean') {
+      const flags = context.args.slice(1), at = flags.indexOf('--root'), root = at >= 0 ? flags[at + 1] : undefined;
+      const results = await recoverBorrowedLogins({ ...(root ? { root } : {}), dryRun: flags.includes('--dry-run'), unmarked: flags.includes('--unmarked'), discardUnsynced: flags.includes('--discard-unsynced') });
+      for (const { action, path, reason } of results) console.log(`${action}  ${path}  ${reason}`);
+      if (!results.length) console.log(`No temporary login copies under ${root ?? borrowedLoginRoot()}.`);
+      if (results.some(entry => entry.action === 'failed')) process.exitCode = 1;
     } else if (context.id === 'login-home' && target === 'run') {
       const { spawn } = await import('node:child_process');
       const separator = context.args.indexOf('--'), flags = context.args.slice(1, separator);
       const val = (flag: string) => { const at = flags.indexOf(flag); return at >= 0 ? flags[at + 1] : undefined; };
-      const url = val('--url'), host = val('--host'), account = val('--account'), home = val('--home'), tokenFile = val('--token-file') ?? defaultLoginHomeTokenFile(), homeVar = val('--home-var'), factory = val('--factory'), conversationDir = val('--conversation-dir');
+      const url = val('--url'), host = val('--host'), account = val('--account'), home = val('--home'), tokenFile = val('--token-file') ?? defaultLoginHomeTokenFile(), homeVar = val('--home-var'), factory = val('--factory'), conversationDir = val('--conversation-dir'), memoryRoot = val('--memory-root');
       const command = context.args[separator + 1], args = context.args.slice(separator + 2);
       if (separator < 0 || !url || !host || !account || !home || !command) throw new Error('Usage: mainworks host login-home run --url URL --host HOST --account NAME --home DIR [--token-file FILE] [--home-var VAR] -- COMMAND ARGS');
       if (!existsSync(tokenFile)) throw new LoginUnavailableError(`login home token file ${tokenFile} is missing`);
@@ -162,10 +170,11 @@ export const hostCommands = defineCommands([{
         const forward = (signal: NodeJS.Signals) => { try { child.kill(signal); } catch {} };
         process.on('SIGTERM', forward);
         process.on('SIGINT', forward);
-        const cleanup = () => { process.off('SIGTERM', forward); process.off('SIGINT', forward); };
+        process.on('SIGHUP', forward);
+        const cleanup = () => { process.off('SIGTERM', forward); process.off('SIGINT', forward); process.off('SIGHUP', forward); };
         child.on('error', error => { cleanup(); reject(error); });
         child.on('close', code => { cleanup(); resolve(code ?? 1); });
-      }));
+      }), memoryRoot ? { memoryRoot } : {});
     } else if (context.id === 'join') {
       const flags = context.args;
       const val = (flag: string) => { const at = flags.indexOf(flag); return at >= 0 ? flags[at + 1] : undefined; };

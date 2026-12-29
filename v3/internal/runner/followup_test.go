@@ -63,6 +63,8 @@ cat > fast.sh <<'EOF'
 test "$(sh count.sh echo 7)" = 7
 EOF
 git add count.sh fast.sh
+echo attempt >> attempts
+git add attempts
 git -c user.email=builder@localhost -c user.name=Builder commit -qm "$MW_TITLE"
 `
 

@@ -76,7 +76,8 @@ async function trialOn(target: string) {
     },
   });
   const executions = existsSync(executionsLog) ? (await readFile(executionsLog, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as { file: string; host: string }) : [];
-  const latest = readRemoteShardRuns(repository.root).at(-1)!;
+  const latest = readRemoteShardRuns(repository.root).at(-1);
+  assert.ok(latest, result.logTail);
   return { result, executions, latest, host: latest.hosts.find(entry => entry.name === `gy-compute@${target}`) };
 }
 

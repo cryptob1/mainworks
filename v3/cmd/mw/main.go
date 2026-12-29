@@ -36,7 +36,7 @@ func main() {
 	}
 }
 func run(args []string) error {
-	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | flow-audit [-apply] | coverage [-apply] | pause | resume | drain | loop | step ID | run ID | agents | attention | doctor [-workers N] [inspect] | doctor [-workers N] request ID | doctor resolve INCIDENT | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | extend-testlanes NEW_PROJECT.json | extend-follow-up NEW_PROJECT.json | extend-checks NEW_PROJECT.json | extend-reviewers NEW_PROJECT.json | extend-builders NEW_PROJECT.json | qa-setup | lead-setup [-planner PLANNER -follow-up FOLLOWUP] | targets [-window HOURS] [-config FILE] [-observations FILE] [-prev-observations FILE] | guidance | guide-apply DRAFT CHECKOUT [BASE_BLOB|-] | docs plan -out DIR | release-drift [-commission] VERIFIED_VERSION VERIFIED_REVISION PUBLISHED_VERSION PUBLISHED_REVISION | version")
+	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | flow-audit [-apply] | coverage [-apply] | pause | resume | drain | loop | step ID | retest ID EPOCH HEAD MAIN_FIX NOTE | run ID | agents | attention | doctor [-workers N] [inspect] | doctor [-workers N] request ID | doctor resolve INCIDENT | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | extend-testlanes NEW_PROJECT.json | extend-follow-up NEW_PROJECT.json | extend-checks NEW_PROJECT.json | extend-reviewers NEW_PROJECT.json | extend-builders NEW_PROJECT.json | qa-setup | lead-setup [-planner PLANNER -follow-up FOLLOWUP] | targets [-window HOURS] [-config FILE] [-observations FILE] [-prev-observations FILE] | guidance | guide-apply DRAFT CHECKOUT [BASE_BLOB|-] | docs plan -out DIR | release-drift [-commission] VERIFIED_VERSION VERIFIED_REVISION PUBLISHED_VERSION PUBLISHED_REVISION | version")
 	if len(args) == 0 {
 		return usage
 	}
@@ -164,9 +164,9 @@ func run(args []string) error {
 			return errors.New("mw rehearse-item DIGEST PLAN.json KEY requires an isolated RehearsalChecks project")
 		}
 		return intakeItem(ctx, db, s, p.RehearsalChecks, args[1:], false)
-	case "supersede":
+	case "supersede", "retest":
 		if len(args) != 6 || len(args[4]) != 40 {
-			return errors.New("mw supersede ID EPOCH HEAD MAIN_REVISION NOTE")
+			return fmt.Errorf("mw %s ID EPOCH HEAD MAIN_REVISION NOTE", args[0])
 		}
 		if _, err := hex.DecodeString(args[4]); err != nil {
 			return err
@@ -189,6 +189,25 @@ func run(args []string) error {
 		}
 		if !ok {
 			return errors.New("replacement must already be on main")
+		}
+		if args[0] == "retest" {
+			w, err := s.Preview(ctx, id)
+			if err != nil {
+				return err
+			}
+			if w.Epoch != epoch || w.Head != args[3] || w.Base == "" || w.Head == "" {
+				return ledger.ErrStale
+			}
+			for _, rev := range []string{w.Base, w.Head} {
+				present, err := gitops.Ancestor(ctx, p.Repo, args[4], rev)
+				if err != nil {
+					return err
+				}
+				if present {
+					return errors.New("repair already present in the failed candidate")
+				}
+			}
+			return s.Retest(ctx, w, args[4], args[5])
 		}
 		return s.Supersede(ctx, id, epoch, args[3], args[4], args[5])
 	case "retire-feedback":

@@ -9,7 +9,7 @@
 // on another host borrows the same way, so the owner's open session keeps no build machine idle.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { legacyName } from '../bin/legacy-names.mjs';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { loginFiles, remoteRuntimes } from './remote-session.js';
@@ -18,6 +18,7 @@ import { runtimeAdapter } from './master/runtimes.js';
 import { setting } from './setting.js';
 import { isLoginUnavailableMessage } from './master/runtime-prompt.js';
 import { stableCliPath } from './install/cli-release.js';
+import { heldEntries, heldOpenPaths, processPidNamespace, processStartTicks, tempOwnerGone, tempOwnerJudgeable, tempOwnerMarker, tmpReclaimMinAgeMs, treeLastWritten, type TempOwner } from './tmp-reclaim.js';
 
 // Only resumable runtime state travels with a work item; login files stay under the account lease.
 export const conversationPaths = ['projects', 'sessions', 'archived_sessions', 'session_index.jsonl', 'opencode/storage', 'opencode/opencode.db', 'opencode/opencode.db-wal', 'opencode/opencode.db-shm'];
@@ -319,13 +320,24 @@ export async function withBorrowedLogin<T>(
   fn: (borrowed: { memoryHome: string; files: Record<string, string>; canRefresh: boolean; leaseId: string | null }) => Promise<T>,
   options: { memoryRoot?: string; log?: (line: string) => void } = {},
 ): Promise<T> {
+  const log = options.log ?? ((line: string) => { process.stderr.write(line); });
+  const memoryRoot = options.memoryRoot ?? borrowedLoginRoot();
+  // A copy a killed session left goes before this session borrows; recovery never stops a borrow.
+  await recoverBorrowedLogins({ root: memoryRoot }).then(results => reportRecovery(results, log), () => {});
   const lent = await lendWhole(client, request);
-  if (lent.conversationSkipped) (options.log ?? (line => process.stderr.write(line)))(conversationSkippedLine(request.account, lent.conversationSkipped));
+  if (lent.conversationSkipped) log(conversationSkippedLine(request.account, lent.conversationSkipped));
   if (!Object.keys(lent.files).length) {
     if (lent.canRefresh && lent.leaseId) await client.release({ account: request.account, leaseId: lent.leaseId }).catch(() => {});
     throw new LoginUnavailableError(`no usable login files for ${request.account} from login home ${client.host}`);
   }
-  const memoryHome = mkdtempSync(join(options.memoryRoot ?? (existsSync('/dev/shm') ? '/dev/shm' : tmpdir()), 'mainworks-login-'));
+  const keepsConversation = Boolean(request.conversation && !lent.conversationSkipped);
+  let created: string;
+  try { created = createLoginCopy(memoryRoot, keepsConversation); }
+  catch (error) {
+    if (lent.canRefresh && lent.leaseId) await client.release({ account: request.account, leaseId: lent.leaseId }).catch(() => {});
+    throw error;
+  }
+  const memoryHome = created;
   let leaseId = lent.canRefresh ? lent.leaseId : null, seen = lent.files, returned = false, prepared = false, ticking = false;
   const changedSince = (files: Record<string, string>, names: readonly string[]) => Object.fromEntries(Object.entries(readLoginFiles(memoryHome, request.home, undefined, names)).filter(([path, data]) => data !== files[path]));
   // A checkpoint may read a token file its runtime is still writing, so one that is not yet whole JSON waits for the next tick.
@@ -369,19 +381,172 @@ export async function withBorrowedLogin<T>(
   } finally {
     clearInterval(timer);
     while (ticking) await new Promise(resolve => setTimeout(resolve, 10));
+    let unsynced = false;
     try {
       if (prepared) {
+        unsynced = keepsConversation;
         const refreshed = leaseId ? changedSince(seen, loginFiles) : {};
-        const conversationFiles = request.conversation && !lent.conversationSkipped ? readConversationFiles(memoryHome) : undefined;
+        const conversationFiles = keepsConversation ? readConversationFiles(memoryHome) : undefined;
         if (Object.keys(refreshed).length || conversationFiles) {
           returned = (await client.returnFiles({ account: request.account, home: request.home, leaseId: leaseId ?? '', files: refreshed, conversation: request.conversation, conversationFiles })).accepted;
         }
+        unsynced = false;
       }
     } finally {
       if (leaseId && !returned) await client.release({ account: request.account, leaseId }).catch(() => {});
-      try { rmSync(memoryHome, { recursive: true, force: true }); } catch { /* ignore cleanup error */ }
+      disposeLoginCopy(memoryHome, unsynced, log);
     }
   }
+}
+
+// Temporary login copies. Each lives in memory (/dev/shm, else the temporary folder) as `mainworks-login-` and six
+// letters or digits, private to this user, with an owner marker beside it written before the folder exists: the
+// process that made it and whether it holds conversation files still owed to the login home. A copy whose owner has
+// ended, that no live process holds, names in its environment or has mounted inside, is removed by the next session or
+// `mainworks host login-home clean`; one still owing conversation files keeps those alone until the owner discards it.
+export const borrowedLoginRoot = () => existsSync('/dev/shm') ? '/dev/shm' : tmpdir();
+const copyKind = 'mainworks-login-copy', copyPattern = /^mainworks-login-[A-Za-z0-9]{6}$/, tombPattern = /^\.mainworks-login-[A-Za-z0-9]{6}\.reclaim-[0-9a-f]{8}$/;
+const copyAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', tombMinAgeMs = 10 * 60_000;
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code ?? 'error';
+type CopyOwner = TempOwner & { pending: boolean };
+type CopyRecovery = { path: string; action: 'removed' | 'trimmed' | 'kept' | 'failed' | 'would-remove' | 'would-trim'; reason: string };
+
+/** Make a private copy folder, its owner marker first, so a copy never exists without one; a name taken by anything else is skipped. */
+function createLoginCopy(root: string, pending: boolean): string {
+  for (let attempt = 1; ; attempt++) {
+    const path = join(root, `mainworks-login-${[...randomBytes(6)].map(byte => copyAlphabet[byte % copyAlphabet.length]).join('')}`), marker = tempOwnerMarker(path);
+    const owner = { pid: process.pid, startedAt: processStartTicks(process.pid), pidNamespace: processPidNamespace(), at: new Date().toISOString(), kind: copyKind, pending };
+    try { writeFileSync(marker, `${JSON.stringify(owner)}\n`, { mode: 0o600, flag: 'wx' }); }
+    catch (error) { if (errorCode(error) === 'EEXIST' && attempt < 8) continue; throw error; }
+    try { mkdirSync(path, { mode: 0o700 }); return path; }
+    catch (error) { rmSync(marker, { force: true }); if (errorCode(error) === 'EEXIST' && attempt < 8) continue; throw error; }
+  }
+}
+
+function readCopyOwner(path: string, uid: number | undefined): CopyOwner | null {
+  const marker = tempOwnerMarker(path), stat = lstatSync(marker, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.size > 4096 || (uid !== undefined && stat.uid !== uid)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(marker, 'utf8')) as Record<string, unknown>;
+    if (parsed?.kind !== copyKind || typeof parsed.pid !== 'number') return null;
+    return { pid: parsed.pid, startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : null, pidNamespace: typeof parsed.pidNamespace === 'string' ? parsed.pidNamespace : null, at: typeof parsed.at === 'string' ? parsed.at : '', pending: parsed.pending !== false };
+  } catch { return null; }
+}
+
+/** Remove from a copy everything but its conversation files (login files, caches), following no link; returns how many entries went, or would. */
+function trimToConversation(dir: string, dryRun: boolean, rel = ''): number {
+  let removed = 0;
+  for (const name of readdirSync(join(dir, rel))) {
+    const child = rel ? `${rel}/${name}` : name, path = join(dir, child), stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat || conversationPaths.some(root => child === root || child.startsWith(`${root}/`))) continue;
+    if (stat.isDirectory() && conversationPaths.some(root => root.startsWith(`${child}/`))) { removed += trimToConversation(dir, dryRun, child); continue; }
+    if (!dryRun) rmSync(path, { recursive: true, force: true });
+    removed++;
+  }
+  return removed;
+}
+
+/** End of a session: its copy goes with its marker; one still owing conversation files keeps them alone. A failure names the folder, never what it holds. */
+function disposeLoginCopy(path: string, unsynced: boolean, log: (line: string) => void) {
+  if (unsynced) {
+    try { trimToConversation(path, false); } catch (error) { log(`mainworks: could not remove the login files from the temporary login copy ${path} (${errorCode(error)}).\n`); }
+    log(`mainworks: kept the temporary login copy ${path}: its conversation files did not reach the login home. Its login files were removed; see mainworks host login-home clean.\n`);
+    return;
+  }
+  try { rmSync(path, { recursive: true, force: true }); }
+  catch (error) { log(`mainworks: could not remove the temporary login copy ${path} (${errorCode(error)}); a later session removes it once this one has ended.\n`); return; }
+  try { rmSync(tempOwnerMarker(path), { force: true }); } catch { /* a marker without its folder goes on a later pass */ }
+}
+
+/** Absolute paths every readable live process names in its environment (a runtime reads its home from a variable, with no file open there). */
+function environmentPaths(procRoot: string): string[] {
+  const paths: string[] = [];
+  let entries: string[] = [];
+  try { entries = readdirSync(procRoot); } catch { return paths; }
+  for (const pid of entries) {
+    if (!/^\d+$/.test(pid)) continue;
+    let text = '';
+    try { text = readFileSync(join(procRoot, pid, 'environ'), 'utf8'); } catch { continue; }
+    for (const entry of text.split('\0')) for (const value of entry.slice(entry.indexOf('=') + 1).split(':')) if (value.startsWith('/')) paths.push(value.replace(/\/+$/, ''));
+  }
+  return paths;
+}
+
+const mountPoints = (procRoot: string): string[] => {
+  try {
+    return readFileSync(join(procRoot, 'self', 'mountinfo'), 'utf8').split('\n')
+      .flatMap(line => { const point = line.split(' ')[4]; return point ? [point.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)))] : []; });
+  } catch { return []; }
+};
+
+/**
+ * Recover the temporary login copies sessions left in `root` when they ended abruptly (killed, timed out, power lost).
+ * Only a real folder of this user named as a copy is ever touched, never a link, an account's own home or any other
+ * folder. Its owner must have ended (a pid this namespace can judge, its start time included), and no live process may
+ * hold, name or mount anything inside it. A copy still owing conversation files keeps those and loses the rest unless
+ * `discardUnsynced`; a copy with no marker (an older installation's) is judged only with `unmarked`, after six quiet hours.
+ * The folder is claimed by renaming it before it is removed, so two passes never remove the same one.
+ */
+export async function recoverBorrowedLogins(options: { root?: string; procRoot?: string; dryRun?: boolean; unmarked?: boolean; discardUnsynced?: boolean; now?: number } = {}): Promise<CopyRecovery[]> {
+  const procRoot = options.procRoot ?? '/proc', uid = process.getuid?.(), now = options.now ?? Date.now(), dryRun = options.dryRun === true;
+  const results: CopyRecovery[] = [];
+  let root: string, names: string[];
+  try { root = realpathSync(options.root ?? borrowedLoginRoot()); names = readdirSync(root); } catch { return results; }
+  const note = (path: string, action: CopyRecovery['action'], reason: string) => { results.push({ path, action, reason }); };
+  const candidates: { name: string; path: string; owner: CopyOwner | null; pending: boolean; tomb: boolean }[] = [];
+  for (const name of names) {
+    const path = join(root, name), tomb = tombPattern.test(name), markerOf = /^(mainworks-login-[A-Za-z0-9]{6})\.owner$/.exec(name);
+    if (markerOf) {
+      // A marker whose folder is gone and whose owner has ended is all that is left of a removed copy.
+      const owner = readCopyOwner(join(root, markerOf[1]!), uid);
+      if (!dryRun && owner && !lstatSync(join(root, markerOf[1]!), { throwIfNoEntry: false }) && tempOwnerGone(owner, procRoot)) rmSync(path, { force: true });
+      continue;
+    }
+    if (!tomb && !copyPattern.test(name)) continue;
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (!stat.isDirectory()) { note(path, 'kept', 'it is not a real folder (a link or file is never followed or removed)'); continue; }
+    if (uid !== undefined && stat.uid !== uid) { note(path, 'kept', 'another user owns it'); continue; }
+    if (tomb) {
+      if (now - stat.ctimeMs >= tombMinAgeMs) candidates.push({ name, path, owner: null, pending: false, tomb });
+      else note(path, 'kept', 'another cleanup pass is removing it');
+      continue;
+    }
+    const owner = readCopyOwner(path, uid);
+    if (owner && !tempOwnerGone(owner, procRoot)) note(path, 'kept', tempOwnerJudgeable(owner, procRoot) ? 'its session is still running' : 'its session runs in another process namespace, so it cannot be checked from here');
+    else if (owner) candidates.push({ name, path, owner, pending: owner.pending, tomb });
+    else if (!options.unmarked) note(path, 'kept', 'it carries no Mainworks owner marker; an older installation made it (see --unmarked)');
+    else if (now - await treeLastWritten(path, stat.mtimeMs) < tmpReclaimMinAgeMs) note(path, 'kept', 'it carries no owner marker and was written in the last six hours');
+    else candidates.push({ name, path, owner: null, pending: true, tomb });
+  }
+  if (!candidates.length) return results;
+  // This process itself names `root` (its `--root`, or the variable it inherited), so its own paths are not held ones:
+  // only a path under a candidate copy counts against that copy, never the root named on the cleanup command line.
+  const others = (paths: Iterable<string>) => [...paths].filter(path => path !== root);
+  const held = heldEntries(root, [...others(await heldOpenPaths(procRoot)), ...others(environmentPaths(procRoot))]), mounted = heldEntries(root, mountPoints(procRoot));
+  for (const { name, path, owner, pending, tomb } of candidates) {
+    if (held.has(path)) { note(path, 'kept', 'a live process still uses it'); continue; }
+    if (mounted.has(path)) { note(path, 'kept', 'something is mounted inside it'); continue; }
+    if (pending && !options.discardUnsynced) {
+      try {
+        const removed = trimToConversation(path, dryRun);
+        note(path, !removed ? 'kept' : dryRun ? 'would-trim' : 'trimmed', `its conversation files never reached the login home, so they stay${removed ? `; ${removed} login or cache entr${removed === 1 ? 'y' : 'ies'} ${dryRun ? 'would go' : 'went'}` : ''} (remove it with --discard-unsynced once nothing in it is needed)`);
+      } catch (error) { note(path, 'failed', `could not remove its login files (${errorCode(error)})`); }
+      continue;
+    }
+    const why = tomb ? 'an interrupted cleanup left it' : owner ? 'the session that made it has ended' : 'it carries no owner marker, no process uses it and it is over six hours old';
+    if (dryRun) { note(path, 'would-remove', why); continue; }
+    const claimed = tomb ? path : join(root, `.${name}.reclaim-${randomBytes(4).toString('hex')}`);
+    try { if (!tomb) renameSync(path, claimed); }
+    catch (error) { if (errorCode(error) !== 'ENOENT') note(path, 'failed', `could not claim it for removal (${errorCode(error)})`); continue; }
+    try { if (!tomb) rmSync(tempOwnerMarker(path), { force: true }); rmSync(claimed, { recursive: true, force: true }); note(path, 'removed', why); }
+    catch (error) { note(path, 'failed', `could not remove it (${errorCode(error)}); a later pass retries`); }
+  }
+  return results;
+}
+
+function reportRecovery(results: CopyRecovery[], log: (line: string) => void) {
+  for (const { path, action, reason } of results) if (action === 'removed' || action === 'trimmed' || action === 'failed') log(`mainworks: temporary login copy ${path} ${action === 'failed' ? 'was not cleaned' : action}: ${reason}.\n`);
 }
 
 /** Bind-mount `memoryHome` writable inside a bubblewrap (`bwrap`) command before `--`, updating `homeVar` if given. */

@@ -387,6 +387,7 @@ func TestNpmIntegrityMixedBatchIsolatesItem(t *testing.T) {
 	evidence := `printf '{"revision":"%s","environment":"%s","passed":{"own-file":"present"}}' "$MW_REVISION" "$MW_ENVIRONMENT" > "$MW_EVIDENCE"`
 	p.ReleaseStrategy = "adaptive"
 	p.Builder = `printf '%s' "$MW_TITLE" > "item-$MW_ID"
+if [ -n "${MW_PRIOR_SUBMISSION:-}" ]; then printf '\nrepair %s\n' "$MW_PRIOR_SUBMISSION" >> "item-$MW_ID"; fi
 case "$MW_TITLE" in *checksum*) sed -i 's/,"integrity":"sha512-zod"//' package-lock.json ;; esac
 git add -A
 git -c user.email=builder@localhost -c user.name=Builder commit -qm "$MW_TITLE"`

@@ -10,7 +10,7 @@ this adapter beside it:
     python3 -I /opt/mainworks/v3/scripts/scratch-snapshot --parent $$ "$scratch" &
 
 Every round, 30 seconds by default and never longer than 60, it compares the
-scratch copy with the original base through a temporary Git index. It exports
+scratch copy with the starting tree through a temporary Git index. It exports
 tracked changes, safe new files, executable bits and deletions to
 MW_SNAPSHOT_DIR/snapshot.json through a synced temporary file and an atomic
 rename, so an interrupted write keeps the previous complete snapshot. It never
@@ -58,16 +58,18 @@ def read_binding(path):
             data = json.loads(handle.read(65536))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or set(data) != FIELDS:
+    if not isinstance(data, dict) or set(data) not in (FIELDS, FIELDS | {"repair_tree"}):
         return None
     return data
 
 
-def git(scratch, index, git_dir, *args):
+def git(scratch, index, git_dir, *args, objects=None):
     """Read the scratch copy through a private index, never its own."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.path.dirname(index),
            "GIT_INDEX_FILE": index, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
     env.update(GIT_DIR=git_dir, GIT_WORK_TREE=scratch)
+    if objects:
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
     command = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", scratch, *args]
     return subprocess.run(command, env=env, check=True, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL).stdout
@@ -91,12 +93,12 @@ def open_regular(root, name):
         os.close(parent)
 
 
-def collect(scratch, base, limit, git_dir):
+def collect(scratch, base, limit, git_dir, objects=None):
     """Changed, new and deleted files in scratch against base, and the omitted count."""
     with tempfile.TemporaryDirectory(prefix="mw-snapshot-") as tmp:
         index = os.path.join(tmp, "index")
-        git(scratch, index, git_dir, "read-tree", base)
-        names = git(scratch, index, git_dir, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+        git(scratch, index, git_dir, "read-tree", base, objects=objects)
+        names = git(scratch, index, git_dir, "ls-files", "-z", "--modified", "--others", "--exclude-standard", objects=objects)
     files, omitted, room, seen = [], 0, limit, set()
     for raw in names.split(b"\0"):
         if not raw or raw in seen:
@@ -186,8 +188,12 @@ def main(argv=None):
             say("the assignment ended or moved, stopping")
             return 3
         try:
-            files, omitted = collect(scratch, str(binding["base"]), limit,
-                                     os.path.abspath(args.git_dir) if args.git_dir else os.path.join(scratch, ".git"))
+            # A repair starts with the prior submission already reconciled.
+            # Comparing against main would lose deliberate reversions to main.
+            tree = binding.get("repair_tree")
+            objects = os.path.join(os.path.dirname(os.path.abspath(export)), "objects") if tree else None
+            git_dir = os.path.abspath(args.git_dir) if args.git_dir else os.path.join(scratch, ".git")
+            files, omitted = collect(scratch, str(tree or binding["base"]), limit, git_dir, objects)
         except (OSError, subprocess.CalledProcessError):
             say("cannot read the scratch copy")
             if args.once:

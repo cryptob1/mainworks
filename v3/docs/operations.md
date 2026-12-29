@@ -728,6 +728,24 @@ While queued work waits behind another candidate, `mw loop` and `mw drain` run a
 
 To test, run `MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -run 'TestConflictsNamePaths|TestEarlyConflictCheck|TestConflictBudget|TestConflictScanSkipsUnreadable|TestLoopScansConflictsWhileTesting' -v ./internal/gitops ./internal/runner ./cmd/mw` in `v3`. It uses a disposable Git repository and PostgreSQL database: a genuine conflict and an unrelated clean branch, main moving during the inspection so neither a conflict nor a clean observation is recorded, work waiting behind a candidate in validation, two previous failures that stay at two after a conflict return, three conflict returns alone parking an item, a paused project, eight temporarily unreadable submissions that cannot consume the scan, and the real `mw loop` returning a conflict while a slow Test Runner assignment is still running, held open by a bounded rendezvous instead of a fixed sleep.
 
+### Retesting a parked submission after a separate fix
+
+When an unrelated test broke, check the failing report, current owner and any
+linked repair first. Reproduce the affected check with the saved submission
+and the fix together. If the fix is on main and the submission itself needs
+no edit, an operator can run
+`mw retest ID EPOCH HEAD MAIN_FIX "why the fix resolves the observed failure"`
+with both full commit IDs. Use this only for a confirmed remedy. An offline
+rehearsal gives no gate credit.
+
+This grants one more attempt to an unowned submission parked by Test Runner.
+The fix must be new to both the failed base and the submitted head.
+The original Builder identities, requirements and failed attempt history stay
+in place. The submission waits for a tested base, runs individually and
+must pass testing, independent review, validation and normal delivery again.
+A stale decision, rejected review or outstanding repair plan cannot use this
+path. A further test failure parks the submission again.
+
 ### Replacing queued work after a direct repair
 
 Compare the submission and its acceptance criteria with the replacement on main.
