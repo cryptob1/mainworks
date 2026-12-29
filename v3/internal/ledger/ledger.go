@@ -34,6 +34,9 @@ const (
 )
 
 type Work struct {
+	// Only FirstCandidate fills this private lease snapshot. It never enters
+	// the stored body, assignment payload or dashboard.
+	scanPrincipal string
 	RetestFirst      bool     `json:"retest_first,omitempty"`
 	HoldReviewLane   bool     `json:"hold_review_lane,omitempty"`
 	Solo             bool     `json:"solo,omitempty"`

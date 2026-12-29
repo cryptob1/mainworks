@@ -293,6 +293,7 @@ func (s *Store) requeueCandidate(ctx context.Context, tx pgx.Tx, d Work, detail 
 	d.Group, d.HoldReviewLane = "", false
 	d.Account, d.Machine, d.Harness, d.Model, d.Waiting = "", "", "", "", ""
 	d.WaitingSince = nil
+	d.TestWaitMS = 0
 	d.Stage, d.Candidate, d.QueueAfter, d.QueueBase, d.Lane, d.Reason, d.Owner = "queued", "", 0, "", 0, detail, ""
 	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&d.Updated); err != nil {
 		return err
@@ -308,12 +309,12 @@ func (s *Store) requeueCandidate(ctx context.Context, tx pgx.Tx, d Work, detail 
 
 // Inspect only the first lane. A later candidate normally has a different
 // base while the changes ahead of it are still being tested.
-const firstLane = `SELECT r.body FROM mw3_work r WHERE r.project=$1 AND NOT (` + pausedSQL + `)` + inFlight + `
+const firstLane = `SELECT r.body,coalesce(r.principal,'') FROM mw3_work r WHERE r.project=$1 AND NOT (` + pausedSQL + `)` + inFlight + `
  ORDER BY (r.body->>'lane')::bigint,r.id LIMIT 1`
 
 func (s *Store) FirstCandidate(ctx context.Context) (Work, error) {
 	var w Work
-	err := s.db.QueryRow(ctx, firstLane, s.project).Scan(&w)
+	err := s.db.QueryRow(ctx, firstLane, s.project).Scan(&w, &w.scanPrincipal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Work{}, nil
 	}
@@ -331,23 +332,43 @@ func (s *Store) RequeueDiverged(ctx context.Context, seen Work, main string) err
 			return err
 		}
 		var w Work
-		err := tx.QueryRow(ctx, firstLane+" FOR UPDATE", s.project).Scan(&w)
+		var principal string
+		err := tx.QueryRow(ctx, firstLane+" FOR UPDATE", s.project).Scan(&w, &principal)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if main == "" || w.Candidate == "" || w.Base == main || w.Candidate == main || w.ID != seen.ID || w.Epoch != seen.Epoch || w.Candidate != seen.Candidate || w.Stage != seen.Stage || w.Group != seen.Group || w.Stage == "approved" {
+		if main == "" || w.Candidate == "" || w.Base == "" || w.Base == main || w.Candidate == main ||
+			w.ID != seen.ID || w.Epoch != seen.Epoch || w.Candidate != seen.Candidate || w.Base != seen.Base ||
+			w.Head != seen.Head || w.Stage != seen.Stage || w.Group != seen.Group || w.Owner != seen.Owner ||
+			principal != seen.scanPrincipal || w.Stage == "approved" || w.RehearsalBase != "" {
 			return nil
 		}
-		// A standalone validation is not blocking a speculative chain.
-		// Leave it to the normal per-stage revision check.
 		var blocking bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mw3_work r WHERE r.project=$1
           AND ((r.body->>'queue_base'=$2 `+inFlight+`)
            OR (r.body->>'stage'='queued' AND r.body->>'stale_predecessor'=$2)))`, s.project, w.Candidate).Scan(&blocking); err != nil {
 			return err
+		}
+		// unstableClear prevents a repair from acquiring a follower in the
+		// first place. Count ready submissions behind that hold, even if the
+		// conflict scanner already inspected them. A recovered verifier can
+		// still carry the previous lease's candidate until it prepares its own.
+		if !blocking && s.lanes > 1 && w.Stage == "verifying" && w.FailedGate != "" &&
+			w.FailedGate == seen.FailedGate && w.Group == "" && principal != "" {
+			err = tx.QueryRow(ctx, `SELECT EXISTS (
+ SELECT FROM mw3_work e WHERE e.project=$1 AND e.id<>$2`+queuedReady+`
+ AND e.principal IS NULL AND coalesce(e.body->>'head','')<>''
+ AND coalesce(e.body->>'group','')='' AND coalesce(e.body->>'rehearsal_base','')='')
+ AND EXISTS (SELECT FROM mw3_work v JOIN mw3_events p ON p.work_id=v.id
+ WHERE v.id=$2 AND v.project=$1 AND v.expires>clock_timestamp()
+ AND p.epoch=$3 AND p.principal=v.principal AND p.action='prepared' AND p.detail=$4)`,
+				s.project, w.ID, w.Epoch, w.Candidate).Scan(&blocking)
+			if err != nil {
+				return err
+			}
 		}
 		if !blocking {
 			return nil

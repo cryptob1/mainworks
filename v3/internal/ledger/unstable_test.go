@@ -96,6 +96,64 @@ func unstableRequeues(t *testing.T, s *Store, ids []int64) int {
 	return n
 }
 
+func TestDivergedVerificationRequiresCurrentBlocker(t *testing.T) {
+	for _, mode := range []string{"clean", "alone", "delayed", "rehearsal", "replacement"} {
+		t.Run(mode, func(t *testing.T) {
+			n := 2
+			if mode == "alone" {
+				n = 1
+			}
+			s, ids, must := laneStore(t, 3, n)
+			ctx := t.Context()
+			id := ids[0]
+			if mode != "clean" {
+				passVerify(t, s, id, "m1")
+				unstableFail(t, s, id, "review")
+				unstableRebuild(t, s, id, "repair")
+			}
+			a, err := s.ClaimAutomatic(ctx, id, time.Minute)
+			must(err)
+			candidate := sha(t, "prepared")
+			must(s.PrepareCandidates(ctx, []Assignment{a}, "m1", candidate))
+			seen, err := s.FirstCandidate(ctx)
+			must(err)
+			switch mode {
+			case "delayed":
+				_, err = s.db.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{retry_at}',to_jsonb(clock_timestamp()+interval '1 hour')) WHERE id=$1`, ids[1])
+				must(err)
+			case "rehearsal":
+				_, err = s.db.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{rehearsal_base}','"m1"') WHERE id=$1`, id)
+				must(err)
+				seen, err = s.FirstCandidate(ctx)
+				must(err)
+			case "replacement":
+				stale := seen
+				stale.scanPrincipal = "different lease"
+				must(s.RequeueDiverged(ctx, stale, "outside"))
+				stale = seen
+				stale.Base = "different base"
+				must(s.RequeueDiverged(ctx, stale, "outside"))
+				_, err = s.db.Exec(ctx, `UPDATE mw3_work SET expires=clock_timestamp()-interval '1 second' WHERE id=$1`, id)
+				must(err)
+				a, err = s.ClaimAutomatic(ctx, id, time.Minute)
+				must(err)
+				must(s.RequeueDiverged(ctx, seen, "outside"))
+				// The replacement has not yet prepared a candidate of its own.
+				seen, err = s.FirstCandidate(ctx)
+				must(err)
+			}
+			must(s.RequeueDiverged(ctx, seen, "outside"))
+			held, err := s.Holds(ctx, a)
+			must(err)
+			w, err := s.Preview(ctx, id)
+			must(err)
+			if !held || w.Stage != "verifying" || w.Candidate != candidate || unstableRequeues(t, s, ids) != 0 {
+				t.Fatal("discarded a nonblocking or replacement assignment", w)
+			}
+		})
+	}
+}
+
 func TestUnstablePredecessorRepeatedReviewFailure(t *testing.T) {
 	s, ids, must := laneStore(t, 3, 3)
 	ctx := t.Context()

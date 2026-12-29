@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -132,6 +133,111 @@ func fastLease(t *testing.T) {
 	d := leaseCheck
 	leaseCheck = 100 * time.Millisecond
 	t.Cleanup(func() { leaseCheck = d })
+}
+
+func TestScanReleasesDivergedVerifyingRepair(t *testing.T) {
+	fastLease(t)
+	p, s, dir, ids := batchProject(t, "individual", "repair", "waiting", "last")
+	s.SetLanes(3)
+	ctx := t.Context()
+	id := ids[0]
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	preview := func(id int64) ledger.Work {
+		t.Helper()
+		w, err := s.Preview(ctx, id)
+		must(err)
+		return w
+	}
+	driveObsoleteStage(t, p, s, id, "review")
+	reject := p
+	reject.Review = "echo rejected; exit 1"
+	driveObsoleteStage(t, reject, s, id, "rework")
+	driveObsoleteStage(t, p, s, id, "queued")
+	saved := preview(id)
+	started, pids := filepath.Join(dir, "started"), filepath.Join(dir, "pids")
+	slow := p
+	slow.Seconds = 60
+	slow.TestRunner = `echo $$ > '` + pids + `'
+sleep 300 & echo $! >> '` + pids + `'
+touch '` + started + `'
+wait`
+	job, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	var stopped error
+	go func() {
+		defer close(done)
+		_, stopped = slow.Automatic(job, s, id)
+	}()
+	defer func() { cancel(); <-done }()
+	obsWaitFor(t, started)
+	first, err := s.FirstCandidate(ctx)
+	must(err)
+	if first.ID != id || first.Stage != "verifying" || first.FailedGate != "review" || first.Candidate == "" || first.QueueBase != "" {
+		t.Fatal("missing prepared repair", first)
+	}
+	blocked := func() {
+		t.Helper()
+		for _, other := range ids[1:] {
+			if w := preview(other); w.Stage != "queued" || w.QueueBase != "" || w.StalePredecessor != "" || w.Candidate != "" {
+				t.Fatal("unexpected follower", w)
+			}
+			if _, err := s.ClaimAutomatic(ctx, other, time.Minute); !errors.Is(err, ledger.ErrBusy) {
+				t.Fatal("entered before review passed", other, err)
+			}
+		}
+	}
+	blocked()
+	must(p.ScanConflicts(ctx, s))
+	main := moveMain(t, p.Repo, "during verification")
+	must(s.Pause(ctx, true))
+	must(p.ScanConflicts(ctx, s))
+	must(s.RequeueDiverged(ctx, first, main))
+	must(s.Pause(ctx, false))
+	rehearsal := p
+	rehearsal.RehearsalChecks = map[string]string{"audit": "true"}
+	must(rehearsal.ScanConflicts(ctx, s))
+	if w := preview(id); w.Stage != "verifying" || w.Epoch != first.Epoch || w.Candidate != first.Candidate {
+		t.Fatal("unchanged main, pause or rehearsal interrupted verification", w)
+	}
+	blocked()
+	must(p.ScanConflicts(ctx, s))
+	select {
+	case <-done:
+		if !errors.Is(stopped, ledger.ErrStale) || !gone(t, pids) {
+			t.Fatal("obsolete verification retained a lease or process", stopped)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("obsolete verification kept running")
+	}
+	must(p.ScanConflicts(ctx, s))
+	w := preview(id)
+	if w.Stage != "queued" || w.Owner != "" || w.Candidate != "" || w.Lane != 0 || w.Head != saved.Head ||
+		w.Failures != 1 || w.Retries != 0 || w.Recoveries != 0 || w.FailedGate != "review" ||
+		countEvents(t, s, id, "requeued") != 1 || countEvents(t, s, id, "failed") != 1 {
+		t.Fatal("incorrect invalidation or history", w)
+	}
+	driveObsoleteStage(t, p, s, id, "review")
+	fresh := preview(id)
+	if fresh.Base != main || fresh.Candidate == "" || fresh.Candidate == first.Candidate || fresh.Head != saved.Head || fresh.FailedGate != "review" {
+		t.Fatal("repair did not verify fresh on main", fresh)
+	}
+	blocked()
+	p.Review += `; grep -Fq "$MW_REVISION" "$MW_TEST_REPORT"`
+	driveObsoleteStage(t, p, s, id, "validation")
+	if next, err := s.Next(ctx, id); err != nil || next != ids[1] || preview(id).FailedGate != "" {
+		t.Fatal("review did not restore queue order", next, err)
+	}
+	batchDrain(t, p, s)
+	for _, work := range ids {
+		if w := preview(work); w.Stage != "live" || countEvents(t, s, work, "passed", "approved") != 1 {
+			t.Fatal("missing fresh validation or delivery", w)
+		}
+	}
 }
 
 // A slow review or validation whose main moved to a competing change must be
