@@ -10,7 +10,8 @@ import { main } from '../src/cli/index.js';
 import type { Principal } from '../src/model.js';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { cliCheckout } from './helpers/cli-checkout.js';
+import { borrowedNodeModules, cliCheckout } from './helpers/cli-checkout.js';
+import { ensureDashboardBuilt } from './helpers/run-tests.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { withEnv } from './helpers/env.js';
 import { loadMasterConfig } from '../src/master/config.js';
@@ -109,6 +110,8 @@ process.exit(1);`),
 }
 
 test('unit:old-name-install-migrates — an install under the old names moves to the Mainworks names on its next start, keeps credentials 0600, then starts its loop, runs a trial and serves its dashboard; a second run changes nothing', async () => {
+  // A targeted run also needs the built index that the control plane serves at /.
+  await ensureDashboardBuilt(process.cwd());
   const home = await temporaryDirectory('old-name-home'), root = await temporaryDirectory('old-name-checkout');
   const bin = await temporaryDirectory('old-name-bin', await durable()), state = join(home, 'stand-in-state.json'), log = join(home, 'stand-in.log');
   const apparmor = join(home, 'apparmor.d'), units = join(home, '.config', 'systemd', 'user');
@@ -128,7 +131,7 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     await mkdir(join(release, 'bin'), { recursive: true });
     await cp(join(pinned.root, 'package.json'), join(release, 'package.json'));
     await symlink(join(repository, 'src'), join(release, 'src'));
-    await symlink(join(repository, 'node_modules'), join(release, 'node_modules'));
+    await symlink(borrowedNodeModules, join(release, 'node_modules'));
     const oldLauncher = join(release, 'bin', `${legacyName}.mjs`), launcher = join(release, 'bin', 'mainworks.mjs');
     await cp(join(pinned.root, 'bin', `${legacyName}.mjs`), oldLauncher);
     // --- The old layout ---
@@ -235,6 +238,7 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     const dashboard = await fetch(`${config.url}/`);
     assert.equal(dashboard.status, 200);
     assert.match(dashboard.headers.get('content-type') ?? '', /text\/html/);
+    assert.equal(await dashboard.text(), await readFile(join(process.cwd(), 'dist', 'index.html'), 'utf8'));
 
     // A second run changes nothing.
     const snapshot = async () => JSON.stringify([await readFile(state, 'utf8'), (await exec('find', [home, root, '-not', '-path', '*/.git/*', '-printf', '%p %m %s\\n'])).stdout]);

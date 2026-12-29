@@ -10,7 +10,7 @@ import { freePort } from '../src/cli/test-isolation.js';
 import { schemaAt } from '../src/cli/upgrade.js';
 import { stopDetached } from '../src/install/local.js';
 import { installIdFor } from '../src/install/types.js';
-import { borrowedNodeModules, borrowedObjects } from './helpers/cli-checkout.js';
+import { borrowCliObjects, borrowedNodeModules } from './helpers/cli-checkout.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { sanitizedRevision } from './helpers/sanitized-revision.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -119,7 +119,7 @@ test('e2e:upgrade-from-live-release — a scratch install on the live release ru
   // Mainworks's upstream for the scratch: a bare repository holding the two commits over this checkout's objects,
   // shallow, so the release's clone copies no history.
   git(base, 'init', '-q', '--bare', upstream);
-  await writeFile(join(upstream, 'objects', 'info', 'alternates'), `${borrowedObjects}\n`);
+  await borrowCliObjects(upstream);
   // #6124 follow-up: the sanitized live-release pin checks out corrected — the fixture commits the one-key fix
   // inside this scratch upstream, before anything is published from it. Explicit UPGRADE_FROM revisions pass through.
   const from = sanitizedRevision(upstream, requestedFrom);

@@ -2,6 +2,7 @@ import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_pro
 import { existsSync } from 'node:fs';
 import { symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { schemaAt } from '../../src/cli/upgrade.js';
 import type { InstallRecord } from '../../src/install/secrets.js';
@@ -12,28 +13,35 @@ import { until } from './until.js';
 
 // GY-4505: the upgrade tests' shared fixture: an installation's CLI checkout of this repository's
 // code, borrowed through its objects and node_modules, and the older schema generation to start from.
-export const repositoryRoot = new URL('../..', import.meta.url).pathname;
+export const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
 const lineage = 'src/store/schema-lineage.ts';
 
 export const localRecord = { version: 1, installId: 'acme-app', repository: 'acme/app', provider: 'local', baseBranch: 'main', reviewPolicy: 'agent', principals: [], noGithubApp: true,
   deployment: { local: true, port: 4999, image: null }, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() } as unknown as InstallRecord;
 
 let modules = repositoryRoot;
-while (!existsSync(join(modules, 'node_modules'))) modules = dirname(modules);
-const objects = join(gitIn(repositoryRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'objects');
+while (!existsSync(join(modules, 'node_modules'))) {
+  const parent = dirname(modules);
+  if (parent === modules) throw new Error(`No installed node_modules found above ${repositoryRoot}`);
+  modules = parent;
+}
 /** The node_modules directory a checkout of this repository borrows. */
 export const borrowedNodeModules = join(modules, 'node_modules');
-/** This repository's object store, which a scratch repository borrows through its alternates. */
-export const borrowedObjects = objects;
+const borrowedObjects = join(gitIn(repositoryRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'objects');
+
+/** Borrow the source object store from a scratch checkout's .git directory or a bare upstream. */
+export async function borrowCliObjects(gitDirectory: string) {
+  await writeFile(join(gitDirectory, 'objects/info/alternates'), `${borrowedObjects}\n`);
+}
 
 /** A scratch repository detached at `commit` of this repository, with its node_modules linked in. */
 export async function cliCheckout(commit: string, label: string) {
   const { root, git } = await gitRepo({ label });
-  await writeFile(join(root, '.git/objects/info/alternates'), `${objects}\n`);
+  await borrowCliObjects(join(root, '.git'));
   // #6124 follow-up: the two sanitized release pins check out corrected, built here in this scratch store.
   const revision = sanitizedRevision(root, commit);
   await promisify(execFile)('git', ['-C', root, 'checkout', '--quiet', '--detach', revision]);
-  await symlink(join(modules, 'node_modules'), join(root, 'node_modules'));
+  await symlink(borrowedNodeModules, join(root, 'node_modules'));
   await writeFile(join(root, '.git/info/exclude'), 'node_modules\n');
   return { root, git };
 }
