@@ -19,10 +19,16 @@ test('e2e:setup-failures-say-the-fix — doctor gives remedies on a host missing
   assert.match(line('agent-environments'), /fix: run mainworks up.*Setup link/);
 });
 
+function assertLegacyReadmeDoctorGuide(rootReadme: string, v2Readme: string): void {
+  assert.match(rootReadme, /\[[^\]]+\]\((?:\.\/)?README-v2\.md\)/, 'README links to README-v2.md');
+  assert.ok(v2Readme.includes('mainworks doctor'), 'README-v2.md names mainworks doctor');
+}
+
 test('e2e:setup-failures-say-the-fix — prerequisites have setup guide checks and source has no obsolete step references', async () => {
   const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  const v2Readme = await readFile(new URL('../README-v2.md', import.meta.url), 'utf8');
   const setup = await readFile(new URL('../docs/reference.md', import.meta.url), 'utf8');
-  assert.ok(readme.includes('mainworks doctor'), 'README names mainworks doctor');
+  assertLegacyReadmeDoctorGuide(readme, v2Readme);
   for (const command of ['uname -r', 'node --version', 'npm --version', 'git --version', 'git remote -v', 'docker version', 'docker compose version', 'gh auth status', 'bwrap --version', 'python3 --version', 'herdr --version', 'systemctl --user status', 'mainworks doctor']) {
     assert.ok(setup.includes(command), `docs/reference.md is missing ${command}`);
   }
@@ -31,4 +37,15 @@ test('e2e:setup-failures-say-the-fix — prerequisites have setup guide checks a
   for (const path of await readdir(source, { recursive: true })) {
     if (path.endsWith('.ts') || path.endsWith('.tsx')) assert.doesNotMatch(await readFile(new URL(path, source), 'utf8'), /README setup step/, path);
   }
+});
+
+test('e2e:setup-failures-say-the-fix — guard catches missing V2 README link or missing doctor command', () => {
+  assert.throws(
+    () => assertLegacyReadmeDoctorGuide('# Mainworks\n', '`mainworks doctor` checks prerequisites.'),
+    /README links to README-v2\.md/,
+  );
+  assert.throws(
+    () => assertLegacyReadmeDoctorGuide('[V2 documentation](README-v2.md)\n', '# Mainworks V2\n'),
+    /README-v2\.md names mainworks doctor/,
+  );
 });
