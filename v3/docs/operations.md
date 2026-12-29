@@ -627,6 +627,8 @@ Setup: write the file outside the checkout, export `MW_APPROVED_GOALS=/opt/mainw
 
 `mw lead status` shows the list and the idle reason alongside the dispatch status, and the loop prints commissioning and idle reasons on its error stream. Ordinary in-progress approved work is reported as in progress, not as parked or blocked. Work created outside the list, through `mw goal` or the Lead hand-over, is read before the queue snapshot, so it is reported as in progress and holds the list instead of being counted as delivered. Rollback: clear `MW_APPROVED_GOALS` (or empty the file) and restart the loops. Nothing else changes: no project policy, no schema and no new command.
 
+If a loop stops during a commissioning lock request, it finishes that request and releases any lock it acquired before returning. The request and release each have a five-second timeout. A database connection with an uncertain lock state is discarded.
+
 To test, run `MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -run 'TestApprovedGoal|TestCommissionBackoff' -v ./cmd/mw` in `v3`. It uses a real disposable PostgreSQL database and Git repository, a fake planner as the model provider and fast local shell commands; no model, account or network is used. It covers an empty list, pause, two loops racing, a restart, an unavailable planner with backoff, parked work inside and outside the list, concurrent commissioning excluded by the ledger lock, a concurrent `mw goal` creator, and delivery of the next approved goal.
 
 ## Talk to the project Lead

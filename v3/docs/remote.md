@@ -205,3 +205,26 @@ and preserves container references and protected images. Older unlabeled
 repository images still need operator inspection.
 
 On a local host with a delegated cgroup v2 subtree, add `-cgroup-parent /sys/fs/cgroup/mw-test` to bind each job to its own cgroup group and verify out-of-memory kills from the kernel counter instead of exit codes or text. See [per-job cgroup memory containment](compute.md#per-job-cgroup-memory-containment).
+
+## Git history for the self-hosted full suite
+
+Some checks inspect the commit that changed a file and its parent. Sending only
+first-parent commits and the tips of merged branches loses that evidence.
+For a trusted worker approved to receive **history**, install the same reviewed
+`v3/scripts/mw-history` outside both checkouts. Use it only on the trusted
+sides of the existing transfer, before running a candidate in isolation.
+
+Run `mw-history pack "$MW_REVISION" "$MW_BASE"` in the Coordinator's complete
+bare repository. Send stdout over the existing authenticated channel to
+`mw-history unpack "$MW_REVISION" "$MW_BASE"` in a new empty worker directory.
+Take both IDs from the assignment. Require both commands to succeed. A failed
+transfer or an unsupported window means no test verdict. Discard the partial
+checkout and use a complete local checkout if available before starting tests.
+
+The self-hosted selector needs up to 1,000 matching first-parent merges. The
+packet includes side branches down to the same cutoff, marking only the actual
+boundary commits as shallow. The limits are 300–2,000 first-parent steps,
+16,000 commits and 128 boundary commits. The base must be among the first 65
+first-parent commits. Checks requiring older history still run locally.
+The receiver verifies reachability, the expected count, cutoff, checkout and
+base lockfile. These checks do not replace the Test Runner or its evidence.

@@ -25,6 +25,7 @@ import (
 // Otherwise the saved edits are authoritative and the tree can be discarded.
 type checkpoint struct {
 	Brief, Base, Reason string
+	ScratchConflict     string `json:",omitempty"`
 	Active              bool
 	Edits               []edit
 	// Binding is set only for BuilderSnapshots projects. It names the
@@ -40,8 +41,8 @@ type checkpoint struct {
 	// must change. Conflicts lists paths the merge left for the Builder.
 	// Snapshot records the reconciled checkout before saved edits return,
 	// in the private objects directory beside the marker.
-	Prior, Start, Tree, Snapshot string   `json:",omitempty"`
-	Conflicts                    []string `json:",omitempty"`
+	Prior, PriorBase, Start, Tree, Snapshot string   `json:",omitempty"`
+	Conflicts                               []string `json:",omitempty"`
 }
 
 type edit struct {
@@ -106,6 +107,18 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 			return c, false, err
 		}
 	}
+	// Capture an interrupted checkout before deciding whether its base is
+	// still needed. A read-only attempt has no edits tied to the old tree.
+	// Reconcile the accepted head again, including for pre-repair markers
+	// that bound the head in Brief but did not yet store Prior.
+	if resume && len(c.Edits) == 0 && a.RehearsalBase == "" {
+		c.ScratchConflict = ""
+		c.Conflicts = nil
+		if c.Base, err = p.Base(ctx); err != nil {
+			return c, false, err
+		}
+		c.Prior = a.Head
+	}
 	if err = os.RemoveAll(tree); err != nil {
 		return c, false, err
 	}
@@ -121,7 +134,12 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 		prior = a.Head
 	}
 	if prior != "" {
-		rec, err := gitops.ReconcileRepair(ctx, p.Repo, tree, c.Base, prior)
+		// Never change the reconciliation underneath a saved edit, including
+		// edits captured by an older runner with no recorded PriorBase.
+		if len(c.Edits) == 0 && prior == a.Head {
+			c.PriorBase = a.SubmissionBase
+		}
+		rec, err := gitops.ReconcileRepair(ctx, p.Repo, tree, c.Base, prior, c.PriorBase)
 		if err != nil {
 			return c, false, fmt.Errorf("reconciling prior submission %s onto %s: %w", prior, c.Base, err)
 		}
@@ -133,11 +151,16 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 	if err = c.restore(tree); err != nil {
 		return c, false, err
 	}
+	if resume && len(c.Edits) > 0 && a.Head == "" && a.RehearsalBase == "" && c.ScratchConflict == "" {
+		if err = p.moveScratch(ctx, &c, root); err != nil {
+			return c, false, err
+		}
+	}
 	c.Restored = ""
 	if p.BuilderSnapshots && len(c.Edits) > 0 {
 		c.Restored = editDigest(c.Edits)
 	}
-	if resume && len(c.Conflicts) > 0 && len(c.Edits) > 0 {
+	if resume && c.Prior != "" && len(c.Conflicts) > 0 && len(c.Edits) > 0 {
 		edited := make(map[string]bool, len(c.Edits))
 		for _, e := range c.Edits {
 			edited[e.Name] = true
@@ -169,13 +192,45 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 	return c, resume, c.save(root)
 }
 
+// Move unsubmitted changes forward by three-way merge. Accepted repairs
+// already have their own reconciliation and must keep its original base.
+func (p Project) moveScratch(ctx context.Context, c *checkpoint, root string) error {
+	next, err := p.Base(ctx)
+	if err != nil || next == c.Base {
+		return err
+	}
+	tree := filepath.Join(root, "tree")
+	marker, paths, err := gitops.MoveScratch(ctx, p.Repo, tree, c.Base, next)
+	if errors.Is(err, gitops.ErrConflict) {
+		// A binary or delete/modify conflict cannot show both versions in
+		// text. Keep the original checkout and edits intact in that case.
+		if err = os.RemoveAll(tree); err != nil {
+			return err
+		}
+		if err = gitops.Checkout(ctx, p.Repo, c.Base, tree); err != nil {
+			return err
+		}
+		return c.restore(tree)
+	}
+	if err != nil {
+		return err
+	}
+	c.Base, c.ScratchConflict, c.Conflicts = next, marker, paths
+	// A later scratch export must be compared with the rebased checkout.
+	if p.BuilderSnapshots {
+		c.Edits = nil
+		return c.readEdits(ctx, p.Repo, root)
+	}
+	return nil
+}
+
 // Ignore account files even if the project forgot to add them to .gitignore.
 var privateName = regexp.MustCompile(`(?i)(^|/)(\.git|\.gitconfig|\.env[^/]*|\.ssh|\.aws|\.config|\.docker|\.gnupg|\.kube|\.codex|\.claude|\.npmrc|\.netrc|\.pypirc|\.git-credentials|id_[^/]*|[^/]*(secret|credential|password|token)[^/]*|[^/]*\.(pem|key|p12|pfx))(/|$)`)
 var privateData = regexp.MustCompile(`(?i)(-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-|AKIA)[a-z0-9_-]{16,}|(?:api[_-]?key|password|secret|token)\s*[:=]\s*['"]?[^\s'"]{8,})`)
 
 // Use a scratch index from the original base. No hooks, filters, index or
 // config are read from the interrupted Builder's .git directory.
-func (c *checkpoint) capture(ctx context.Context, repo, root string) error {
+func (c *checkpoint) readEdits(ctx context.Context, repo, root string) error {
 	tree := filepath.Join(root, "tree")
 	src, err := os.OpenRoot(tree)
 	if err != nil {
@@ -243,6 +298,13 @@ func (c *checkpoint) capture(ctx context.Context, repo, root string) error {
 		}
 		c.Edits = append(c.Edits, e)
 	}
+	return nil
+}
+func (c *checkpoint) capture(ctx context.Context, repo, root string) error {
+	if err := c.readEdits(ctx, repo, root); err != nil {
+		return err
+	}
+	tree := filepath.Join(root, "tree")
 	c.Note = ""
 	if c.Binding != nil && editDigest(c.Edits) == c.Restored {
 		edits, note := readScratchExport(root, *c.Binding, scratchLimit)
@@ -252,11 +314,11 @@ func (c *checkpoint) capture(ctx context.Context, repo, root string) error {
 		}
 	}
 	c.Active = false
-	if err = c.save(root); err != nil {
+	if err := c.save(root); err != nil {
 		return err
 	}
 	if c.Binding != nil {
-		if err = os.RemoveAll(scratchDir(root)); err != nil {
+		if err := os.RemoveAll(scratchDir(root)); err != nil {
 			return err
 		}
 	}

@@ -49,7 +49,16 @@ http.createServer((req, res) => { res.setHeader('Content-Type', 'application/jso
   const run = () => containerTrialE2e({ worktree, scratch, mergeSha: git('rev-parse', 'HEAD'), proofs: ['e2e:compose-bound'],
     env: environment, wrapper: wrapper(), networkWrapper: wrapper, budgetMs: 60_000, run: defaultChildRun, log: () => {} });
   const cases = await run();
-  assert.deepEqual(cases, [{ proof: 'e2e:compose-bound', case: 'compose-bound', executed: 1, failed: 0 }]);
+  const durationMs = cases[0]?.durationMs;
+  assert.ok(typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0);
+  assert.deepEqual(cases, [{
+    proof: 'e2e:compose-bound', case: 'compose-bound', executed: 1, failed: 0,
+    target: 'http://127.0.0.1:8080', durationMs,
+    steps: [
+      { index: 0, kind: 'http', name: 'GET /', outcome: 'pass', output: [] },
+      { index: 1, kind: 'command', name: 'Private root and writable checkout', outcome: 'pass', output: [] },
+    ],
+  }]);
   assert.equal(await readFile(join(worktree, 'edited'), 'utf8'), 'allowed');
   // The trusted launcher strips binds before engine creation, then copies their
   // checked content. A candidate cannot turn that facility into a host mount.

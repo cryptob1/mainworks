@@ -86,6 +86,9 @@ func TestRecovery(t *testing.T) {
 	for _, r := range []Result{handoff, {Outcome: "passed", Base: "base", Candidate: "tested"}, {Outcome: "passed"}} {
 		assignment, err := s.Claim(ctx, w.ID, time.Minute)
 		must(err)
+		if assignment.Stage == "building" && assignment.SubmissionBase != handoff.Base {
+			t.Fatalf("lost accepted base on repair: %q", assignment.SubmissionBase)
+		}
 		must(s.Finish(ctx, assignment, r))
 	}
 	validation, err := s.Claim(ctx, w.ID, time.Minute)

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
@@ -13,7 +13,7 @@ import { listen } from './helpers/http-server.js';
 import { api, apiOk } from './helpers/api.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
-import { onSearchPath } from '../src/runtime-binary.js';
+import { askCallerPath } from './helpers/ask-path.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
@@ -69,14 +69,6 @@ if (!dataHome || !fs.existsSync(path.join(dataHome, 'opencode', 'auth.json'))) {
 }
 console.log(JSON.stringify({ summary: 'OpenCode answered', evidence: ['README.md:1'] }));
 `;
-
-function pathWithout(...programs: string[]): string {
-  const entries = (process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin').split(delimiter).filter(Boolean);
-  const kept = entries.filter(dir => programs.every(program => !onSearchPath(program, dir)));
-  const nodeDir = dirname(process.execPath);
-  if (!kept.includes(nodeDir) && programs.every(program => !onSearchPath(program, nodeDir))) kept.unshift(nodeDir);
-  return kept.join(delimiter);
-}
 
 test('integration:ask-answers-from-builder-session — ask from a confined Builder environment answers with the investigator account login and writable run directory', async () => {
   const store = await withDatabase('ask-builder-session');
@@ -163,7 +155,7 @@ test('integration:ask-answers-from-builder-session — ask from a confined Build
 
     const builderEnv: NodeJS.ProcessEnv = {
       ...process.env,
-      PATH: pathWithout('claude', 'codex', 'opencode', 'cursor-agent'),
+      PATH: await askCallerPath(),
       HOME: confinedHome,
       XDG_DATA_HOME: readonlyData,
       XDG_CONFIG_HOME: readonlyConfig,

@@ -4,12 +4,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
-import { onSearchPath } from '../src/runtime-binary.js';
+import { askCallerPath } from './helpers/ask-path.js';
 import { investigatorAskPump } from '../src/daemon/investigator-ask.js';
 import { withDatabase } from './helpers/postgres.js';
 import { listen } from './helpers/http-server.js';
@@ -34,12 +34,6 @@ const stdin = fs.readFileSync(0, 'utf8');
 fs.writeFileSync(process.env.FAKE_RECORD, JSON.stringify({ argv: process.argv.slice(2), stdin, readme: fs.readFileSync('README.md', 'utf8'), onlyA: fs.existsSync('only-a.txt') }));
 console.log(JSON.stringify({ summary: 'Read ' + fs.readFileSync('README.md', 'utf8').trim(), evidence: ['README.md:1'] }));
 `;
-
-const pathWithout = (...programs: string[]) => {
-  const kept = (process.env.PATH ?? '/usr/bin:/bin').split(delimiter).filter(dir => dir && programs.every(program => !onSearchPath(program, dir)));
-  if (!kept.includes(dirname(process.execPath))) kept.unshift(dirname(process.execPath));
-  return kept.join(delimiter);
-};
 
 test('e2e:ask-uses-diagnostic-revision — ask on a diagnostic failure reads the verified commit its description names', async () => {
   const store = await withDatabase('ask-diagnostic-revision');
@@ -77,7 +71,7 @@ test('e2e:ask-uses-diagnostic-revision — ask on a diagnostic failure reads the
       host: HOST, accounts: [{ name: 'claude-d', home }], reason: 'Register the recording investigator',
     }));
 
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: pathWithout('claude', 'codex', 'opencode', 'cursor-agent'), NODE_COMPILE_CACHE: join(bin, 'compile-cache'), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokens.worker, MAINWORKS_HOST_ID: HOST };
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: await askCallerPath(), NODE_COMPILE_CACHE: join(bin, 'compile-cache'), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokens.worker, MAINWORKS_HOST_ID: HOST };
     for (const key of ['MAINWORKS_TOKEN_FILE', 'MAINWORKS_ASK_RUNTIME', `${legacyPrefix}_URL`, `${legacyPrefix}_TOKEN`, `${legacyPrefix}_HOST_ID`, `${legacyPrefix}_TOKEN_FILE`, `${legacyPrefix}_ASK_RUNTIME`, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CURSOR_CONFIG_DIR']) delete env[key];
     const ask = async (key: string) => JSON.parse((await promisify(execFile)(process.execPath, [cli, 'ask', key, 'Which', 'revision?'], { cwd: repo, env })).stdout);
     const seen = () => { const read = JSON.parse(readFileSync(record, 'utf8')); rmSync(record); return read; };

@@ -244,6 +244,7 @@ type Assignment struct {
 	LastLive       string
 	TestReport     string
 	PreviousReview string
+	SubmissionBase string // Base of the accepted Builder head, before any integration attempts.
 	// TestFlows holds the trusted Test Runner receipts for this work item and
 	// exact candidate, loaded at a validation claim. TestMatch is matched,
 	// stale or missing, and receipts are loaded only when matched.
@@ -636,6 +637,18 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		lostGroup := ""
 		if a.Stage == "verifying" && a.Group != "" {
 			lostGroup, a.Group = a.Group, ""
+		}
+		if step.active == "building" && a.Head != "" {
+			// Verification can replace Work.Base with a newer integration base.
+			// Only the accepted handoff knows what this Builder actually changed.
+			err = tx.QueryRow(ctx, `SELECT COALESCE((
+                SELECT result->>'Base' FROM mw3_events
+                WHERE work_id=$1 AND actor='Builder' AND action='passed' AND result->>'Head'=$2
+                ORDER BY epoch DESC, id DESC LIMIT 1
+            ), '')`, id, a.Head).Scan(&a.SubmissionBase)
+			if err != nil {
+				return fmt.Errorf("load accepted submission base: %w", err)
+			}
 		}
 		if a.Stage == "merged" || a.Stage == "released" {
 			// Never restore a revision that some item on it has not verified live.

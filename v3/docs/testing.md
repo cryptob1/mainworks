@@ -141,7 +141,7 @@ A campaign card on a dashboard shows its title, budget and an **Edit** action. O
 
 `v3/tests/qa-interactive.cjs` drives the real interactive QA driver in real Chromium against local fixtures and fake models. Run it with `node v3/tests/qa-interactive.cjs`, or through `v3/tests/metrics.cjs`, which runs it after the Performance checks. Both entry points are unchanged.
 
-The suite splits its independent cases into five groups: `core`, `swaps`, `evidence`, `refusals` and `downloads`. Each group runs in its own child process with its own temporary directory, fixture servers, browsers and mutable fixture state, such as the served version answers and the leak counters. By default up to four groups run at once: one per two processor cores and at most one per GiB of memory, with at least two on a host with two or more cores. These settings change that:
+The suite splits its independent cases into six groups of cases covering `core`, `swaps`, `evidence`, `refusals`, `downloads` and `expect`. Each group runs in its own child process with its own temporary directory, fixture servers, browsers and mutable fixture state, such as the served version answers and the leak counters. By default up to four groups run at once: one per two processor cores and at most one per GiB of memory, with at least two on a host with two or more cores. These settings change that:
 
 - `MW_QA_SERIAL=1` runs one group at a time, for constrained hosts. Each group is still isolated in its own process.
 - `MW_QA_JOBS=<n>` runs up to `n` groups at once.
@@ -153,7 +153,9 @@ The parent waits for every group, even after one fails. It prints each group's r
 
 ### Prove identical coverage
 
-The former sequential file performed 56 driver runs. Each group reports how many it performed: `core` 15, `swaps` 12, `evidence` 12, `refusals` 11 and `downloads` 6. The parent fails unless every group reports its exact count and the total is 56. The group bodies keep their original indentation, so the change shows every case unchanged between the group markers.
+The six groups run 68 driver checks. The parent verifies the total and each group count, including 15 for `core`, 12 each for `swaps`, `evidence` and `expect`, 11 for `refusals` and 6 for `downloads`.
+
+The wrapper tests run the interruption and cleanup cases first. With at least three jobs available, Lead, product and evidence scenarios then run in separate workers with independent preview servers and temporary files. Each worker must report completion and exit successfully. With four jobs, the Performance harness runs loading holds alongside those three groups. Set `MW_QA_SERIAL=1` to run everything in sequence.
 
 ### Compare timing
 

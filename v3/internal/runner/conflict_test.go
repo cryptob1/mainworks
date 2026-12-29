@@ -196,10 +196,17 @@ git -c user.email=builder@localhost -c user.name=Builder commit -qm resolved`
 // Identical unresolved conflicts must not retry forever. Each conflict is
 // recorded separately from genuine failures; the third parks the item for
 // inspection and automatic dispatch skips it until a Lead authorizes retry.
+// The authorized repair must preserve both sides and pass every gate on
+// the latest main before publication.
 func TestRepeatedConflictsParkForInspection(t *testing.T) {
-	p, s, _, ids := batchProject(t, "individual", "repeat")
+	p, s, dir, ids := batchProject(t, "individual", "repeat")
 	id := ids[0]
 	ctx := t.Context()
+	p.Builder = `grep -Fxq "item-$MW_ID" "$MW_REPAIR_CONFLICTS"
+grep -Fxq ">>>>>>> $MW_PRIOR_SUBMISSION" "item-$MW_ID"
+printf '%s + %s\n' "$(git show "$MW_BASE:item-$MW_ID")" "$(cat "$HOME/previous/item-$MW_ID")" > "item-$MW_ID"
+git add "item-$MW_ID"
+git -c user.email=builder@localhost -c user.name=Builder commit -qm resolved`
 	moveMain := func(tag string) {
 		t.Helper()
 		seed := filepath.Join(filepath.Dir(p.Repo), "seed")
@@ -240,6 +247,50 @@ func TestRepeatedConflictsParkForInspection(t *testing.T) {
 	fresh, _ := s.Preview(ctx, id)
 	if fresh.Parked() {
 		t.Fatal("lead retry not authorized", fresh)
+	}
+	if tests := batchLines(dir, "tests"); len(tests) != 0 {
+		t.Fatal("conflicting submissions reached the Test Runner", tests)
+	}
+	// Main advances again while the parked submission awaits repair.
+	moveMain("four")
+	base, err := p.Base(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := gitops.Conflicts(ctx, p.Repo, base, w.Head); !errors.Is(err, gitops.ErrConflict) || len(paths) != 1 || paths[0] != itemFile(id) {
+		t.Fatal("expected the parked submission to conflict with latest main", paths, err)
+	}
+	if r, err := p.Automatic(ctx, s, id); err != nil || r.Outcome != "passed" {
+		t.Fatal("authorized repair failed", r, err)
+	}
+	resolved, err := s.Preview(ctx, id)
+	if err != nil || resolved.Stage != "queued" || resolved.Base != base || resolved.Head == w.Head {
+		t.Fatal("repair did not replace the stale submission", resolved, err)
+	}
+	if parents := repairParents(t, p.Repo, resolved.Head); len(parents) != 1 || parents[0] != base {
+		t.Fatal("repair must build directly on latest main", parents, base)
+	}
+	if paths, err := gitops.Conflicts(ctx, p.Repo, base, resolved.Head); err != nil || len(paths) != 0 {
+		t.Fatal("repair still conflicts", paths, err)
+	}
+	for _, stage := range []string{"review", "validation", "approved", "merged", "released", "live"} {
+		if r, err := p.Automatic(ctx, s, id); err != nil || r.Outcome != "passed" {
+			t.Fatal(stage, r, err)
+		}
+		if got, err := s.Preview(ctx, id); err != nil || got.Stage != stage || got.Candidate != resolved.Head || got.Failures != 0 {
+			t.Fatal("unexpected repair gate result", stage, got, err)
+		}
+	}
+	if tip, err := p.Base(ctx); err != nil || tip != resolved.Head {
+		t.Fatal("latest main does not contain the checked repair", tip, err)
+	}
+	if got := batchGit(t, "--git-dir="+p.Repo, "show", "refs/heads/main:"+itemFile(id)); got != "competing four + competing 2 + competing 1 + repeat" {
+		t.Fatal("resolution lost upstream or submitted changes", got)
+	}
+	for _, name := range []string{"tests", "deploys"} {
+		if revisions := batchLines(dir, name); len(revisions) != 1 || revisions[0] != resolved.Head {
+			t.Fatal("expected only the resolved revision", name, revisions)
+		}
 	}
 }
 

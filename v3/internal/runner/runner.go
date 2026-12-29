@@ -1105,9 +1105,13 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		cmd.Env = append(cmd.Env, "MW_SNAPSHOT_DIR="+export, "MW_SNAPSHOT_BINDING="+filepath.Join(export, "binding.json"))
 	}
 	repairKeep := filepath.Join(home, "repair-keep")
-	if a.Stage == "building" && c.Prior != "" {
-		cmd.Env = append(cmd.Env, "MW_PRIOR_SUBMISSION="+c.Prior, "MW_REPAIR_START="+c.Start)
-		r.Detail += "\nRepair reconciled prior submission " + c.Prior + " onto base " + c.Base
+	if a.Stage == "building" && (c.Prior != "" || c.ScratchConflict != "") {
+		if c.Prior != "" {
+			cmd.Env = append(cmd.Env, "MW_PRIOR_SUBMISSION="+c.Prior, "MW_REPAIR_START="+c.Start)
+			r.Detail += "\nRepair reconciled prior submission " + c.Prior + " onto base " + c.Base
+		} else {
+			r.Detail += "\nRecovered saved changes on " + c.Base
+		}
 		if len(c.Conflicts) > 0 {
 			conflicts := filepath.Join(home, "repair-conflicts")
 			if err = os.WriteFile(conflicts, []byte(strings.Join(c.Conflicts, "\n")+"\n"), 0600); err != nil {
@@ -1454,16 +1458,23 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			}
 		}
 		if err == nil && len(c.Conflicts) > 0 {
-			left, e := gitops.UnresolvedRepairPaths(ctx, p.Repo, r.Head, c.Prior, c.Conflicts)
+			marker := c.Prior
+			if c.ScratchConflict != "" {
+				marker = c.ScratchConflict
+			}
+			left, e := gitops.UnresolvedRepairPaths(ctx, p.Repo, r.Head, marker, c.Conflicts)
 			if e != nil {
 				return e
 			}
 			if len(left) > 0 {
 				r.Outcome = "failed"
+				if c.ScratchConflict != "" {
+					return fmt.Errorf("checkpoint conflict markers remain in %s", strings.Join(left, ", "))
+				}
 				return fmt.Errorf("conflict markers from reconciling the prior submission remain in %s", strings.Join(left, ", "))
 			}
 		}
-		if err == nil && len(c.Conflicts) > 0 {
+		if err == nil && c.Prior != "" && len(c.Conflicts) > 0 {
 			keep, e := readRepairKeep(repairKeep)
 			if e != nil {
 				r.Outcome = "failed"

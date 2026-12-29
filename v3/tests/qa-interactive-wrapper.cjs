@@ -2,6 +2,8 @@
 // The offline browser harness runs it after qa-interactive.cjs. With Playwright's Chromium installed and CHROMIUM unset,
 // it also runs the real qa-interactive.cjs end to end with video.
 const assert = require('node:assert/strict')
+const { Worker, workerData, parentPort } = require('node:worker_threads')
+const jobCount = require('./qa-jobs.cjs')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -197,7 +199,7 @@ require(real)
 
 // Runs the real wrapper with the real driver, a fixture preview and scripted models: a plain run, then the Test
 // Runner evidence cases against a scenario that maps two fixture-only assertions.
-async function endToEnd(fixtures) {
+async function endToEnd(fixtures, part = 'all') {
   const real = realDriver()
   if (!real) return false
   const system = Boolean(process.env.CHROMIUM)
@@ -218,37 +220,12 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
     if (system && run.result.verdict === 'blocked') assert.equal(run.result.reason, 'A pass requires a video recording')
     else assert.equal(run.result.verdict, 'pass', run.result.reason)
   }
-  let run = await wrap(['--launcher', preview, '--model', explorer, '--path', '/settings', '--driver', real], { PLAYWRIGHT_BROWSERS_PATH: browsers })
-  passed(run)
-  if (!system) assert.deepEqual(run.files, ['1.png', '2.png', 'run.webm'])
-  await gone(readLog('preview').pids)
-
-  // A configured Lead role passes the rendered-state preflight, and the model still gives a fresh verdict, which may
-  // be a defect. A fixture without the Lead role stops as a fixture setup failure that invokes zero models.
   const setupFailed = (run, reason) => {
     assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason, setup: true })
     assert(!run.called, 'a failed preflight invokes zero models')
     assert(!fs.existsSync(path.join(run.dir, 'observed')), 'a failed preflight confirms no revision')
     assert.deepEqual(run.files, [], 'a failed preflight records no evidence')
   }
-  const leadMap = path.join(work, 'lead-scenarios.json')
-  const leadRun = async (begin, chosen) => {
-    fs.writeFileSync(leadMap, JSON.stringify({ version: 1, fixtures: ['synthetic'], default: 'lead',
-      scenarios: { lead: { fixture: 'synthetic', path: begin, expect: { selector: '[data-lead-roster]', text: 'Synthetic Lead' } } } }))
-    fs.rmSync(calls, { force: true })
-    const result = await wrap(['--launcher', preview, '--model', chosen, '--driver', real, '--scenarios', leadMap, '--fixtures', fixtures],
-      { PLAYWRIGHT_BROWSERS_PATH: browsers })
-    await gone(readLog('preview').pids)
-    return { ...result, called: fs.existsSync(calls) }
-  }
-  run = await leadRun('/lead', explorer)
-  passed(run)
-  assert(run.called, 'a valid setup still asks the model for a fresh verdict')
-  run = await leadRun('/lead', defect)
-  assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
-  run = await leadRun('/settings', explorer)
-  setupFailed(run, 'Setup missing: fixture for scenario lead did not show the expected element')
-
   // The shipped scenario files on the seeded synthetic preview. Each override names a state that only the chosen
   // fixture directory can render, so a pass shows what that fixture really holds on the isolated origin.
   const examples = path.join(__dirname, '../scripts/qa-scenarios'), shipped = path.join(work, 'shipped-fixtures'), noLead = path.join(work, 'no-lead-fixtures')
@@ -267,74 +244,108 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
     await gone(readLog('seeded').pids)
     return { ...result, called: fs.existsSync(calls) }
   }
-  // Configured versus missing Lead: the Mainworks lead scenario passes its preflight only when the fixture configures
-  // its Lead, then still needs a fresh model verdict, which may be a defect. Without the Lead it invokes zero models.
   const leadExpect = { selector: '#lead [data-role=lead]', text: 'Sample Lead' }
-  run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer)
-  passed(run)
-  assert(run.called, 'the lead scenario still asks the model for a fresh verdict')
-  run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, defect)
-  assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
-  run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer, noLead)
-  setupFailed(run, 'Setup missing: fixture for scenario lead did not show the expected element')
-  // Mixed runnable and held work: two runnable items and the held regression render, the released item does not count,
-  // so a third runnable item never shows.
-  const runnable = 'li.work[data-state=runnable]'
-  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: runnable, min: 2 } }, explorer)
-  passed(run)
-  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: 'li.work[data-state=held]', text: 'Invoice total regression' } }, explorer)
-  passed(run)
-  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: runnable, min: 3 } }, explorer)
-  setupFailed(run, 'Setup missing: fixture for scenario product-features showed fewer than 3 expected elements')
-  // A reference report linked to its regression: the report links the held regression, which links the work it regressed.
-  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: '#reports a.report[href="/work/104"]', text: 'Reference delivery report' } }, explorer)
-  passed(run)
-  run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: 'li.work[data-id="104"] a.regresses[href="/work/101"]', text: 'Invoice download button' } }, explorer)
-  passed(run)
-  // A second, unrelated app: the clinic's runnable work renders from its own fixture and gets a fresh verdict, and the
-  // Lead expectation it cannot satisfy invokes zero models.
-  run = await exampleRun('clinic.json', 'schedule', { expect: { selector: runnable, min: 2 } }, explorer)
-  passed(run)
-  assert(run.called, 'the second app still asks the model for a fresh verdict')
-  run = await exampleRun('clinic.json', 'schedule', { expect: leadExpect }, explorer)
-  setupFailed(run, 'Setup missing: fixture for scenario schedule did not show the expected element')
 
-  const scenarios = path.join(work, 'evidence-scenarios.json'), evidence = path.join(work, 'run-evidence.json')
-  const flow = 'inbox-translate', suite = 'inbox-translate.spec.ts'
-  fs.writeFileSync(scenarios, JSON.stringify({ version: 1, fixtures: ['synthetic'], default: 'inbox', scenarios: { inbox: {
-    fixture: 'synthetic', path: '/settings', asserts: [{ flow, suite, assertion: 'simulated-outage' }, { flow, suite, assertion: 'budget-denial' }] } } }))
-  const receipts = (assertions, name = flow) => ({ [name]: { [suite]: { status: 'passed', cases: 3, assertions } } })
-  const matched = (flows, extra = {}) => ({ status: 'matched', work: 8, revision: 'abc123', flows, ...extra })
-  const all = ['budget-denial', 'simulated-outage', 'toggle-visible']
-  const check = async (model, body) => {
-    if (body === undefined) fs.rmSync(evidence, { force: true })
-    else fs.writeFileSync(evidence, typeof body === 'string' ? body : JSON.stringify(body))
-    const result = await wrap(['--launcher', preview, '--model', model, '--driver', real, '--scenarios', scenarios, '--fixtures', fixtures],
-      { PLAYWRIGHT_BROWSERS_PATH: browsers, MW_ID: '8', MW_TEST_EVIDENCE: evidence })
+  if (part === 'all' || part === 'lead') {
+    let run = await wrap(['--launcher', preview, '--model', explorer, '--path', '/settings', '--driver', real], { PLAYWRIGHT_BROWSERS_PATH: browsers })
+    passed(run)
+    if (!system) assert.deepEqual(run.files, ['1.png', '2.png', 'run.webm'])
     await gone(readLog('preview').pids)
-    return result
+
+    // A configured Lead role passes the rendered-state preflight, and the model still gives a fresh verdict, which may
+    // be a defect. A fixture without the Lead role stops as a fixture setup failure that invokes zero models.
+    const leadMap = path.join(work, 'lead-scenarios.json')
+    const leadRun = async (begin, chosen) => {
+      fs.writeFileSync(leadMap, JSON.stringify({ version: 1, fixtures: ['synthetic'], default: 'lead',
+        scenarios: { lead: { fixture: 'synthetic', path: begin, expect: { selector: '[data-lead-roster]', text: 'Synthetic Lead' } } } }))
+      fs.rmSync(calls, { force: true })
+      const result = await wrap(['--launcher', preview, '--model', chosen, '--driver', real, '--scenarios', leadMap, '--fixtures', fixtures],
+        { PLAYWRIGHT_BROWSERS_PATH: browsers })
+      await gone(readLog('preview').pids)
+      return { ...result, called: fs.existsSync(calls) }
+    }
+    run = await leadRun('/lead', explorer)
+    passed(run)
+    assert(run.called, 'a valid setup still asks the model for a fresh verdict')
+    run = await leadRun('/lead', defect)
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+    run = await leadRun('/settings', explorer)
+    setupFailed(run, 'Setup missing: fixture for scenario lead did not show the expected element')
+
+    // Configured versus missing Lead: the Mainworks lead scenario passes its preflight only when the fixture configures
+    // its Lead, then still needs a fresh model verdict, which may be a defect. Without the Lead it invokes zero models.
+    run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer)
+    passed(run)
+    assert(run.called, 'the lead scenario still asks the model for a fresh verdict')
+    run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, defect)
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+    run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer, noLead)
+    setupFailed(run, 'Setup missing: fixture for scenario lead did not show the expected element')
   }
-  passed(await check(explorer, matched(receipts(all))))
-  for (const [name, body] of [
-    ['only an ordinary assertion', matched(receipts(['toggle-visible']))],
-    ['one of two fixture assertions', matched(receipts(['simulated-outage', 'toggle-visible']))],
-    ['another journey', matched(receipts(all, 'checkout'))],
-    ['stale', { status: 'stale', work: 8, revision: 'abc123' }],
-    ['missing', undefined],
-    ['another work item', matched(receipts(all), { work: 9 })],
-    ['another revision', matched(receipts(all), { revision: 'def456' })],
-    ['malformed', 'not json'],
-  ]) {
-    run = await check(explorer, body)
-    assert.equal(run.code, 0, name)
-    assert.equal(run.result.verdict, 'blocked', name)
-    assert.match(run.result.reason, /^Automated proof is (missing|stale) for mapped fixture assertions: /, name)
-    assert(!fs.existsSync(path.join(run.dir, 'observed')), `${name}: the driver did not pass`)
-    if (name === 'one of two fixture assertions') assert.doesNotMatch(run.result.reason, /simulated-outage/)
+
+  if (part === 'all' || part === 'product') {
+    // Mixed runnable and held work: two runnable items and the held regression render, the released item does not count,
+    // so a third runnable item never shows.
+    const runnable = 'li.work[data-state=runnable]'
+    let run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: runnable, min: 2 } }, explorer)
+    passed(run)
+    run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: 'li.work[data-state=held]', text: 'Invoice total regression' } }, explorer)
+    passed(run)
+    run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: runnable, min: 3 } }, explorer)
+    setupFailed(run, 'Setup missing: fixture for scenario product-features showed fewer than 3 expected elements')
+    // A reference report linked to its regression: the report links the held regression, which links the work it regressed.
+    run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: '#reports a.report[href="/work/104"]', text: 'Reference delivery report' } }, explorer)
+    passed(run)
+    run = await exampleRun('mainworks.json', 'product-features', { expect: { selector: 'li.work[data-id="104"] a.regresses[href="/work/101"]', text: 'Invoice download button' } }, explorer)
+    passed(run)
+    // A second, unrelated app: the clinic's runnable work renders from its own fixture and gets a fresh verdict, and the
+    // Lead expectation it cannot satisfy invokes zero models.
+    run = await exampleRun('clinic.json', 'schedule', { expect: { selector: runnable, min: 2 } }, explorer)
+    passed(run)
+    assert(run.called, 'the second app still asks the model for a fresh verdict')
+    run = await exampleRun('clinic.json', 'schedule', { expect: leadExpect }, explorer)
+    setupFailed(run, 'Setup missing: fixture for scenario schedule did not show the expected element')
   }
-  // A visible defect still fails, whatever the automated evidence says.
-  run = await check(defect, matched(receipts(all)))
-  assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+
+  if (part === 'all' || part === 'evidence') {
+    const scenarios = path.join(work, 'evidence-scenarios.json'), evidence = path.join(work, 'run-evidence.json')
+    const flow = 'inbox-translate', suite = 'inbox-translate.spec.ts'
+    fs.writeFileSync(scenarios, JSON.stringify({ version: 1, fixtures: ['synthetic'], default: 'inbox', scenarios: { inbox: {
+      fixture: 'synthetic', path: '/settings', asserts: [{ flow, suite, assertion: 'simulated-outage' }, { flow, suite, assertion: 'budget-denial' }] } } }))
+    const receipts = (assertions, name = flow) => ({ [name]: { [suite]: { status: 'passed', cases: 3, assertions } } })
+    const matched = (flows, extra = {}) => ({ status: 'matched', work: 8, revision: 'abc123', flows, ...extra })
+    const all = ['budget-denial', 'simulated-outage', 'toggle-visible']
+    const check = async (model, body) => {
+      if (body === undefined) fs.rmSync(evidence, { force: true })
+      else fs.writeFileSync(evidence, typeof body === 'string' ? body : JSON.stringify(body))
+      const result = await wrap(['--launcher', preview, '--model', model, '--driver', real, '--scenarios', scenarios, '--fixtures', fixtures],
+        { PLAYWRIGHT_BROWSERS_PATH: browsers, MW_ID: '8', MW_TEST_EVIDENCE: evidence })
+      await gone(readLog('preview').pids)
+      return result
+    }
+    let run
+    passed(await check(explorer, matched(receipts(all))))
+    for (const [name, body] of [
+      ['only an ordinary assertion', matched(receipts(['toggle-visible']))],
+      ['one of two fixture assertions', matched(receipts(['simulated-outage', 'toggle-visible']))],
+      ['another journey', matched(receipts(all, 'checkout'))],
+      ['stale', { status: 'stale', work: 8, revision: 'abc123' }],
+      ['missing', undefined],
+      ['another work item', matched(receipts(all), { work: 9 })],
+      ['another revision', matched(receipts(all), { revision: 'def456' })],
+      ['malformed', 'not json'],
+    ]) {
+      run = await check(explorer, body)
+      assert.equal(run.code, 0, name)
+      assert.equal(run.result.verdict, 'blocked', name)
+      assert.match(run.result.reason, /^Automated proof is (missing|stale) for mapped fixture assertions: /, name)
+      assert(!fs.existsSync(path.join(run.dir, 'observed')), `${name}: the driver did not pass`)
+      if (name === 'one of two fixture assertions') assert.doesNotMatch(run.result.reason, /simulated-outage/)
+    }
+    // A visible defect still fails, whatever the automated evidence says.
+    run = await check(defect, matched(receipts(all)))
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+  }
   return true
 }
 
@@ -352,8 +363,33 @@ async function interrupt(name) {
   return run
 }
 
+// Each worker loads this file with its own fixture servers, call logs and scratch directory.
+// Keep the launcher interruption tests in the parent, before starting any workers.
+async function browserCases(fixtures) {
+  const parts = ['lead', 'product', 'evidence']
+  if (jobCount(parts.length) < parts.length) return endToEnd(fixtures)
+  if (!realDriver()) return false
+  const results = await Promise.allSettled(parts.map(part => new Promise((resolve, reject) => {
+    const worker = new Worker(__filename, { workerData: { wrapperPart: part } })
+    let completed = false
+    worker.once('message', name => { completed = name === part })
+    worker.once('error', reject)
+    worker.once('exit', code => code === 0 && completed ? resolve() : reject(Error(part + ' wrapper checks did not finish successfully (exit ' + code + ')')))
+  })))
+  for (const result of results) if (result.status === 'rejected') throw result.reason
+  return true
+}
+
 module.exports = (async () => {
   try {
+    if (workerData?.wrapperPart) {
+      const fixtures = path.join(work, 'fixtures')
+      fs.mkdirSync(path.join(fixtures, 'synthetic'), { recursive: true })
+      assert(await endToEnd(fixtures, workerData.wrapperPart))
+      parentPort.postMessage(workerData.wrapperPart)
+      console.log('Wrapper browser checks passed', workerData.wrapperPart)
+      return
+    }
     let run = await wrap([...base, '--driver', passing], { MW_QA_MAX_STEPS: '12', MW_QA_RUN_MS: '120000' })
     assert.equal(run.code, 0)
     assert.deepEqual(run.result, { revision: 'abc123', verdict: 'pass', reason: 'Details opened after the click' })
@@ -647,7 +683,7 @@ module.exports = (async () => {
     assert.equal(run.code, null)
     assert.equal(run.result, null)
 
-    const real = await endToEnd(fixtures)
+    const real = await browserCases(fixtures)
     console.log(`Interactive QA wrapper passed success, missing video, model error, defect, stale revision, crash, launcher, scenario, missing setup, SIGTERM, SIGKILL and cleanup checks${real ? ' and a real browser run' : ''}`)
   } finally {
     fs.rmSync(work, { recursive: true, force: true })

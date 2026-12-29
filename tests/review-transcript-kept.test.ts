@@ -49,6 +49,14 @@ test('integration:review-transcript-kept — settled headless review keeps a ste
     'const emit = row => process.stdout.write(JSON.stringify(row) + "\\n");',
     'emit({ type: "system", subtype: "init", session_id: "sess-4406", model: "claude-opus-4-6" });',
     'emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "git diff" } }] } });',
+    // A busy host can start the FIFO reader after both writes. Require the
+    // tool use to reach the real transcript before the stand-in finishes it.
+    'const fs = await import("node:fs");',
+    'const log = process.argv[2], deadline = Date.now() + 5000;',
+    'while (!fs.existsSync(log) || !fs.readFileSync(log, "utf8").includes("tool_use")) {',
+    '  if (Date.now() >= deadline) throw new Error("tool use was not recorded during review");',
+    '  await new Promise(resolve => setTimeout(resolve, 10));',
+    '}',
     'await new Promise(resolve => setTimeout(resolve, 60));',
     'emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tool-1", content: "+export const kept = true;" }] } });',
     `emit({ type: "result", subtype: "success", result: ${JSON.stringify(verdict)}, modelUsage: { "claude-opus-4-6": { inputTokens: 120, outputTokens: 30, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } });`,
@@ -74,7 +82,8 @@ test('integration:review-transcript-kept — settled headless review keeps a ste
   let capturedArgs: string[] = [];
   const exec: HeadlessExec = (_command, args, options) => {
     capturedArgs = args;
-    return spawnHeadless(process.execPath, [script], options);
+    assert.ok(options.transcript);
+    return spawnHeadless(process.execPath, [script, options.transcript], options);
   };
 
   const launched = await registeredReview(config, [work.key, 'reviewer-claude'], { work: [work] }, mutate,

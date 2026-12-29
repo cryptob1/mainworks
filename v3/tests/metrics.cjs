@@ -169,8 +169,15 @@ const readGoals=()=>Object.fromEntries([...document.querySelectorAll('#improveme
    console.log('Performance goals passed at',width)
   }
  }finally{await browser.close()}
-// The browser harness runs this file, so it also exercises the interactive QA driver, the layout
-// observations it adds to every brief, then the wrapper, and last the offline Factory launch
-// failure fixture over the real coordinator API at 1440 and 390 px.
-})().then(()=>require('./qa-interactive.cjs')).then(()=>require('./qa-layout.cjs')).then(()=>require('./qa-interactive-wrapper.cjs')).then(()=>require('./qa-holds-wrapper.cjs')).then(()=>require('./qa-holds.cjs'))
- .then(()=>require('../internal/runner/testdata/launch-factory.cjs'))
+  // The wrapper uses up to three workers. Loading holds have their own servers and scratch directory.
+  await require('./qa-interactive.cjs')
+  await require('./qa-layout.cjs')
+  require('./qa-holds-wrapper.cjs')
+  if (require('./qa-jobs.cjs')(4) === 4) {
+    await Promise.all([require('./qa-interactive-wrapper.cjs'), require('./qa-holds.cjs')])
+  } else {
+    await require('./qa-interactive-wrapper.cjs')
+    await require('./qa-holds.cjs')
+  }
+  await require('../internal/runner/testdata/launch-factory.cjs')
+})()

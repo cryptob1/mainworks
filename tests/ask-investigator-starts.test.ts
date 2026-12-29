@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { priorityServer } from './helpers/priority-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { onSearchPath } from '../src/runtime-binary.js';
+import { askCallerPath } from './helpers/ask-path.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
@@ -32,15 +33,6 @@ if (process.env.FAKE_RECORD) {
 }
 console.log(JSON.stringify({ summary: 'Answered from registry: ' + question, evidence: ['README.md:1'] }));
 `;
-
-/** A PATH with node, git, tar and chmod, but no directory containing `claude` or `codex`. */
-function pathWithout(...programs: string[]): string {
-  const entries = (process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin').split(delimiter).filter(Boolean);
-  const kept = entries.filter(dir => programs.every(program => !onSearchPath(program, dir)));
-  const nodeDir = dirname(process.execPath);
-  if (!kept.includes(nodeDir) && programs.every(program => !onSearchPath(program, nodeDir))) kept.unshift(nodeDir);
-  return kept.join(delimiter);
-}
 
 test('integration:ask-investigator-starts — ask resolves a registered runtime when PATH lacks claude, and names runtimes tried when none can start', async () => {
   const f = await priorityServer();
@@ -80,7 +72,7 @@ test('integration:ask-investigator-starts — ask resolves a registered runtime 
       reason: 'Register launchable claude runtime for ask test',
     }));
 
-    const strippedPath = pathWithout('claude', 'codex');
+    const strippedPath = await askCallerPath();
     assert.equal(onSearchPath('claude', strippedPath), null, 'builder PATH lacks claude');
 
     const runAsk = async (question: string, extraEnv: Record<string, string | undefined> = {}) => {

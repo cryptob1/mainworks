@@ -316,3 +316,119 @@ git add -A
 		t.Errorf("submission parents %v, want %s", got, prior)
 	}
 }
+
+// A stopped attempt with no edits must not keep testing a base that main
+// has already repaired. Actual edits still belong to the original tree.
+func TestResumeMovingMain(t *testing.T) {
+	for _, tc := range []string{"empty", "legacy-repair", "active", "edited", "rehearsal"} {
+		t.Run(tc, func(t *testing.T) {
+			p, a, prior := repairPrior(t, "", repairFirstBuild)
+			if tc == "active" {
+				a.Head = ""
+			}
+			ctx := t.Context()
+			c, resume, err := p.prepare(ctx, a)
+			if err != nil || resume {
+				t.Fatalf("first prepare: %v %v", resume, err)
+			}
+			root := p.recovery(a.ID)
+			tree := filepath.Join(root, "tree")
+			if tc == "edited" {
+				if err := os.Remove(filepath.Join(tree, "impl.py")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc != "active" {
+				if err := c.capture(ctx, p.Repo, root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "legacy-repair" {
+				// Older checkpoints only bound the prior submission in the brief.
+				c = checkpoint{Base: c.Base, Brief: c.Brief, Reason: c.Reason}
+				if err := c.save(root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "rehearsal" {
+				a.RehearsalBase = c.Base
+			}
+			moved := repairMainCommit(t, p.Repo, "echo repaired > fix")
+			a.Epoch++
+			got, resume, err := p.prepare(ctx, a)
+			if tc == "rehearsal" {
+				if err == nil || !strings.Contains(err.Error(), "rehearsal main changed") {
+					t.Fatal("rehearsal must stay pinned", err)
+				}
+				return
+			}
+			if err != nil || !resume || got.Reason != c.Reason {
+				t.Fatalf("resume: %v %v %q", resume, err, got.Reason)
+			}
+			data, err := os.ReadFile(filepath.Join(tree, "impl.py"))
+			if tc == "edited" {
+				if got.Base != c.Base || !os.IsNotExist(err) {
+					t.Fatal("lost saved deletion or changed its base", got.Base, err)
+				}
+				return
+			}
+			if got.Base != moved {
+				t.Fatalf("empty checkpoint kept %s, want %s", got.Base, moved)
+			}
+			if b, err := os.ReadFile(filepath.Join(tree, "fix")); err != nil || string(b) != "repaired\n" {
+				t.Fatal("missing repair on main", err)
+			}
+			if a.Head != "" && (got.Prior != prior || got.Start != moved || string(data) != "def impl(): return 42\n") {
+				t.Fatal("lost prior implementation", got.Prior, got.Start, err)
+			}
+		})
+	}
+}
+
+// Old main contained a file removed during a rewrite. A repair must never
+// stage it just because Git now finds an ancestor before the original base.
+func TestRepairAfterMainRewrite(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		name := "resume"
+		first := "rm obsolete\n" + repairFirstBuild
+		if conflict {
+			name = "conflict"
+			first = "echo prior > README\n" + first
+		}
+		t.Run(name, func(t *testing.T) {
+			p, a, prior := repairPrior(t, "echo old > retired-only; echo del > obsolete", first)
+			old := repairParents(t, p.Repo, prior)[0]
+			common := repairParents(t, p.Repo, old)[0]
+			if out, err := exec.Command("git", "--git-dir="+p.Repo, "update-ref", "refs/heads/main", common, old).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			current := repairMainCommit(t, p.Repo, "echo main > README; echo del > obsolete")
+			a.Base, a.SubmissionBase = current, old
+			check := `test ! -e retired-only && test ! -e obsolete && test -f impl.py || exit 1
+`
+			resume := `test "$MW_RESUMED" = 1 || exit 1
+git add -A
+` + repairCommitCmd + " resumed"
+			if conflict {
+				check += `grep -Fx README "$MW_REPAIR_CONFLICTS" || exit 1
+grep -Fx ">>>>>>> $MW_PRIOR_SUBMISSION" README || exit 1
+echo resolved > README
+`
+			}
+			r, err := repairAttempts(t, p, a, check+"echo fix >> test.py\nexit 75", resume)
+			if err != nil {
+				t.Fatalf("%v: %s", err, r.Detail)
+			}
+			want := []string{"impl.py", "obsolete", "test.py"}
+			if conflict {
+				want = append([]string{"README"}, want...)
+			}
+			if got := repairChanged(t, p.Repo, current, r.Head); !slices.Equal(got, want) {
+				t.Fatalf("changed %v, want %v", got, want)
+			}
+			if got := repairParents(t, p.Repo, r.Head); !slices.Equal(got, []string{current}) {
+				t.Fatalf("unexpected parents %v", got)
+			}
+		})
+	}
+}

@@ -25,14 +25,14 @@ type RepairStart struct {
 }
 
 // ReconcileRepair applies a prior accepted submission to a fresh repair
-// checkout of base with an ordinary Git three-way merge (git merge
-// --squash). The merge base is the common ancestor, so changes already on
+// checkout of base with a three-way merge. Normally the two lines of
+// history share the submission base, so changes already on
 // main merge cleanly, prior deletions stay deleted and newer main content
 // is never replaced by stale files. HEAD stays at base with the result
 // staged, so the first parent of the Builder's commit is current main.
 // Conflicts are left in the checkout for the Builder, never resolved silently.
 // A resumed repair calls it again on a fresh checkout of the same base.
-func ReconcileRepair(ctx context.Context, repo, dir, base, prior string) (RepairStart, error) {
+func ReconcileRepair(ctx context.Context, repo, dir, base, prior, submittedOn string) (RepairStart, error) {
 	r := RepairStart{Head: base}
 	if err := bare(ctx, repo); err != nil {
 		return r, err
@@ -58,13 +58,38 @@ func ReconcileRepair(ctx context.Context, repo, dir, base, prior string) (Repair
 	if err = fetch(ctx, dir, repo, prior); err != nil {
 		return r, err
 	}
-	_, err = git(ctx, dir, "--git-dir=.git", "merge", "--squash", "--quiet", prior)
+	if submittedOn != "" {
+		if err = commit(ctx, repo, submittedOn); err != nil {
+			return r, err
+		}
+		if shared, err := ancestor(ctx, repo, submittedOn, base); err != nil {
+			return r, err
+		} else if !shared {
+			// After a history rewrite, merging from the last common ancestor
+			// would also import unrelated changes from the retired main.
+			if ok, err := ancestor(ctx, repo, submittedOn, prior); err != nil {
+				return r, err
+			} else if !ok {
+				return r, errors.New("prior submission does not descend from its recorded base")
+			}
+			return stageMerge(ctx, dir, r, "merge-recursive", submittedOn, "--", "HEAD", prior)
+		}
+	}
+	return squash(ctx, dir, prior, r)
+}
+
+func squash(ctx context.Context, dir, prior string, r RepairStart) (RepairStart, error) {
+	return stageMerge(ctx, dir, r, "merge", "--squash", "--quiet", prior)
+}
+
+func stageMerge(ctx context.Context, dir string, r RepairStart, args ...string) (RepairStart, error) {
+	_, err := git(ctx, dir, append([]string{"--git-dir=.git"}, args...)...)
 	if exitOne(err) {
-		names, e := git(ctx, dir, "--git-dir=.git", "diff", "--name-only", "--diff-filter=U", "-z")
+		names, e := gitOutput(ctx, dir, "", false, "--git-dir=.git", "diff", "--name-only", "--diff-filter=U", "-z")
 		if e != nil {
 			return r, e
 		}
-		for _, name := range strings.Split(names, "\x00") {
+		for _, name := range strings.Split(string(names), "\x00") {
 			if name != "" {
 				r.Conflicts = append(r.Conflicts, name)
 			}
@@ -155,7 +180,7 @@ func UnresolvedRepairPaths(ctx context.Context, repo, head, prior string, paths 
 	return left, nil
 }
 
-// hasRepairMarkers matches only the closing marker git merge --squash
+// hasRepairMarkers matches only the closing marker the three-way merge
 // writes for this reconciliation, which names the prior submission. A
 // resolution may legitimately contain other conflict marker examples.
 func hasRepairMarkers(data, prior string) bool {

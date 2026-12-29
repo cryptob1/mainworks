@@ -18,26 +18,32 @@ func (s *Store) TryGoalLock(ctx context.Context) (unlock func(), ok bool, err er
 	if err != nil {
 		return nil, false, err
 	}
+	// If cancellation races the server's reply, the session can own a lock
+	// we never saw. Finish this one nonblocking query and release the lock
+	// before reporting cancellation. Never pool a session of uncertain state.
+	claim, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	var got bool
-	if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1,42))", s.project).Scan(&got); err != nil {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = conn.Conn().Close(closeCtx)
-		cancel()
-		conn.Release()
+	if err = conn.QueryRow(claim, "SELECT pg_try_advisory_lock(hashtextextended($1,42))", s.project).Scan(&got); err != nil {
+		conn.Hijack().Close(claim)
 		return nil, false, err
 	}
 	if !got {
 		conn.Release()
-		return nil, false, nil
+		return nil, false, ctx.Err()
 	}
-	return func() {
+	unlock = func() {
 		release, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if _, err := conn.Exec(release, "SELECT pg_advisory_unlock(hashtextextended($1,42))", s.project); err != nil {
-			closeCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = conn.Conn().Close(closeCtx)
-			stop()
+			conn.Hijack().Close(release)
+			return
 		}
 		conn.Release()
-	}, true, nil
+	}
+	if err := ctx.Err(); err != nil {
+		unlock()
+		return nil, false, err
+	}
+	return unlock, true, nil
 }
