@@ -96,14 +96,22 @@ async function budgeted(label: string, options: { cases: Record<string, string |
     return defaultChildRun(command, args.map(arg => arg.replaceAll(trialHarness, process.cwd())), { ...options, wrapper: undefined });
   };
   const placed: MergeTrialInput[] = [];
-  let startedAt = 0, endedAt = 0;
+  let startedAt = 0, admittedAt = 0, endedAt = 0;
   const onBuildMachine = (input: MergeTrialInput) => {
     placed.push(input);
     return runMergeTrial({ ...input, trialHost: undefined, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, e2eOrigins: Object.fromEntries(Object.keys(options.cases).map(id => [id, served.url])) });
   };
   let budgetMs = options.budgetMs;
+  // The budget counts from the build machine's admission: runBuilderTrial calls onHost just before it sets the case deadline,
+  // so waiting for a slot is never counted against the cases. Any callback the request already carries still runs.
   const pump = workerVerificationPump(coordinator, () => host, (path, body) => apiOk(url, 'host-test-token', path, { method: 'POST', body }), () => base, undefined, undefined,
-    async request => { startedAt = Date.now(); try { return await runBuilderTrial({ ...request, slots, pollMs: 20, trial: onBuildMachine }); } finally { endedAt = Date.now(); } },
+    async request => {
+      startedAt = Date.now(); admittedAt = 0;
+      const { onHost } = request as { onHost?: (host?: string) => void };
+      try {
+        return await runBuilderTrial({ ...request, slots, pollMs: 20, trial: onBuildMachine, onHost: admitted => { admittedAt = Date.now(); onHost?.(admitted); } });
+      } finally { endedAt = Date.now(); }
+    },
     undefined, () => budgetMs);
   const pumping = setInterval(() => { void pump().catch(() => {}); }, 50);
   /** The real `mainworks check trial` on this head, under `budget` (the world's own unless given). */
@@ -116,7 +124,7 @@ async function budgeted(label: string, options: { cases: Record<string, string |
   return {
     check, placed, head, work,
     item: async () => (await engine.store.list()).find(entry => entry.id === work.id)!,
-    ranFor: () => endedAt - startedAt, startedAt: () => startedAt,
+    ranFor: () => endedAt - admittedAt, startedAt: () => startedAt, admittedAt: () => admittedAt,
     close: async () => { clearInterval(pumping); await served.close(); },
   };
 }
@@ -148,17 +156,22 @@ test('integration:builder-check-budget — AC-1: a Builder check whose cases exc
   assert.deepEqual(world.placed[0]?.e2eProofs, ids.map(id => `e2e:${id}`));
   assert.ok(world.placed[0]?.caseDeadline !== undefined, 'the run carries the deadline no case starts after');
 
+  // The budget's clock starts when the build machine admits the check, not when the pump took the request.
+  const beganAt = world.admittedAt(), caseDeadline = world.placed[0]!.caseDeadline!;
+  assert.ok(beganAt > 0 && beganAt >= world.startedAt(), `the check was admitted to a build machine: ${beganAt}`);
+  assert.ok(caseDeadline - beganAt >= budgetMs && caseDeadline - beganAt < budgetMs + 1_000, `the run was allotted its ${budgetMs} ms budget from admission: ${caseDeadline - beganAt} ms`);
+
   // Cases ran in order until the budget ran out; the one running then finished, and no case started after the deadline.
   // (How far the check's own start took off the budget varies with the machine's load, so which cases ran is a prefix of the three.)
-  const starts = await started(log), beganAt = world.startedAt();
+  const starts = await started(log);
   assert.ok(starts.length >= 1, `at least one case ran: ${JSON.stringify(starts)}`);
   assert.deepEqual(starts.map(entry => entry.id), ids.slice(0, starts.length), 'the cases ran in order until the budget ran out');
-  for (const entry of starts) assert.ok(entry.at < beganAt + budgetMs, `${entry.id} started ${entry.at - beganAt} ms into a ${budgetMs} ms budget`);
+  for (const entry of starts) assert.ok(entry.at < caseDeadline, `${entry.id} started ${entry.at - beganAt} ms into a ${budgetMs} ms budget (deadline ${caseDeadline - beganAt} ms after admission)`);
   const last = starts.at(-1)!;
-  assert.ok(last.at + caseMs >= beganAt + budgetMs, `the last case to start was still running when the budget ran out: it started ${last.at - beganAt} ms in and takes ${caseMs} ms`);
+  assert.ok(last.at + caseMs >= caseDeadline, `the last case to start was still running when the budget ran out: it started ${last.at - beganAt} ms in and takes ${caseMs} ms`);
   // ...so the check ended within the budget plus that one case (and its own start and cleanup).
   const ranFor = world.ranFor();
-  t.diagnostic(`the check took ${ranFor} ms under a ${budgetMs} ms budget; its first case started ${starts[0]!.at - beganAt} ms in and each case takes ${caseMs} ms`);
+  t.diagnostic(`the check took ${ranFor} ms from admission (${beganAt - world.startedAt()} ms waiting for its slot) under a ${budgetMs} ms budget; its first case started ${starts[0]!.at - beganAt} ms in and each case takes ${caseMs} ms`);
   assert.ok(ranFor < budgetMs + caseMs + 5_000, `the check took ${ranFor} ms; its budget was ${budgetMs} ms and its one running case ${caseMs} ms`);
   const reached = starts.map(entry => `e2e:${entry.id}`), unreached = ids.map(id => `e2e:${id}`).filter(proof => !reached.includes(proof));
   assert.ok(unreached.length >= 1, `the cases exceeded the budget: ${unreached.join(', ')} never started`);
