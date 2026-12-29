@@ -539,3 +539,44 @@ func TestParseVerifiedOOM(t *testing.T) {
 		t.Fatalf("proven failure outranked the verified OOM: %v code %q", f.Kind, f.InfraCode)
 	}
 }
+
+func TestPlaywrightLocationAfterTruncatedGoLog(t *testing.T) {
+	reason := runnerHeader + "    twodeliveries_test.go:198: delivered both\n" +
+		"... output omitted ...\n" +
+		"  1) [chromium] › browser-tests/master-page-terminal-refused.spec.ts:17:5 › e2e:master-page-terminal-refused — when the terminal cannot start ───\n" +
+		"    Error: expect(locator).toContainText(expected) failed\n" +
+		"    Expected string: \"herdr is not installed\"\n" +
+		"    Received string: \"Command failed: herdr pane read w1:master\"\n" +
+		"      at browser-tests/master-page-terminal-refused.spec.ts:34:44\n"
+	f := Parse("Test Runner", reason)
+	if f.Kind != Browser || f.Location != "browser-tests/master-page-terminal-refused.spec.ts:17:5" || f.Failed != 1 {
+		t.Fatalf("wrong playwright attribution: %+v", f)
+	}
+	if got := Summary(reason, 1024); !strings.Contains(got, "Location: browser-tests/master-page-terminal-refused.spec.ts:17:5\n") || strings.Contains(got, "twodeliveries_test.go") {
+		t.Fatalf("wrong summary location:\n%s", got)
+	}
+	if got := ExcerptFor("Test Runner", reason, 1024); !strings.Contains(got, "master-page-terminal-refused.spec.ts") || strings.Contains(got, "twodeliveries_test.go") {
+		t.Fatalf("wrong excerpt:\n%s", got)
+	}
+}
+
+func TestPlaywrightLocationWithoutProjectPrefix(t *testing.T) {
+	reason := runnerHeader + "    twodeliveries_test.go:198: delivered both\n" +
+		"[... 260 bytes omitted ...]\n" +
+		"nge-read-plainly.spec.ts:8:3 › passing line\n" +
+		"  1) browser-tests/master-page-terminal-refused.spec.ts:17:5 › e2e:master-page-terminal-refused — when the terminal cannot start \n" +
+		"    Error: expect(locator).toContainText(expected) failed\n" +
+		"    Expected string: \"herdr is not installed\"\n" +
+		"    Received string: \"Command failed: herdr pane read w1:master\"\n" +
+		"      at browser-tests/master-page-terminal-refused.spec.ts:34:44\n"
+	f := Parse("Test Runner", reason)
+	if f.Kind != Browser || f.Location != "browser-tests/master-page-terminal-refused.spec.ts:17:5" || f.Failed != 1 {
+		t.Fatalf("wrong playwright attribution: %+v", f)
+	}
+	if got := Summary(reason, 1024); !strings.Contains(got, "Location: browser-tests/master-page-terminal-refused.spec.ts:17:5\n") || strings.Contains(got, "nge-read-plainly.spec.ts") {
+		t.Fatalf("wrong summary location:\n%s", got)
+	}
+	if got := ExcerptFor("Test Runner", reason, 1024); !strings.Contains(got, "master-page-terminal-refused.spec.ts") || strings.Contains(got, "nge-read-plainly.spec.ts") {
+		t.Fatalf("wrong excerpt:\n%s", got)
+	}
+}

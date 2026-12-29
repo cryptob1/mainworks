@@ -29,7 +29,7 @@ test('e2e:master-page-terminal-refused — when the terminal cannot start, the L
   const database = await signInDatabase();
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     env: { ...process.env, PATH: bin, HOME: site, MAINWORKS_HERDR_BIN: '', MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '',
-      MAINWORKS_TEST_BRIDGE_STATE: '' } });
+      HERDR_SOCKET_PATH: '', MAINWORKS_TEST_BRIDGE_STATE: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   try {
     const { code } = await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } })).json() as { code: string };
@@ -41,6 +41,7 @@ test('e2e:master-page-terminal-refused — when the terminal cannot start, the L
     await expect(page.getByRole('status')).toContainText('herdr is not installed', { timeout: 25_000 });
     await expect(page.locator('.live-terminal')).toHaveAttribute('data-terminal', 'refused');
     await expect(page.getByRole('status')).not.toContainText('Detached');
+    await expect(page.getByRole('status')).not.toContainText('UnknownCommand');
     // An unanswered initial upgrade may retry before refusal. Once refused, no new attempt
     // may start, even after the maximum reconnect delay (as for the expired token below).
     const afterMissingHerdr = connections;

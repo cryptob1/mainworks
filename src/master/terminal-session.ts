@@ -20,6 +20,29 @@ export interface TerminalRequest { control: boolean; pane: string | null; master
 export interface TerminalHandlers { line(line: string): void; exit(reason: string): void }
 export interface TerminalStream { send(command: unknown): void; end(): Promise<void> }
 
+const missingHerdrMessage = 'herdr is not installed where the server runs, and no host supervisor is connected to stream it';
+const herdrNotRunningMessage = 'herdr server is not running where the server runs, and no host supervisor is connected to stream it';
+const herdrUnsupportedMessage = 'herdr could not start the terminal session where the server runs, and no host supervisor is connected to stream it';
+
+function mappedHerdrError(detail: string): string | null {
+  if (/\bspawn\s+\S*herdr\b.*\bENOENT\b|herdr: command not found|command not found: herdr/i.test(detail)) return missingHerdrMessage;
+  if (/\bserver_not_running\b|herdr server is not running|cannot connect to herdr|herdr\.sock|socket.*(?:ENOENT|ECONNREFUSED|not found|No such file|missing|unset)|(?:ENOENT|ECONNREFUSED|No such file).*socket/i.test(detail)) return herdrNotRunningMessage;
+  if (/\bUnknownCommand\b|unknown command|unrecognized subcommand/i.test(detail)) return herdrUnsupportedMessage;
+  return null;
+}
+
+export function formatTerminalError(error: unknown, fallback?: string): string {
+  const code = error instanceof ChildProcessError
+    ? (error.cause as NodeJS.ErrnoException | undefined)?.code
+    : (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ENOENT') return missingHerdrMessage;
+  const detail = error instanceof ChildProcessError
+    ? [error.message, error.stderr, error.stdout].filter(Boolean).join('\n')
+    : error instanceof Error ? error.message : String(error ?? '');
+  const fallbackMessage = fallback ?? (error instanceof Error ? error.message : String(error ?? '')).trim();
+  return mappedHerdrError(detail) ?? (fallbackMessage || 'herdr terminal session ended');
+}
+
 export function terminalStream(request: TerminalRequest, handlers: TerminalHandlers, session?: SessionReader, instance = herdrTarget(), refreshMs = 1_000): TerminalStream {
   let child: import('node:child_process').ChildProcess | undefined;
   const pendingInput: unknown[] = [];
@@ -65,14 +88,21 @@ export function terminalStream(request: TerminalRequest, handlers: TerminalHandl
           const open = (mode: 'takeover' | 'control' | 'observe', retried = false) => {
             const call = herdrInvocation(herdrTerminalArgs(mode, pane!, request.cols, request.rows), instance);
             const opened = child = spawn(call.command, call.args, { env: call.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'] });
-            let stderr = '';
+            let stderr = '', lastLine = '';
             opened.stderr!.on('data', chunk => { stderr = `${stderr}${chunk}`.slice(-300); });
-            opened.on('error', error => { if (child === opened && !stopped) handlers.exit(error.message); });
+            opened.on('error', error => { if (child === opened && !stopped) handlers.exit(formatTerminalError(error)); });
             // 'close', not 'exit': Node may report the exit before the stream's last lines are read, and a
             // refusal it printed ("already has an attached client") must be handled, not taken for a failure (GY-3453).
-            opened.on('close', code => { if (child === opened && !stopped) handlers.exit(stderr.trim() || `herdr exited with code ${code}`); });
+            opened.on('close', code => {
+              if (child === opened && !stopped) {
+                const detail = stderr.trim();
+                const fallback = detail || `herdr exited with code ${code}`;
+                handlers.exit(formatTerminalError(code && lastLine ? `${detail}\n${lastLine}` : detail, fallback));
+              }
+            });
             createInterface({ input: opened.stdout! }).on('line', line => {
               if (child !== opened || stopped) return;
+              lastLine = line.slice(0, 300);
               if (mode === 'control' && line.includes('already has an attached client')) {
                 child = undefined; opened.stdin?.end();
                 if (retried) return open('observe');
@@ -90,7 +120,7 @@ export function terminalStream(request: TerminalRequest, handlers: TerminalHandl
           open(request.control ? 'takeover' : 'control');
         }
       }
-    } catch (error) { if (!stopped) handlers.exit(error instanceof ChildProcessError && (error.cause as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'herdr is not installed where the server runs, and no host supervisor is connected to stream it' : error instanceof Error ? error.message : String(error)); }
+    } catch (error) { if (!stopped) handlers.exit(formatTerminalError(error)); }
     if (!stopped && request.master) timer = setTimeout(refresh, refreshMs);
   };
   void refresh();

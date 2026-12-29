@@ -86,6 +86,7 @@ var (
 		regexp.MustCompile(`(?m)^[ \t]*--- FAIL: (\S+)`),
 		regexp.MustCompile(`(?m)^FAILED (\S+)`),
 		regexp.MustCompile(`(?m)^[ \t]*[✘×][ \t]+\d+[ \t]+(.+?)[ \t]*(?:\(\d[\d.]*m?s\))?[ \t]*$`),
+		regexp.MustCompile(`(?m)^[ \t]*\d+\)[ \t]+((?:\[[^\]]+\][ \t]+[›>][ \t]+|[A-Za-z0-9_./-]+\.` + extension + `:\d+(?::\d+)?[ \t]+[›>][ \t]+).+?)(?:[ \t]+─+)?[ \t\r]*$`),
 		regexp.MustCompile(`(?m)^[ \t]*● (.+?)[ \t]*$`),
 		// TAP numbers tests. The file runner prints "not ok - file" without a number.
 		regexp.MustCompile(`(?m)^[ \t]*not ok(?: \d+)? - (.+?)(?:[ \t]+#[ \t].*)?[ \t]*$`),
@@ -137,7 +138,11 @@ func Parse(actor, detail string) Failure {
 		}
 	}
 	f.Failed = leaves(names)
-	region := evidence
+	tail := evidence
+	if idx := strings.LastIndex(evidence, "... output omitted ..."); idx >= 0 {
+		tail = evidence[idx+len("... output omitted ..."):]
+	}
+	region := tail
 	if latest >= 0 {
 		region = evidence[latest:]
 	}
@@ -151,7 +156,7 @@ func Parse(actor, detail string) Failure {
 			}
 		}
 	} else if f.Location = location.FindString(region); f.Location == "" {
-		f.Location = location.FindString(evidence)
+		f.Location = location.FindString(tail)
 	}
 	f.Location = clean(f.Location)
 	if f.Expected, f.Actual = expectations(region); f.Expected == "" && f.Actual == "" {
