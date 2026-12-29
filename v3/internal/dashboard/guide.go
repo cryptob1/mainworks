@@ -11,23 +11,22 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"mainworks.local/v3/internal/gitops"
 )
 
-// GuideService serves AGENTS.md at main for Product → Project guide. Repository text
-// reaches the private operator listener. The read-only dashboard shows only
-// blobs the operator reviewed and listed in Shared. An edit becomes an
-// ordinary work item. Its draft stays in the private Drafts directory.
+// GuideService reads approved project documents. Only AGENTS.md can be
+// proposed as an ordinary work item through the private draft store.
 type GuideService struct {
-	Repo     string
-	Operator bool
-	Shared   []string
-	Drafts   string
-	Create   func(ctx context.Context, title, criteria string) (int64, error)
+	Repo       string
+	Operator   bool
+	Shared     []string
+	Guidance   []string
+	StatusFile string
+	Drafts     string
+	Create     func(ctx context.Context, title, criteria string) (int64, error)
 }
 
 // Obvious credentials are never shared and never proposed.
@@ -40,40 +39,11 @@ func RegisterGuide(m *http.ServeMux, g GuideService) {
 	}
 }
 
-func (g GuideService) view(w http.ResponseWriter, r *http.Request) {
-	rev, blob, text, err := gitops.ReadGuide(r.Context(), g.Repo)
-	if err != nil {
-		guideReadError(w, err)
-		return
-	}
-	secret := credential.MatchString(text)
-	out := map[string]any{"revision": rev}
-	switch {
-	case blob == "":
-		out["missing"] = true
-	// A credential-bearing guide is flagged, but its text and blob are never
-	// returned, not even on the private operator listener.
-	case secret:
-		out["secret"] = true
-	case g.Operator:
-		out["blob"], out["text"] = blob, text
-	case slices.Contains(g.Shared, blob):
-		out["text"] = text
-	default:
-		out["withheld"] = true
-	}
-	if g.Operator && g.Create != nil && !secret {
-		out["editable"] = true
-	}
-	body, err := json.Marshal(out)
-	if err != nil {
-		guideError(w, http.StatusInternalServerError, "Guide unavailable. Reload the page.")
-		return
-	}
-	write(w, "application/json", body)
-}
-
 func (g GuideService) propose(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		guideError(w, http.StatusBadRequest, "Only AGENTS.md can be edited.")
+		return
+	}
 	var in struct {
 		Base string `json:"base"`
 		// Rev is the main commit the draft was made against. Binding it, not

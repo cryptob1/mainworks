@@ -154,7 +154,18 @@
    const feedback=el('div',null,'daily10-feedback')
    feedback.tabIndex=-1
    feedback.setAttribute('role','status')
-   feedback.append(el('b',chosen===q.answer?'Correct.':'Not quite. The answer is '+letter(q.answer)+'. '+q.options[q.answer]+'.'),el('p',q.explanation),el('p','Source: '+q.sources.map(s=>s.path+(s.line?':'+s.line:'')).join(', ')+' at revision '+data.set.revision.slice(0,7),'meta'))
+   const sources=el('p',q.sources?.length?'Source: ':'Source withheld','meta')
+   for(const [i,s] of (q.sources||[]).entries()){
+    if(i)sources.append(', ')
+    const label=s.path+(s.line?':'+s.line:'')
+    if(data.documents?.includes(s.path)){
+     const a=el('a',label)
+     a.href='/product/guide?doc='+encodeURIComponent(s.path)
+     sources.append(a)
+    }else sources.append(label)
+   }
+   sources.append(' at revision '+data.set.revision.slice(0,7))
+   feedback.append(el('b',chosen===q.answer?'Correct.':'Not quite. The answer is '+letter(q.answer)+'. '+q.options[q.answer]+'.'),el('p',q.explanation),sources)
    wrap.append(feedback)
   }
   const target=nextOpen(index,a),move=el('button',done?(target<0?'See your score':'Next question'):'Skip for now'),actions=el('div',null,'daily10-actions')
@@ -194,7 +205,7 @@
    if(!data)button.hidden=true
    return
   }
-  const changed=!data||d.stale!==data.stale||d.set?.day!==data.set?.day||d.set?.revision!==data.set?.revision
+  const changed=!data||d.stale!==data.stale||d.set?.day!==data.set?.day||d.set?.revision!==data.set?.revision||JSON.stringify(d.documents)!==JSON.stringify(data.documents)
   data=d
   key=d.set?'mainworks.daily10:'+location.host+':'+d.set.day+':'+d.set.revision:''
   button.hidden=false

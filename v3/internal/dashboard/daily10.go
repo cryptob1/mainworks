@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -53,6 +54,7 @@ type Daily10View struct {
 	Stale     bool        `json:"stale,omitempty"`
 	FailedDay string      `json:"failed_day,omitempty"`
 	Set       *Daily10Set `json:"set,omitempty"`
+	Documents []string    `json:"documents,omitempty"`
 }
 
 // ReadDaily10 reads the cache. A missing file has no set yet.
@@ -78,9 +80,9 @@ func Daily10Public(f Daily10File, now time.Time) Daily10View {
 	return v
 }
 
-// Daily10Handler serves the cached set. It reads a file and never asks a
-// model or reads the repository. Without a path it reports disabled.
-func Daily10Handler(path string, now func() time.Time) http.HandlerFunc {
+// Daily10Handler serves cached questions. Dashboard listeners can authorize
+// document links against main. The standalone archive has no guide service.
+func Daily10Handler(path string, now func() time.Time, guides ...GuideService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !filepath.IsAbs(path) {
 			write(w, "application/json", []byte(`{"enabled":false}`))
@@ -89,7 +91,39 @@ func Daily10Handler(path string, now func() time.Time) http.HandlerFunc {
 		f, err := ReadDaily10(path)
 		var body []byte
 		if err == nil {
-			body, err = json.Marshal(Daily10Public(f, now()))
+			view := Daily10Public(f, now())
+			if len(guides) != 0 && view.Set != nil {
+				g := guides[0]
+				cited := map[string]bool{}
+				for _, q := range view.Set.Questions {
+					for _, source := range q.Sources {
+						if strings.HasSuffix(strings.ToLower(source.Path), ".md") || slices.Contains(g.Guidance, source.Path) {
+							cited[source.Path] = true
+						}
+					}
+				}
+				if len(cited) != 0 {
+					if snap, e := g.documents(r.Context(), "", cited); e == nil && snap.Revision == view.Set.Revision {
+						for _, doc := range snap.Documents {
+							if doc.Ready {
+								view.Documents = append(view.Documents, doc.Path)
+							}
+						}
+					}
+				}
+				for i := range view.Set.Questions {
+					q := &view.Set.Questions[i]
+					visible := q.Sources[:0]
+					for _, source := range q.Sources {
+						if !validGuidePath(source.Path) || (!g.Operator && cited[source.Path] && !slices.Contains(view.Documents, source.Path)) {
+							continue
+						}
+						visible = append(visible, source)
+					}
+					q.Sources = visible
+				}
+			}
+			body, err = json.Marshal(view)
 		}
 		if err != nil {
 			http.Error(w, "Daily 10 unavailable", http.StatusServiceUnavailable)
@@ -100,8 +134,8 @@ func Daily10Handler(path string, now func() time.Time) http.HandlerFunc {
 }
 
 // RegisterDaily10 serves GET /api/daily10 for the dashboard listener.
-func RegisterDaily10(m *http.ServeMux, path string, now func() time.Time) {
-	m.HandleFunc("GET /api/daily10", Daily10Handler(path, now))
+func RegisterDaily10(m *http.ServeMux, path string, now func() time.Time, guides ...GuideService) {
+	m.HandleFunc("GET /api/daily10", Daily10Handler(path, now, guides...))
 }
 
 // daily10Tag loads the header control on a page served elsewhere.

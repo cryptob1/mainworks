@@ -433,9 +433,11 @@ func run(args []string) error {
 		if err := dashboard.RegisterProject(m, os.Getenv("MW_FEATURE_MAP"), os.Getenv("MW_CASE_ARCHIVE"), os.Getenv("MW_ARCHITECTURE_MAP"), s.BoundRepo()); err != nil {
 			return err
 		}
-		// Product → Project guide: AGENTS.md at main. The text reaches the operator listener,
-		// and the read-only dashboard only for reviewed blobs in MW_SHARED_GUIDE.
-		projectGuide := dashboard.GuideService{Repo: s.BoundRepo(), Shared: strings.Fields(os.Getenv("MW_SHARED_GUIDE"))}
+		// Both listeners discover documents in the same bound repository.
+		projectGuide := dashboard.GuideService{
+			Repo: s.BoundRepo(), Guidance: p.Guidance, StatusFile: os.Getenv("MW_DOCS_STATUS"),
+			Shared: strings.Fields(os.Getenv("MW_SHARED_GUIDE")),
+		}
 		if args[0] == "operator" {
 			projectGuide.Operator, projectGuide.Drafts = true, os.Getenv("MW_GUIDE_DRAFTS")
 			projectGuide.Create = func(ctx context.Context, title, criteria string) (int64, error) {
@@ -452,7 +454,7 @@ func run(args []string) error {
 		if args[0] == "operator" || os.Getenv("MW_SHARE_DAILY10") == "1" {
 			daily10File = os.Getenv("MW_DAILY10_FILE")
 		}
-		dashboard.RegisterDaily10(m, daily10File, time.Now)
+		dashboard.RegisterDaily10(m, daily10File, time.Now, projectGuide)
 		// Agents tab: the mw agents aggregation reduced to sanitized rows for configured aliases.
 		// Both listeners reread the project file per request, so mw serve and
 		// mw operator always list the same configured aliases and pools.

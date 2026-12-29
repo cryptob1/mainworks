@@ -206,6 +206,9 @@ header nav{margin:auto}
 [data-theme=light] svg [fill="#acbec7"]{fill:#4c626d}
 [data-theme=light] svg [fill="#bdd2da"]{fill:#2f444c}
 [data-theme=light] svg :is([fill="#102028"],[fill="#0a1720"]){fill:#f4f7f8}
+#project-guide .components{margin-bottom:14px;max-height:25vh;overflow:auto;padding:3px;gap:5px}
+#project-guide .components a{padding:8px 10px;max-width:100%;min-width:0;white-space:normal}
+#project-guide :focus-visible{outline:2px solid var(--a);outline-offset:1px}
 #project-guide>.row{margin-bottom:8px}
 #project-guide p{margin:8px 0}
 #project-guide .guide-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:70vh;overflow:auto;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:8px;background:#0b1720;color:var(--ink);font:14px/1.55 var(--mono)}

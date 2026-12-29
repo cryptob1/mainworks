@@ -4,7 +4,9 @@ Daily 10 teaches operators how their own application works, one question at a ti
 
 ## How questions are made
 
-`mw loop` runs a background side agent once a minute. When today has no set, it checks out the current main revision into a disposable directory and runs the trusted adapter in `MW_DAILY10_ADAPTER` there, with the same guidance environment the Lead planner gets. It asks once per day, also on days when main did not change. Concurrent loops share a lock, so only one asks. HTTP requests only read the cached file. They never start a model or read the repository.
+`mw loop` runs a background side agent once a minute. When today has no set, it checks out the current main revision into a disposable directory and runs the trusted adapter in `MW_DAILY10_ADAPTER` there, with the same guidance environment the Lead planner gets. It asks once per day, also on days when main did not change. Concurrent loops share a lock, so only one asks. HTTP requests use cached questions and never start a model.
+
+Dashboard listeners check cited documents against the [Project guide](operations.md#project-guide) catalog on approved main. A source such as `docs/product.md:12` opens `/product/guide?doc=docs%2Fproduct.md` only when the set matches main and the listener can show that document. Shared viewers do not receive unapproved Markdown or configured guidance paths. Other safe source references remain plain text. The private archive listener serves cached questions without document links.
 
 The adapter receives `MW_ADAPTER_MODE=daily-10`, `MW_REVISION` and one JSON request on stdin with `day`, `revision`, `previous_revision`, `changed_paths`, `recent_changes` (commit subjects), `guidance`, `avoid` (recent questions and every question of the set being replaced, to avoid repeats), `count` and `instruction`. It prints one object and nothing else:
 

@@ -464,7 +464,7 @@ function productHelp(){
    ['Release timeline','See when each change joined main, was installed and passed live checks. The time filter applies only to past events.']
   ],
   'product/guide':[
-   ['Approved guide','This is the AGENTS.md file from the main branch at the version shown. Pending edits appear only after they merge.'],
+   ['Approved documents','Read committed documents on main. Last change tells you when the file changed. Only a review for this main revision can confirm its status.'],
    ['Edits and sharing','Only the private operator can propose edits. Preview and submit to start tests and review. The read-only view shows only versions the operator approved.']
   ]
  }
@@ -1044,10 +1044,11 @@ async function loadArchive(host){
  }
 }
 
-// Product → Project guide shows AGENTS.md at main as plain text, never HTML. The private
-// operator can preview a draft and submit it as an ordinary work item. The
-// approved guide stays until that item merges.
+// Keep a draft mounted across refreshes. Its base stays pinned until submit.
+let guideLoading=false,guideSnapshot=''
 async function loadGuide(){
+ if(guideLoading||$('project-guide')?.dataset.editing)return
+ guideLoading=true
  $('report').hidden=true
  let box=$('project-guide')
  if(!box){
@@ -1055,18 +1056,33 @@ async function loadGuide(){
   box.id='project-guide'
   box.setAttribute('aria-label','Project guide')
   $('report').before(box)
+  box.replaceChildren(el('p','Reading the guide…','meta'))
  }
- box.replaceChildren(el('p','Reading the guide…','meta'))
- let g
+ const params=new URLSearchParams(location.search)
+ const names=params.getAll('doc')
+ const query=names.length?'?doc='+encodeURIComponent(names.length===1?names[0]:''):''
  try{
-  const r=await fetch('/api/guide',{cache:'no-store',signal:AbortSignal.timeout(8000)})
-  g=await r.json().catch(()=>({}))
-  if(!r.ok)throw Error(g.error||'Guide unavailable. Reload the page.')
+  const r=await fetch('/api/guide'+query,{cache:'no-store',signal:AbortSignal.timeout(8000)})
+  const g=await r.json()
+  if(!r.ok&&!(r.status===409&&g.documents))throw Error(g.error||'Guide unavailable. Reload the page.')
+  if(box.dataset.editing)return
+  const key=JSON.stringify(g)
+  if(key===guideSnapshot)return
+  guideSnapshot=key
+  const focus=box.contains(document.activeElement)?document.activeElement:null
+  const scroll=box.querySelector('pre')?.scrollTop||0
+  showGuide(box,g)
+  const pre=box.querySelector('pre')
+  if(pre)pre.scrollTop=scroll
+  if(focus){
+   const next=[...box.querySelectorAll('a,button,pre')].find(n=>n.tagName===focus.tagName&&(n.href||n.textContent)===(focus.href||focus.textContent))
+   ;(next||pre||box.querySelector('a'))?.focus({preventScroll:true})
+  }
  }catch(e){
-  box.replaceChildren(el('p',e instanceof TypeError||e.name==='TimeoutError'?'Guide unavailable. Reload the page.':e.message,'warn'))
-  return
- }
- showGuide(box,g)
+  if(box.dataset.editing)return
+  guideSnapshot=''
+  box.replaceChildren(el('p',e instanceof TypeError||e instanceof SyntaxError||e.name==='TimeoutError'?'Guide unavailable. Reload the page.':e.message,'warn'),link('Back to Project guide','/product/guide'))
+ }finally{guideLoading=false}
 }
 function guideLinks(){
  const config=JSON.parse($('project-map').textContent),bar=el('div',null,'row')
@@ -1091,23 +1107,52 @@ function guideButton(label,action){
  return b
 }
 function showGuide(box,g,note){
- const head=el('div',null,'row'),parts=[head],links=guideLinks()
- head.append(el('h2','AGENTS.md'),el('span','Main · '+String(g.revision||'').slice(0,9),'meta'))
+ const wasEditing=!!box.dataset.editing
+ delete box.dataset.editing
+ const path=g.path||'AGENTS.md',legacy=path==='AGENTS.md'
+ const head=el('div',null,'row'),parts=[],links=guideLinks()
+ const labels={'docs/product.md':'Product','docs/architecture.md':'Architecture','docs/workflows.md':'Workflows','docs/invariants.md':'Invariants'}
+ const status=s=>({reviewed:'Reviewed','needs-review':'Needs review',missing:'Missing',unknown:'Unverified'})[s]||'Unverified'
+ if(g.documents?.length){
+  const nav=el('nav',null,'components')
+  nav.setAttribute('aria-label','Project documents')
+  for(const doc of g.documents){
+   const name=Object.hasOwn(labels,doc.path)?labels[doc.path]:doc.path.replace(/^docs\/decisions\//,'Decision · ')
+   const a=link(name,'/product/guide?doc='+encodeURIComponent(doc.path))
+   a.title=doc.path
+   if(doc.path===path)a.setAttribute('aria-current','page')
+   if(!doc.ready)a.append(el('span',' · '+(doc.status==='missing'?'Missing':'Unavailable'),'meta'))
+   nav.append(a)
+  }
+  parts.push(nav)
+ }
+ const revision=el('span','Main · '+String(g.revision||'').slice(0,9),'meta')
+ revision.title=g.revision||''
+ head.append(el('h2',path),revision)
+ parts.push(head)
+ if(g.status){
+  const detail=el('p',status(g.status)+' · Last change · '+(g.change?g.change.slice(0,9)+(g.changedAt?' · '+time(g.changedAt):''):'Unknown'),g.status==='needs-review'?'warn':'meta')
+  detail.title=g.change||''
+  parts.push(detail)
+ }
  if(links)parts.push(links)
  if(note)parts.push(note)
- if(g.missing)parts.push(el('p','No AGENTS.md on main yet.'))
- else if(g.withheld)parts.push(el('p','This version is not shared on this dashboard. The operator can approve it.','meta'))
+ if(g.error)parts.push(el('p',g.error,'warn'))
+ else if(g.missing)parts.push(el('p','No '+path+' on main yet.'))
+ else if(g.withheld)parts.push(el('p',legacy?'This version is not shared on this dashboard. The operator can approve it.':'Document unavailable. Check the file type, size and content.','meta'))
  else if(g.secret)parts.push(el('p','This guide looks like it holds a credential, so its text is withheld. Remove it with an edit through a work item.','warn'))
  else parts.push(guideText(g.text||''))
- if(g.blob)parts.push(el('p','To share this version read-only, add '+g.blob+' to MW_SHARED_GUIDE and restart mw serve.','meta'))
- if(g.editable&&!g.secret){
+ if(g.blob)parts.push(el('p','To share this version read-only, add '+(g.share||g.blob)+' to MW_SHARED_GUIDE and restart mw serve.','meta'))
+ if(legacy&&g.editable&&!g.secret){
   const bar=el('div',null,'buttons')
   bar.append(guideButton(g.missing?'Create guide':'Edit guide',()=>editGuide(box,g,g.missing?'':g.text||'')))
   parts.push(bar)
  }
  box.replaceChildren(...parts)
+ if(wasEditing)loadGuide().catch(()=>{})
 }
 function editGuide(box,g,draft){
+ box.dataset.editing='1'
  const area=el('textarea'),status=el('p',null,'warn'),bar=el('div',null,'buttons')
  area.value=draft
  area.rows=16

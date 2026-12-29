@@ -25,7 +25,9 @@ async function open(browser,width,reply,init){
 const option=(tab,text)=>tab.locator('.daily10-options button',{hasText:text})
 const fits=tab=>tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)
 async function mocked(browser,width){
- const tab=await open(browser,width,{enabled:true,today,set:set(today)}),link=tab.locator('#daily10-link')
+ const fixture=set(today),doc='briefs/Product brief.md'
+ fixture.questions[1].sources=[{path:doc,line:3},{path:'src/other.js'}]
+ const tab=await open(browser,width,{enabled:true,today,set:fixture,documents:[doc]}),link=tab.locator('#daily10-link')
  await tab.goto(url('overview'))
  await link.waitFor()
  assert.equal(await link.textContent(),'Daily 10 · 0/10')
@@ -45,6 +47,9 @@ async function mocked(browser,width){
  await option(tab,'The saved note').focus()
  await tab.keyboard.press('Enter')
  await tab.getByText('Correct.').waitFor()
+ const source=tab.locator('.daily10-feedback a')
+ assert.equal(await source.count(),1)
+ assert.equal(await source.getAttribute('href'),'/product/guide?doc='+encodeURIComponent(doc))
  await tab.getByRole('button',{name:'Next question'}).click()
  await tab.getByRole('button',{name:'Skip for now'}).click()
  await tab.getByRole('heading',{name:/Question 4 of 10/}).waitFor()

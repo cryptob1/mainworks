@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
 // GuideLimit caps the project guide that Mainworks reads or proposes.
@@ -49,6 +51,65 @@ func ReadGuide(ctx context.Context, repo string) (rev, blob, text string, err er
 		return "", "", "", err
 	}
 	return rev, blob, string(data), nil
+}
+
+// GuideEntry describes a literal committed path. Only regular blobs have an ID.
+type GuideEntry struct {
+	Path string
+	Blob string
+	Size int64
+}
+
+// GuideEntries lists configured paths and immediate Markdown decisions at one
+// pinned commit. Request parameters never become Git pathspecs.
+func GuideEntries(ctx context.Context, repo, rev string, paths []string) ([]GuideEntry, error) {
+	if err := bare(ctx, repo); err != nil {
+		return nil, err
+	}
+	if err := commit(ctx, repo, rev); err != nil {
+		return nil, err
+	}
+	const decisions = "docs/decisions/"
+	wanted := make(map[string]bool, len(paths))
+	args := []string{"--literal-pathspecs", "ls-tree", "-t", "-l", "-z", "--full-tree", rev, "--", decisions}
+	for _, path := range paths {
+		wanted[path] = true
+		args = append(args, path)
+	}
+	out, err := ReadMirror(ctx, repo)("", args...)
+	if err != nil {
+		return nil, err
+	}
+	var entries []GuideEntry
+	for _, raw := range strings.Split(out, "\x00") {
+		meta, name, ok := strings.Cut(raw, "\t")
+		child, decision := strings.CutPrefix(name, decisions)
+		if !ok || (!wanted[name] && !(decision && !strings.Contains(child, "/") && strings.HasSuffix(child, ".md"))) {
+			continue
+		}
+		fields := strings.Fields(meta)
+		entry := GuideEntry{Path: name}
+		if len(fields) == 4 && fields[1] == "blob" && (fields[0] == "100644" || fields[0] == "100755") && fullID.MatchString(fields[2]) {
+			if size, err := strconv.ParseInt(fields[3], 10, 64); err == nil && size >= 0 {
+				entry.Blob, entry.Size = fields[2], size
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+// GuideChange returns only a commit ID and committer date, never a subject.
+func GuideChange(ctx context.Context, repo, rev, path string) (string, string) {
+	if !fullID.MatchString(rev) {
+		return "", ""
+	}
+	line, err := ReadMirror(ctx, repo)("", "--literal-pathspecs", "log", "-1", "--format=%H %cI", rev, "--", path)
+	id, date, ok := strings.Cut(strings.TrimSpace(line), " ")
+	if err != nil || !ok || !fullID.MatchString(id) {
+		return "", ""
+	}
+	return id, date
 }
 
 var digestName = regexp.MustCompile(`^[0-9a-f]{64}\.md$`)

@@ -262,7 +262,10 @@ async function ownRepositoryTrial(keep: readonly string[], build?: string, files
   }
   const message = `Trial of ${keep.join(' and ')}`;
   const stream = [
-    `commit refs/heads/trial\ncommitter Someone <someone@example.com> 0 +0000\ndata ${Buffer.byteLength(message)}\n${message}\nfrom ${head}\n`,
+    // runTrial reads the image recipe from the parent. Give both Node-only fixtures a
+    // Node-only base so they never try to build the unrelated V3 Go toolchain offline.
+    `commit refs/heads/trial\ncommitter Someone <someone@example.com> 0 +0000\ndata 9\nNode base\nfrom ${head}\nD mainworks.trial.Dockerfile\n\n`,
+    `commit refs/heads/trial\ncommitter Someone <someone@example.com> 0 +0000\ndata ${Buffer.byteLength(message)}\n${message}\n`,
     ...[...dropped, ...extraDirs].map(path => `D ${path}\n`),
     ...Object.entries(files).map(([path, content]) => `M 100644 inline ${path}\ndata ${Buffer.byteLength(content)}\n${content}\n`),
     'done\n',

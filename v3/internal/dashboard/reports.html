@@ -217,7 +217,7 @@ const [title,description]={
  product:['Product','Open a feature to see related changes. A passing live check confirms the change it tested. Other parts of the feature may still need testing.'],
  'product/architecture':['Product','Select a component to see what it uses and what depends on it.'],
  'product/quality':['Product','See which checks ran, what they tested and where they failed.'],
- 'product/guide':['Product','This is the project’s AGENTS.md file on the main branch. Proposed changes appear here after they pass tests and review and merge into main.'],
+ 'product/guide':['Product','Read project documents at the approved main revision. Review status applies to that revision. Proposed guide edits appear after merge.'],
  releases:['Product','A change reaches the main branch first. Mainworks then installs it and checks that it works on the live app.'],
  performance:['Performance','See how often changes ship and how long they take. For CPU, memory and disk usage, open Factory → Machines.']
 }[page]
@@ -882,6 +882,7 @@ async function readEngine(){
 }
 async function readState(){
  if(page==='product/architecture')window.loadArchitecture?.()
+ if(page==='product/guide')loadGuide().catch(()=>{})
  try{
   const version=page==='releases'?readEngine():page==='performance'?readPerformanceConfig():null
   // Feature flows read validator receipts, so Product → Features needs full events.
