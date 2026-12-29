@@ -51,6 +51,22 @@ const preseededWarmImages = (lockText = defaultLockText): Record<string, string>
   const tag = warmImageTag(imageDigest, warmLockHash(lockText), '0'.repeat(40));
   return { [image]: imageDigest, [tag]: `sha256:${'5176'.repeat(16)}` };
 };
+
+// GY-5382: a warm image is reused only for the trial's own commit or a verified ancestor, so each fixture seeds the image at
+// its repository's commit; the '0…' image above is unrelated history and is never chosen.
+async function addImages(state: string, images: Record<string, string>) {
+  const path = join(state, 'state.json');
+  const saved = JSON.parse(await readFile(path, 'utf8')) as { images: Record<string, string>; image_ids?: string[] };
+  saved.images = { ...saved.images, ...images };
+  if (saved.image_ids) saved.image_ids = [...new Set([...saved.image_ids, ...Object.values(images)])];
+  await writeFile(path, JSON.stringify(saved));
+  await writeFile(join(state, 'images.tsv'), Object.entries(saved.images).map(([k, v]) => `${k}\t${v}\n`).join(''));
+  await writeFile(join(state, 'image_ids.txt'), [...new Set(saved.image_ids ?? Object.values(saved.images))].map(v => `${v}\n`).join(''));
+}
+async function seedWarmCommits(fixture: ShardHostsFixture, names: readonly string[], commits: readonly string[], lockText = defaultLockText) {
+  const images = Object.fromEntries(commits.map(commit => [warmImageTag(imageDigest, warmLockHash(lockText), commit), `sha256:${'5176'.repeat(16)}`]));
+  for (const state of [fixture.localState, ...names.map(name => fixture.state(name))]) await addImages(state, images);
+}
 let hosts: ShardHostsFixture;
 let slots: string;
 let eventsFile: string;
@@ -238,6 +254,7 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
     temporaryDirectory('whole-base-local'),
   ]);
   await Promise.all([seedLocalGitleaks(base1), seedLocalGitleaks(base2), seedLocalGitleaks(base3), seedLocalGitleaks(localBase)]);
+  await seedWarmCommits(hosts, ['host-a', 'host-b'], [repo1.sha, repo2.sha, repo3.sha, localRepo.sha]);
 
   const files = ['tests/a.test.ts', 'tests/b.test.ts'];
   const run = makeRun(files);
@@ -267,6 +284,7 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
       'tests/proof.test.ts': 'test("unit:remote-proof passes on host", () => equal(1, 1));\n',
     });
     const vitestBase = await temporaryDirectory('whole-base-vitest');
+    await seedWarmCommits(vitestHosts, ['host-a', 'host-b'], [vitestRepo.sha]);
     const vitestRun = makeRun(['tests/proof.test.ts'], vitestHosts);
     const vitestRead = sharedRead;
     let countedProofs: Record<string, RunnerCount> = {};
@@ -504,6 +522,7 @@ done < "$files_from"
   });
   const mixedBase = await temporaryDirectory('whole-base-mixed');
   await seedLocalGitleaks(mixedBase);
+  await seedWarmCommits(mixedHosts, ['host-a', 'host-b'], [mixedRepo.sha]);
   await writeFile(`${mixedGate}.wait`, '');
   await rm(mixedGate, { force: true });
   const mixedRun = makeRun(mixedFiles, mixedHosts);
@@ -600,6 +619,7 @@ test('GY-4176: remote trials use the same test-result cache and check E2E hostab
   // testResultKeysFromGit matches testResultKeys byte-for-byte.
   const files = ['tests/a.test.ts', 'tests/b.test.ts'];
   const deps = 'dep-key-gy4176';
+  await seedWarmCommits(cacheHosts, ['host-a'], [repo.sha], cacheLockText);
   assert.deepEqual(
     [...testResultKeysFromGit(repo.root, repo.sha, files, deps).entries()],
     [...testResultKeys(repo.root, files, deps).entries()],

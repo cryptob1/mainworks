@@ -110,9 +110,12 @@ test(`${proof} — placement uses both a v1 host and a v2 host, sending v1 calls
       return `run trial-${target === v1Host ? 'v1run01' : 'v2run01'}\n`;
     }
     if (verb.startsWith('receive-image ')) {
-      const [, tag] = verb.split(' ');
+      const [, tag, mode] = verb.split(' ');
       if (target === v1Host && !v1TagPattern.test(tag!)) throw Object.assign(new Error(`mainworks-host-shim refuses: ${verb}`), { stderr: `mainworks-host-shim refuses: ${verb}\n`, status: 1 });
       if (target === v2Host && !v2TagPattern.test(tag!)) throw Object.assign(new Error(`mainworks-host-shim refuses: ${verb}`), { stderr: `mainworks-host-shim refuses: ${verb}\n`, status: 1 });
+      // A layered receiver (receive-image:5) first answers its cached layer inventory, here empty, then takes the image.
+      if (mode === 'layers' && verb.split(' ').length === 3) return 'layers\n';
+      if (mode !== undefined && !(mode === 'layers' && /^receive-image \S+ layers sha256:[0-9a-f]{64}$/.test(verb))) throw new Error(`unexpected receive-image form on ${target}: ${verb}`);
       hostImages[target]!.add(tag!);
       return '';
     }
@@ -218,8 +221,10 @@ test(`${proof} — placement uses both a v1 host and a v2 host, sending v1 calls
   // Assert exact calls made per host.
   const v1Prepares = calls.filter(call => call.host === v1Host && call.verb.startsWith('prepare-run ')).map(call => call.verb);
   const v2Prepares = calls.filter(call => call.host === v2Host && call.verb.startsWith('prepare-run ')).map(call => call.verb);
-  const v1Receives = calls.filter(call => call.host === v1Host && call.verb.startsWith('receive-image ')).map(call => call.verb);
-  const v2Receives = calls.filter(call => call.host === v2Host && call.verb.startsWith('receive-image ')).map(call => call.verb);
+  // The layer inventory query is not a receive; a layered receive names the image by its tag and local image ID.
+  const receives = (host: string) => calls.filter(call => call.host === host && call.verb.startsWith('receive-image ') && !/^receive-image \S+ layers$/.test(call.verb)).map(call => call.verb.replace(/ layers sha256:[0-9a-f]{64}$/, ''));
+  const v1Receives = receives(v1Host);
+  const v2Receives = receives(v2Host);
 
   assert.ok(v1Prepares.length >= 2 && v1Prepares.every(verb => verb.endsWith(` ${expectedV1Tag}`)), `v1 host must get 2-part tag in prepare-run: ${JSON.stringify(v1Prepares)}`);
   assert.deepEqual(v1Receives, [`receive-image ${expectedV1Tag}`], 'v1 host must get 2-part tag in receive-image');

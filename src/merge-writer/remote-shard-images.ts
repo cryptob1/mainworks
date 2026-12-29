@@ -10,7 +10,7 @@ import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { allowedCpus } from '../reserved-cpus.js';
 import { supportsWarmImageV2 } from '../host-shim.js';
-import { readHosts } from '../hosts.js';
+import { errorHeadAndTail, readHosts } from '../hosts.js';
 import type { HostReading } from '../shard-placement.js';
 import { harnessModules, trialImage } from './trial-container.js';
 import { warmTransfer } from './layer-stream.js';
@@ -137,12 +137,16 @@ async function selectWarmImage(input: WarmInput): Promise<string> {
     const commit = warmTagCommit(tag);
     if (!commit) continue;
     // A branch can be named after a short object ID. Resolve only unambiguous objects.
-    const full = await local('git', ['-C', input.root, 'rev-parse', `--disambiguate=${commit}`]);
+    // A missing name, an ambiguous one (several lines) or a failed lookup never verifies.
+    const full = await local('git', ['-C', input.root, 'rev-parse', `--disambiguate=${commit}`]).catch(() => '');
     if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(full) && await local('git', ['-C', input.root, 'merge-base', '--is-ancestor', full, input.baseTip ?? input.sha]).then(() => true, () => false)) return tag;
   }
-
+  // GY-5382: only a verified ancestor's image is reused; an unrelated one, or one whose ancestry git cannot tell, never is.
+  // With none eligible: a fresh seed from the trusted base tip when its lockfile matches, else from this commit under its own tag.
   const commit = input.baseTip && (await lockfileHash(local, input.root, input.baseTip)).lock === lock ? input.baseTip : input.sha;
-  return (await ensureWarmImage({ root: input.root, commit, image: input.image, run: input.run, deadline: input.deadline })).tag;
+  return (await ensureWarmImage({ root: input.root, commit, image: input.image, run: input.run, deadline: input.deadline }).catch(error => {
+    throw new Error(`no cached warm image for this trial image and lockfile is the own image or a verified ancestor of ${(input.baseTip ?? input.sha).slice(0, 12)}, and a fresh one from ${commit.slice(0, 12)} could not be built: ${errorHeadAndTail(errorDetail(error).trim(), 300)}`);
+  })).tag;
 }
 
 export async function sendWarmCommitToHosts(input: { root: string; commit: string; image?: string; hosts?: readonly string[]; read: ReadHosts; run: ChildRun; deadline?: number }): Promise<{ tag: string; built: boolean; pushed: string[]; failed: { host: string; reason: string }[] }> {

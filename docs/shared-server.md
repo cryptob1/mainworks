@@ -72,3 +72,7 @@ Run `mainworks install move --to HOST --plan`, or move per install (run `mainwor
 2. Copy the repository checkout, `~/.config/mainworks/<install>/` and `~/.config/mainworks/masters/` to the new host (`rsync -a` keeps modes).
 3. Re-copy the checkout's `.git/worktrees/` entries from the old host after the move — their files hold absolute paths — and run `git worktree repair` in the moved checkout to re-point them.
 4. Re-point the checkout's `.mainworks/connection.json` (`cliPath`, `hostId`), re-stamp a copied CLI release with `mainworks upgrade --repair-identity`, then rerun `mainworks up` there; it starts the units and containers and serves the install on the tailnet again.
+
+### Warm test images
+
+A trial's shards start from a warm test image named by the trial image, the lockfile and a commit. A cached one is reused only when it is the base tip's own, or its short commit name resolves to exactly one object that git proves is an ancestor of the base tip; an image from unrelated history, one whose short name is missing or ambiguous, or one whose ancestry git cannot tell, is never reused. With none eligible, Mainworks builds a fresh image from the base tip when its lockfile matches, else from the trial's own commit under that commit's name, and the trial fails with the build's reason when that build fails.
