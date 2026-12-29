@@ -27,6 +27,11 @@ export const mergeGateSchema = z.object({
   preMerge: z.array(gateCheckSchema).max(20),
   /** Run once per release candidate against its pinned SHA, never as a pull-request requirement. */
   perCandidate: z.array(gateCheckSchema).max(20),
+  /** V3 reads nested-worker requirements from the trusted base revision. */
+  nestedWorker: z.object({
+    suites: z.array(z.string().min(1)),
+    checks: z.array(z.string().min(1).max(100)),
+  }).strict().optional(),
 }).strict();
 
 const cron = z.string().trim().regex(/^\S+(?: \S+){4}$/, 'candidateSchedule is a five-field cron expression, or null for on-demand candidates only');

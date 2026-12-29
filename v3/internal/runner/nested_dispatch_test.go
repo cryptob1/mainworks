@@ -410,6 +410,19 @@ exit 79`
 		}
 	})
 
+	t.Run("the nested wrapper honors the operator's single host slot", func(t *testing.T) {
+		p := newRehearsal(t)
+		t.Setenv("MW_TEST_SLOTS", "1")
+		p.TestRunner = "exit 79"
+		p.TestRunnerNested = `test "$MW_TEST_SLOTS" = 1 || exit 75
+exit 76`
+		r := ledger.Result{}
+		err := p.execute(t.Context(), ledger.Assignment{Work: ledger.Work{Stage: "verifying", Head: head(t, p)}}, &r)
+		if err == nil || r.Outcome != "slot" {
+			t.Fatalf("expected the configured slot hold, got %+v, %v", r, err)
+		}
+	})
+
 	t.Run("a routed host asking again is an infrastructure fault, not a wait", func(t *testing.T) {
 		p := newRehearsal(t)
 		p.TestRunner = "exit 79"

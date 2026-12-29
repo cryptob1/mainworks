@@ -24,7 +24,8 @@ test('e2e:trial-lanes-share-cores — real trial sizing shares 24 cores and reta
   for (const [busy, expected] of [[1, 24], [4, 6], [12, 2], [24, 2]]) {
     const timings: string[] = [];
     const allowance = trialShareAllowance(busy, 60_000, 24);
-    const result = await runTrial({ ...fixture, changedFiles: files, cores: 24, ...allowance, memory: ample, run: commands, onTiming: step => timings.push(step) });
+    // Keep the allocated core share independent of the runner VM's live CPU steal.
+    const result = await runTrial({ ...fixture, changedFiles: files, cores: 24, ...allowance, cpu: () => null, memory: ample, run: commands, onTiming: step => timings.push(step) });
     assert.equal(result.build, 'pass', result.logTail);
     assert.equal(result.tests.passed, 24, result.logTail);
     assert.deepEqual(timings.filter(step => step.includes('lanes')), [`tests: ${expected} lanes, breadth 1`]);

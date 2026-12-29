@@ -123,9 +123,18 @@ func TestNestedWorkerGate(t *testing.T) {
 	if os.Getenv("MW_TEST_BWRAP_NESTED") != "1" {
 		t.Skip("set MW_TEST_BWRAP_NESTED=1 on the dedicated offline nested-worker host")
 	}
-	if !nestedBwrapAvailable(t) {
-		t.Skip("nested Bubblewrap user namespaces or /run/user/<uid> unavailable on this host; profile requires a dedicated nested-worker host")
+	if expected := os.Getenv("MW_TEST_BWRAP_EXPECTED_HOST"); expected != "" {
+		host, err := os.Hostname()
+		if err != nil || !borrowedRunnerHost(host, expected) {
+			t.Fatalf("expected runner %q, got host %q (hostname error %v)", expected, host, err)
+		}
+		t.Logf("qualifying nested worker boundary on host=%s", host)
 	}
+	if !nestedBwrapAvailable(t) {
+		t.Fatal("nested Bubblewrap user namespaces or /run/user/<uid> unavailable on this host; profile requires a dedicated nested-worker host")
+	}
+	// The disposable contention trial exercises both admission modes.
+	t.Setenv("MW_TEST_SLOTS", "2")
 	wrapper, err := filepath.Abs("../../scripts/mw-gate-nested")
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +170,8 @@ from pathlib import Path
 assert not set(os.environ).intersection({'MW_DATABASE_URL','SSH_AUTH_SOCK','MW_TITLE'})
 assert str(Path.home()) == '/tmp/home'
 assert os.environ.get('TMPDIR') == '/var/tmp' and os.access('/var/tmp', os.W_OK)
+assert os.environ.get('VITEST_MAX_WORKERS') == '2'
+assert 'MW_TEST_SUMMARY' not in os.environ
 assert os.path.isdir('/mnt') and os.path.isdir('/run')
 # The boundary is offline: loopback only, no external interface or route.
 assert [name for _, name in socket.if_nameindex()] == ['lo']
@@ -222,7 +233,48 @@ print('PASS nested')
 	// mount operations, the private tmpfs, the account databases, the
 	// offline interface set, the scratch provisioning and hydration, and
 	// the nested namespace.
+	summary := filepath.Join(tmp, "summary.json")
+	t.Setenv("MW_TEST_SUMMARY", summary)
+	checkSummary := func(status string, complete bool) {
+		t.Helper()
+		data, err := os.ReadFile(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Revision string
+			Complete bool
+			Suites   []struct{ ID, Status string }
+		}
+		if json.Unmarshal(data, &result) != nil || result.Revision != os.Getenv("MW_REVISION") || result.Complete != complete || len(result.Suites) != 1 || result.Suites[0].ID != "nested-gate" || result.Suites[0].Status != status {
+			t.Fatalf("unexpected nested adapter summary: %s", data)
+		}
+	}
 	check(gate, 0, "PASS nested")
+	checkSummary("passed", true)
+	// A second outer launch can hit the namespace quota even though the
+	// probe succeeded. Compare the gate process with the probing shell.
+	identity := filepath.Join(tmp, "namespace-gate")
+	write(t, identity, `#!/bin/sh
+test ! -e /work/.mainworks/probe && test ! -e /work/dist/probe || exit 1
+echo "running gate namespace $(readlink /proc/self/ns/user)"
+`)
+	if err := os.Chmod(identity, 0700); err != nil {
+		t.Fatal(err)
+	}
+	identityOut, err := nestedOutput(t, "namespace continuity", 30*time.Second, "", wrapper, identity)
+	if err != nil {
+		t.Fatalf("%v: %s", err, identityOut)
+	}
+	_, rest, found := strings.Cut(string(identityOut), "nested gate namespace ")
+	outer, _, _ := strings.Cut(rest, "\n")
+	_, workerRest, workerFound := strings.Cut(string(identityOut), "nested worker namespace ")
+	worker, _, _ := strings.Cut(workerRest, "\n")
+	if !found || !strings.HasPrefix(outer, "user:[") ||
+		!strings.Contains(string(identityOut), "running gate namespace "+outer+"\n") ||
+		!workerFound || !strings.HasPrefix(worker, "user:[") || worker == outer {
+		t.Fatalf("expected one outer namespace and a distinct worker: %s", identityOut)
+	}
 	// The wrapper sets MW_GATE_NESTED, its own answer to the gate's
 	// nested-host routing request: a gate that would ask again (exit 79)
 	// runs instead because the wrapper answers it, and the wrapper passes
@@ -306,9 +358,12 @@ print('PASS nested')
 	write(t, "probe.py", "raise SystemExit(1)")
 	t.Setenv("MW_REVISION", commit(t))
 	check(gate, 1, "FAIL nested")
+	checkSummary("failed", false)
 	// Retryable fault: 75.
 	t.Setenv("MW_REVISION", base)
 	check(gate, 75, "HEAD differs")
+	checkSummary("inconclusive", false)
+	t.Setenv("MW_TEST_SUMMARY", "")
 	// Protected dependencies: the shared slot is honored.
 	runtime := "/run/user/" + strconv.Itoa(os.Getuid())
 	if err := os.MkdirAll(runtime, 0700); err != nil {
@@ -381,7 +436,7 @@ print('PASS nested')
 		t.Fatalf("%v: %s", err, out)
 	}
 	if err != nil {
-		t.Skipf("cleanliness check needs git metadata: %v: %s", err, out)
+		t.Fatalf("cleanliness check needs git metadata: %v: %s", err, out)
 	}
 	if len(strings.TrimSpace(string(out))) != 0 {
 		t.Fatalf("checkout not clean: %s", out)
@@ -459,6 +514,90 @@ func fixturePolicyCheck(policy []byte, runner string, present []string) (string,
 		}
 	}
 	return name, nil
+}
+
+// The operator supplies the expected machine independently of the checkout.
+// A short name also matches that machine's fully qualified hostname.
+func borrowedRunnerHost(host, expected string) bool {
+	if expected == "" || strings.TrimSpace(expected) != expected || strings.HasPrefix(expected, ".") {
+		return false
+	}
+	if !strings.Contains(expected, ".") {
+		host, _, _ = strings.Cut(host, ".")
+	}
+	return strings.EqualFold(host, expected)
+}
+
+func TestBorrowedRunnerHost(t *testing.T) {
+	for _, tc := range []struct {
+		host, expected string
+		want           bool
+	}{
+		{"runner", "runner", true},
+		{"Runner.example.org", "runner", true},
+		{"runner.example.org", "runner.example.net", false},
+		{"runner-other", "runner", false},
+		{"runner", "", false},
+		{"", "", false},
+	} {
+		if got := borrowedRunnerHost(tc.host, tc.expected); got != tc.want {
+			t.Errorf("borrowedRunnerHost(%q, %q) = %v, want %v", tc.host, tc.expected, got, tc.want)
+		}
+	}
+}
+
+// Qualify the incident fixture without requiring a synthetic single-check
+// base policy. The fixed entry runs only inside the real nested wrapper.
+// Once requested, an unavailable host or a skipped case must fail the trial.
+func TestBorrowedSessionNestedRunner(t *testing.T) {
+	if os.Getenv("MW_TEST_BWRAP_BORROWED") != "1" {
+		t.Skip("set MW_TEST_BWRAP_BORROWED=1 on the dedicated nested-worker host")
+	}
+	expected := os.Getenv("MW_TEST_BWRAP_EXPECTED_HOST")
+	if expected == "" {
+		t.Fatal("set MW_TEST_BWRAP_EXPECTED_HOST to the assigned runner hostname")
+	}
+	host, err := os.Hostname()
+	if err != nil || !borrowedRunnerHost(host, expected) {
+		t.Fatalf("expected runner %q, got host %q (hostname error %v)", expected, host, err)
+	}
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := git("rev-parse", "--verify", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision = strings.TrimSpace(revision)
+	if assigned := os.Getenv("MW_REVISION"); assigned != "" && assigned != revision {
+		t.Fatalf("assigned revision %s differs from checkout %s", assigned, revision)
+	}
+	if err := clean(revision); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MW_REVISION", revision)
+	t.Setenv("MW_TEST_SLOTS", "1")
+	const suite = "tests/borrowed-session-yield-keeps-attempt.test.ts"
+	entry := filepath.Join(t.TempDir(), "borrowed-session-runner")
+	script := `#!/bin/sh
+test "$MW_GATE_NESTED" = 1 || exit 75
+test "$(git rev-parse --verify HEAD)" = "$MW_REVISION" || exit 75
+git diff --quiet --no-ext-diff "$MW_REVISION" -- || exit 75
+exec node --disable-sigusr1 --import tsx tests/helpers/run-tests.ts --test-reporter=tap ` + suite + "\n"
+	if err := os.WriteFile(entry, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("host=%s revision=%s suite=%s", host, revision, suite)
+	out, err := nestedOutput(t, "borrowed session Test Runner", 6*time.Minute, root,
+		filepath.Join(root, "v3", "scripts", "mw-gate-nested"), entry)
+	t.Logf("%s", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBorrowedReport(string(out), suite); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Reproducible opt-in qualification on real project fixtures: the same

@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { timingsFixtureRepo } from './helpers/merge-writer-cycle.js';
 import { until } from './helpers/until.js';
 import { othersDeclaredFiles, slotsDirectoryVariable } from '../src/master/verification-slots.js';
+import { trialCpuMonitor } from '../src/merge-writer/trial-cpu.js';
 import { runTrial, trialAffordableFiles, trialShardBreadth } from '../src/merge-writer/trial.js';
 import { launchTrialRun, trialRunsDirectory, type TrialRunSpec } from '../src/merge-writer/trial-run.js';
 
@@ -31,6 +32,21 @@ async function repository() {
 
 const gib = 2 ** 30;
 const memory = async () => ({ totalBytes: 62 * gib, availableBytes: 36 * gib });
+
+// The fixture specifies eight usable cores. Even one stolen tick in a VM
+// otherwise reduces the measured capacity below eight before lane rounding.
+const cpu = () => ({ total: 100, steal: 0, idle: 100, load: 0, at: 0 });
+
+test('unit:trial-lanes-ignore-declared — CPU steal independently limits the lanes available to a trial', async () => {
+  let sample = cpu();
+  const monitor = trialCpuMonitor(() => sample, 8);
+  try {
+    const budget = await trialAffordableFiles(memory);
+    assert.deepEqual(trialShardBreadth(monitor.cores(), 9, budget), { lanes: 8, breadth: 1 });
+    sample = { total: 200, steal: 1, idle: 199, load: 0, at: 1000 };
+    assert.deepEqual(trialShardBreadth(monitor.cores(), 9, budget), { lanes: 7, breadth: 1 });
+  } finally { monitor.close(); }
+});
 
 /** Another run on the host: a live process holding a verification slot under `directory` with `files` declared, until stopped. */
 async function otherRun(directory: string, files: number) {
@@ -62,7 +78,7 @@ test('unit:tests/trial-lanes-ignore-declared.test.ts — with 36 GiB available o
     assert.equal(await othersDeclaredFiles(slots), 60);
     const timings: string[] = [];
     const verdict = await runTrial({ root: fixture.root, base: fixture.base, mergeSha: fixture.mergeSha, changedFiles: testFiles, timeoutMs: 120_000, key: 'GY-1',
-      cores: 8, groupSize: 1, memory, environment: { PATH: process.env.PATH! }, onTiming: step => timings.push(step) });
+      cores: 8, cpu, groupSize: 1, memory, environment: { PATH: process.env.PATH! }, onTiming: step => timings.push(step) });
     assert.deepEqual(verdict.tests, { passed: 9, failed: [], files: 9 }, verdict.logTail);
     assert.deepEqual(timings.filter(step => /lanes/.test(step)), ['tests: 8 lanes, breadth 1']);
   } finally { await stop(); }

@@ -1,5 +1,6 @@
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,7 +24,8 @@ const tips = ['1', '2', '3'].map(commit => tag('a', commit));
 const v1Tips = ['a', 'b', 'c'].map(lock => tag(lock));
 const otherFamily = tag('e', '9');
 const sharedTags = { x: ['4', '5', '6'].map(commit => tag('a', commit)), y: ['7', '8', '0'].map(commit => tag('a', commit)) };
-const id = (name: string) => `sha256:${Buffer.from(name).toString('hex').padEnd(64, '0').slice(0, 64)}`;
+// Same-family tips differ only beyond the first 32 bytes of their names.
+const id = (name: string) => `sha256:${createHash('sha256').update(name).digest('hex')}`;
 // Probe of 2026-11-26: one machine on update-shim:2, receive-image:3 and run-shard:2, one on the oldest verb set.
 const liveVerbs = {
   modern: 'probe:1 receive-pack:1 receive-image:3 prepare-run:2 run-shard:2 fetch-records:1 clean:1 run-session:1 update-shim:2 share:1',
@@ -65,13 +67,18 @@ const check = async (host: string, image: string, verbs: readonly string[]) => {
 
 test(`${proof} — after three base tips are uploaded, a check on the first tag runs on every live helper version, re-sent where it was dropped`, { timeout: 120_000 }, async () => {
   for (const [host, verbs, images] of [['current', hostShimVerbs, tips], ['modern', liveVerbs.modern.split(' '), tips], ['oldest', liveVerbs.oldest.split(' '), v1Tips]] as const) {
+    assert.equal(new Set(images.map(id)).size, images.length, `${host} has distinct image IDs for each tip`);
     for (const [index, image] of images.entries()) {
       await upload(host, image);
       assert.ok(held(host).includes(image), `${host} loaded ${image}`);
       // Older helpers can evict the preceding tag on each upload, even across distinct v1 locks.
-      // Use only this fixture host's stand-in so the real shim's retention rules stay intact.
+      // Evict the image itself from this disposable host. Removing only its tag
+      // leaves the stand-in's image ID available for reuse without a transfer.
       if (host !== 'current' && index > 0) {
-        await run(join(hosts.root, 'hosts', host, 'bin', 'docker'), ['image', 'rm', images[index - 1]!], { timeoutMs: 30_000 });
+        const docker = join(hosts.root, 'hosts', host, 'bin', 'docker'), previous = images[index - 1]!;
+        await run(docker, ['image', 'rm', id(previous)], { timeoutMs: 30_000 });
+        assert.ok(!held(host).includes(previous), `${host} evicted ${previous}`);
+        assert.ok(held(host).includes(image), `${host} retained the newly uploaded tip`);
       }
     }
     assert.equal(dockerCount(hosts.state(host), 'load'), 3, `${host} loaded all three uploads before the check`);

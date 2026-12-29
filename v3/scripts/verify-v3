@@ -30,6 +30,26 @@ if ! command -v python3 >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; th
   echo "verify-v3: python3 or node unavailable, the repository runner example cannot run here and this is not a pass" >&2
   exit 75
 fi
+# An independently assigned nested-worker host must qualify the real boundary
+# and the borrowed-session fixture before the other shared checks. Run these
+# serially, outside the source-check sandbox, with no cached test results.
+if [ -n "${MW_TEST_BWRAP_EXPECTED_HOST:-}" ]; then
+  (
+    cd "$root/v3" || exit 75
+    export MW_TEST_BWRAP_NESTED=1 MW_TEST_BWRAP_BORROWED=1
+    unset MW_TEST_SUMMARY
+    log=$(mktemp) || exit 75
+    trap 'rm -f "$log"' EXIT
+    status=0
+    go test -mod=readonly -v -count=1 -parallel=1 -timeout=10m ./cmd/mw-gate \
+      -run '^(TestNestedWorkerGate|TestBorrowedSessionNestedRunner|TestBorrowedSessionNestedPolicy|TestBorrowedRunnerHost|TestBorrowedReportRejectsIncompleteExecution)$' >"$log" 2>&1 || status=$?
+    cat "$log"
+    [ "$status" -eq 0 ] || exit "$status"
+    for name in TestNestedWorkerGate TestBorrowedSessionNestedRunner TestBorrowedSessionNestedPolicy TestBorrowedRunnerHost TestBorrowedReportRejectsIncompleteExecution; do
+      grep -q "^--- PASS: $name (" "$log" || { echo "verify-v3: missing executed qualification $name" >&2; exit 75; }
+    done
+  )
+fi
 required=$(python3 - "$root" <<'EOF'
 import json, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])

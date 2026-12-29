@@ -98,7 +98,12 @@ test('integration:full-run-compose-finds-docker — the daily run keeps a case s
     trial: async (_commit, files, item) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       local.push(...proofs);
-      const e2e = proofs.length ? await runTrialE2eCases({ worktree: root, mergeSha: head, proofs, env: { ...trialEnvironment(), ...trialHomeVariables(join(scratch, 'lane-home')) }, scratch: join(scratch, 'lane'), budgetMs: 120_000, holds: async () => true, log: () => {} }) : [];
+      // trialEnvironment puts Node's directory first. It can also contain a real
+      // Docker client, so put the fixture first in the final child environment.
+      const env = { ...trialEnvironment(), ...trialHomeVariables(join(scratch, 'lane-home')) };
+      env.PATH = `${bin}${delimiter}${env.PATH}`;
+      assert.equal(onSearchPath('docker', env.PATH), join(bin, 'docker'), 'the local lane resolves the fixture Docker');
+      const e2e = proofs.length ? await runTrialE2eCases({ worktree: root, mergeSha: head, proofs, env, scratch: join(scratch, 'lane'), budgetMs: 120_000, holds: async () => true, log: () => {} }) : [];
       return mergeTrialRunFixture({ e2e, tests: { passed: 1, failed: [], files: files.length } });
     },
     gate: { root, repository: 'o/r', catalogHosts: async () => ({ hosts: [reading('box')], run: async (_host, _index, cases) => shard(cases), close: async () => {} }) },

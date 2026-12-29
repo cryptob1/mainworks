@@ -64,6 +64,42 @@ func expectNested(t *testing.T, err error, want string) {
 	}
 }
 
+// The borrowed session fixture starts Bubblewrap for its mapped Docker binds.
+// Exercise the repository's actual declaration through the trusted Git base.
+func TestBorrowedSessionNestedPolicy(t *testing.T) {
+	const suite = "tests/borrowed-session-yield-keeps-attempt.test.ts"
+	policy, err := os.ReadFile("../../../mainworks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, gates)
+	write(t, "mainworks.json", string(policy))
+	write(t, suite, "fixture")
+	base := commit(t)
+	// A candidate cannot remove the requirement from its own trial.
+	write(t, "mainworks.json", `{}`)
+	commit(t)
+	var log bytes.Buffer
+	checks, nested, err := plan(base, "", nil, []string{suite}, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checks) != 1 || checks[0].Check != "test" || checks[0].Selection == nil {
+		t.Fatalf("expected the repository's test selector, got %+v", checks)
+	}
+	for _, files := range [][]string{{suite}, {"tests/a.test.ts", suite}} {
+		if reason := nestedReason(checks, [][]string{files}, nested); !strings.Contains(reason, suite) {
+			t.Fatalf("selection %v did not request the nested host: %q", files, reason)
+		}
+	}
+	for _, other := range []string{"tests/a.test.ts", suite + ".test.ts", "other/" + suite,
+		"tests/borrowed-session-yield-keeps-attemptXtest.ts"} {
+		if reason := nestedReason(checks, [][]string{{other}}, nested); reason != "" {
+			t.Fatalf("unexpected nested host request for %s: %s", other, reason)
+		}
+	}
+}
+
 func TestGateNeedsNestedHost(t *testing.T) {
 	t.Run("ordinary selection keeps the default profile", func(t *testing.T) {
 		base := nestedFixture(t)

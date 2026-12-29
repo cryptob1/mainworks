@@ -308,3 +308,30 @@ Provisioning the wrapper by hand for every change does not scale across projects
 4. The wait: with no capable host provisioned, the check holds on the slot path — requeued every minute, `Retries` unchanged, no candidate loss and no Builder retry consumed — with a detail that names the suite and the setup (`Set TestRunnerNested to the operator's scripts/mw-gate-nested command and restart the mw loop`). The same routing applies to the migration/rehearsal source-check loop's Test Runner entry, and there the loop maps the capable host's own exits itself: a real assertion failure (exit 1) still fails the check exactly as it would anywhere else, and a slot request (exit 76) still holds. Candidate content selects the suites; only operator configuration answers them.
 5. Ordinary checks — and every other stage — keep the default `TestRunner` and its default `--disable-userns` isolation unchanged, and a real assertion failure on the capable host still fails the check exactly as it would anywhere else.
 6. Placement: the nested run happens on the machine whose loop claimed the assignment. That machine must be nested-capable (Bubblewrap without `--disable-userns` and the wrapper's preflight capabilities), or the test stage must be pinned to a host that is — for example with the project's `Machines` setting. A loop on an incapable machine leaves the wrapper probe at exit 75 and the item retries; routing never widens any other stage's profile.
+
+### Borrowed session regression on the dedicated runner
+
+The borrowed session fixture needs a second user namespace for its mapped container mounts. The repository declares `tests/borrowed-session-yield-keeps-attempt.test.ts` in `nestedWorker.suites`. The declaration takes effect once it is on `MW_BASE`. A candidate carrying the change alone cannot activate it.
+
+The dedicated wrapper keeps the outer sandbox alive between the capability probe and the gate. It retains the probe diagnostics, removes its temporary directories and limits the checkout runner to two concurrent test files per job. Fresh and historical nested assignments honor the operator's existing `MW_TEST_SLOTS` setting. The default isolated profile and the full selection remain unchanged.
+
+Run `go test -count=1 ./cmd/mw-gate -run '^TestBorrowed(SessionNestedPolicy|RunnerHost)$'` from `v3/` for the policy and hostname checks. On the dedicated runner, execute `MW_TEST_BWRAP_NESTED=1 go test -v -count=1 ./cmd/mw-gate -run '^TestNestedWorkerGate$'` and require an executed pass. A skip leaves the host unqualified.
+
+For the focused qualification, use a clean standalone checkout with prepared dependencies. Set `MW_TEST_BWRAP_EXPECTED_HOST` independently from the assigned machine's inventory record. Run the following from `v3/` as the runner account.
+
+```sh
+export MW_TEST_BWRAP_EXPECTED_HOST="${MW_TEST_BWRAP_EXPECTED_HOST:?assigned runner hostname required}"
+MW_TEST_BWRAP_BORROWED=1 go test -v -count=1 -timeout 7m ./cmd/mw-gate -run '^TestBorrowedSessionNestedRunner$'
+```
+
+The focused qualification requires the real remote start, mirror, reclaim and local continuation, both yield-line cases, zero skips and cancellations, and no namespace errors or timeouts. A disabled parent namespace or exhausted kernel quota still requires operator investigation. The wrapper cannot override those limits.
+
+Install the reviewed wrapper at the operator-controlled `TestRunnerNested` path before repeating the routed Test Runner check. Retain the host, base, candidate, namespace IDs and test report privately. Successful execution on the assigned host remains unverified until that evidence is collected.
+
+For shared verification on the assigned offline worker, supply the inventory hostname independently and run the repository entry point from the checkout root.
+
+```sh
+MW_TEST_BWRAP_EXPECTED_HOST="${MW_TEST_BWRAP_EXPECTED_HOST:?assigned runner hostname required}" v3/scripts/verify-v3
+```
+
+This runs the boundary and focused qualification serially before the existing discovery and full runner checks. A missing executed qualification, hostname mismatch, different assigned revision, namespace refusal or fixture timeout prevents a successful qualification. The nested wrapper records its actual hostname before entering Bubblewrap. Its private summary describes the aggregate gate exit only. The focused TAP report supplies the individual case evidence. Neither substitutes for the independent runner checks. The Coordinator must collect a fresh successful run on the assigned machine before the incident can be closed.

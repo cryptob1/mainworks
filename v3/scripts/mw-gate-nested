@@ -12,6 +12,28 @@ if [ "$#" -ne 1 ] || [ "${1#/}" = "$1" ] || [ ! -x "$1" ] || [ ! -d .git ]; then
 fi
 root=$(pwd -P) || exit 75
 gate=$1
+# The trusted parent observes one aggregate gate outcome. Never expose the
+# Coordinator's summary path inside the sandbox or infer counts from logs.
+write_summary() {
+    [ -n "${MW_TEST_SUMMARY-}" ] || return 0
+    case "${MW_REVISION-}" in ''|*[!0-9a-f]*) return 1;; esac
+    temporary=$(mktemp "${MW_TEST_SUMMARY}.XXXXXXXX") || return 1
+    if printf '{"revision":"%s","complete":%s,"suites":[{"id":"nested-gate","status":"%s"}]}\n' \
+        "$MW_REVISION" "$1" "$2" >"$temporary" && mv -fT -- "$temporary" "$MW_TEST_SUMMARY"; then
+        return 0
+    fi
+    rm -f -- "$temporary"
+    return 1
+}
+report_summary() {
+    write_summary "$@" || echo 'Nested worker adapter could not record its private summary' >&2
+}
+report_summary false inconclusive
+host=$(uname -n) || exit 75
+printf 'Nested Test Runner host=%s base=%s revision=%s\n' \
+    "$host" "${MW_BASE-}" "${MW_REVISION-}" >&2
+# The host observation precedes all checkout-controlled output and identifies
+# the machine that actually starts Bubblewrap.
 [ -x /usr/bin/bwrap ] || { echo "Nested worker test unavailable: Bubblewrap missing at /usr/bin/bwrap" >&2; exit 75; }
 [ -x /usr/bin/flock ] || { echo "Nested worker test unavailable: flock missing at /usr/bin/flock" >&2; exit 75; }
 [ -x /usr/bin/node ] || { echo "Nested worker test unavailable: node missing at /usr/bin/node" >&2; exit 75; }
@@ -81,7 +103,9 @@ fi
 # read-only so tools such as ssh-keygen resolve the unprivileged account.
 # Arguments are accumulated as quoted positionals, never re-expanded through
 # a string, so paths with spaces and candidate-supplied values stay single
-# arguments. The same boundary runs twice: first the probe, then the gate.
+# arguments. Keep the outer namespace alive from the probe through the gate.
+# Recreating it after the probe consumes another namespace while the kernel
+# may still be reclaiming the first one and its nested worker.
 set -- /usr/bin/env -i /usr/bin/bwrap \
     --unshare-all --unshare-user --die-with-parent --new-session \
     --ro-bind /usr/bin /usr/bin --symlink usr/bin /bin \
@@ -110,10 +134,14 @@ set -- "$@" \
 [ "$pg" = yes ] && set -- "$@" \
     --bind "$scratch/pg" /work/node_modules/@embedded-postgres \
     --ro-bind "$root/node_modules/@embedded-postgres" /pg-ro
+# A host slot bounds gate jobs. Bound the checkout runner's concurrent files
+# too, so a mixed selection cannot start a nested worker per CPU in each job.
+# This preserves the complete selection and its per-file deadlines.
 set -- "$@" \
     --remount-ro / --chdir /work \
     --setenv PATH /usr/bin:/bin --setenv HOME /tmp/home --setenv LANG C.UTF-8 \
     --setenv TMPDIR /var/tmp \
+    --setenv VITEST_MAX_WORKERS 2 \
     --setenv MW_GATE_NESTED 1 \
     --setenv MW_BASE "${MW_BASE-}" --setenv MW_REVISION "${MW_REVISION-}" \
     --setenv MW_BASELINE_RUNNER "${MW_BASELINE_RUNNER-}" \
@@ -141,6 +169,7 @@ set -- "$@" \
 # requirement not met, anything else a Bubblewrap setup failure. Missing
 # requirements exit 75 with a named reason; nothing falls back to the host.
 "$@" -- /bin/sh -c '
+    probe() {
     test -d /mnt -a -d /run || exit 5
     test -w /var/tmp || exit 4
     grep -q "^[^:]*:[^:]*:$(id -u):" /etc/passwd || exit 5
@@ -164,35 +193,28 @@ set -- "$@" \
     rc=$?
     [ "$rc" -eq 0 ] || { case "$rc" in 2|3) rc=3;; 4) ;; 5) ;; 7) ;; *) rc=1;; esac; exit "$rc"; }
     [ -n "$inner" ] || exit 1
-    own=$(readlink /proc/self/ns/user)
+    own=$(readlink /proc/self/ns/user) || exit 1
     [ "$inner" != "$own" ] || exit 3
     echo "nested worker namespace $inner" >&2
-' >/dev/null 2>&1 </dev/null
-probe_rc=$?
-case "$probe_rc" in
-    0) ;;
+    echo "nested gate namespace $own" >&2
+    rmdir /work/.mainworks/probe /work/dist/probe || exit 5
+    }
+    probe >/dev/null || exit 1
+    # Only the gate can report a successful check or a candidate defect.
+    # Keep its statuses distinct from every probe and setup failure.
+    /mw-gate
+    case $? in 0) exit 40;; 1) exit 42;; 79) exit 79;; *) exit 75;; esac
+' 9>&- </dev/null
+gate_rc=$?
+case "$gate_rc" in
+    40) report_summary true passed; exit 0;;
+    42) report_summary false failed; exit 1;;
+    79) exit 79;;
+    75) echo "Nested worker test unavailable: gate setup failed (rc $gate_rc)" >&2; exit 75;;
     3) echo "Nested worker test unavailable: inner user namespace refused" >&2; exit 75;;
     4) echo "Nested worker test unavailable: inner private tmpfs not writable" >&2; exit 75;;
     5) echo "Nested worker test unavailable: failed mount point or account database requirement in boundary" >&2; exit 75;;
     6) echo "Nested worker test unavailable: embedded Postgres hydration or boundary tool failed" >&2; exit 75;;
     7) echo "Nested worker test unavailable: offline network requirement not met in boundary" >&2; exit 75;;
     *) echo "Nested worker test unavailable: Bubblewrap setup failed" >&2; exit 75;;
-esac
-
-# Only the inner gate can translate a defect to 42. A Bubblewrap setup
-# error (often exit 1) is an infrastructure failure, never a code verdict.
-# This wrapper sets MW_GATE_NESTED, its own answer to the gate's
-# nested-host routing request, so the gate runs instead of asking again.
-# A routed host asking again (gate exit 79 here) is an infrastructure
-# fault, not a wait; 79 passes through unmapped for the Coordinator.
-"$@" -- /bin/sh -c '
-    /mw-gate
-    case $? in 0) exit 0;; 1) exit 42;; 79) exit 79;; *) exit 75;; esac
-' 9>&- </dev/null
-gate_rc=$?
-case "$gate_rc" in
-    0) exit 0;;
-    42) exit 1;;
-    79) exit 79;;
-    *) echo "Nested worker test unavailable: Bubblewrap or gate setup failed (rc $gate_rc)" >&2; exit 75;;
 esac

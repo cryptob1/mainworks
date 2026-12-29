@@ -1238,6 +1238,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 						r.Detail += "\nThe trusted base policy names a suite or check in the resolved selection; the whole gate runs on the nested-worker test host.\n"
 						nested := exec.CommandContext(ctx, "/bin/sh", "-ec", p.TestRunnerNested)
 						nested.Dir, nested.Env = dir, append(check.Env, flows.env()...)
+						// The operator wrapper runs outside the source-check sandbox.
+						// Honor the same host admission limit as fresh assignments.
+						if slots := os.Getenv("MW_TEST_SLOTS"); slots != "" {
+							nested.Env = append(nested.Env, "MW_TEST_SLOTS="+slots)
+						}
 						if flows != nil {
 							// Only the operator adapter receives the private receipt path.
 							flows.runner = ""

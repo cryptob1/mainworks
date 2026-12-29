@@ -135,6 +135,12 @@
           }
         }
       ],
+      "nestedWorker": {
+        "suites": [
+          "^tests/borrowed-session-yield-keeps-attempt\\.test\\.ts$"
+        ],
+        "checks": []
+      },
       "perCandidate": []
     },
     "candidateSchedule": null,
