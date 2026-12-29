@@ -81,13 +81,31 @@ NOTICE = "[launcher notice]"
 ROLES = ("builder", "reviewer")
 # Keys reserved for the helper's own payload fields; a caller-supplied
 # mandatory key with one of these names would be silently clobbered.
-RESERVED_KEYS = ("notices", "file_reads", "replacement_notes", "recent_paths")
+RESERVED_KEYS = ("notices", "file_reads", "replacement_notes", "recent_paths", "repair")
 # Optional metadata bounds: a replacement note is one bounded line per read
 # reply that supplies one, only the newest few are kept, and the recent path
 # history is a short deduplicated list of paths with no file contents.
 MAX_NOTE_CHARACTERS = 200
 MAX_REPLACEMENT_NOTES = 8
 MAX_RECENT_PATHS = 16
+# Patch-repair context (#6053, #6103 follow-up): after a rejected patch the
+# next request carries a bounded excerpt of the current source around each
+# failure the apply step reported, plus its diagnostics. Locations come only
+# from the apply output; a failure without a reported line is marked unknown.
+MAX_REPAIR_WINDOW_LINES = 30
+MAX_REPAIR_SOURCE_CHARACTERS = 20000
+MAX_REPAIR_DIAGNOSTIC_CHARACTERS = 4000
+REPAIR_INSTRUCTION = ("The previous patch was rejected and nothing was applied. Each listed"
+    " file names the failure line the apply step reported, or location unknown when it"
+    " reported none; each source excerpt is the current file content with its real line"
+    " numbers. Regenerate the hunks so their context lines match this source exactly.")
+REPAIR_NARROWED = ("Repair scope narrowed to the first {sent} of {failed} failing files to"
+    " fit the context bound; repair these files now and the remaining files follow in a"
+    " later request.")
+REPAIR_REPEATED = ("This patch is byte-identical to one already rejected; change the hunks"
+    " to match the current source instead of resending it.")
+REPAIR_UNKNOWN = ("The apply step named no failing file or line, so the location is"
+    " unknown; use the diagnostics and request only the files you need.")
 # Every retained launch check must be present and passed before any model call.
 REQUIRED_GATES = ("path", "isolation", "review", "cost", "proof")
 # Reread-loop supervision (#6012): one installation logged 280+ consecutive
@@ -141,6 +159,88 @@ def _numeric(value):
 def read_hash(path):
     """The opaque progress identity of a read: a short hash, never the path."""
     return hashlib.sha256(str(path).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+_APPLY_PATCH_FAILED = re.compile(r"^error: patch failed: (?P<path>.+):(?P<line>[0-9]+)$")
+_APPLY_PATH_ERROR = re.compile(
+    r"^error: (?P<path>.+?): (?:patch does not apply|No such file or directory"
+    r"|does not exist in index|already exists in working directory|does not match index)$")
+
+
+def parse_apply_failures(diagnostics):
+    """Failing files from the actual apply output, in report order.
+
+    Each entry is {"path", "line"}: the line is the one the apply step
+    reported (``error: patch failed: PATH:LINE``) or None when it reported
+    none. Nothing is guessed: output without a recognizable failure yields
+    an empty list, and the caller marks the location unknown.
+    """
+    failures = []
+    index = {}
+    for raw in str(diagnostics or "").splitlines():
+        text = raw.strip()
+        match = _APPLY_PATCH_FAILED.match(text)
+        if match:
+            path, line = match.group("path"), int(match.group("line"))
+            if line < 1:
+                line = None
+        else:
+            match = _APPLY_PATH_ERROR.match(text)
+            if not match:
+                continue
+            path, line = match.group("path"), None
+        if path in index:
+            if index[path]["line"] is None and line is not None:
+                index[path]["line"] = line
+            continue
+        entry = {"path": path, "line": line}
+        index[path] = entry
+        failures.append(entry)
+    return failures
+
+
+def repair_excerpt(content, line):
+    """A bounded excerpt of the current source: (start, end, text, truncated).
+
+    With a reported line the window surrounds it; without one it is the head
+    of the file. start and end are real 1-based line numbers of the excerpt.
+    When the window exceeds MAX_REPAIR_SOURCE_CHARACTERS it is cut by whole
+    lines around the anchor - the reported line, or line 1 when it is
+    unknown - growing after and before it in turn, so the failure line and
+    its nearest context always survive. An anchor line longer than the bound
+    on its own is cut to its first MAX_REPAIR_SOURCE_CHARACTERS characters.
+    """
+    lines = str(content).splitlines(keepends=True)
+    total = len(lines)
+    if not total:
+        return 1, 0, "", False
+    if line is not None:
+        anchor = min(line, total)
+        start = max(1, anchor - MAX_REPAIR_WINDOW_LINES)
+        end = min(total, anchor + MAX_REPAIR_WINDOW_LINES)
+    else:
+        anchor = 1
+        start = 1
+        end = min(total, 2 * MAX_REPAIR_WINDOW_LINES + 1)
+    text = "".join(lines[start - 1:end])
+    if len(text) <= MAX_REPAIR_SOURCE_CHARACTERS:
+        return start, end, text, False
+    used = len(lines[anchor - 1])
+    if used > MAX_REPAIR_SOURCE_CHARACTERS:
+        return anchor, anchor, lines[anchor - 1][:MAX_REPAIR_SOURCE_CHARACTERS], True
+    low = high = anchor
+    grew = True
+    while grew:
+        grew = False
+        if high < end and used + len(lines[high]) <= MAX_REPAIR_SOURCE_CHARACTERS:
+            used += len(lines[high])
+            high += 1
+            grew = True
+        if low > start and used + len(lines[low - 2]) <= MAX_REPAIR_SOURCE_CHARACTERS:
+            used += len(lines[low - 2])
+            low -= 1
+            grew = True
+    return low, high, "".join(lines[low - 1:high]), True
 
 
 def progress_writer(environ=None):
@@ -455,6 +555,16 @@ class LauncherContext:
         # attached, every read response and every eviction is observed so
         # sustained rereading without findings can be surfaced once privately.
         self.watch = watch
+        # Patch-repair context (#6053, #6103 follow-up): the current repair
+        # request, the rejected patch and failure fingerprints (hashes only)
+        # and the count-and-size-only coverage of the last delivered payload
+        # that carried a repair; clear_repair() keeps it for the launch log.
+        self.repair = None
+        self._rejected_patches = set()
+        self._seen_failures = set()
+        self.repeated_patches = 0
+        self.repeated_failures = 0
+        self.repair_coverage = {}
 
     def add_read(self, path, content, note=None):
         """Record one whole file read. A deliberate reread supersedes the older copy.
@@ -482,6 +592,105 @@ class LauncherContext:
             self.path_history.remove(path)
         self.path_history.append(path)
         del self.path_history[:-MAX_RECENT_PATHS]
+
+    def set_repair(self, diagnostics, sources=None, patch=None):
+        """Record the repair request for the next model call after a rejected patch.
+
+        `diagnostics` is the apply step's actual output; failing files and
+        lines are derived from it only (parse_apply_failures). `sources` maps
+        a failing path to its current content; only bounded excerpts around
+        the reported failure enter the payload. `patch` is the rejected patch
+        text; only its hash is kept, to flag a byte-identical resend. The
+        request replaces any previous one and survives read trimming: it is
+        narrowed, never dropped, and is omitted only after clear_repair().
+        """
+        text = str(diagnostics or "")
+        sources = dict(sources or {})
+        failures = parse_apply_failures(text)
+        files = []
+        for failure in failures:
+            path, line = failure["path"], failure["line"]
+            entry = {"path": path, "failure_line": line,
+                     "location": "reported" if line is not None else "unknown"}
+            content = sources.get(path)
+            if content is not None:
+                content = str(content)
+                start, end, excerpt, truncated = repair_excerpt(content, line)
+                entry.update({"source_start_line": start, "source_end_line": end,
+                              "source": excerpt,
+                              "source_status": "excerpt-truncated" if truncated else "excerpt",
+                              "file_characters": len(content)})
+            else:
+                entry.update({"source": None, "source_status": "not provided"})
+            files.append(entry)
+        failure_key = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+        repeated_failure = failure_key in self._seen_failures
+        self._seen_failures.add(failure_key)
+        repeated_patch = False
+        if patch is not None:
+            patch_key = hashlib.sha256(str(patch).encode("utf-8", "replace")).hexdigest()
+            repeated_patch = patch_key in self._rejected_patches
+            self._rejected_patches.add(patch_key)
+        self.repeated_patches += int(repeated_patch)
+        self.repeated_failures += int(repeated_failure)
+        self.repair = {
+            "files": files,
+            "diagnostics": text[:MAX_REPAIR_DIAGNOSTIC_CHARACTERS],
+            "diagnostics_truncated": len(text) > MAX_REPAIR_DIAGNOSTIC_CHARACTERS,
+            "diagnostic_characters": len(text),
+            "repeated_identical_patch": repeated_patch,
+            "repeated_identical_failure": repeated_failure,
+        }
+        return [dict(failure) for failure in failures]
+
+    def clear_repair(self):
+        """The patch applied: later requests carry no repair context."""
+        self.repair = None
+
+    def _repair_payload(self, keep):
+        """The repair section for one payload build, narrowed to `keep` files."""
+        files = self.repair["files"]
+        sent = files[:keep]
+        narrowed = len(sent) < len(files)
+        instruction = [REPAIR_INSTRUCTION]
+        if not files:
+            instruction.append(REPAIR_UNKNOWN)
+        if narrowed:
+            instruction.append(REPAIR_NARROWED.format(sent=len(sent), failed=len(files)))
+        if self.repair["repeated_identical_patch"]:
+            instruction.append(REPAIR_REPEATED)
+        return {
+            "instruction": " ".join(instruction),
+            "failed_files": len(files),
+            "sent_files": len(sent),
+            "narrowed": narrowed,
+            "location": "reported" if files else "unknown",
+            "repeated_identical_patch": self.repair["repeated_identical_patch"],
+            "repeated_identical_failure": self.repair["repeated_identical_failure"],
+            "diagnostics": self.repair["diagnostics"],
+            "diagnostics_truncated": self.repair["diagnostics_truncated"],
+            "files": [dict(entry) for entry in sent],
+        }
+
+    def _measure_repair(self, keep, before, sent_size):
+        """Count-and-size-only coverage of the delivered repair: never paths or text."""
+        files = self.repair["files"]
+        sent = files[:keep]
+        self.repair_coverage = {
+            "failed_files": len(files),
+            "sent_files": len(sent),
+            "unknown_locations": sum(1 for entry in files if entry["failure_line"] is None),
+            "sources_missing": sum(1 for entry in files if entry["source"] is None),
+            "source_characters_before": sum(len(entry["source"] or "") for entry in files),
+            "source_characters_sent": sum(len(entry["source"] or "") for entry in sent),
+            "diagnostic_characters": self.repair["diagnostic_characters"],
+            "diagnostic_characters_sent": len(self.repair["diagnostics"]),
+            "serialized_before_trim": before,
+            "serialized_sent": sent_size,
+            "serialized_limit": self.limit,
+            "repeated_identical_patches": self.repeated_patches,
+            "repeated_identical_failures": self.repeated_failures,
+        }
 
     def audit(self):
         """Count-only audit data: no file contents, notes or paths, ever."""
@@ -519,13 +728,21 @@ class LauncherContext:
             )
         cycles = 0
         omitted = set()  # Optional metadata shed for this payload build only.
+        # Repair scope for this build: every failing file first, narrowed one
+        # file at a time only after lower-priority reads were evicted.
+        keep = len(self.repair["files"]) if self.repair is not None else 0
+        before = None
         while True:
             # Order: mandatory assignment first, then the newest source,
             # then optional metadata (notices, replacement notes, path trail).
             # Empty optional keys are never serialized: they would add bound
             # overhead without carrying anything.
-            payload = {**self.mandatory,
-                       "file_reads": {read["path"]: read["content"] for read in self.reads}}
+            payload = dict(self.mandatory)
+            if self.repair is not None:
+                # Actionable repair context ranks right after the mandatory
+                # assignment and ahead of every ordinary file read.
+                payload["repair"] = self._repair_payload(keep)
+            payload["file_reads"] = {read["path"]: read["content"] for read in self.reads}
             # Newest source ahead of optional metadata; notices keep their
             # original always-present contract unless they must be shed.
             if "notices" not in omitted:
@@ -534,7 +751,10 @@ class LauncherContext:
                 payload["replacement_notes"] = list(self.replacement_notes)
             if self.path_history and "recent_paths" not in omitted:
                 payload["recent_paths"] = list(self.path_history)
-            if serialized_length(payload) <= self.limit:
+            size = serialized_length(payload)
+            if before is None:
+                before = size
+            if size <= self.limit:
                 # Count shed entries now that they are truly omitted from the
                 # delivered payload; each entry is counted only once, so
                 # repeated idempotent calls never inflate the audit counts.
@@ -546,6 +766,8 @@ class LauncherContext:
                             if entry not in self._shed_counted[key]:
                                 self._shed_counted[key].add(entry)
                                 self.shed[key] += 1
+                if self.repair is not None:
+                    self._measure_repair(keep, before, size)
                 return payload
             # Shed optional metadata before touching any read: notices,
             # replacement notes and the path trail never displace source.
@@ -559,13 +781,27 @@ class LauncherContext:
                 omitted.add("notices")
                 continue
             if not self.reads:
+                # Every lower-priority read is gone: only now narrow the
+                # repair scope one failing file at a time. The dropped files
+                # stay in the session state for a later request.
+                if self.repair is not None and keep > 1:
+                    keep -= 1
+                    omitted.clear()
+                    continue
+                if self.repair is not None and self.repair["files"]:
+                    raise ContextTooLarge(
+                        f"the narrowest repair scope (one failing file) still needs {size} serialized "
+                        f"characters, above the {self.limit} bound; the launch must stop"
+                    )
                 raise ContextTooLarge(
-                    f"mandatory context is untrimmable: {serialized_length(payload)} serialized characters exceed the "
+                    f"mandatory context is untrimmable: {size} serialized characters exceed the "
                     f"{self.limit} bound with every file read already dropped; the launch must stop"
                 )
             if cycles >= self.max_trim_cycles:
+                # The per-build bound is hit while older reads remain: stop
+                # clearly instead of narrowing the repair ahead of them.
                 raise ContextTooLarge(
-                    f"trim cycle bound reached: {serialized_length(payload)} serialized characters still exceed the "
+                    f"trim cycle bound reached: {size} serialized characters still exceed the "
                     f"{self.limit} bound after {cycles} evictions; the launch must stop"
                 )
             dropped = self.reads.pop(0)  # Permanent eviction from session state.

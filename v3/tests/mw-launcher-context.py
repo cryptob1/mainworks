@@ -806,9 +806,240 @@ for index in range(25):
 assert watch.serve_notice(), "a new epoch asks cooperatively again, exactly once"
 assert not watch.serve_notice()
 
+# --- Patch-repair context survives bounded trimming (#6053, #6103 follow-up) ---
+import shutil
+
+parse_apply_failures = helper["parse_apply_failures"]
+MAX_REPAIR_WINDOW_LINES = helper["MAX_REPAIR_WINDOW_LINES"]
+
+
+def numbered(name, count=200):
+    """A synthetic source whose every line names its own real line number."""
+    return "".join(f"{name} line {number}: value = {number}\n" for number in range(1, count + 1))
+
+
+def apply_stderr(failures):
+    """Synthetic git apply output for (path, line) failures."""
+    return "".join(f"error: patch failed: {path}:{line}\nerror: {path}: patch does not apply\n"
+                   for path, line in failures)
+
+
+# Locations come only from the actual apply output; nothing is guessed.
+parsed = parse_apply_failures("Checking patch src/a.py...\nerror: patch failed: src/a.py:12\n"
+                              "error: src/a.py: patch does not apply\n"
+                              "error: src/b.py: patch does not apply\nerror: corrupt patch at line 40\n")
+assert parsed == [{"path": "src/a.py", "line": 12}, {"path": "src/b.py", "line": None}], parsed
+assert parse_apply_failures("error: corrupt patch at line 7\n") == []
+assert parse_apply_failures("") == [] and parse_apply_failures(None) == []
+
+# 10 -> 3 -> 1 failing files converge through an offline fake transport that
+# serializes every outbound request exactly as a real transport would.
+sources = {f"pkg/f{index}.py": numbered(f"f{index}") for index in range(10)}
+stages = [[(f"pkg/f{index}.py", 10 + index * 15) for index in range(10)],
+          [(f"pkg/f{index}.py", 12 + index * 15) for index in (2, 5, 7)],
+          [("pkg/f7.py", 118)]]
+final_diff = "diff --git a/pkg/f0.py b/pkg/f0.py\n" + "+" * 3000 + "\n"
+mandatory = {"task": "repair the patch", "requirements": "keep every gate", "revision": "rev-6200",
+             "prior_feedback": "the earlier review finding", "diff": final_diff}
+context = LauncherContext(dict(mandatory))
+context.add_read("notes.md", "n" * 1000)
+context.set_repair(apply_stderr(stages[0]), sources, patch="patch-0")
+outbound = []
+
+
+def fake_transport(payload):
+    wire = json.dumps(payload)  # The actual serialized next model request.
+    assert len(wire) <= LIMIT, len(wire)
+    outbound.append(json.loads(wire))
+    step = len(outbound)
+    if step < len(stages):
+        stage = stages[step]
+        context.set_repair(apply_stderr(stage), {path: sources[path] for path, _ in stage},
+                           patch=f"patch-{step}")
+        return {}
+    if step == len(stages):
+        context.clear_repair()  # The last patch applied atomically.
+        return {}
+    return {"done": True}
+
+
+outcome = LaunchSession(context, fake_transport, "builder", GATES).run()
+assert outcome["calls"] == 4 and outcome["approved"] is False, outcome
+for sent, stage in zip(outbound, stages):
+    for key, value in mandatory.items():
+        assert sent[key] == value, f"{key} is kept across repairs"
+    repair = sent["repair"]
+    assert repair["failed_files"] == repair["sent_files"] == len(stage) and not repair["narrowed"]
+    assert [(entry["path"], entry["failure_line"]) for entry in repair["files"]] == stage
+    assert "patch failed" in repair["diagnostics"]
+    for entry, (path, line) in zip(repair["files"], stage):
+        name = path.split("/")[1][:-3]
+        assert f"{name} line {line}: value = {line}\n" in entry["source"], "the failed hunk source is sent"
+        assert entry["source_start_line"] <= line <= entry["source_end_line"]
+        assert entry["location"] == "reported" and entry["source_status"] == "excerpt"
+    assert list(sent).index("repair") < list(sent).index("file_reads"), "repair ranks ahead of reads"
+assert "repair" not in outbound[3] and outbound[3]["diff"] == final_diff
+assert context.repair_coverage["failed_files"] == 1 and context.repair_coverage["sent_files"] == 1
+
+# Repeated identical failures are flagged from hashes, never resent silently.
+context = LauncherContext({"task": "t", "revision": "rev", "diff": "d"})
+context.set_repair(apply_stderr([("a.py", 3)]), {"a.py": numbered("a")}, patch="same patch")
+first = context.payload()["repair"]
+assert first["repeated_identical_patch"] is False and first["repeated_identical_failure"] is False
+context.set_repair(apply_stderr([("a.py", 3)]), {"a.py": numbered("a")}, patch="same patch")
+again = context.payload()["repair"]
+assert again["repeated_identical_patch"] is True and again["repeated_identical_failure"] is True
+assert "byte-identical" in again["instruction"]
+assert context.repair_coverage["repeated_identical_patches"] == 1
+assert context.repair_coverage["repeated_identical_failures"] == 1
+context.set_repair(apply_stderr([("a.py", 3)]), {"a.py": numbered("a")}, patch="changed patch")
+assert context.payload()["repair"]["repeated_identical_patch"] is False
+
+# Unknown locations stay explicitly unknown; no line number is invented.
+context = LauncherContext({"task": "t", "revision": "rev", "diff": "d"})
+context.set_repair("error: src/c.py: patch does not apply\nerror: src/d.py: patch does not apply\n",
+                   {"src/c.py": numbered("c", 500)})
+files = context.payload()["repair"]["files"]
+assert files[0]["failure_line"] is None and files[0]["location"] == "unknown"
+assert files[0]["source_start_line"] == 1 and files[0]["source_end_line"] == 2 * MAX_REPAIR_WINDOW_LINES + 1
+assert files[1]["source"] is None and files[1]["source_status"] == "not provided"
+assert context.repair_coverage["unknown_locations"] == 2 and context.repair_coverage["sources_missing"] == 1
+context.set_repair("error: corrupt patch at line 7\n", {"src/c.py": numbered("c")})
+repair = context.payload()["repair"]
+assert repair["files"] == [] and repair["location"] == "unknown" and "corrupt patch" in repair["diagnostics"]
+assert "location is unknown" in repair["instruction"]
+
+# Oversize: older reads are evicted first, then the repair scope narrows
+# within the unchanged bound while the mandatory assignment stays whole.
+big = {f"big/f{index}.py": "".join(f"{index}:{number}:" + "q" * 90 + "\n" for number in range(1, 400))
+       for index in range(10)}
+context = LauncherContext({"task": "t", "revision": "rev", "diff": "d" * 15000}, limit=40000)
+for index in range(3):
+    context.add_read(f"older{index}.log", "o" * 8000)
+context.set_repair(apply_stderr([(f"big/f{index}.py", 100 + index) for index in range(10)]), big)
+payload = context.payload()
+assert serialized_length(payload) <= 40000, serialized_length(payload)
+assert payload["diff"] == "d" * 15000 and payload["revision"] == "rev"
+assert payload["file_reads"] == {}, "lower-priority reads are evicted before the repair narrows"
+assert context.evictions == 3
+repair = payload["repair"]
+assert repair["narrowed"] and 1 <= repair["sent_files"] < 10 and repair["failed_files"] == 10, repair["sent_files"]
+assert repair["files"][0]["path"] == "big/f0.py" and repair["files"][0]["failure_line"] == 100
+assert "narrowed to the first" in repair["instruction"]
+assert len(context.repair["files"]) == 10, "narrowing never loses the remaining failures"
+coverage = context.repair_coverage
+assert all(isinstance(value, int) and not isinstance(value, bool) for value in coverage.values()), coverage
+assert coverage["serialized_before_trim"] > 40000 >= coverage["serialized_sent"]
+assert coverage["source_characters_sent"] < coverage["source_characters_before"]
+assert coverage["sent_files"] == repair["sent_files"]
+assert "big/" not in json.dumps(coverage) and "qqq" not in json.dumps(coverage)
+assert context.payload() == payload, "the narrowed build is stable"
+
+# The cycle bound never narrows the repair while lower-priority reads remain:
+# the build stops clearly with its evictions committed, and the next build
+# evicts the remaining reads before it narrows, then stays stable.
+context = LauncherContext({"task": "t", "revision": "rev", "diff": "d" * 15000}, limit=40000)
+for index in range(20):
+    context.add_read(f"many{index}.log", "m" * 1000)
+context.set_repair(apply_stderr([(f"big/f{index}.py", 100 + index) for index in range(10)]), big)
+try:
+    context.payload()
+    raise AssertionError("the trim cycle bound must stop the build while reads remain")
+except ContextTooLarge as error:
+    assert "trim cycle bound reached" in str(error), str(error)
+assert context.evictions == helper["MAX_TRIM_CYCLES"] and len(context.reads) == 4
+assert context.repair_coverage == {}, "nothing was delivered, so nothing was narrowed"
+assert len(context.repair["files"]) == 10
+second = context.payload()
+assert second["file_reads"] == {} and context.evictions == 20, "reads are exhausted before narrowing"
+assert second["repair"]["narrowed"] and second["repair"]["failed_files"] == 10
+assert serialized_length(second) <= 40000
+assert context.payload() == second, "the build after the cycle bound is stable"
+
+# Excerpt truncation is anchored on the reported line: long lines never push
+# the failure line or its trailing context out of the bounded excerpt.
+repair_excerpt = helper["repair_excerpt"]
+MAX_REPAIR_SOURCE_CHARACTERS = helper["MAX_REPAIR_SOURCE_CHARACTERS"]
+
+
+def wide(width, count=200):
+    """A synthetic source of fixed-width lines that name their real line number."""
+    return "".join(f"L{number}:".ljust(width - 1, "w") + "\n" for number in range(1, count + 1))
+
+
+for width in (1000, 400):
+    start, end, text, truncated = repair_excerpt(wide(width), 100)
+    assert truncated and len(text) <= MAX_REPAIR_SOURCE_CHARACTERS, (width, len(text))
+    shown = text.splitlines()
+    assert len(shown) == end - start + 1, (width, start, end)
+    assert shown[0].startswith(f"L{start}:") and shown[-1].startswith(f"L{end}:"), (width, start, end)
+    assert start < 100 < end and shown[100 - start].startswith("L100:"), (width, start, end)
+    assert abs((end - 100) - (100 - start)) <= 1, "context is kept on both sides of the failure"
+    assert len(shown) == MAX_REPAIR_SOURCE_CHARACTERS // width, (width, len(shown))
+start, end, text, truncated = repair_excerpt(wide(1000), None)
+assert truncated and start == 1 and text.startswith("L1:"), "an unknown location keeps the file head"
+start, end, text, truncated = repair_excerpt("a\n" + "z" * 30000 + "\nb\n", 2)
+assert truncated and start == end == 2 and text == "z" * MAX_REPAIR_SOURCE_CHARACTERS
+assert repair_excerpt("", 5) == (1, 0, "", False)
+context = LauncherContext({"task": "t", "revision": "rev", "diff": "d"})
+context.set_repair(apply_stderr([("wide.py", 100)]), {"wide.py": wide(1000)})
+entry = json.loads(json.dumps(context.payload()))["repair"]["files"][0]
+assert entry["source_status"] == "excerpt-truncated" and "L100:" in entry["source"]
+assert entry["source_start_line"] <= 100 <= entry["source_end_line"], entry["source_start_line"]
+
+# One failing file that cannot fit even alone stops before any model call.
+context = LauncherContext({"task": "t", "revision": "rev"}, limit=600)
+context.set_repair(apply_stderr([("a.py", 50)]), {"a.py": numbered("a")})
+try:
+    LaunchSession(context, refusing_model, "builder", GATES).run()
+    raise AssertionError("an unfittable single repair file must fail clearly")
+except ContextTooLarge as error:
+    assert "narrowest repair scope" in str(error), str(error)
+assert len(context.repair["files"]) == 1
+
+# A genuine mismatch under the real atomic apply leaves the first file
+# unchanged, and a valid headerless patch applies; both run offline.
+if shutil.which("git"):
+    git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    git_env.update({"LC_ALL": "C", "LANGUAGE": "C"})
+    work = tempfile.mkdtemp(prefix="atomic-apply-")
+    try:
+        first_path = os.path.join(work, "a.txt")
+        second_path = os.path.join(work, "b.txt")
+        with open(first_path, "w") as handle:
+            handle.write("alpha\nbeta\n")
+        with open(second_path, "w") as handle:
+            handle.write("one\ntwo\nthree\n")
+        mismatched = ("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+BETA\n"
+                      "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -2,2 +2,2 @@\n-TWO\n+2\n three\n")
+        done = subprocess.run(["git", "apply"], cwd=work, input=mismatched, capture_output=True,
+                              text=True, env=git_env)
+        assert done.returncode != 0, "a genuine mismatch is rejected"
+        with open(first_path) as handle:
+            assert handle.read() == "alpha\nbeta\n", "a mismatched second file leaves the first unchanged"
+        failures = parse_apply_failures(done.stderr)
+        assert [failure["path"] for failure in failures] == ["b.txt"], done.stderr
+        assert failures[0]["line"] == 2, done.stderr
+        with open(second_path) as handle:
+            current = handle.read()
+        context = LauncherContext({"task": "t", "revision": "rev", "diff": mismatched})
+        context.set_repair(done.stderr, {"b.txt": current}, patch=mismatched)
+        entry = json.loads(json.dumps(context.payload()))["repair"]["files"][0]
+        assert entry["failure_line"] == 2 and entry["source"] == "one\ntwo\nthree\n", entry
+        headerless = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+BETA\n"
+        done = subprocess.run(["git", "apply"], cwd=work, input=headerless, capture_output=True,
+                              text=True, env=git_env)
+        assert done.returncode == 0, done.stderr
+        with open(first_path) as handle:
+            assert handle.read() == "alpha\nBETA\n", "a valid headerless patch applies"
+        assert parse_apply_failures(done.stderr) == []
+    finally:
+        subprocess.run(["rm", "-rf", work], check=False)
+
 print("mw-launcher-context checks passed")
 
 # TAP lines the repository runner (tests/run-suites.py) counts as executed
 # cases; the prose line alone would be skipped, not executed evidence.
 print("ok 1 - launcher context trims, gates and revision guards")
 print("ok 2 - sessions stay bounded and never self-approve")
+print("ok 3 - patch-repair context survives trimming within the bound")

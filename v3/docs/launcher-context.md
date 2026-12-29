@@ -270,6 +270,81 @@ session = helper["LaunchSession"](context, model, "builder", gates,
 # across restarts; session.incidents is the private record.
 ```
 
+## Patch-repair context
+
+Operators reported (#6053, #6103 follow-up) that after a rejected patch the
+repair source was loaded and then trimmed away before the next model request,
+that the request did not pinpoint the failing hunk, and that builders resent
+byte-identical patches. `LauncherContext.set_repair(diagnostics, sources,
+patch=...)` fixes this in the shared helper:
+
+- **Locations come from the actual failure.** `parse_apply_failures` reads
+  the apply step's own output (`error: patch failed: PATH:LINE`,
+  `error: PATH: patch does not apply` and similar). A file reported without
+  a line is marked `"location": "unknown"` with `failure_line: null`; output
+  that names no file yields an empty file list with a top-level unknown
+  location. Line numbers are never invented.
+- **Bounded current source.** Each failing file carries an excerpt of its
+  current content, `MAX_REPAIR_WINDOW_LINES` lines either side of the
+  reported line (the file head when the line is unknown), at most
+  `MAX_REPAIR_SOURCE_CHARACTERS` characters, with its real start and end line
+  numbers. When long lines push the window past that bound it is cut by
+  whole lines around the reported line (after and before it in turn), so the
+  failing hunk and its nearest context are always sent; an anchor line longer
+  than the bound on its own is cut and marked `excerpt-truncated`.
+  Diagnostics are bounded to `MAX_REPAIR_DIAGNOSTIC_CHARACTERS`.
+- **Priority in the serialized request.** The `repair` key follows the
+  mandatory assignment (task, requirements, revision, prior findings and the
+  full final submission diff, all kept across repairs) and precedes every
+  ordinary file read. Over the bound the helper sheds optional metadata,
+  then evicts older reads, then narrows the repair scope one failing file at
+  a time (`narrowed`, `sent_files` of `failed_files`, and an instruction to
+  repair those files first). The remaining failures stay in session state;
+  no limit is raised and nothing is lost. If one failing file still cannot
+  fit, the launch stops with `ContextTooLarge` before any model call.
+  The scope never narrows while an older read remains: if the per-build
+  trim cycle bound is reached first, the build stops with `ContextTooLarge`
+  (`trim cycle bound reached`), keeps the evictions it made, and the next
+  build evicts the remaining reads before it narrows.
+- **Repeated identical failures.** Only hashes of rejected patches and of
+  the diagnostics are kept; a byte-identical resend sets
+  `repeated_identical_patch` and tells the model to change the hunks.
+- **Coverage without content.** `context.repair_coverage` records counts and
+  sizes only: failed and sent files, unknown locations, missing sources,
+  source and diagnostic characters before trimming and as sent, and the
+  serialized size before trimming and as sent. It never holds paths, source,
+  diagnostics or prompts; log it, never the payload.
+- `clear_repair()` after a successful apply removes the section.
+
+The helper never applies patches. The launcher keeps its #6052 atomic apply
+(a mismatched second file leaves the first unchanged; no partial apply) and
+its patch parser, and passes the apply output to `set_repair`. Retry and
+stall bounds, exit 75 no-verdict accounting, reviewer independence and every
+gate are unchanged. #6155 submitted-source recovery and native tool
+alternatives are separate work.
+
+### Adoption
+
+```python
+result = apply_atomically(patch)            # the launcher's existing #6052 apply
+if result.failed:
+    failures = helper["parse_apply_failures"](result.stderr)
+    sources = {f["path"]: read_current(f["path"]) for f in failures}
+    context.set_repair(result.stderr, sources, patch=patch)
+else:
+    context.clear_repair()
+```
+
+For independent review, check that the outbound request (not the session
+state) carries the repair section, that unknown locations stay unknown, and
+that `repair_coverage` is the only repair data logged. Roll out one
+installation at a time as below: compare `serialized_before_trim` with
+`serialized_sent` and `failed_files` with `sent_files` in the launch log, and
+confirm a repeated rejection is flagged instead of resent. The offline tests
+cover 10 to 3 to 1 failing files through a fake transport, repeated identical
+failures, oversize narrowing, unknown locations, a genuine mismatch under
+`git apply` that leaves the first file unchanged, and a valid headerless patch.
+
 ## Test
 
 Run `python3 tests/mw-launcher-context.py` from `v3/`. It covers the exact
