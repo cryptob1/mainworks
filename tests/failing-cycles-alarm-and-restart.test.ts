@@ -109,6 +109,11 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
     await originalReport();
     if (state.failures.consecutive === 3 && !sawAfterThree) {
       sawAfterThree = true;
+      // The harness stops the loop here, as a supervisor stopping its unit would: a stopped unit owes
+      // no keep-alive, so the stand-in watchdog is disarmed before the (slow) status probes below run.
+      // Otherwise the probes' own time, not the loop's, would be read as a hung loop and restarted.
+      if (watchdogTimer) clearTimeout(watchdogTimer);
+      watchdogTimer = undefined;
       statusAtThree = (await callApi(baseUrl, 'admin-1-token', 'status')).body;
       homeIncidentsAtThree = incidentsFromStatus(statusAtThree, [], Date.now());
       masterStatusAtThree = await masterStatusReport(root, config, path => fetchJson(path), async () => '');
@@ -123,9 +128,15 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
     const snap = await originalSnapshot();
     if (state.failures.consecutive === 2 && !sawBeforeThree) {
       sawBeforeThree = true;
+      // The harness's own status probe is not the loop's time: the stand-in watchdog is paused
+      // while it runs and re-armed after, as a real supervisor never sees this probe at all.
+      const paused = !!watchdogTimer;
+      if (watchdogTimer) clearTimeout(watchdogTimer);
+      watchdogTimer = undefined;
       const before = (await callApi(baseUrl, 'admin-1-token', 'status')).body;
       assert.equal(before.setup.cycleFailure, null, 'no incident before 3 consecutive failures');
       assert.equal(incidentsFromStatus(before, [], Date.now()).filter(i => i.kind === 'loop-failing').length, 0);
+      if (paused) armWatchdog();
     }
     return snap;
   };
