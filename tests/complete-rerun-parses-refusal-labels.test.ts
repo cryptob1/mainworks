@@ -11,8 +11,8 @@ import { completeCommand, completionRerun } from '../src/cli/complete.js';
 // passed. The rerun must pass the files, not the labels; against the base commit the label is
 // still passed whole and node's own "Could not find" refusal comes back.
 
-// GY-2979's base: the tip this hotfix branches from, where the rerun still takes the labels whole.
-const baseCommit = '14887ec67a3ba0fb9eaa7e8f6c86a7e768242136';
+// GY-2979's base (sanitized Merge GY-2975 ancestor in pack-history-v3): where the rerun still takes the labels whole.
+const baseCommit = '6a5abdca8267e90c5d472e9b8d39886caea3d4f9';
 const refusal = 'trial failed: tests tests/a.test.ts: integration:case-one title, tests/a.test.ts: integration:case-two title';
 
 /** A worktree holding tests/a.test.ts whose stub runner fails node's way, `Could not find '<argument>'`, for each argument that does not exist. */

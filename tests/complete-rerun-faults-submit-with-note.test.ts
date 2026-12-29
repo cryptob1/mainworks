@@ -11,8 +11,8 @@ import { completeCommand, completionRerun, rerunBound } from '../src/cli/complet
 // submits and records `pre-submit rerun could not judge: <reason>` with the run's last 20 lines on
 // the item's history, and the merge trial judges the head. On the base commit both faults refuse.
 
-// GY-2980's base: the tip this change branches from, where a rerun fault still refuses.
-const baseCommit = '1f25cf7ef9e2453dc92e7730e9495a9ee424a519';
+// GY-2980's base (sanitized Merge GY-2979 ancestor in pack-history-v3): where a rerun fault still refuses.
+const baseCommit = '3fa15170491d3b4c4a72df9afd615e36da3cff8b';
 const refused = (files: string) => refusal(`trial failed: tests ${files}`);
 
 /** A worktree holding tests/gone.test.ts, as a worktree the trial failed on holds it, whose stub runner always fails node's way, `Could not find '<file>'. ` for each argument, naming no case. */
