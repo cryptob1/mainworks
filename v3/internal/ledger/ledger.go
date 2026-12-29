@@ -1019,11 +1019,16 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 					w.Reason = "The shared candidate failed a check. Requeued for an individual run.\n" + r.Detail
 				}
 				// Hold only through the furthest failed gate. A test failure
-				// earns this hold only if it discarded another item's work.
+				// earns this hold only if it discarded another item's work,
+				// or if it is the second charged failure: then the repair
+				// holds followers through its next passed review, even when
+				// its test passes. A recorded validation hold stays.
 				if individual {
 					switch {
 					case from == "validation", from == "review" && w.FailedGate != "validation":
 						w.FailedGate = from
+					case from == "verifying" && w.Failures >= 2 && w.FailedGate != "validation":
+						w.FailedGate = "review"
 					case from == "verifying" && discarded != "" && w.FailedGate == "":
 						var followers bool
 						err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM mw3_work WHERE project=$1 AND id<>$2

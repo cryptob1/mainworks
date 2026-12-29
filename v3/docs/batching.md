@@ -28,6 +28,25 @@ If a change conflicts while Mainworks assembles a batch, it goes back to the que
 
 When an individual test fails while the change directly beneath it is still testing, Mainworks saves the failed result and waits for that earlier change to merge or leave the queue. The same submission must pass a fresh test before review. A failure on main counts against the submission as usual.
 
+### Repeated test failures
+
+When a change fails its own individual test a second time (two charged failures), its next repaired attempt keeps queued work waiting until it passes independent review, even when its test passes. The hold reuses the recorded failed gate described above, raised to review, and a recorded validation hold stays in place. It also covers a retest of the same saved submission, for example after main moved. Shared-candidate isolation, a failure deferred while the change underneath was still testing, retries, infrastructure faults and stale bases never count as failures here. A single test failure keeps the earlier behavior, and clean work keeps full parallelism. `mw state` explains the wait with reason `unstable` and stage `verifying` or `review`. Risk: after a repeated test failure, later work can start up to one review later. In return a rejected review of that repair discards no follower, where previously it requeued every candidate built on it (on December 29 one such rejection requeued five entries, including an approved one). `TestRepeatVerificationFailureThenReviewRejectionLosesNoFollower`, `TestRepeatVerificationFailureReleasesOnReviewPass`, `TestRepeatVerificationFailureHoldSurvivesSavedHeadRetest`, `TestRepeatVerificationFailureKeepsValidationHold` and `TestSingleVerificationFailureKeepsCleanThroughput` in `internal/ledger` check this on disposable PostgreSQL: `go test ./internal/ledger -run 'RepeatVerification|SingleVerification|Unstable|CleanParallel' -v`.
+
+Rollback metric: compare two weeks before and after the upgrade for project `$1`. If requeues behind a predecessor that did not land do not fall while review waits grow, revert this change; it adds no gate, budget or setting to undo.
+
+```sql
+-- Followers requeued behind a predecessor that did not land, per day.
+SELECT date_trunc('day',e.at) AS day, count(*)
+FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+WHERE w.project=$1 AND e.action='requeued' AND e.detail LIKE 'Expected predecessor work % did not land%'
+ AND e.at>now()-interval '14 days' GROUP BY 1 ORDER BY 1;
+-- Review wait: each passed test to the next Code Reviewer verdict on the same item.
+SELECT e.work_id, e.at,
+ (SELECT min(r.at) FROM mw3_events r WHERE r.work_id=e.work_id AND r.actor='Code Reviewer' AND r.action IN ('passed','failed') AND r.at>e.at)-e.at AS review_wait
+FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+WHERE w.project=$1 AND e.actor='Test Runner' AND e.action='passed' AND e.stage='review' AND e.at>now()-interval '14 days';
+```
+
 ## Merge and deployment order
 
 With two or more test lanes, the merge writer can advance main while an earlier revision deploys or runs live checks. Only one writer updates main at a time. The Deployer installs one revision at a time in merge order. A higher priority or a retry cannot move a later revision ahead of an earlier release.
