@@ -18,6 +18,7 @@ end = mono_start + (deadline - wall_start)
 started = threading.Event()
 lost = threading.Event()
 parent = os.getppid()
+removed = False
 
 def interrupt(*args):
     lost.set()
@@ -72,6 +73,7 @@ def relay(proc):
         lost.set()
 
 def supervise(proc):
+    global removed
     while proc.poll() is None:
         if lost.is_set() or os.getppid() != parent:
             return 75
@@ -96,13 +98,11 @@ def supervise(proc):
             return 81
         if before != b'true false 0' or proc.poll() is not None:
             return 75
-        control('kill', name)
+        control('rm', '--force', name)
+        removed = True
         proc.wait(timeout=2)
         output.join(timeout=2)
-        final = state()
-        if b' true ' in final:
-            return 81
-        if lost.is_set() or output.is_alive() or final != b'false false 137':
+        if lost.is_set() or output.is_alive():
             return 75
         return 78 if proc.returncode == 137 else 75
     output.join(timeout=2)
@@ -133,10 +133,12 @@ except (OSError, subprocess.SubprocessError):
     result = 75
 finally:
     if proc is not None:
-        try:
-            control('rm', '--force', name)
-        except (OSError, subprocess.SubprocessError):
-            result = 75
+        if not removed:
+            try:
+                control('rm', '--force', name)
+                removed = True
+            except (OSError, subprocess.SubprocessError):
+                result = 75
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
