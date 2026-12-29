@@ -178,6 +178,16 @@ exec /usr/bin/grep "$@"
   sshd: `#!/bin/sh
 D='${dir}'
 echo "sshd $*" >> "$D/log"
+[ "$2" = -f ] && [ -s "$3" ] || exit 1
+case "$1" in
+  -t) exit 0 ;;
+  -T) cat "$3" ;;
+  *) exit 1 ;;
+esac
+`,
+  ss: `#!/bin/sh
+[ "$3" = 'sport = :2222' ] || exit 1
+[ ! -f '${dir}/run/mainworks-sshd.pid' ] || echo 'LISTEN 0 128 0.0.0.0:2222 *:* users:(("sshd",pid=123,fd=3))'
 `,
   'ssh-keygen': `#!/bin/sh
 D='${dir}'
@@ -189,6 +199,13 @@ echo "ssh-keygen $*" >> "$D/log"
 D='${dir}'
 echo "systemctl $*" >> "$D/log"
 [ ! -f "$D/systemctl-refuse" ] || { cat "$D/systemctl-refuse" >&2; exit 1; }
+case "$*" in
+  'enable mainworks-sshd.service') touch "$D/etc/systemd/system/mainworks-sshd.enabled"; exit $? ;;
+  'restart mainworks-sshd.service') echo 123 > "$D/run/mainworks-sshd.pid"; exit $? ;;
+  'show --property=MainPID --value mainworks-sshd.service') cat "$D/run/mainworks-sshd.pid"; exit $? ;;
+  'is-active --quiet mainworks-sshd.service') test -s "$D/run/mainworks-sshd.pid"; exit $? ;;
+  'is-enabled --quiet mainworks-sshd.service') test -f "$D/etc/systemd/system/mainworks-sshd.enabled"; exit $? ;;
+esac
 if [ "$1" = set-property ]; then
   slice="$D/sys/fs/cgroup/user.slice/$3"; shift 3; mkdir -p "$slice"
   for p; do case "$p" in CPUWeight=*) echo "\${p#*=}" > "$slice/cpu.weight" ;; MemoryHigh=*) echo "\${p#*=}" > "$slice/memory.high" ;; MemoryMax=*) echo "\${p#*=}" > "$slice/memory.max" ;; esac; done
@@ -301,8 +318,9 @@ echo "dockerd-rootless-setuptool.sh install for $USER at $XDG_RUNTIME_DIR/docker
 
 /** The host's fixture root: etc, usr-local-bin and the privileged stand-ins. */
 async function setupHostRoot(host: FakeHost, dir: string) {
-  await Promise.all(['etc/ssh', 'etc/systemd/system', 'usr-local-bin', 'standins', 'run'].map(part => mkdir(join(dir, part), { recursive: true })));
+  await Promise.all(['etc/ssh', 'etc/pam.d', 'etc/systemd/system', 'usr-local-bin', 'standins', 'run'].map(part => mkdir(join(dir, part), { recursive: true })));
   await Promise.all([
+    writeFile(join(dir, 'etc/pam.d/sshd'), '@include common-account\n@include common-session\n'),
     writeFile(join(dir, 'etc', 'passwd'), 'root:x:0:0:root:/root:/bin/sh\n'),
     writeFile(join(dir, 'etc', 'group'), 'root:x:0:\n'),
     writeFile(join(dir, 'etc', 'subuid'), ''),
@@ -318,6 +336,8 @@ async function setupHostRoot(host: FakeHost, dir: string) {
 /** The one rewrite of a prepare script: the test is not root, so the shim's /usr/local/bin and the files it writes under /etc/ssh and /etc/systemd/system land inside the fixture. */
 const fixturePaths = (script: string, dir: string, host: FakeHost) => {
   const rewritten = script.replaceAll('/usr/local/bin/mainworks-host-shim', join(dir, 'usr-local-bin', 'mainworks-host-shim'))
+    .replaceAll('/etc/pam.d/sshd', join(dir, 'etc/pam.d/sshd'))
+    .replaceAll('/run/sshd', join(dir, 'run/sshd'))
     .replaceAll('/etc/ssh/', `${dir}/etc/ssh/`).replaceAll('/etc/systemd/system/', `${dir}/etc/systemd/system/`);
   return host.hwmon === false ? rewritten.replaceAll('/sys/class/hwmon', join(dir, 'hwmon')) : rewritten;
 };
@@ -467,6 +487,7 @@ PATH="$home/bin:/usr/bin:/bin"
 if [ "$user" = ${ownerLogin} ] && [ -d "$dir/standins" ]; then
   PATH="$dir/standins:$PATH"
   last=$(printf '%s' "$last" | sed "s#/usr/local/bin/mainworks-host-shim#$dir/usr-local-bin/mainworks-host-shim#g; s#/etc/ssh/#$dir/etc/ssh/#g; s#/etc/systemd/system/#$dir/etc/systemd/system/#g")
+  last=$(printf '%s' "$last" | sed "s#/etc/pam.d/sshd#$dir/etc/pam.d/sshd#g; s#/run/sshd#$dir/run/sshd#g")
   [ -f "$dir/no-hwmon" ] && last=$(printf '%s' "$last" | sed "s#/sys/class/hwmon#$dir/hwmon#g")
 fi
 exec sh -c "$last"

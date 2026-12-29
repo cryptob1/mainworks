@@ -39,13 +39,23 @@ const output = async (argv: string[]) => {
 test(`${proof} — on a Tailscale SSH host the printed script runs an OpenSSH for gy-compute only on port 2222 and prints the tailnet check rule; elsewhere it adds none`, async () => {
   const desk = hosts.host('desk');
   const sshd = await readFile(join(desk, 'etc', 'ssh', 'sshd_mainworks_config'), 'utf8');
-  for (const line of ['Port 2222', 'AllowUsers gy-compute', 'AuthenticationMethods publickey', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no',
+  for (const line of ['Port 2222', 'AllowUsers gy-compute', 'UsePAM yes', 'PubkeyAuthentication yes', 'AuthenticationMethods publickey', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no',
     'PermitRootLogin no', 'AllowTcpForwarding no', 'AllowAgentForwarding no', 'AllowStreamLocalForwarding no', 'X11Forwarding no', 'PermitTunnel no', 'PermitTTY no']) assert.ok(sshd.split('\n').includes(line), line);
-  assert.match(await readFile(join(desk, 'etc', 'systemd', 'system', 'mainworks-sshd.service'), 'utf8'), /^ExecStart=\S*sshd -D -f \S*\/etc\/ssh\/sshd_mainworks_config$/m);
+  const unit = await readFile(join(desk, 'etc', 'systemd', 'system', 'mainworks-sshd.service'), 'utf8');
+  assert.match(unit, /^ExecStartPre=\S*sshd -t -f \S*\/etc\/ssh\/sshd_mainworks_config$/m);
+  assert.match(unit, /^ExecStart=\S*sshd -D -f \S*\/etc\/ssh\/sshd_mainworks_config$/m);
   const log = await readFile(join(desk, 'log'), 'utf8');
-  assert.match(log, /^sshd -t -f \S*sshd_mainworks_config$/m, 'the config is checked before it runs');
-  assert.match(log, /^systemctl enable --now mainworks-sshd$/m);
-  assert.match(log, /^systemctl restart mainworks-sshd$/m, 'a running compute sshd takes the new config');
+  const candidate = log.match(/^sshd -t -f (\S*\/etc\/ssh\/sshd_mainworks_config\.[a-zA-Z0-9]{6})$/m)?.[1];
+  assert.ok(candidate, 'syntax is checked on a private candidate');
+  const calls = log.split('\n').filter(line => /^(sshd |systemctl .*mainworks-sshd\.service$)/.test(line));
+  assert.deepEqual(calls.slice(0, 4), [
+    `sshd -t -f ${candidate}`,
+    `sshd -T -f ${candidate}`,
+    'systemctl enable mainworks-sshd.service',
+    'systemctl restart mainworks-sshd.service',
+  ], 'the same candidate passes both checks before enabling and starting the service');
+  assert.ok(calls.slice(4).includes('systemctl is-active --quiet mainworks-sshd.service'));
+  assert.ok(calls.slice(4).includes('systemctl is-enabled --quiet mainworks-sshd.service'));
   // GY-3688: no ForceCommand, so each install's key runs the helper its own line binds; every line is restricted.
   assert.ok(!/^ForceCommand/m.test(sshd));
   assert.match(await readFile(join(hosts.home('desk'), '.ssh', 'authorized_keys'), 'utf8'), /^restrict,command="mainworks-host-shim-[0-9a-f]{64}" ssh-ed25519 \S+ mainworks-host-fixture\n$/);

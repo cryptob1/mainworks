@@ -159,10 +159,41 @@ fi
 # Tailscale SSH on port 22 ignores authorized_keys, so the shim: give $user its own OpenSSH on port ${computePort}.
 if tailscale debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then
   sshd=$(command -v sshd) || { echo "Install the OpenSSH server (sshd), then run this again." >&2; exit 1; }
+  unit=mainworks-sshd.service
+  config=/etc/ssh/sshd_mainworks_config
+  port_conflict() {
+    echo "Compute SSH port ${computePort} ownership conflict. Inspect ss -ltnp and systemctl status $unit. Migrate legacy compute-only listeners to $unit before retrying. Leave general SSH running." >&2
+    exit 1
+  }
+  check_listener() {
+    listeners=$(ss -H -ltnp 'sport = :${computePort}') || { echo "Cannot inspect compute SSH port ${computePort}. Install iproute2 and run as root." >&2; exit 1; }
+    if [ -z "$listeners" ]; then return 0; fi
+    owner=$(systemctl show --property=MainPID --value "$unit") || port_conflict
+    case "$owner" in ''|0|*[!0-9]*) port_conflict ;; esac
+    # Check every socket and every process sharing it, including IPv6 listeners.
+    printf '%s\\n' "$listeners" | awk -v owner="$owner" '
+      {
+        count = split($0, parts, "pid=")
+        if (count < 2) exit 1
+        for (i = 2; i <= count; i++) if (index(parts[i], owner ",") != 1) exit 1
+      }' || port_conflict
+  }
+  check_listener
+  pam_error() {
+    echo "Compute SSH requires PAM-enabled OpenSSH and the system sshd PAM account and session policy. Check /etc/pam.d/sshd and sshd -T. Keep the password locked." >&2
+    exit 1
+  }
+  [ -s /etc/pam.d/sshd ] || pam_error
   ssh-keygen -A
-  cat > /etc/ssh/sshd_mainworks_config <<MAINWORKS_SSHD
+  mkdir -p /run/sshd
+  # Validate a private candidate before replacing a working installation.
+  candidate=$(mktemp "$config.XXXXXX")
+  trap 'rm -f "$candidate"' EXIT
+  cat > "$candidate" <<MAINWORKS_SSHD
 Port ${computePort}
 AllowUsers $user
+UsePAM yes
+PubkeyAuthentication yes
 AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -176,21 +207,48 @@ PermitTTY no
 AcceptEnv MAINWORKS_SIGNERS
 PidFile /run/mainworks-sshd.pid
 MAINWORKS_SSHD
-  "$sshd" -t -f /etc/ssh/sshd_mainworks_config
+  "$sshd" -t -f "$candidate" || pam_error
+  # Builds without PAM can accept the directive with a warning and ignore it.
+  effective=$("$sshd" -T -f "$candidate") || pam_error
+  # OpenSSH versions vary in keyword casing. Preserve values, especially login names.
+  effective=$(printf '%s\\n' "$effective" | LC_ALL=C awk 'NF { $1 = tolower($1); print }') || pam_error
+  for setting in 'usepam yes' 'pubkeyauthentication yes' 'authenticationmethods publickey' \\
+    'passwordauthentication no' 'kbdinteractiveauthentication no' 'permitrootlogin no' \\
+    'allowtcpforwarding no' 'allowagentforwarding no' 'allowstreamlocalforwarding no' \\
+    'x11forwarding no' 'permittunnel no' 'permittty no' "allowusers $user" "port ${computePort}"; do
+    printf '%s\\n' "$effective" | grep -Fqx "$setting" || pam_error
+  done
+  check_listener
+  mv -f "$candidate" "$config"
+  trap - EXIT
   cat > /etc/systemd/system/mainworks-sshd.service <<MAINWORKS_UNIT
 [Unit]
 Description=OpenSSH for $user only (Mainworks compute, port ${computePort})
 After=network.target
 [Service]
+ExecStartPre=/bin/mkdir -p /run/sshd
+ExecStartPre=$sshd -t -f /etc/ssh/sshd_mainworks_config
 ExecStart=$sshd -D -f /etc/ssh/sshd_mainworks_config
 Restart=always
 [Install]
 WantedBy=multi-user.target
 MAINWORKS_UNIT
   systemctl daemon-reload
-  systemctl enable --now mainworks-sshd
-  # An older prepare's config forced one helper for every key: restart so this config is the one serving.
-  systemctl restart mainworks-sshd
+  systemctl enable "$unit"
+  # Restart also starts a clean install. Type=simple can report success before bind.
+  if ! systemctl restart "$unit"; then
+    check_listener
+    echo "Cannot start $unit. Inspect journalctl -u $unit." >&2
+    exit 1
+  fi
+  for _ in 1 2 3 4 5; do
+    check_listener
+    if [ -n "$listeners" ] && systemctl is-active --quiet "$unit"; then break; fi
+    sleep 1
+  done
+  [ -n "$listeners" ] && systemctl is-active --quiet "$unit" && systemctl is-enabled --quiet "$unit" || {
+    echo "$unit must own port ${computePort}, be active and start at boot. Inspect journalctl -u $unit." >&2; exit 1;
+  }
   if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow in on tailscale0 to any port ${computePort} proto tcp; fi
   target="$target:${computePort}"
   echo "Port 22 here is Tailscale SSH, which skips the shim. Tailnet check: in your tailnet policy, every ssh rule reaching this machine needs action check, never accept, so no account here logs in unattended. Mainworks reaches $user on port ${computePort}."

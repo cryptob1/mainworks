@@ -85,6 +85,30 @@ Keep `--disable-sigusr1` in this command, so SIGUSR1 never starts the gate's ins
 
 Each entry must start with a letter or digit, contain only letters, digits, `.`, `_` and `-`, have at most 63 characters and appear once. Options such as `-oProxyCommand=…`, `user@host`, ports, URLs, paths, commas, tabs, `..` and the names `local` and `localhost` are refused. One invalid entry makes the installed command exit 75 before it creates a checkout or starts any trial. Put the user in the SSH alias, never in the list. Never build the list from a command, a candidate file or a secret.
 
+### Restricted compute SSH on port 2222
+
+On Linux workers where Tailscale SSH handles port 22, `host prepare` installs **mainworks-sshd.service** as the sole owner of TCP 2222, using `/etc/ssh/sshd_mainworks_config`. Substitute the configured compute port throughout. Add `Port 2222` to the producer alias above and pin `[worker-east]:2222` in both known-hosts files using the independently verified host key. Check `ssh-keygen -F '[worker-east]:2222'` and `ssh -G worker-east-compute` before connecting.
+
+`useradd` can leave the password locked. Without PAM, sshd can reject that account before checking its public key. The isolated daemon uses `UsePAM yes` for the system sshd account and session checks. Only public keys authenticate. Password and keyboard-interactive login stay off. Expiry and other PAM access restrictions still apply. Never unlock the account, set a password, bypass PAM policy or remove the per-key `restrict,command=` shim. A host without PAM-enabled OpenSSH and a working `/etc/pam.d/sshd` policy is unsupported. Keep it out of the approved list.
+
+**Upgrade**
+
+1. Drain the worker and keep a separate administrative console available. Record the current compute unit enablement and save its unit and config in a root-only backup. Inspect `sudo ss -ltnp 'sport = :2222'`, `systemctl show -p MainPID mainworks-sshd.service` and `systemctl list-unit-files --type=service` for competing boot units. Check `systemctl cat` for each suspected unit, including failed or restarting legacy daemons.
+2. On a port ownership conflict, match the PID to its unit and verify its executable, config, port and allowed users. Have the administrator disable and stop only a confirmed obsolete compute-only unit, including any activating socket. Leave general SSH and Tailscale SSH running. If ownership is uncertain or general SSH uses the port, stop the migration and resolve the allocation with the owner. Do not leave two compute units enabled for the same port.
+3. Generate a fresh `mainworks host prepare` script from the trusted release with the existing producer identity. Review and run it with sudo on the worker for both new and existing installations. A helper-only refresh does not replace the daemon config. Preparation checks the candidate with `sshd -t` and `sshd -T`, enables and restarts the authoritative unit and verifies listener ownership. Check that all authorized keys still force their respective restricted shims.
+
+**Read-only verification after reboot**
+
+On the worker console, check `systemctl is-enabled mainworks-sshd.service`, `systemctl is-active mainworks-sshd.service` and repeat the PID and socket checks above. Every listener on 2222 must belong to the unit's nonzero MainPID. Inspect `sudo sshd -T -f /etc/ssh/sshd_mainworks_config` for `Port 2222`, `UsePAM yes`, `PubkeyAuthentication yes`, `AuthenticationMethods publickey`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no` and `AllowUsers gy-compute`. OpenSSH may print directive names in lowercase. The username must match exactly. Check `journalctl -b -u mainworks-sshd.service` locally for bind failures or account denials.
+
+From the producer account, run `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ControlPath=none worker-east-compute probe`. Require exit 0 and the shim, user and Docker readings in step 6 before restoring the alias to `MW_CANDIDATE_HOSTS`. A passing candidate can have fallen back to local execution. Keep the same validation gates throughout.
+
+**Daemon rollback**
+
+Drain and remove the alias from the producer list. Restore the saved compute config and unit, validate with `sudo sshd -t -f /etc/ssh/sshd_mainworks_config`, reload systemd and restore the previous enablement and running state of the single selected compute service. For a new install with no previous service, disable and stop only `mainworks-sshd.service` and remove its generated unit and config before reloading systemd. Leave credentials, host keys and general SSH unchanged. An older config may again refuse a locked account. Keep that worker out of rotation until the probe succeeds.
+
+Run the offline installation and security fixtures with `node --import tsx --test tests/hosts-compute-sshd.test.ts tests/host-prepare-tailscale-ssh.test.ts tests/host-security.test.ts` from the repository root.
+
 ### Local fallback
 
 An unset or blank `MW_CANDIDATE_HOSTS` keeps the whole trial on the producer machine. The gate passes an empty host list and a host reader that answers no host. The trial's E2E compute-lane lookup may still see names from `hosts.json`, but it reads them through that reader, so no machine receives a probe, shard or case. With hosts configured, the gate passes exactly those aliases and a reader that probes only them. Any other name the trial asks about is reported away without contact. A named host that is unreachable, busy, too hot, overloaded or dropped mid-run hands its shards and cases back to the producer machine. The verdict rules do not change. Every required case must still run and pass, protected cases still stop the gate and the candidate revision is still checked.
