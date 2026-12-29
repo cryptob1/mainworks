@@ -12,16 +12,16 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // served the head on the install's own data (--after-url) and asked for every page at three widths.
 // On a loaded machine the capture ran past the runner's 10-minute limit, was killed, and each review
 // recorded "could not be captured". Here the real capture script walks a served dashboard whose
-// pages each read their work snapshot 2 s late, so 11 pages at 3 widths take longer than the
-// runner's limit, scaled down to 90 s. The capture must return before the limit with the shots it
+// pages each read their work snapshot 1 s late, so 12 pages at 3 widths (36 serial loads) take
+// longer than the runner's limit, scaled down to 30 s (internal capture deadline 22.5 s). The capture must return before the limit with the shots it
 // took and list the rest as not captured, never fail.
 
-const limitMs = 90_000;
+const limitMs = 30_000;
 const dashboard = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mainworks</title></head>
 <body><main></main><script>
 const page = location.hash.slice(1);
 document.querySelector('main').textContent = 'Reading ' + page + '…';
-setTimeout(() => fetch('/api/work-snapshot').then(response => response.json()).then(() => { document.querySelector('main').textContent = 'Loaded ' + page; }), 2000);
+setTimeout(() => fetch('/api/work-snapshot').then(response => response.json()).then(() => { document.querySelector('main').textContent = 'Loaded ' + page; }), 1000);
 </script></body></html>`;
 
 test('unit:sre-fault-pinned — a served capture of every page slower than the runner\'s limit returns before it with the shots it took and lists the rest, not "could not be captured"', { timeout: 300_000 }, async () => {
