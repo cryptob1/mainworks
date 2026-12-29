@@ -244,6 +244,42 @@ export const retainedSlowTickReceipt: SlowTickReceipt = readRetained(retainedRec
  */
 export const retainedFailedSlowTickAttempts: SlowTickReceipt[] = [readRetained(`${retainedReceiptDirectory}/failed-attempt-1`)];
 
+export interface SanitizedLogBinding {
+  /** The run number whose retained TAP log was sanitized after capture. */
+  run: number;
+  /** The sha256 digest of the original unsanitized log recorded in the historical receipt. */
+  originalDigest: string;
+  /** The sha256 digest of the committed sanitized log bytes (distinct from originalDigest). */
+  sanitizedDigest: string;
+  /** Why the retained log differs from the original historical bytes. */
+  reason: string;
+}
+
+export interface RetainedFailedAttemptFixture {
+  receipt: SlowTickReceipt;
+  /** Explicit per-run bindings for logs sanitized after capture; empty when all logs are original bytes. */
+  sanitizedLogs: readonly SanitizedLogBinding[];
+}
+
+/**
+ * Retained failed attempts paired with any separate sanitized-log bindings. The historical receipt
+ * keeps its original digest and FAILED verdict verbatim; sanitized logs are bound by their exact
+ * committed bytes separately so general artifact verification stays strict.
+ */
+export const retainedFailedSlowTickFixtures: readonly RetainedFailedAttemptFixture[] = [
+  {
+    receipt: retainedFailedSlowTickAttempts[0],
+    sanitizedLogs: [
+      {
+        run: 1,
+        originalDigest: '02e137aab6520447678d9d35d78cebc9b34670df7506b666e384bfaee8c49491',
+        sanitizedDigest: 'd2c59fb88b9d2ce3ca25edca3f1001ab66c6ab4c740fa331837894ad47c4676f',
+        reason: 'Private workstation path in the embedded-postgres stack trace was replaced with /home/operator/code/mainworks; original receipt digest and FAILED verdict are preserved verbatim.',
+      },
+    ],
+  },
+];
+
 /**
  * The independently produced execution that verified the retained receipt: a GitHub-hosted CI
  * runner (not the worker's host) ran integration:slow-tick-exact-head-twenty-consecutive on PR
@@ -307,6 +343,64 @@ export function verifyRetainedArtifact(receipt: SlowTickReceipt, options: { root
     if (!isDeepStrictEqual(JSON.parse(readFileSync(join(directory, 'receipt.json'), 'utf8')), receipt)) faults.push(`the receipt retained at ${receipt.artifact}/receipt.json is not this receipt`);
   } catch { faults.push(`no receipt is retained at ${receipt.artifact}/receipt.json`); }
   if (options.tracked) {
+    const listed = new Set(git(root, ['ls-files', '--', receipt.artifact]).stdout.split('\n').filter(Boolean));
+    for (const file of files) if (!listed.has(`${receipt.artifact}/${file}`)) faults.push(`${receipt.artifact}/${file} is not committed: the reference does not outlive this checkout`);
+  }
+  return { ok: faults.length === 0, faults };
+}
+
+/**
+ * Verify a retained failed-attempt negative fixture without relaxing general artifact verification.
+ * The historical receipt must still be rejected as a twenty-pass claim, its committed receipt.json
+ * must remain verbatim (preserving the original logDigest and provenance), every unsanitized run
+ * log must match its original receipt logDigest, and any sanitized run log must be bound separately
+ * by its exact sanitized sha256 without claiming original byte identity.
+ */
+export function verifyRetainedFailedAttemptFixture(
+  fixture: RetainedFailedAttemptFixture,
+  options: { root?: string; tracked?: boolean } = {},
+): { ok: boolean; faults: string[] } {
+  const { receipt, sanitizedLogs } = fixture;
+  const root = options.root ?? fileURLToPath(new URL('../..', import.meta.url));
+  const faults: string[] = [];
+  const verdict = verifySlowTickReceipt(receipt);
+  if (verdict.ok || !verdict.faults.some(fault => fault.includes('a failure breaks the sequence'))) {
+    faults.push('a retained failed-attempt fixture must be a rejected historical failure, never a passing receipt');
+  }
+  const reference = artifactReferenceFault(receipt.artifact);
+  if (reference) return { ok: false, faults: [...faults, reference] };
+  const directory = join(root, receipt.artifact);
+  const byRun = new Map<number, SanitizedLogBinding>();
+  for (const binding of sanitizedLogs) {
+    if (byRun.has(binding.run)) faults.push(`run ${binding.run} has duplicate sanitized log bindings`);
+    else byRun.set(binding.run, binding);
+  }
+  const runNumbers = new Set(receipt.runs.map(run => run.run));
+  for (const binding of sanitizedLogs) {
+    if (!runNumbers.has(binding.run)) faults.push(`sanitized log binding names run ${binding.run}, which is not in the receipt`);
+    if (!/^[0-9a-f]{64}$/.test(binding.originalDigest)) faults.push(`run ${binding.run}'s sanitized binding carries no sha256 original digest`);
+    if (!/^[0-9a-f]{64}$/.test(binding.sanitizedDigest)) faults.push(`run ${binding.run}'s sanitized binding carries no sha256 sanitized digest`);
+    if (binding.sanitizedDigest === binding.originalDigest) faults.push(`run ${binding.run}'s sanitized binding claims original byte identity (${binding.originalDigest})`);
+    if (!binding.reason.trim()) faults.push(`run ${binding.run}'s sanitized binding gives no reason for sanitization`);
+  }
+  for (const run of receipt.runs) {
+    const binding = byRun.get(run.run);
+    let log: Buffer;
+    try { log = readFileSync(join(directory, runLogName(run.run))); } catch { faults.push(`run ${run.run}'s log is not retained at ${receipt.artifact}/${runLogName(run.run)}`); continue; }
+    const digest = createHash('sha256').update(log).digest('hex');
+    if (binding) {
+      if (binding.originalDigest !== run.logDigest) faults.push(`run ${run.run}'s sanitized binding original digest ${binding.originalDigest} does not match the receipt's ${run.logDigest}`);
+      if (digest !== binding.sanitizedDigest) faults.push(`run ${run.run}'s retained sanitized log digests to ${digest}, not the bound sanitized digest ${binding.sanitizedDigest}`);
+      if (digest === run.logDigest) faults.push(`run ${run.run}'s retained sanitized log matches the original receipt digest ${run.logDigest}, not sanitized bytes`);
+    } else if (digest !== run.logDigest) {
+      faults.push(`run ${run.run}'s retained log digests to ${digest}, not the receipt's ${run.logDigest}`);
+    }
+  }
+  try {
+    if (!isDeepStrictEqual(JSON.parse(readFileSync(join(directory, 'receipt.json'), 'utf8')), receipt)) faults.push(`the receipt retained at ${receipt.artifact}/receipt.json is not this receipt`);
+  } catch { faults.push(`no receipt is retained at ${receipt.artifact}/receipt.json`); }
+  if (options.tracked) {
+    const files = [...receipt.runs.map(run => runLogName(run.run)), 'receipt.json'];
     const listed = new Set(git(root, ['ls-files', '--', receipt.artifact]).stdout.split('\n').filter(Boolean));
     for (const file of files) if (!listed.has(`${receipt.artifact}/${file}`)) faults.push(`${receipt.artifact}/${file} is not committed: the reference does not outlive this checkout`);
   }

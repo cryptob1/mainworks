@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   executeSlowTickReceiptRuns, independentSlowTickExecution, pinnedProofFile, pinnedSourceSha, pinnedSourceTree, requiredPasses,
-  retainedFailedSlowTickAttempts, retainedReceiptDirectory, retainedSlowTickReceipt, runLogName,
-  slowTickProof, verifyIndependentExecution, verifyRetainedArtifact, verifySlowTickReceipt,
-  type SlowTickReceipt, type SlowTickReceiptRun,
+  retainedFailedSlowTickAttempts, retainedFailedSlowTickFixtures, retainedReceiptDirectory, retainedSlowTickReceipt, runLogName,
+  slowTickProof, verifyIndependentExecution, verifyRetainedArtifact, verifyRetainedFailedAttemptFixture, verifySlowTickReceipt,
+  type RetainedFailedAttemptFixture, type SanitizedLogBinding, type SlowTickReceipt, type SlowTickReceiptRun,
 } from './helpers/slow-tick-repeat-receipt.js';
 
 // GY-1907: the twenty-pass receipt GY-1886's AC-1 asked for is a record, not a claim. The retained
@@ -103,12 +104,59 @@ test('unit:slow-tick-receipt-durable-artifact — the receipt\'s artifact is a c
   assert.ok(includesFault(unretained.faults, `run 1's log is not retained at tests/fixtures/some-retained-run-logs/${runLogName(1)}`), `a reference that resolves to nothing is refused: ${unretained.faults.join(' | ')}`);
   // A failure breaks the sequence and is retained: the first execution's receipt and logs are committed and refused as a twenty-pass claim.
   assert.ok(retainedFailedSlowTickAttempts.length >= 1);
-  for (const attempt of retainedFailedSlowTickAttempts) {
-    const kept = verifyRetainedArtifact(attempt, { tracked: true });
-    assert.deepEqual(kept.faults, [], `the failed attempt at ${attempt.artifact} is retained intact: ${kept.faults.join(' | ')}`);
-    assert.equal(attempt.pinnedSource, pinnedSourceSha);
-    assert.ok(includesFault(faultsOf(attempt), 'a failure breaks the sequence'), 'the failed attempt is refused as a twenty-pass receipt');
+  assert.equal(retainedFailedSlowTickFixtures.length, retainedFailedSlowTickAttempts.length);
+  for (const fixture of retainedFailedSlowTickFixtures) {
+    const { receipt, sanitizedLogs } = fixture;
+    const kept = verifyRetainedFailedAttemptFixture(fixture, { tracked: true });
+    assert.deepEqual(kept.faults, [], `the failed attempt at ${receipt.artifact} verifies with its explicit negative-fixture binding: ${kept.faults.join(' | ')}`);
+    assert.equal(receipt.pinnedSource, pinnedSourceSha);
+    const verdict = verifySlowTickReceipt(receipt);
+    assert.equal(verdict.ok, false, 'the failed attempt is never accepted as a passing receipt');
+    assert.ok(includesFault(verdict.faults, 'a failure breaks the sequence'), 'the failed attempt is refused as a twenty-pass receipt');
+    // General artifact verification stays strict: sanitized logs never pass as original byte identity.
+    const strict = verifyRetainedArtifact(receipt, { tracked: true });
+    if (sanitizedLogs.length > 0) {
+      assert.equal(strict.ok, false, 'general artifact verification remains strict when a failed attempt log is sanitized');
+      assert.equal(strict.faults.length, sanitizedLogs.length, `only sanitized runs diverge from original digests: ${strict.faults.join(' | ')}`);
+      for (const binding of sanitizedLogs) {
+        assert.ok(includesFault(strict.faults, `run ${binding.run}'s retained log digests to ${binding.sanitizedDigest}, not the receipt's ${binding.originalDigest}`), `strict check names the original vs sanitized digest for run ${binding.run}: ${strict.faults.join(' | ')}`);
+      }
+    } else {
+      assert.deepEqual(strict.faults, [], `an unsanitized failed attempt at ${receipt.artifact} verifies strictly: ${strict.faults.join(' | ')}`);
+    }
   }
+});
+
+test('unit:slow-tick-sanitized-failed-attempt-binding — the sanitized failed-attempt log is bound separately to its exact sanitized bytes, modifying those bytes breaks the binding, and the historical failure remains rejected', async () => {
+  const fixture: RetainedFailedAttemptFixture = retainedFailedSlowTickFixtures[0];
+  const binding: SanitizedLogBinding = fixture.sanitizedLogs[0];
+  assert.equal(binding.run, 1);
+  assert.equal(binding.originalDigest, '02e137aab6520447678d9d35d78cebc9b34670df7506b666e384bfaee8c49491');
+  assert.equal(fixture.receipt.runs[0].logDigest, binding.originalDigest, 'the historical receipt preserves the original unsanitized digest');
+  assert.equal(binding.sanitizedDigest, 'd2c59fb88b9d2ce3ca25edca3f1001ab66c6ab4c740fa331837894ad47c4676f');
+  assert.notEqual(binding.sanitizedDigest, binding.originalDigest, 'sanitized bytes are bound separately, never as original byte identity');
+  assert.equal(fixture.receipt.passed, 0);
+  assert.equal(fixture.receipt.consecutivePasses, 0);
+  assert.equal(verifySlowTickReceipt(fixture.receipt).ok, false, 'the historical failure is still rejected, never a pass');
+  // Modifying a single byte of the sanitized log breaks the negative-fixture binding.
+  const tempRoot = await mkdtemp(join(tmpdir(), 'slow-tick-sanitized-fixture-'));
+  try {
+    const copiedArtifact = join(tempRoot, fixture.receipt.artifact);
+    await cp(join(process.cwd(), fixture.receipt.artifact), copiedArtifact, { recursive: true });
+    assert.deepEqual(verifyRetainedFailedAttemptFixture(fixture, { root: tempRoot }).faults, [], 'an unmodified copy of the sanitized negative fixture verifies');
+    const logPath = join(copiedArtifact, runLogName(binding.run));
+    await writeFile(logPath, `${await readFile(logPath, 'utf8')}\n`);
+    const modified = verifyRetainedFailedAttemptFixture(fixture, { root: tempRoot });
+    assert.equal(modified.ok, false, 'modifying the sanitized log breaks the binding');
+    assert.ok(includesFault(modified.faults, `run ${binding.run}'s retained sanitized log digests to`) && includesFault(modified.faults, `not the bound sanitized digest ${binding.sanitizedDigest}`), `modified sanitized bytes are refused by digest: ${modified.faults.join(' | ')}`);
+  } finally { await rm(tempRoot, { recursive: true, force: true }); }
+  // Claiming original byte identity, mismatching the historical digest, or passing a passing receipt is refused.
+  const claimedOriginal = verifyRetainedFailedAttemptFixture({ ...fixture, sanitizedLogs: [{ ...binding, sanitizedDigest: binding.originalDigest }] });
+  assert.ok(includesFault(claimedOriginal.faults, 'claims original byte identity'), `claiming original byte identity is refused: ${claimedOriginal.faults.join(' | ')}`);
+  const wrongOriginal = verifyRetainedFailedAttemptFixture({ ...fixture, sanitizedLogs: [{ ...binding, originalDigest: 'b'.repeat(64) }] });
+  assert.ok(includesFault(wrongOriginal.faults, 'does not match the receipt\'s'), `a wrong original provenance digest is refused: ${wrongOriginal.faults.join(' | ')}`);
+  const passingFixture = verifyRetainedFailedAttemptFixture({ receipt: retainedSlowTickReceipt, sanitizedLogs: [] });
+  assert.ok(includesFault(passingFixture.faults, 'never a passing receipt'), `a passing receipt is refused as a failed-attempt fixture: ${passingFixture.faults.join(' | ')}`);
 });
 
 test('unit:slow-tick-independent-execution-retained — the retained output of the hosted CI runner\'s execution verifies the committed receipt by digest at the pinned source with twenty exit-0 runs; another receipt, another source or a failed run is refused', async () => {
