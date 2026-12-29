@@ -20,6 +20,9 @@ func (s *Store) TryGoalLock(ctx context.Context) (unlock func(), ok bool, err er
 	}
 	var got bool
 	if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1,42))", s.project).Scan(&got); err != nil {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = conn.Conn().Close(closeCtx)
+		cancel()
 		conn.Release()
 		return nil, false, err
 	}
@@ -30,7 +33,11 @@ func (s *Store) TryGoalLock(ctx context.Context) (unlock func(), ok bool, err er
 	return func() {
 		release, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		conn.Exec(release, "SELECT pg_advisory_unlock(hashtextextended($1,42))", s.project)
+		if _, err := conn.Exec(release, "SELECT pg_advisory_unlock(hashtextextended($1,42))", s.project); err != nil {
+			closeCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = conn.Conn().Close(closeCtx)
+			stop()
+		}
 		conn.Release()
 	}, true, nil
 }

@@ -172,15 +172,32 @@ export. New checkout edits take precedence.
 
 Set `LocalBuilderAccounts` to the exact local Builder aliases whose entire
 execution stays within that service cgroup. The default is empty. Exclude SSH,
-detached launchers and workers that can leave the service cgroup. Use a unique
-machine ID per host. Leave the option off on cloned hosts with shared machine IDs.
+detached launchers and workers that can leave the service cgroup. Every entry
+must be a distinct alias listed in `BuilderAccounts`. Like `BuilderSnapshots`,
+`LocalBuilderAccounts` stays outside the policy key and never changes release,
+promotion, review independence or budget policy. Use a unique machine ID per
+host. Leave the option off on cloned hosts with shared machine IDs.
 
 The coordinator registers a 60-second heartbeat before launch, renews every 20
-seconds and scans every 20 seconds. A lost heartbeat alone cannot shorten the
-assignment. A replacement loop must identify the same host and service and
-verify a different kernel boot or a recreated service cgroup. It must take the
-work lock and recheck the current epoch, principal, heartbeat and pause state
-before expiring that one Builder assignment. Same-generation or uncertain
-workers retain their original deadline. Heartbeats never extend that deadline.
-The next ordinary claim records the recovery and restores private inputs.
-The original review, verification and publication gates still apply.
+seconds and scans every 20 seconds. Renewals and results are fenced by the
+existing assignment principal and epoch in the ledger; heartbeats never extend
+the independent hard deadline (`Seconds` / `Lease()`). Graceful cancellation
+(#6107) still stops the child process group, saves edits and releases the
+assignment immediately through `Finish` without waiting for heartbeat expiry.
+
+Reclaim fails closed and keeps the original hard deadline whenever any stop
+condition is not proven:
+
+- `BuilderSnapshots` is off or the assigned account is not in `LocalBuilderAccounts`.
+- The host lacks a dedicated cgroup v2 `.service` path, 32-byte `/etc/machine-id` or 36-byte `boot_id`.
+- The ledger is unreachable, the project is paused or the heartbeat was renewed before expiration.
+- The silent Builder belongs to the same kernel boot and service cgroup inode (same generation), or another runner still holds the work lock (`EWOULDBLOCK`).
+- The assignment moved to another stage, epoch or principal.
+
+When a replacement loop confirms a different kernel boot or recreated service
+cgroup on the same host and acquires the work lock, it expires only that stopped
+Builder assignment. The next ordinary claim records a single recovery and
+restores the scratch snapshot or checkout edits. `TestLocalBuilderLease`,
+`TestLocalBuilderHardCrashRecovery`, `TestLocalBuilderGracefulCancel`,
+`TestLocalBuilderHardDeadlineAndStaleRefusal`, `TestLocalBuilderFailClosed` and
+`TestLocalBuilderConfig` cover these paths offline without touching live services.

@@ -282,6 +282,13 @@ func loadProject(path, approved string) (Project, string, error) {
 			seen[alias] = true
 		}
 	}
+	seenLocal := map[string]bool{}
+	for _, alias := range p.LocalBuilderAccounts {
+		if !accountAlias.MatchString(alias) || seenLocal[alias] || !slices.Contains(p.BuilderAccounts, alias) {
+			return p, "", errors.New("LocalBuilderAccounts must list distinct aliases from BuilderAccounts")
+		}
+		seenLocal[alias] = true
+	}
 	for _, path := range []string{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp} {
 		if path != "" && !filepath.IsAbs(path) {
 			return p, "", errors.New("machine and adapter paths must be absolute")
@@ -637,11 +644,11 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	}
 	job, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	var stopBuilder func()
 	if err == nil {
-		var done func()
-		done, err = p.watchBuilder(job, s, a)
-		if done != nil {
-			defer done()
+		stopBuilder, err = p.watchBuilder(job, s, a)
+		if stopBuilder != nil {
+			defer stopBuilder()
 		}
 	}
 	// A sibling's verdict can revoke a parallel review's lease, and a
@@ -678,6 +685,9 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 		r.Outcome = "passed"
 	}
 	stopWatch()
+	if stopBuilder != nil {
+		stopBuilder()
+	}
 	// The watcher stopped a conclusively obsolete stage before any verdict
 	// was recorded. Requeue once for verification on the new base through the
 	// normal transactional Finish path: base movement is never a defect, so

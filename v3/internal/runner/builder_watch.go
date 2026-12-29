@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +41,12 @@ func localGeneration() (string, string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(machine+"\x00"+group))), fmt.Sprintf("%s/%d", boot, st.Ino), nil
 }
 
+var (
+	localIdentity               = localGeneration
+	builderRenewEvery           = 20 * time.Second
+	builderWatchLog   io.Writer = os.Stderr
+)
+
 func (p Project) localBuilder(account string) bool {
 	return p.BuilderSnapshots && account != "" && slices.Contains(p.LocalBuilderAccounts, account)
 }
@@ -48,7 +55,7 @@ func (p Project) watchBuilder(ctx context.Context, s *ledger.Store, a ledger.Ass
 	if a.Stage != "building" || !p.localBuilder(a.Account) {
 		return nil, nil
 	}
-	host, gen, err := localGeneration()
+	host, gen, err := localIdentity()
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +69,7 @@ func (p Project) watchBuilder(ctx context.Context, s *ledger.Store, a ledger.Ass
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(20 * time.Second)
+		ticker := time.NewTicker(builderRenewEvery)
 		defer ticker.Stop()
 		for {
 			select {
@@ -77,7 +84,7 @@ func (p Project) watchBuilder(ctx context.Context, s *ledger.Store, a ledger.Ass
 				return
 			}
 			if err != nil && ctx.Err() == nil {
-				fmt.Fprintf(os.Stderr, "Builder %d heartbeat unavailable, keeping hard deadline\n", a.ID)
+				fmt.Fprintf(builderWatchLog, "Builder %d heartbeat unavailable, keeping hard deadline\n", a.ID)
 			}
 
 		}
@@ -86,7 +93,7 @@ func (p Project) watchBuilder(ctx context.Context, s *ledger.Store, a ledger.Ass
 }
 
 func (p Project) ReapLocalBuilders(ctx context.Context, s *ledger.Store) error {
-	host, gen, err := localGeneration()
+	host, gen, err := localIdentity()
 	if err != nil {
 		return err
 	}
@@ -96,11 +103,12 @@ func (p Project) ReapLocalBuilders(ctx context.Context, s *ledger.Store) error {
 	}
 	for _, b := range jobs {
 		if !p.localBuilder(b.Account) || b.Generation == gen || b.Generation == "" {
-			fmt.Fprintf(os.Stderr, "Builder %d: worker stop unconfirmed, keeping hard deadline\n", b.ID)
+			fmt.Fprintf(builderWatchLog, "Builder %d: worker stop unconfirmed, keeping hard deadline\n", b.ID)
 			continue
 		}
 		lock, err := p.lockWork(b.ID)
 		if errors.Is(err, syscall.EWOULDBLOCK) {
+			fmt.Fprintf(builderWatchLog, "Builder %d: work lock still held, keeping hard deadline\n", b.ID)
 			continue
 		}
 		if err != nil {
