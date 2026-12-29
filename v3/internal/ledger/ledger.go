@@ -643,7 +643,7 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			// Only the accepted handoff knows what this Builder actually changed.
 			err = tx.QueryRow(ctx, `SELECT COALESCE((
                 SELECT result->>'Base' FROM mw3_events
-                WHERE work_id=$1 AND actor='Builder' AND action='passed' AND result->>'Head'=$2
+                WHERE work_id=$1 AND actor='Builder' AND action IN ('passed','conflict') AND result->>'Head'=$2
                 ORDER BY epoch DESC, id DESC LIMIT 1
             ), '')`, id, a.Head).Scan(&a.SubmissionBase)
 			if err != nil {
@@ -1136,6 +1136,21 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			// submission for Builder conflict resolution with its genuine
 			// failure count intact; repeated unresolved conflicts park through
 			// Conflicts instead of retrying forever.
+			if w.Stage == "building" && r.Head != "" && r.Base != "" {
+				// The Builder preflight found a genuine conflict with current
+				// main before any check ran. Return this exact submission with
+				// its original base for conflict resolution: one conflict, no
+				// failure, the same park limit and no accepted build.
+				// Any Candidate left from an earlier failed merge or release
+				// is stale for this submission and is cleared.
+				w.Conflicts++
+				w.RetryAt = nil
+				w.Head, w.Base, w.Candidate = r.Head, r.Base, ""
+				w.Stage, w.Group = "rework", ""
+				w.Reason = r.Detail
+				w.QueueBase, w.QueueAfter, w.Lane, w.StalePredecessor = "", 0, 0, ""
+				break
+			}
 			if w.Stage != "verifying" {
 				return errors.New("unexpected conflict")
 			}

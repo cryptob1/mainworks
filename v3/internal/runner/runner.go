@@ -730,7 +730,9 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	if err == nil && r.Outcome == "waiting" {
 		return r, ledger.ErrBusy
 	}
-	if err == nil && a.Stage == "building" && r.Outcome == "passed" {
+	// A returned conflict keeps its exact submission in the ledger, so the
+	// next Builder reconciles it onto current main instead of resuming.
+	if err == nil && a.Stage == "building" && (r.Outcome == "passed" || r.Outcome == "conflict") {
 		err = os.RemoveAll(p.recovery(a.ID))
 	}
 	return r, err
@@ -1509,6 +1511,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			}
 		}
 		if err == nil && p.Preflight != "" {
+			// A known conflict with current main returns the exact submission
+			// before the expensive checks. See preflight_conflict.go.
+			if returned, e := p.preflightConflict(ctx, a, r); returned {
+				return e
+			}
 			return p.snapshotCheck(ctx, a, r, "preflight", p.Preflight, r.Head)
 		}
 		return err

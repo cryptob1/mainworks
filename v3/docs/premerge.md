@@ -213,6 +213,21 @@ The runner test uses a real Git fixture. It records a passing Test Runner run, v
 
 Both stage command times are measured and logged before any opt-in: `Test Runner command <seconds>s` appears whenever `TestFlows` applies and `Validator command <seconds>s` for every successful validation, even when `ReuseSuites` is not configured, so the pre-reuse baseline exists.
 
+## Early conflict check before the Builder preflight
+
+Two Builder submissions already conflicted with main before their preflights started, and those preflights ran for 11m14s and 15m55s before the queued conflict scan could return them. A V3 project with `Preflight` therefore checks the exact submission against current main first.
+
+- After the Builder's submission passes its own checks (a commit exists, a repair is not a repeat, no conflict markers remain), the Coordinator rereads main outside every ledger transaction. If main still equals the submission base, nothing more happens and the configured preflight runs in full.
+- If main moved, the same trusted `merge-tree` check the queued scan uses (`gitops.Conflicts`) inspects the submission against it. It writes no commit or ref and runs nothing from the submission. A clean merge runs the configured preflight in full.
+- Only a genuine conflict, confirmed against an unchanged main, skips the preflight. The ledger records a `conflict` from the Builder under its normal lease fence: the item returns to rework with the exact submission and its original submission base, the conflicting paths and the main they conflict with. It counts one conflict, never a failure, and three conflicts park the item as before. The Builder's edits stay in the submitted commit, so the next Builder receives the reconciled repair checkout with `MW_PRIOR_SUBMISSION` and `MW_REPAIR_CONFLICTS`.
+- A rework item may still carry the Candidate of an earlier failed merge or release. A Builder conflict clears that stale Candidate in the runner and in the ledger, so the conflict is always recorded instead of stranding the assignment until its lease expires.
+- A Git fault, an unreadable main or a main that moved during the check is neither a conflict nor a pass: it is noted in the private log and the full preflight runs and decides. No build is accepted and no evidence is issued for a skipped preflight.
+- Rehearsal and audited work keeps its pinned base and is not checked. Projects without `Preflight` are unchanged. Every later gate is unchanged, including candidate creation and its conflict detection, the queued conflict scan, the Test Runner, review and validation.
+
+Time tradeoff: every submission whose base fell behind main pays one extra main refresh and one `merge-tree`, usually well under a second and a remote fetch at most. A submission on an unchanged main pays only the refresh. A known conflict saves the whole preflight, minutes in the cases above, and reaches its Builder that much sooner. A clean drift still pays the full preflight, and a conflict that appears after the preflight starts is still caught by the queued scan or at candidate creation.
+
+Regression: `MW_REQUIRE_DATABASE_TESTS=1 go test ./internal/runner -run TestPreflightConflict` and `MW_REQUIRE_DATABASE_TESTS=1 go test ./internal/ledger -run TestBuilderConflictVerdict`. The runner test uses offline divergent Git histories, a disposable PostgreSQL ledger and a preflight that counts its invocations: unchanged main and clean drift run it, a real conflict does not and returns to rework, and the repair resolves the conflict in the preserved checkout, runs the full preflight and then the normal Test Runner gate. A Git fault falls back to the full preflight.
+
 ## Evidence and limits
 
 An isolated trial copied the real V2 policy and `scripts/ci-tests.mjs` from the pinned commit. Changing a fixture under `web/` invoked the browser command and selected the importing test out of two files. A second change caused the fixture browser command to fail and the adapter returned 1. The fixture used small replacement test commands. The full Mainworks browser suite and release process remain unproven.

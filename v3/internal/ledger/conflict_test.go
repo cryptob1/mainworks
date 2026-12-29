@@ -116,3 +116,47 @@ func TestConflictVerdicts(t *testing.T) {
 		t.Fatal("second lead retry accepted", err)
 	}
 }
+
+// A Builder preflight that finds a genuine conflict with current main
+// records the exact submission and its original base in rework. It is fenced
+// by the assignment lease, never charges the failure budget, needs the
+// submission, and parks through the same conflict limit.
+func TestBuilderConflictVerdict(t *testing.T) {
+	s, ids, must := queuedStore(t, false, false)
+	ctx := t.Context()
+	id := ids[0]
+	a, err := s.ClaimAutomatic(ctx, id, time.Minute)
+	must(err)
+	must(s.Finish(ctx, a, Result{Outcome: "conflict", Detail: "main conflicts"}))
+	for i := 2; i <= 3; i++ {
+		a, err = s.Claim(ctx, id, time.Minute)
+		must(err)
+		if a.Stage != "building" {
+			t.Fatal("expected building", a.Work)
+		}
+		if i == 3 && a.SubmissionBase != "base2" {
+			t.Fatal("original submission base lost", a.SubmissionBase)
+		}
+		head, base := "head"+string(rune('0'+i)), "base"+string(rune('0'+i))
+		if err = s.Finish(ctx, a, Result{Outcome: "conflict", Detail: "no submission"}); err == nil {
+			t.Fatal("conflict without a submission accepted")
+		}
+		stale := a
+		stale.Epoch++
+		if err = s.Finish(ctx, stale, Result{Outcome: "conflict", Detail: "stale", Head: head, Base: base}); !errors.Is(err, ErrStale) {
+			t.Fatal("stale assignment recorded a conflict", err)
+		}
+		must(s.Finish(ctx, a, Result{Outcome: "conflict", Detail: "Merge conflict", Head: head, Base: base}))
+		w, err := s.Preview(ctx, id)
+		must(err)
+		if w.Stage != "rework" || w.Conflicts != i || w.Failures != 0 || w.Head != head || w.Base != base || w.Candidate != "" || w.Reason != "Merge conflict" {
+			t.Fatal("builder conflict not recorded", w)
+		}
+	}
+	if w, _ := s.Preview(ctx, id); !w.Parked() {
+		t.Fatal("three conflicts did not park", w)
+	}
+	if next, err := s.Next(ctx); err != nil || next == id {
+		t.Fatal("parked conflict still dispatched", next, err)
+	}
+}
