@@ -742,8 +742,49 @@ Keep the operator's private policy separate from the generated `Registry`. Copy 
 
 - Set `held` to e.g. `[{"role":"worker"}]` to pause a role. Include any `daily_cents`, `max_cents` and `remaining_credits` limits on each account as described above.
 - A worker uses its session cap or the worker concurrency when the cap is null. Reviewers share their role limit in policy order. Only reviewers with credit, healthy usage and free sessions consume that limit. A dual-role alias uses the smaller cap. Locked local sessions reduce capacity.
-- Entries expire after two minutes. The probe uses a usage reading less than three minutes old or reads Claude's usage endpoint. It never runs a model or refreshes a login. Missing usage, an active hold or a quota window at 95% or more prevents assignment for the affected role.
+- Entries expire after two minutes. The probe reuses a provider usage observation for less than three minutes and reads Claude's usage endpoint at most once in that time per login on the host. Reusing an observation keeps its original read time, so it never becomes fresher, and a registry row's `valid_until` ends no later than the observation's own three-minute window and the login's stored token expiry. An observation is reused only for the login that made it: the probe records a fingerprint of the access token it sent and its expiry, so a replaced or refreshed login asks the provider again, and a saved observation with no recorded login is never trusted. A login replaced or refreshed while its request is in flight is reported Unavailable in that refresh instead of receiving the answer made for the previous login. A macOS login kept in Claude Code's Keychain entry is read for the same identity check and recorded the same way as a file login, so a rotated Keychain entry also asks the provider again. It never runs a model or refreshes a login. Missing usage, an expired token, an unreadable answer, an active hold or a quota window at 95% or more prevents assignment for the affected role.
+- A refused or failed usage request starts a cooldown shared by every probe on the host through the login's private `check.json`. The probe waits for the provider's `Retry-After`, kept between one minute and one hour. Without one it waits two minutes, doubling per consecutive failure up to 30 minutes. A successful read clears it. During a cooldown the account is unavailable and no request is sent. Probes for different projects take the login's `usage.lock`, so concurrent refreshes send one request. Records are kept per home path, so name each login by the same canonical path in every policy and in the former installation.
+- Disabled, ineligible and foreign accounts, accounts held out of every role, and accounts without a free session or budget are never read: no usage call and no identity read of their credentials file or Keychain entry. An expired stored token is never sent and never inherits an earlier allowance. An observation stamped in the future by more than a few seconds is arbitrary data, not a fresh read, and is refreshed like a stale one. A shared record that exists but cannot be read or rewritten, or a record directory that cannot be written, fails closed: the account answers unavailable with no request instead of flapping until the operator restores it. Reviewer order, independent reviewer identity and session limits are unchanged.
+- Every caller that reads a login's usage status must share one freshness and cooldown decision per real login. A launcher that rechecks status before its first model turn must read the same shared decision, never make a second uncached endpoint read. Python callers use the [shared usage gate](#share-one-usage-decision-with-python-callers) for both the probe and the launcher. Eligibility, the disabled-account skip and the session limits above hold for every call site.
 Each infrastructure retry waits another minute. Three conflicts, failures, consecutive retries or recovered assignments stop automatic dispatch for that work.
+
+#### Share one usage decision with Python callers
+
+Some installations read Claude usage from a trusted Python adapter in two places: the `AccountProbe` wrapper and the launcher's check before its first model turn. `v3/scripts/claude-usage-gate` replaces both reads with one bounded decision per real login. It needs only the Python standard library and the operator's private policy file in the format above. Install it with the rest of the trusted Mainworks checkout, outside every candidate worktree.
+
+```sh
+# AccountProbe: one token per alias, available, exhausted or unavailable
+MW_ACCOUNT_POLICY=/srv/mainworks/policy.json /usr/bin/python3 -I /opt/mainworks/v3/scripts/claude-usage-gate ALIAS
+# The same with the decision's own expiry, for a probe that publishes valid_until
+MW_ACCOUNT_POLICY=/srv/mainworks/policy.json /usr/bin/python3 -I /opt/mainworks/v3/scripts/claude-usage-gate --json ALIAS
+```
+
+```python
+# Launcher, before the first model turn
+import runpy
+status = runpy.run_path('/opt/mainworks/v3/scripts/claude-usage-gate')['status']
+if status(alias) != 'available':
+    raise SystemExit(75)
+```
+
+- Only an enabled, eligible `claude` account on this host whose home is not the same real login as another enabled alias is read. Anything else answers `unavailable` without opening its credentials or sending a request. A missing or unreadable policy prints `unavailable` and exits 75.
+- The login must have a `max` subscription and an access token whose `expiresAt` (milliseconds) is still ahead. `available` needs `extra_usage.is_enabled` to be exactly false and every `limits[].percent` below 90; 90 or more is `exhausted`. Anything else, including a missing or unreadable answer, is `unavailable`.
+- The decision lives in `.mainworks-usage/` (mode 0700) inside the real path of the login home, so every project directory and both call sites share it. One `flock` covers the credential recheck, the request, the cooldown and an atomic replace of `state.json`. It keeps only the token's SHA-256 fingerprint, its expiry, the times and the resulting state, never the token or the provider's answer. A missing `state.json` is a first read. One that exists but is not the gate's own record (a directory, unreadable or malformed) answers `unavailable` to every caller without a request until the operator removes it, and a decision the gate cannot save is never offered. It is separate from the Node probe's record, so point every caller of one login at the same implementation.
+- A cached decision is used for less than three minutes from the time its request was sent, only for the same token and expiry, and never renews its observation time. A login replaced while its request runs gets `unavailable` and asks again. `--json` reports `valid_until` as the earlier of that window and the token's expiry for an `available` decision; any other decision, including a cooldown, is published only for the next two minutes, so a registry consumer that rejects rows valid more than fifteen minutes ahead accepts it unchanged.
+- A refused or failed request starts a per-login cooldown counted from when the answer arrived: `Retry-After` kept between one minute and one hour, otherwise two minutes doubling per consecutive failure up to 30 minutes. No caller sends a request until it ends, and a cooldown for one login never delays another.
+- Run `python3 tests/claude-usage-gate.py` in `v3` to check it with fake credentials and a fake provider. It makes no provider request.
+
+#### Roll out the bounded probe
+
+This replaces any installation-local adapter that calls Claude's usage endpoint on every refresh without a backoff. Each installation's operator rolls it out on its own: a Mainworks change never edits another installation's adapter, policy or logins.
+
+1. Update the trusted Mainworks checkout the wrapper uses, outside candidate worktrees.
+2. Run `node --import tsx --test tests/v3-account-probe.test.ts` there and `python3 tests/claude-usage-gate.py` in its `v3` directory. Their fake providers make no provider request.
+3. Replace the wrapper's contents in place so every call site that reads usage status uses one implementation: this probe, or for a Python adapter the shared usage gate in both the probe and the launcher check. A Python probe checks eligibility before it submits any usage read and publishes the gate's `valid_until` for `available` decisions (any other decision is already bounded to two minutes). Keeping the `AccountProbe` path keeps the policy key. A new path changes the policy, so pause and drain first as in section 4, Upgrade this pilot. Keep the policy file, homes, roles, holds and limits unchanged. Restart `mw loop`.
+4. Watch `mw agents` over several refreshes. Accounts stay available between provider reads. After a 429 an account stays Unavailable until its cooldown ends instead of flapping every minute. `usageBackoff` in the login's `check.json`, or `cooldown` in its `.mainworks-usage/state.json`, shows the current wait. Keep that output private.
+5. To roll back, restore the previous wrapper and launcher contents and restart the loop. Older probes ignore both records.
+
+Migrating a shared cooldown wrapper. A wrapper that keeps one backoff file for every alias on the host blocks every login after any one login's 429. This probe's cooldown is per login, keyed by that login's home, so a 429 for one login never delays another. When replacing such a wrapper, drop the shared file with the wrapper contents and let the probe own the cooldown; keep every subscription-only guard (such as an `extra_usage` check) exactly as it is, which the shared gate also enforces. Migrate all call sites that read usage status, including any launcher recheck before the first model turn, in the same rollout so they share one freshness and cooldown decision per real login.
 
 ### Find merge conflicts while work waits
 

@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Shared, bounded Claude subscription usage gate for trusted V3 callers.
+
+An AccountProbe runs ``python3 -I claude-usage-gate ALIAS`` and reads one token:
+available, exhausted or unavailable (``--json`` adds the decision's own
+valid_until). A launcher loads this file with runpy and calls ``status(alias)``
+before its first model turn. Both share one freshness and cooldown decision per
+real login through a private directory under that login's home, so concurrent
+callers from any project send at most one usage request per login. Only the
+token's fingerprint, its expiry, times and the resulting state are stored.
+"""
+import argparse
+import errno
+import fcntl
+import hashlib
+import json
+import math
+import os
+import socket
+import stat
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+FRESH_SECONDS = 180
+ROW_SECONDS = 120
+CLOCK_SKEW_SECONDS = 5
+MIN_COOLDOWN_SECONDS = 60
+MAX_COOLDOWN_SECONDS = 3600
+FALLBACK_COOLDOWN_SECONDS = 120
+MAX_FALLBACK_SECONDS = 1800
+CEILING_PERCENT = 90
+REQUEST_SECONDS = 5
+LOCK_SECONDS = 30
+STATE_DIRECTORY = ".mainworks-usage"
+POLICY_VARIABLE = "MW_ACCOUNT_POLICY"
+STATES = ("available", "exhausted", "unavailable")
+
+
+class GateError(Exception):
+    """The gate cannot reach a decision; callers treat the account as unavailable."""
+
+
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def urllib_fetch(url, headers, timeout):
+    """GET the usage endpoint. Returns (status, headers, body)."""
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, dict(response.headers.items()), response.read(1_000_000)
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers.items()) if error.headers else {}, b""
+
+
+def load_policy(path=None):
+    path = path or os.environ.get(POLICY_VARIABLE)
+    if not path:
+        raise GateError("no account policy")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            policy = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise GateError("cannot read the account policy") from error
+    if not isinstance(policy, dict) or not isinstance(policy.get("accounts"), list):
+        raise GateError("the account policy lists no accounts")
+    return policy
+
+
+def usable_home(alias, policy):
+    """The real login home of an alias that may be read, or None. Reads no credentials."""
+    accounts = [entry for entry in policy.get("accounts", []) if isinstance(entry, dict)]
+    named = [entry for entry in accounts if entry.get("name") == alias]
+    if len(named) != 1:
+        return None
+
+    def candidate(entry):
+        home = entry.get("home")
+        if entry.get("enabled") is not True or entry.get("eligible") is not True:
+            return None
+        if entry.get("runtime") != "claude" or entry.get("host") != socket.gethostname():
+            return None
+        if not isinstance(home, str) or not os.path.isabs(home):
+            return None
+        return os.path.realpath(home)
+
+    real = candidate(named[0])
+    if real is None or not os.path.isdir(real):
+        return None
+    # Two aliases on one login would share its allowance and defeat reviewer independence.
+    if sum(1 for entry in accounts if candidate(entry) == real) != 1:
+        return None
+    return real
+
+
+def read_login(home, now):
+    """The login a request would use now, or None when nothing may be sent."""
+    try:
+        with open(os.path.join(home, ".credentials.json"), encoding="utf-8") as handle:
+            oauth = json.load(handle).get("claudeAiOauth")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(oauth, dict) or oauth.get("subscriptionType") != "max":
+        return None
+    token, expires = oauth.get("accessToken"), oauth.get("expiresAt")
+    # expiresAt is in milliseconds. A token without a readable, future expiry is never sent.
+    if not isinstance(token, str) or not token or not number(expires) or expires / 1000 <= now:
+        return None
+    return {"token": token, "id": hashlib.sha256(token.encode()).hexdigest(), "expires_at": expires}
+
+
+def judge(limits):
+    """available, exhausted or unavailable for one provider answer; only a subscription without extra usage passes."""
+    try:
+        if (limits.get("extra_usage") or {}).get("is_enabled") is not False:
+            return "unavailable"
+        used = [x["percent"] for x in limits["limits"]]
+    except (AttributeError, KeyError, TypeError):
+        return "unavailable"
+    if not used or not all(number(percent) and percent >= 0 for percent in used):
+        return "unavailable"
+    return "available" if max(used) < CEILING_PERCENT else "exhausted"
+
+
+def retry_after_seconds(value, now):
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return None
+    if text.isascii() and text.isdigit():
+        return int(text)
+    try:
+        return parsedate_to_datetime(text).timestamp() - now
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
+def cooldown_seconds(retry_after, failures, now):
+    """The provider's Retry-After kept within bounds, or a fallback that doubles per consecutive failure."""
+    stated = retry_after_seconds(retry_after, now)
+    if stated is not None:
+        return min(MAX_COOLDOWN_SECONDS, max(MIN_COOLDOWN_SECONDS, stated))
+    return min(MAX_FALLBACK_SECONDS, FALLBACK_COOLDOWN_SECONDS * 2 ** min(max(failures - 1, 0), 10))
+
+
+def state_directory(home):
+    path = os.path.join(home, STATE_DIRECTORY)
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise GateError("the usage state directory is not private")
+    return path
+
+
+def acquire(directory):
+    fd = os.open(os.path.join(directory, "usage.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    deadline = time.monotonic() + LOCK_SECONDS
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError as error:
+            if error.errno not in (errno.EAGAIN, errno.EACCES) or time.monotonic() >= deadline:
+                os.close(fd)
+                raise GateError("the usage lock is unavailable") from error
+            time.sleep(0.02)
+
+
+def read_state(directory):
+    """The shared record: empty when there is none yet; GateError when one exists but cannot be used."""
+    try:
+        with open(os.path.join(directory, "state.json"), encoding="utf-8") as handle:
+            state = json.load(handle)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        raise GateError("the usage state is unusable") from error
+    if not isinstance(state, dict):
+        raise GateError("the usage state is unusable")
+    return state
+
+
+def write_state(directory, state):
+    fd, pending = tempfile.mkstemp(dir=directory, prefix=".state.", suffix=".pending")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(state, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(pending, os.path.join(directory, "state.json"))
+    except BaseException:
+        try:
+            os.unlink(pending)
+        except OSError:
+            pass
+        raise
+    try:
+        directory_fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except OSError:
+        pass
+
+
+def decision(state, until):
+    return {"state": state, "valid_until": until}
+
+
+def remembered(state, login, now):
+    """A fresh observation made by this very login, or a running cooldown; None when the provider may be asked.
+
+    A non-available decision is published only for ROW_SECONDS, so a registry row is never
+    rejected for expiring further ahead than its two-minute validity.
+    """
+    seen = state.get("observation")
+    if isinstance(seen, dict) and seen.get("login") == login["id"] and seen.get("expires_at") == login["expires_at"]:
+        at = seen.get("observed_at")
+        # A cached read never becomes fresher, and one dated ahead of this clock is not trusted.
+        if number(at) and -CLOCK_SKEW_SECONDS <= now - at < FRESH_SECONDS and seen.get("state") in STATES:
+            if seen["state"] != "available":
+                return decision(seen["state"], min(now + ROW_SECONDS, at + FRESH_SECONDS))
+            return decision(seen["state"], min(at + FRESH_SECONDS, login["expires_at"] / 1000))
+    cooling = state.get("cooldown")
+    if isinstance(cooling, dict) and number(cooling.get("until")) and 0 < cooling["until"] - now <= MAX_COOLDOWN_SECONDS:
+        return decision("unavailable", min(cooling["until"], now + ROW_SECONDS))
+    return None
+
+
+def observe(alias, policy=None, fetch=None, now=None):
+    """The shared decision for one alias: {"state", "valid_until"}, in seconds since the epoch."""
+    clock = (lambda: time.time()) if now is None else (lambda: now)
+    if not isinstance(policy, dict):
+        policy = load_policy(policy)
+    # Eligibility first: a disabled, ineligible, foreign or shared alias reads no credentials and sends nothing.
+    home = usable_home(alias, policy)
+    if home is None or read_login(home, clock()) is None:
+        return decision("unavailable", clock())
+    try:
+        directory = state_directory(home)
+        fd = acquire(directory)
+    except (OSError, GateError):
+        return decision("unavailable", clock())
+    try:
+        current = clock()
+        login = read_login(home, current)  # recheck under the lock
+        if login is None:
+            return decision("unavailable", current)
+        try:
+            state = read_state(directory)
+        except GateError:
+            # A record that exists but cannot be used would let every caller ask again: fail closed, ask nothing.
+            return decision("unavailable", current)
+        known = remembered(state, login, current)
+        if known is not None:
+            return known
+        headers = {"Authorization": "Bearer " + login["token"], "anthropic-beta": "oauth-2025-04-20"}
+        try:
+            status, answer, body = (fetch or urllib_fetch)(USAGE_URL, headers, REQUEST_SECONDS)
+        except Exception:
+            status, answer, body = None, {}, b""
+        # A cooldown runs from the answer; an observation keeps the time before the request, so neither is extended.
+        answered = max(clock(), current)
+        verdict = None
+        if isinstance(status, int) and 200 <= status < 300:
+            try:
+                verdict = judge(json.loads(body))
+            except (TypeError, ValueError):
+                verdict = None
+        if verdict is not None:
+            state["observation"] = {"login": login["id"], "expires_at": login["expires_at"], "observed_at": current, "state": verdict}
+            state.pop("cooldown", None)
+        else:
+            previous = state.get("cooldown")
+            failures = 1
+            if (isinstance(previous, dict) and number(previous.get("until")) and isinstance(previous.get("failures"), int)
+                    and answered - previous["until"] < MAX_FALLBACK_SECONDS):
+                failures = previous["failures"] + 1
+            retry_after = {str(key).lower(): value for key, value in dict(answer or {}).items()}.get("retry-after")
+            state["cooldown"] = {"at": answered, "until": answered + cooldown_seconds(retry_after, failures, answered),
+                                 "failures": failures, "status": status if isinstance(status, int) else None}
+        try:
+            write_state(directory, state)
+        except OSError:
+            # A decision no other caller can see is never offered: each of them would ask again.
+            return decision("unavailable", current)
+        # The answer belongs to the login that was sent: one replaced or refreshed meanwhile gets nothing from it.
+        after = read_login(home, clock())
+        if after is None or after["id"] != login["id"] or after["expires_at"] != login["expires_at"]:
+            return decision("unavailable", current)
+        if verdict is None:
+            # Bounded at ROW_SECONDS so a registry consumer never rejects the row as too far ahead.
+            return decision("unavailable", min(state["cooldown"]["until"], clock() + ROW_SECONDS))
+        if verdict != "available":
+            return decision(verdict, clock() + ROW_SECONDS)
+        return decision(verdict, min(current + FRESH_SECONDS, login["expires_at"] / 1000))
+    finally:
+        os.close(fd)
+
+
+def status(alias, policy=None, fetch=None, now=None):
+    """The launcher check: one token, unavailable whenever no decision can be made."""
+    try:
+        return observe(alias, policy, fetch, now)["state"]
+    except Exception:
+        return "unavailable"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Shared, bounded Claude subscription usage gate.")
+    parser.add_argument("alias")
+    parser.add_argument("--policy", help="the private account policy; defaults to $MW_ACCOUNT_POLICY")
+    parser.add_argument("--json", action="store_true", help="print the state with its valid_until")
+    args = parser.parse_args(argv)
+    try:
+        outcome = observe(args.alias, args.policy)
+    except Exception:
+        print("unavailable")
+        return 75
+    if args.json:
+        until = datetime.fromtimestamp(outcome["valid_until"], timezone.utc).isoformat()
+        print(json.dumps({"state": outcome["state"], "valid_until": until}))
+    else:
+        print(outcome["state"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

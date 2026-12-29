@@ -1,7 +1,7 @@
 // Host-level account state shared by every install using the same login home: locked live
 // session records for concurrency, and the latest real request with its next check time.
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, closeSync, constants, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ChildProcessError, runChild } from './child-runner.js';
@@ -142,8 +142,25 @@ export async function localAccountSlots(home: string, limit: number, now: number
 export interface HostAccountCheck { key?: import('./model/registry.js').AccountKey | null; at: string; nextCheck: string; quota: import('./model/registry.js').QuotaObservation }
 /** The last provider usage read on this login and when it was taken, shared by all installs on the host (GY-3500). */
 export interface HostAccountUsage { key: import('./model/registry.js').AccountKey | null; at: string; quota: import('./model/registry.js').QuotaObservation; health: import('./master/environments.js').EnvironmentHealth | null }
-type HostAccountRecord = Partial<HostAccountCheck> & { usage?: HostAccountUsage };
+type HostAccountRecord = Partial<HostAccountCheck> & { usage?: HostAccountUsage; usageLogin?: HostAccountUsageLogin | null; usageBackoff?: HostAccountUsageBackoff | null };
+/** A refused or failed provider usage request on this login: no install on the host asks again before `until`. */
+export interface HostAccountUsageBackoff { at: string; until: string; failures: number; status: number | null }
+/** How a saved usage observation may be reused: which login made it and until when its access token stands. */
+export interface HostAccountUsageLogin { token: string | null; expiresAt: number | null }
 const recordPath = (home: string) => join(accountDirectory(home), 'check.json');
+/** Whether the login's shared record can be used. A login never seen on this host gets its private directory and a first read; an unusable record or a directory that cannot be created or written fails closed. */
+export const hostAccountRecordUsable = (home: string): boolean => {
+  const directory = accountDirectory(home);
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    accessSync(directory, constants.W_OK | constants.X_OK);
+  }
+  catch { return false; }
+  let text: string;
+  try { text = readFileSync(recordPath(home), 'utf8'); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+  try { JSON.parse(text); return true; } catch { return false; }
+};
 export function hostAccountCheck(home: string): HostAccountCheck | null {
   const record = ownerOf<HostAccountRecord>(recordPath(home));
   return record?.quota ? record as HostAccountCheck : null;
@@ -158,6 +175,12 @@ function writeRecord(home: string, change: HostAccountRecord) {
 }
 export const recordHostAccountCheck = (home: string, check: HostAccountCheck) => writeRecord(home, check);
 export const recordHostAccountUsage = (home: string, usage: HostAccountUsage) => writeRecord(home, { usage });
+export const hostAccountUsageBackoff = (home: string) => ownerOf<HostAccountRecord>(recordPath(home))?.usageBackoff ?? null;
+/** Share a usage cooldown with every install on the host, or clear it with null; the usage reading itself is left as it was. */
+export const recordHostAccountUsageBackoff = (home: string, backoff: HostAccountUsageBackoff | null) => writeRecord(home, { usageBackoff: backoff });
+/** The login a saved usage observation was made with, so a replaced or refreshed login cannot inherit the old allowance. */
+export const hostAccountUsageLogin = (home: string) => ownerOf<HostAccountRecord>(recordPath(home))?.usageLogin ?? null;
+export const recordHostAccountUsageLogin = (home: string, login: HostAccountUsageLogin | null) => writeRecord(home, { usageLogin: login });
 
 /** Run `read` holding the home's usage lock, so installs on the host read its provider one at a time; unlocked if the lock cannot be had. */
 export async function withHostAccountUsageLock<T>(home: string, read: () => Promise<T>): Promise<T> {
