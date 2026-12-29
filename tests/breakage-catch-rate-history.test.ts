@@ -60,11 +60,11 @@ test('e2e:breakage-catch-rate — the 12-10 breakages are recorded from this rep
     assert.deepEqual(record.breakages![0], reverted, 'the revert\'s record stays');
     const byItem = Object.fromEntries(record.breakages!.map(entry => [entry.item, entry]));
     assert.equal(byItem['GY-5608']?.check, 'e2e:pipeline-gate-known-red');
-    assert.equal(byItem['GY-5608']?.mergeSha, 'f1e4f08810f4a97ecbe3fb124ddd8c3011b75f29');
-    assert.equal(byItem['GY-5608']?.head, 'd097acbadb907c94401b3273f58511b4c1cdd33c');
+    assert.equal(byItem['GY-5608']?.mergeSha, '16b3ebe77b60de14e1696edf46b2a5fb1f3ee1c1');
+    assert.equal(byItem['GY-5608']?.head, '880ccb619bd90e50a0d99e400abd6c158850709f');
     assert.equal(byItem['GY-5025']?.check, 'e2e:sre-and-faults');
     assert.deepEqual(byItem['GY-5025']?.tests, ['tests/sre-report-fault.test.ts']);
-    assert.equal(byItem['GY-5025']?.mergeSha, 'f4fc852fc7b59ed2fbaf9a652e4df27de63b6fcd');
+    assert.equal(byItem['GY-5025']?.mergeSha, '71f86bfe2015b0c625071999a2cbf4ae98bfbc74');
     const report = breakageReport(record.breakages, Date.parse('2026-12-10T18:00:00Z'))!;
     const verdicts = [...report.caught, ...report.misses];
     for (const key of ['GY-5608', 'GY-5025']) assert.equal(verdicts.filter(line => line.startsWith(`${key} broke `)).length, 1, `the report gives ${key} one verdict`);

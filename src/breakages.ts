@@ -35,9 +35,12 @@ const days30 = 30 * 24 * 60 * 60 * 1000;
 const kept = 200;
 const testPath = /(?:tests|browser-tests)\/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?/g;
 
-/** The newest first-parent `Merge KEY` landing at or before `tip`, else the landing its merge ledger names (a fast-forward), or null. */
-async function culpritLanding(ports: Pick<BreakagePorts, 'git' | 'item'>, key: string, tip: string): Promise<CulpritLanding | null> {
-  const line = (await ports.git(['log', '--first-parent', '-1', '--format=%H %P', '-E', `--grep=^Merge ${key}\\b`, tip]).catch(() => '')).trim();
+/** The newest first-parent `Merge KEY` landing at or before `tip` (and, when `until` is given, committed no later than it: a breakage
+ * recorded at a known time was caused by the landing before it, not a later re-land), else the landing its merge ledger names (a
+ * fast-forward), or null. */
+async function culpritLanding(ports: Pick<BreakagePorts, 'git' | 'item'>, key: string, tip: string, until?: string): Promise<CulpritLanding | null> {
+  const args = ['log', '--first-parent', '-1', '--format=%H %P', '-E', `--grep=^Merge ${key}\\b`, ...(until ? [`--until=${until}`] : []), tip];
+  const line = (await ports.git(args).catch(() => '')).trim();
   const [sha, before, head] = line.split(/\s+/);
   if (sha && before) return { item: key, sha, before, head: head ?? sha };
   const ledger = ports.item?.(key)?.mergeLedger;
@@ -135,7 +138,7 @@ export async function backfillBreakages(ports: BreakagePorts, record: { breakage
   if (record.breakagesBackfilled) return;
   record.breakages ??= [];
   for (const entry of backfilledBreakages) {
-    const landing = await culpritLanding(ports, entry.culprit, tip);
+    const landing = await culpritLanding(ports, entry.culprit, tip, entry.at);
     if (landing) await recordBreakage(ports, record, { landing, check: entry.check, step: entry.step, tests: entry.tests, at: entry.at, via: entry.via });
   }
   record.breakagesBackfilled = true;
