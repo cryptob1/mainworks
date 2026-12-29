@@ -997,6 +997,154 @@ launcher.subprocess.run = real_run
 
 print("stage 5 passed")
 
+# Late review findings reach the ACTUAL adapter request as complete framed
+# blocks, oldest first within the prompt budget, and only the findings whose
+# complete block was in that completed request's own prompt are
+# acknowledged. Omitted findings stay pending. Nothing is ever sliced.
+late_dir = Path(tempfile.mkdtemp(prefix="mw-late-findings-"))
+late_stdin = late_dir / "stdin.json"
+late_adapter = late_dir / "adapter.py"
+late_adapter.write_text(
+    "import json, os, sys\n"
+    "from pathlib import Path\n"
+    "Path(os.environ['LATE_STDIN']).write_text(sys.stdin.read())\n"
+    "Path(os.environ['MW_SPENT_FILE']).write_text(json.dumps({'cents': 0}))\n"
+    "if os.environ.get('LATE_FAIL'):\n"
+    "    sys.exit(75)\n"
+    "print('reply')\n")
+late_file = late_dir / "late-findings"
+late_ack = late_dir / "ack"
+late_receipt = "e" * 64
+late_env = {
+    "REVIEWER_ADAPTER": sys.executable + " -I " + str(late_adapter),
+    "LATE_STDIN": str(late_stdin),
+    "MW_LATE_FINDINGS": str(late_file),
+    "MW_LATE_FINDINGS_RECEIPT": late_receipt,
+    "MW_LATE_FINDINGS_ACK": str(late_ack),
+}
+saved_env = {k: os.environ.get(k) for k in list(late_env) + ["LATE_FAIL"]}
+os.environ.update(late_env)
+
+
+def late_render(bodies):
+    """A findings file in the Coordinator's framing, one block per body."""
+    text = ("Late review findings handed to this request.\n"
+            "Work 7 \u00b7 Code Reviewer request \u00b7 assignment 3\n")
+    for number, body in enumerate(bodies, 1):
+        text += ("\n--- finding %d \u00b7 from operator \u00b7 observed on revision %s"
+                 " \u00b7 sha256 %s\n" % (number, REVISION, "a" * 64))
+        text += "".join("    " + line + "\n" for line in body.split("\n"))
+    return text + "\nConfirm delivery by writing one JSON object to the ack path.\n"
+
+
+def late_launch(body, prompt=None):
+    """Build the briefing with body as the findings file and send it."""
+    late_stdin.unlink(missing_ok=True)
+    late_ack.unlink(missing_ok=True)
+    if body is None:
+        late_file.unlink(missing_ok=True)
+    elif isinstance(body, bytes):
+        late_file.write_bytes(body)
+    else:
+        late_file.write_text(body)
+    task = launcher.build_task()
+    launcher.ask(task if prompt is None else prompt, seconds=30, cents=0)
+    sent = json.loads(late_stdin.read_text())["prompt"]
+    ack = json.loads(late_ack.read_text()) if late_ack.exists() else None
+    return sent, ack
+
+
+# A late ten-point report arrives in full and the acknowledgement names it.
+ten = "\n".join(f"{i}. External report point {i}" for i in range(1, 11))
+sent, ack = late_launch(late_render([ten]))
+for i in range(1, 11):
+    assert f"    {i}. External report point {i}\n" in sent, i
+assert ack == {"receipt": late_receipt, "delivered": [1], "dispositions": {}}, ack
+
+# The reported reproduction, framed: five 15000-byte reports and a tail
+# report all fit the budget including their headers, so every byte reaches
+# the request before all six are acknowledged.
+five = ["r" * 15000] * 5 + ["TAIL_EVIDENCE"]
+sent, ack = late_launch(late_render(five))
+assert sent.count("r" * 15000) == 5 and "    TAIL_EVIDENCE\n" in sent
+assert ack["delivered"] == [1, 2, 3, 4, 5, 6], ack
+
+# The same raw text without framing is no findings file: nothing is
+# included and nothing is acknowledged.
+sent, ack = late_launch(("r" * 15000 + "\n") * 5 + "TAIL_EVIDENCE")
+assert "TAIL_EVIDENCE" not in sent and "late findings begin" not in sent
+assert ack is None, ack
+
+# More reports than the prompt budget: the oldest complete reports that fit
+# travel and are acknowledged. The rest are never sliced, never named in the
+# acknowledgement, and stay pending for the next request.
+eight = ["r" * 15000] * 7 + ["LAST_TAIL"]
+sent, ack = late_launch(late_render(eight))
+assert ack["delivered"] == [1, 2, 3, 4, 5, 6], ack
+assert sent.count("r" * 15000) == 6 and "LAST_TAIL" not in sent
+assert "--- finding 7 " not in sent and "--- finding 8 " not in sent
+
+# A truncated file without its closing line, an oversized file, a missing
+# file, invalid UTF-8 and an empty file fail closed.
+complete = late_render([ten])
+for body in (complete[:complete.index("\nConfirm delivery")],
+             late_render(["x" * 1000] * 300), None,
+             b"\xff\xfe not utf-8 \xff", "   \n"):
+    sent, ack = late_launch(body)
+    assert "late findings begin" not in sent and ack is None, repr(body)[:80]
+
+# A request whose own prompt lacks a finding's complete block never
+# acknowledges that finding.
+sent, ack = late_launch(late_render([ten]), prompt="Review without the findings")
+assert ack is None, ack
+late_file.write_text(late_render(["first report", "second report"]))
+late_ack.unlink(missing_ok=True)
+task = launcher.build_task()
+launcher.ask(task.replace("    second report\n", ""), seconds=30, cents=0)
+assert json.loads(late_ack.read_text())["delivered"] == [1]
+
+# The worst case the Coordinator can offer, 96 KiB of finding blocks, fits
+# the whole briefing section including its fixed preamble, end marker and
+# separator, so every offered block reaches the request. Through the full
+# review path (initial request and format repair) every acknowledged block
+# is in the prompt the adapter actually received.
+late_file.write_text(late_render(["w" * 16000] * 6))
+late_ack.unlink(missing_ok=True)
+late_stdin.unlink(missing_ok=True)
+task = launcher.build_task()
+offered = launcher.LATE_FINDINGS
+assert [fid for fid, _ in offered] == [1, 2, 3, 4, 5, 6], offered
+assert sum(len(b.encode()) for _, b in offered) <= 98304
+section = launcher.late_findings_section(offered)
+assert len(section.encode()) + 1 <= launcher.MAX_FINDINGS_SECTION_BYTES
+assert section in task
+try:
+    review_reply.review(launcher.ask, REVISION, task)
+except review_reply.NoVerdict:
+    pass  # the mock reply is no verdict; delivery is proven per request
+sent = json.loads(late_stdin.read_text())["prompt"]
+assert json.loads(late_ack.read_text())["delivered"] == [1, 2, 3, 4, 5, 6]
+for _, block in offered:
+    assert block in sent
+assert sent.count("w" * 16000) == 6
+
+# A failed request (an unavailable runtime) never acknowledges anything.
+os.environ["LATE_FAIL"] = "1"
+try:
+    late_launch(late_render([ten]))
+except review_reply.NoVerdict as stop:
+    assert "temporarily unavailable" in stop.reason, stop.reason
+else:
+    raise AssertionError("an unavailable runtime returned a reply")
+assert not late_ack.exists()
+
+for key, value in saved_env.items():
+    if value is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = value
+print("late findings passed")
+
 # SharedBudget: durable, ATOMIC reservation shared across separate launcher
 # processes. A stable separate lock file (never rewritten) carries the lock;
 # state updates are atomic (temp file + rename + fsync); reads never write.

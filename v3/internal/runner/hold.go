@@ -29,7 +29,7 @@ func (p Project) investigateHolds(ctx context.Context, s *ledger.Store) error {
 		if h.HoldRepair != 0 && h.HoldSeen == h.HoldKey() && h.HoldAt == nil {
 			stage, e := s.RepairStage(ctx, h.HoldRepair)
 			if e == nil && stage == "live" {
-				note := fmt.Sprintf("Repair %d verified live. Rerunning every held check on candidate %s.", h.HoldRepair, h.Candidate)
+				note := fmt.Sprintf("Repair %d verified live. Clearing the hold on candidate %s for fresh checks.", h.HoldRepair, h.Candidate)
 				e = s.RecheckHold(ctx, h, note)
 			}
 			if e != nil && !errors.Is(e, ledger.ErrStale) && !errors.Is(e, ledger.ErrBusy) {

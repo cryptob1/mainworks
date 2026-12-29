@@ -264,6 +264,10 @@ type Assignment struct {
 	// previousWaitingSince carries a reviewer wait across a reserved claim,
 	// so a release before launch keeps counting toward the stall bound.
 	previousWaitingSince *time.Time
+	// LateFindings are the handed-off review findings this Builder or Code
+	// Reviewer request receives. See findings.go.
+	LateFindings []Finding
+	project      string
 }
 type Evidence struct {
 	Revision    string            `json:"revision"`
@@ -365,6 +369,10 @@ type Result struct {
 
 	// TestTiming is reported only by a trusted mw-test adapter.
 	TestTiming *TestTiming `json:"test_timing,omitempty"`
+
+	// Findings is the late findings delivery this request received. It is
+	// recorded privately in the findings tables, never in event results.
+	Findings *FindingsDelivery `json:"-"`
 }
 
 var ErrBusy = errors.New("no available assignment")
@@ -425,7 +433,7 @@ func Open(ctx context.Context, url, project string) (*Store, error) {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('mw3-schema'),1)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema)
+		_, err := tx.Exec(ctx, schema+findingsSchema)
 		return err
 	})
 	if err != nil {
@@ -741,6 +749,13 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		a.Epoch++
 		a.TestWaitMS = 0
 		a.Owner, a.Stage = step.actor, step.active
+		// Late review findings travel with the next Builder and Code Reviewer requests.
+		if step.active == "building" || step.active == "review" {
+			a.project = s.project
+			if a.LateFindings, err = s.pendingFindings(ctx, tx, id, step.actor); err != nil {
+				return err
+			}
+		}
 		a.principal = rand.Text()
 		err = tx.QueryRow(ctx, `UPDATE mw3_work SET principal=$2,expires=clock_timestamp()+$3::interval
     WHERE id=$1 RETURNING clock_timestamp()`, id, a.principal, ttl).Scan(&a.Updated)
@@ -1177,6 +1192,15 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		// retry, so it never advertises an alternate account.
 		if w.Parked() {
 			w.LaunchNote = ""
+		}
+		// A launched request records what it did with the late findings it was
+		// offered. Only an acknowledgement of the exact receipt confirms the
+		// findings it names as delivered; a forged or mismatched receipt
+		// records nothing and never changes the verdict.
+		if r.Outcome != "waiting" {
+			if err = s.storeDelivery(ctx, tx, a, actor, r.Findings); err != nil {
+				return err
+			}
 		}
 		// Builder failover memory from the trusted assignment, never from
 		// provider output. An infrastructure retry moves the alias to the end

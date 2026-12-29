@@ -301,7 +301,7 @@ func (s *Store) holdRepair(ctx context.Context, tx pgx.Tx, held Work, title, cri
 
 // RecheckHold clears a hold after its linked repair verified live. The epoch,
 // candidate and hold must match what the caller read. It never approves:
-// the next assignment reruns every held check on the same candidate.
+// displaced work repeats verification before rerunning the held checks.
 func (s *Store) RecheckHold(ctx context.Context, seen Work, note string) error {
 	note, err := holdNote(note)
 	if err != nil {
@@ -329,14 +329,7 @@ func (s *Store) RecheckHold(ctx context.Context, seen Work, note string) error {
 		if stage != "live" {
 			return errors.New("the linked repair has not verified live")
 		}
-		w.Attention, w.RetryAt, w.Retries = "", nil, 0
-		w.HoldSeen, w.HoldAt, w.HoldRepair, w.HoldIssue = "", nil, 0, ""
-		w.HoldFailures, w.HoldRetryAt = 0, nil
-		w.Epoch++
-		if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&w.Updated); err != nil {
-			return err
-		}
-		return s.save(ctx, tx, w, "Lead", "hold-recheck", note, "", nil)
+		return s.recoverAttention(ctx, tx, w, "Lead", "hold-recheck", note)
 	})
 }
 

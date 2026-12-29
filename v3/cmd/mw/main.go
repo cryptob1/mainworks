@@ -257,9 +257,12 @@ func run(args []string) error {
 			return err
 		}
 		if err = s.ResolveAttention(ctx, id, epoch, args[3]); err == nil {
-			fmt.Println("Work", id, "will rerun its held checks on the next assignment")
+			fmt.Println("Work", id, "will rerun its held checks after any required fresh verification and review")
 		}
 		return err
+	case "findings":
+		// Private late review findings for the next Builder and Code Reviewer requests.
+		return findingsCommand(ctx, s, os.Stdout, os.Stdin, args[1:])
 	case "goal", "pause", "resume", "plan", "loop", "drain":
 		return dispatch(ctx, s, p, args)
 	case "lead":

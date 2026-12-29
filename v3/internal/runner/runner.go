@@ -1082,6 +1082,28 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			r.Detail += "\n" + summary
 		}
 	}
+	// Late review findings reach the next Builder and Code Reviewer request as
+	// private, untrusted context with a receipt. Only the request's own
+	// acknowledgement of the exact receipt, read after a run that ended with a
+	// verdict, confirms delivery, and only for the findings it names as
+	// delivered. Setting the environment proves nothing. See docs/operations.md.
+	var lateFindings *ledger.FindingsDelivery
+	lateAck := filepath.Join(home, "late-findings-ack")
+	if a.Stage == "building" || a.Stage == "review" {
+		if text, d := a.FindingsBundle(revision); text != "" {
+			path := filepath.Join(home, "late-findings")
+			if err = os.WriteFile(path, []byte(text), 0600); err != nil {
+				return err
+			}
+			// Never let a leftover acknowledgement confirm this request.
+			if err = os.Remove(lateAck); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			err = nil
+			cmd.Env = append(cmd.Env, "MW_LATE_FINDINGS="+path, "MW_LATE_FINDINGS_RECEIPT="+d.Receipt, "MW_LATE_FINDINGS_ACK="+lateAck)
+			lateFindings = &d
+		}
+	}
 	evidencePath := filepath.Join(home, "evidence.json")
 	needsEvidence := len(a.Proofs) > 0 && (a.Stage == "validation" || a.Stage == "released")
 	var proofEnv []string
@@ -1367,6 +1389,20 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			}
 		}
 		r.Detail += loop.Stop()
+		if lateFindings != nil {
+			// Only an acknowledgement of the exact receipt from a request that
+			// ended with a verdict (exit 0, or 1 for a rejection or defect)
+			// confirms delivery. A failed launch, an unavailable runtime, an
+			// interrupted run or a wrapper that ignored the file stays
+			// unconfirmed, and the finding travels with the next request.
+			ack, delivered, confirmed := readFindingsAck(lateAck, *lateFindings)
+			var ex *exec.ExitError
+			if ctx.Err() != nil || (err != nil && !(errors.As(err, &ex) && ex.ExitCode() == 1)) {
+				ack, delivered, confirmed = nil, nil, false
+			}
+			lateFindings.Ack, lateFindings.Delivered, lateFindings.Confirmed = ack, delivered, confirmed
+			r.Findings = lateFindings
+		}
 		elapsed = time.Since(started)
 		if r.TestTiming != nil && r.TestTiming.ExecutionMS != nil {
 			elapsed = time.Duration(*r.TestTiming.ExecutionMS) * time.Millisecond

@@ -3,6 +3,8 @@ package ledger
 import (
 	"crypto/rand"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,6 +87,181 @@ func TestResolveAttention(t *testing.T) {
 	again, err := s.Claim(ctx, w.ID, time.Minute)
 	if err != nil || again.Stage != "validation" || again.Candidate != "tested" {
 		t.Fatal("validation does not rerun", again.Work, err)
+	}
+}
+
+func holdLane(t *testing.T, s *Store, id int64, base string) Work {
+	t.Helper()
+	ctx := t.Context()
+	candidate := passVerify(t, s, id, base)
+	for _, result := range []Result{{Outcome: "passed"}, {Outcome: "attention", Candidate: candidate, Attention: "Preview unavailable", Interactive: &QARecord{Verdict: "blocked", Reason: "No preview"}}} {
+		a, err := s.ClaimAutomatic(ctx, id, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.Finish(ctx, a, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := s.Preview(ctx, id)
+	if err != nil || !w.Held() || w.Lane == 0 || w.Candidate != candidate {
+		t.Fatal(w, err)
+	}
+	return w
+}
+
+func TestHoldRecoveryKeepsMergeTrain(t *testing.T) {
+	for _, mode := range []string{"manual", "automatic", "publishing"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			s, ids, must := laneStore(t, 3, 3)
+			held := holdLane(t, s, ids[0], "m1")
+			claim := func(id int64) Assignment {
+				t.Helper()
+				a, err := s.ClaimAutomatic(ctx, id, time.Minute)
+				must(err)
+				return a
+			}
+			pass := Result{Outcome: "passed"}
+			actor, action := "Operator", "attention-resolved"
+			const note = "Private preview intervention"
+			recover := func(w Work) error { return s.ResolveAttention(ctx, w.ID, w.Epoch, note) }
+			if mode == "automatic" {
+				actor, action = "Lead", "hold-recheck"
+				seen, err := s.ClaimHold(ctx, held.ID)
+				must(err)
+				must(s.LinkHoldRepair(ctx, seen, ids[1], "Preview repair"))
+				held, err = s.Preview(ctx, held.ID)
+				must(err)
+				recover = func(w Work) error { return s.RecheckHold(ctx, w, note) }
+				if err = recover(held); err == nil {
+					t.Fatal("accepted unverified repair")
+				}
+				passVerify(t, s, ids[1], "m1")
+				for range 5 {
+					must(s.Finish(ctx, claim(ids[1]), pass))
+				}
+				ids = append(ids[:1], ids[2:]...)
+			}
+			peer := claim(ids[1])
+			base, tip := "m1", sha(t, "peer")
+			if mode == "automatic" {
+				repair, err := s.Preview(ctx, held.HoldRepair)
+				must(err)
+				base = repair.Candidate
+			}
+			prepare := func(a *Assignment, base, candidate string) {
+				must(s.PrepareCandidates(ctx, []Assignment{*a}, base, candidate))
+				a.Base, a.Candidate = base, candidate
+			}
+			var child Assignment
+			if mode != "automatic" {
+				prepare(&peer, base, tip)
+				must(s.Finish(ctx, peer, Result{Outcome: "passed", Base: base, Candidate: tip, Detail: "peer proof"}))
+				peer = claim(peer.ID)
+				if peer.TestReport != "peer proof" {
+					t.Fatal("missing peer proof")
+				}
+				if mode == "publishing" {
+					must(s.Finish(ctx, peer, pass))
+					must(s.Finish(ctx, claim(peer.ID), pass))
+					peer = claim(peer.ID)
+				}
+				child = claim(ids[2])
+				if child.QueueBase != tip || child.QueueAfter != peer.ID {
+					t.Fatal("wrong descendant binding", child.Work)
+				}
+				prepare(&child, tip, sha(t, "child"))
+				tip = child.Candidate
+			}
+			before, err := s.State(ctx)
+			must(err)
+			stale := held
+			stale.Epoch--
+			if err = recover(stale); !errors.Is(err, ErrStale) {
+				t.Fatal("stale recovery", err)
+			}
+			must(recover(held))
+			if err = recover(held); !errors.Is(err, ErrStale) {
+				t.Fatal("duplicate recovery", err)
+			}
+			after, err := s.State(ctx)
+			must(err)
+			if !reflect.DeepEqual(before.Work[1:], after.Work[1:]) || len(after.Events) != len(before.Events)+2 || !reflect.DeepEqual(before.Events, after.Events[:len(before.Events)]) {
+				t.Fatal("recovery changed peer leases, proof or history")
+			}
+			events := after.Events[len(before.Events):]
+			if events[0].Actor != actor || events[0].Action != action || events[0].Detail != note || events[1].Action != "requeued" || events[1].WorkID != held.ID {
+				t.Fatal("wrong recovery audit", events)
+			}
+			shared, _, err := s.Dashboard(ctx, false, "")
+			must(err)
+			for _, e := range shared.Events {
+				if strings.Contains(e.Detail+e.Summary, note) {
+					t.Fatal("private resolution exposed")
+				}
+			}
+			w := after.Work[0]
+			if w.Stage != "queued" || w.Head != held.Head || w.Epoch != held.Epoch+1 || w.Candidate != "" || w.Lane != 0 || w.QueueAfter != 0 || w.QueueBase != "" || w.StalePredecessor != "" || !w.Isolated || !w.RetestFirst || w.Attention != "" || w.HoldSeen != "" || w.HoldRepair != 0 || w.Failures != held.Failures || w.Recoveries != held.Recoveries || w.Conflicts != held.Conflicts || w.Retries != 0 {
+				t.Fatal("wrong recovered submission", w)
+			}
+			first, err := s.FirstCandidate(ctx)
+			must(err)
+			if first.ID != peer.ID {
+				t.Fatal("recovered hold overtook peer", first.ID)
+			}
+			last := child
+			if mode == "automatic" {
+				if _, err = s.ClaimAutomatic(ctx, held.ID, time.Minute); !errors.Is(err, ErrBusy) {
+					t.Fatal("entered before peer preparation", err)
+				}
+				prepare(&peer, base, tip)
+				last = peer
+			}
+			fresh := claim(held.ID)
+			if fresh.Stage != "verifying" || fresh.QueueAfter != last.ID || fresh.QueueBase != tip || fresh.Lane <= last.Lane || fresh.Candidate != "" {
+				t.Fatal("wrong fresh binding", fresh.Work)
+			}
+			prepare(&fresh, tip, sha(t, "fresh"))
+			must(s.Finish(ctx, fresh, Result{Outcome: "passed", Base: tip, Candidate: fresh.Candidate, Detail: "fresh proof"}))
+			review := claim(held.ID)
+			if review.Stage != "review" || review.TestReport != "fresh proof" || review.Candidate != fresh.Candidate {
+				t.Fatal("fresh review missing", review.Work)
+			}
+			must(s.Finish(ctx, review, pass))
+			qa := claim(held.ID)
+			if qa.Stage != "validation" || qa.TestMatch != "matched" || qa.Candidate != fresh.Candidate || qa.Base != tip {
+				t.Fatal("fresh validation missing", qa.Work)
+			}
+			must(s.Finish(ctx, qa, pass))
+			if _, err = s.ClaimAutomatic(ctx, held.ID, time.Minute); !errors.Is(err, ErrBusy) {
+				t.Fatal("published ahead of peer", err)
+			}
+			for _, a := range []Assignment{peer, child} {
+				if a.ID == 0 {
+					continue
+				}
+				for a.Stage != "approved" {
+					must(s.Finish(ctx, a, Result{Outcome: "passed", Base: a.Base, Candidate: a.Candidate}))
+					a = claim(a.ID)
+				}
+				must(s.Finish(ctx, a, pass))
+			}
+			must(s.Finish(ctx, claim(held.ID), pass))
+		})
+	}
+}
+
+func TestHoldRecoveryKeepsEarlierPredecessor(t *testing.T) {
+	s, ids, must := laneStore(t, 3, 2)
+	ctx := t.Context()
+	base := passVerify(t, s, ids[0], "m1")
+	held := holdLane(t, s, ids[1], base)
+	must(s.ResolveAttention(ctx, held.ID, held.Epoch, "Preview restored"))
+	a, err := s.ClaimAutomatic(ctx, held.ID, time.Minute)
+	must(err)
+	if a.Stage != "validation" || a.Candidate != held.Candidate || a.Lane != held.Lane || a.QueueAfter != ids[0] || a.QueueBase != base || a.TestMatch != "matched" {
+		t.Fatal("valid predecessor displaced held candidate", a.Work)
 	}
 }
 
