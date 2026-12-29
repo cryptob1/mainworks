@@ -315,7 +315,8 @@ export async function supervise(command: string, args: string[], epoch: number, 
           const reason = errorText(error);
           if (submittedRenewalRefusal(error)) return 'submitted';
           if (definiteRenewalRefusal(error)) { console.error(`Mainworks refused the lease renewal: ${reason}`); return 'refused'; }
-          if ((error as { unanswered?: boolean }).unanswered === true) attempts++;
+          const timedOut = (error as { unanswered?: boolean }).unanswered === true;
+          if (timedOut) attempts++;
           if (unreachableRenewalFailure(error) && unreachableRetryMs > 0) {
             unreachableReason = reason;
             if (unreachableUntil === 0) {
@@ -329,14 +330,20 @@ export async function supervise(command: string, args: string[], epoch: number, 
             if (!stopping) armDeadline();
             console.error(`Mainworks recorded the failed renewal server-side; the lease is kept for ${Math.round(grace / 1000)}s more while renewal is retried.`);
           }
-          const wait = retryWait(attempt, Math.max(deadline - margin(), unreachableUntil) - clock.now(), retryMs, retryMaxMs);
-          if (wait <= 0) {
+          const now = clock.now();
+          const remaining = Math.max(deadline - margin(), unreachableUntil) - now;
+          if (remaining <= 0) {
             console.error(`Mainworks lease renewal is still failing (${reason}); retries stop and the worker stops if the lease expires.`);
             return unreachableReason ? { unreachable: unreachableReason } : 'lapsing';
           }
+          // A late timeout callback has already consumed part of the backoff. Charging that
+          // delay again on every hung request can push the last retry outside the window.
+          const elapsed = timedOut ? Math.max(0, now - (started + bound)) : 0;
+          const wait = Math.min(remaining, Math.max(0, retryWait(attempt, Infinity, retryMs, retryMaxMs) - elapsed));
           console.error(`Mainworks lease renewal failed transiently (${reason}); retrying in ${Math.round(wait)} ms with ${Math.round((effectiveDeadline() - clock.now()) / 1000)}s left.`);
           await sleep(wait);
           if (stopping) return 'stopped';
+          if (clock.now() >= effectiveDeadline()) return unreachableReason ? { unreachable: unreachableReason } : 'lapsing';
           const cause = orphaned();
           if (cause) return { orphaned: cause };
         } finally { clock.clearTimeout(unansweredTimer); }

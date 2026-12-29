@@ -19,7 +19,10 @@ import { workFixture } from './helpers/work-fixture.js';
 
 const exec = promisify(execFile);
 const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
-const renewal = (duration = 2000) => ({ updatedAt: new Date().toISOString(), lease: { epoch: 1, expiresAt: new Date(Date.now() + duration).toISOString() } });
+const renewal = (duration = 2000) => {
+  const now = Date.now();
+  return { updatedAt: new Date(now).toISOString(), lease: { epoch: 1, expiresAt: new Date(now + duration).toISOString() } };
+};
 const hasSystemdUserScope = process.platform === 'linux' && spawnSync('systemctl', ['--user', 'show-environment'], { stdio: 'ignore' }).status === 0;
 
 test('HTTP 408 and 429 remain ambiguous while known coordination refusals are definitive', () => {
@@ -111,6 +114,14 @@ test('implementation subprocesses do not inherit Mainworks server credentials', 
 
 
 test('supervisor stops a worker when renewal hangs beyond the granted lease', async () => {
+  await checkHungRenewals(0);
+});
+
+test('late attempt timeouts do not cost the supervisor its last renewal retry', async () => {
+  await checkHungRenewals(125);
+});
+
+async function checkHungRenewals(timeoutDelay: number) {
   let current = 0, nextId = 0;
   const tasks = new Map<number, { at: number; every: number | null; fn: () => void }>();
   const add = (fn: () => void, ms = 0, every: number | null = null) => {
@@ -119,14 +130,20 @@ test('supervisor stops a worker when renewal hangs beyond the granted lease', as
   const remove = (id: unknown) => { tasks.delete(id as number); };
   const clock = {
     now: () => current,
-    setTimeout: (fn: () => void, ms?: number) => add(fn, ms),
+    // Once the outage window opens, deliver each attempt timeout late. Leave the
+    // original lease expiry, retry sleeps and shutdown timers on schedule.
+    setTimeout: (fn: () => void, ms = 0) => add(fn, ms + (ms === 50 && count > 2 && !causes.length ? timeoutDelay : 0)),
     clearTimeout: remove,
     setInterval: (fn: () => void, ms?: number) => add(fn, ms, Math.max(1, ms ?? 0)),
     clearInterval: remove,
   };
   let count = 0, done = false; const causes: string[] = []; const started = performance.now();
+  const requests: number[] = [];
   const supervising = supervise(process.execPath, ['-e', "process.on('SIGTERM',()=>{}); setInterval(()=>{},20)"], 1,
-    async () => ++count === 1 ? renewal(200) : new Promise(() => {}),
+    async () => {
+      requests.push(current);
+      return ++count === 1 ? renewal(200) : new Promise<never>(() => {});
+    },
     { intervalMs: 25, graceMs: 50, retryMs: 1000, retryMaxMs: 10_000, unreachableRetryMs: renewalUnreachableRetryMs, clock, session: { surrender: async cause => { causes.push(cause); } } });
   void supervising.finally(() => { done = true; });
   while (!done) {
@@ -148,9 +165,10 @@ test('supervisor stops a worker when renewal hangs beyond the granted lease', as
   // closes; the attempt then ends with that cause and the worker stops.
   assert.equal(code, 1);
   assert.equal(count, 34, 'the startup grant, the request hung at 25 ms, three on the short backoffs (1075, 3125 and 7175 ms) and twenty-nine every 10050 ms from 15225 ms to 296625 ms');
+  assert.deepEqual(requests, [0, 25, 1075, 3125, 7175, ...Array.from({ length: 29 }, (_, i) => 15225 + i * 10050)]);
   assert.deepEqual(causes, ['the control plane was unreachable (Lease renewal went unanswered past its attempt bound)']);
   assert.ok(performance.now() - started < 2000);
-});
+}
 
 test('Muse remains inside the common supervisor and is terminated on lease loss without server credentials', async t => {
   patchEnv({ MAINWORKS_PRINCIPALS: 'operator-and-producer-fixture' }, t);
