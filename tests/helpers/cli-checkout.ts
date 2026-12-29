@@ -21,6 +21,10 @@ export const localRecord = { version: 1, installId: 'acme-app', repository: 'acm
 let modules = repositoryRoot;
 while (!existsSync(join(modules, 'node_modules'))) modules = dirname(modules);
 const objects = join(gitIn(repositoryRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'objects');
+/** The node_modules directory a checkout of this repository borrows. */
+export const borrowedNodeModules = join(modules, 'node_modules');
+/** This repository's object store, which a scratch repository borrows through its alternates. */
+export const borrowedObjects = objects;
 
 /** A scratch repository detached at `commit` of this repository, with its node_modules linked in. */
 export async function cliCheckout(commit: string, label: string) {
