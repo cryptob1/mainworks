@@ -160,6 +160,109 @@ func TestSandboxUpgradeAndMissingBundle(t *testing.T) {
 	}
 }
 
+func TestLegacyIsolatedSuiteExtension(t *testing.T) {
+	ctx, db := t.Context(), pgtest.URL(t)
+	p, _ := fixture(t)
+	root := t.TempDir()
+	p.Registry = filepath.Join(root, "accounts")
+	p.ScenarioProducer = filepath.Join(root, "producer")
+	p.BuilderAccounts, p.ReviewAccounts = []string{"b"}, []string{"r"}
+	p.MigrationChecks = map[string]string{"old": "exit 1"}
+	p.MigrationSandbox = &MigrationSandbox{TempMiB: 512}
+	p.TestRunner = `if [ "$PWD" = /work ]; then echo historical; else exec /private/isolated-test full; fi`
+	p.TestFlows, p.ReuseSuites = nil, nil
+	write := func(name string, project Project) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		data, err := json.Marshal(project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	bound := write("bound.json", p)
+	q := p
+	q.TestFlows = map[string]TestFlow{"go": {Suites: []string{"go-unit"}}}
+	q.ReuseSuites = []string{"go-unit"}
+	staged := write("staged.json", q)
+	old, next := p.policyKey(), q.policyKey()
+	s, err := ledger.Open(ctx, db, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.Bind(ctx, p.Repo); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Create(ctx, "unfinished", "retain history", 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MW_LEGACY_TEST_PROGRESS_POLICY", "")
+	for _, pins := range [][2]string{{}, {old, ""}, {"", next}, {old, old}, {next, old}, {next, next}, {old, "inspect"}} {
+		t.Setenv("MW_LEGACY_ISOLATED_POLICY", pins[0])
+		t.Setenv("MW_LEGACY_ISOLATED_NEXT_POLICY", pins[1])
+		if _, _, _, err := SuiteExtension(bound, staged); err == nil || (pins[1] == "inspect" && !strings.Contains(err.Error(), next)) {
+			t.Fatalf("unexpected result for pins %v: %v", pins, err)
+		}
+	}
+	changed := q
+	changed.TestRunner += "\ntrue"
+	t.Setenv("MW_LEGACY_ISOLATED_NEXT_POLICY", changed.policyKey())
+	if _, _, _, err = SuiteExtension(bound, write("changed.json", changed)); err == nil {
+		t.Fatal("separate pins allowed a command change")
+	}
+	t.Setenv("MW_LEGACY_ISOLATED_NEXT_POLICY", next)
+	if _, _, err = Load(staged); err == nil {
+		t.Fatal("ordinary Load accepted a legacy proposal")
+	}
+	t.Setenv("MW_LEGACY_TEST_PROGRESS_POLICY", next)
+	if _, _, _, err = SuiteExtension(bound, staged); err == nil {
+		t.Fatal("accepted premature progress approval")
+	}
+	t.Setenv("MW_LEGACY_TEST_PROGRESS_POLICY", old)
+	repo, from, to, err := SuiteExtension(bound, staged)
+	if err != nil || repo != p.Repo || from != old || to != next {
+		t.Fatal(repo, from, to, err)
+	}
+	if err = s.ExtendSuites(ctx, repo, from, to); err == nil {
+		t.Fatal("extended without pause")
+	}
+	if err = s.Pause(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ExtendSuites(ctx, repo, from, to); err != nil {
+		t.Fatal(err)
+	}
+	if _, unexpected, err := OpenBound(ctx, staged, db); err == nil {
+		unexpected.Close()
+		t.Fatal("proposal pin granted execution under the old runtime pin")
+	}
+	t.Setenv("MW_LEGACY_ISOLATED_NEXT_POLICY", "")
+	t.Setenv("MW_LEGACY_ISOLATED_POLICY", next)
+	t.Setenv("MW_LEGACY_TEST_PROGRESS_POLICY", "")
+	loaded, reopened, err := OpenBound(ctx, staged, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	state, err := reopened.State(ctx)
+	if err != nil || !state.Paused || len(state.Work) != 1 || state.Work[0].ID != w.ID || state.Work[0].Epoch != w.Epoch ||
+		loaded.legacyIsolatedPolicy != next || loaded.legacyTestProgress || loaded.checkSandboxRunner() != nil {
+		t.Fatal("lost pause, work or independent approval", err)
+	}
+	if boundPolicy, err := reopened.BoundPolicy(ctx, p.Repo); err != nil || boundPolicy != next {
+		t.Fatalf("unexpected bound policy after legacy swap: %q %v", boundPolicy, err)
+	}
+	if n, err := reopened.PolicyHistory(ctx, old, next); err != nil || n != 1 {
+		t.Fatalf("unexpected policy history after legacy swap: %d %v", n, err)
+	}
+	t.Log("PostgreSQL verified legacy isolated suite extension: pin refusals, inspect digest, progress-pin refusal, paused swap, policy history and reopen with new runtime pin.")
+}
+
 func TestLegacyIsolatedUpgrade(t *testing.T) {
 	ctx := t.Context()
 	db := pgtest.URL(t)

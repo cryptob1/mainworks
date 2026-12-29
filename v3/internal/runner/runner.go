@@ -147,11 +147,16 @@ func Load(path string) (Project, string, error) {
 }
 
 func loadProject(path, approved string) (Project, string, error) {
-	var p Project
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return p, "", err
+		return Project{}, "", err
 	}
+	return decodeProject(b, approved)
+}
+
+func decodeProject(b []byte, approved string) (Project, string, error) {
+	var p Project
+	var err error
 	// Existing pilot configurations and ledger keys use the original name.
 	var config struct {
 		*Project
@@ -355,8 +360,11 @@ func loadProject(path, approved string) (Project, string, error) {
 	}
 	key := p.policyKey()
 	if approved != "" {
-		if approved != key || !p.directoryRunner() || len(p.MigrationChecks) == 0 {
+		if !p.directoryRunner() || len(p.MigrationChecks) == 0 {
 			return Project{}, "", errors.New("MW_LEGACY_ISOLATED_POLICY requires the exact reviewed dual-path migration policy")
+		}
+		if approved != key {
+			return Project{}, "", fmt.Errorf("MW_LEGACY_ISOLATED_POLICY requires the exact reviewed dual-path migration policy (file digest for independent review: %s)", key)
 		}
 	} else if err = p.checkSandboxRunner(); err != nil {
 		return p, "", err

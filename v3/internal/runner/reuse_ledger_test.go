@@ -26,6 +26,7 @@ func TestSuiteProofLedgerReuse(t *testing.T) {
 	p.ReuseSuites = []string{"journey"}
 	p.TestRunner, p.Validate = runSuitesStrict, validateSuites
 	t.Setenv("MW_RUNNER_IDENTITY", "fixture-runner-1")
+	attestLocalSuites(t, p, "fixture-runner-1")
 	ctx := t.Context()
 	s, err := ledger.Open(ctx, url, key)
 	if err != nil {

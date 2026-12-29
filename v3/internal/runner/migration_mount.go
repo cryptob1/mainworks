@@ -26,7 +26,8 @@ func (p Project) directoryRunner() bool {
 // OpenBound is the service and dispatch startup path. An operator can
 // attest that the entire original fresh command is a trusted offline
 // isolation adapter by pinning its full, already-bound project policy.
-// Plain Load remains strict, including for proposed policy extensions.
+// Plain Load remains strict. Only SuiteExtension compares two separately
+// approved policies, without granting either project a runtime capability.
 func OpenBound(ctx context.Context, path, db string) (Project, *ledger.Store, error) {
 	approved := os.Getenv("MW_LEGACY_ISOLATED_POLICY")
 	progress := os.Getenv("MW_LEGACY_TEST_PROGRESS_POLICY")

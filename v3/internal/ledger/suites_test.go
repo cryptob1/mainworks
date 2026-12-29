@@ -70,3 +70,73 @@ func TestSuiteProof(t *testing.T) {
 		t.Fatalf("proof survived a later failed Test Runner run: %d %+v", a.SuiteProofEvent, a.SuiteProof)
 	}
 }
+
+func TestSuiteExtensionFencesEarlierProof(t *testing.T) {
+	ctx, url := t.Context(), pgtest.URL(t)
+	old, next, repo := rand.Text(), rand.Text(), t.TempDir()
+	s, err := Open(ctx, url, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.Bind(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Create(ctx, "same tree", "fresh receipts", 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(stage string) Assignment {
+		t.Helper()
+		a, err := s.Claim(ctx, w.ID, time.Minute)
+		if err != nil || a.Stage != stage {
+			t.Fatal(stage, a.Stage, err)
+		}
+		return a
+	}
+	finish := func(a Assignment, r Result) {
+		t.Helper()
+		if err := s.Finish(ctx, a, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proof := Result{Outcome: "passed", Candidate: "same", Base: "base",
+		Suites: &SuiteRecord{Stage: "Test Runner", Candidate: "same", Base: "base", Executed: []SuiteRun{{ID: "go", Cases: 1, Runner: "pin", Digest: "digest"}}},
+		Flows:  map[string]map[string]SuiteProof{"go": {"go": {Status: "passed", Cases: 1}}}}
+	build := Result{Outcome: "passed", Head: "head", Base: "base"}
+	finish(claim("building"), build)
+	finish(claim("verifying"), proof)
+	finish(claim("review"), Result{Outcome: "passed"})
+	a := claim("validation")
+	if a.SuiteProof == nil || a.TestMatch != "matched" {
+		t.Fatal("fixture did not establish prior proof")
+	}
+	oldEvent := a.SuiteProofEvent
+	finish(a, Result{Outcome: "failed"})
+	if err = s.Pause(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ExtendSuites(ctx, repo, old, next); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Pause(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a recovered validation for the identical objects without a
+	// new Test Runner event. Neither QA nor reuse may adopt the old result.
+	if _, err = s.db.Exec(ctx, `UPDATE mw3_work SET body=body || '{"stage":"validation","candidate":"same","base":"base"}'::jsonb WHERE id=$1`, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	a = claim("validation")
+	if a.SuiteProof != nil || a.SuiteProofEvent != 0 || len(a.TestFlows) != 0 || a.TestMatch != "missing" {
+		t.Fatal("adopted pre-extension proof", a)
+	}
+	finish(a, Result{Outcome: "failed"})
+	finish(claim("building"), build)
+	finish(claim("verifying"), proof)
+	finish(claim("review"), Result{Outcome: "passed"})
+	a = claim("validation")
+	if a.SuiteProof == nil || a.SuiteProofEvent <= oldEvent || a.TestMatch != "matched" || a.TestFlows["go"]["go"].Cases != 1 {
+		t.Fatal("fresh evidence unavailable", a)
+	}
+}

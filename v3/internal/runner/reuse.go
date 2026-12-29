@@ -56,6 +56,28 @@ func runnerIdentity() string {
 	return fmt.Sprintf("%x", sum[:16])
 }
 
+// A Coordinator pin alone says nothing about where either command runs.
+// Require an operator attestation of fixed local execution for this exact
+// repository, command pair and environment. Never infer placement from a
+// command name. A provisioned nested route can change placement at runtime.
+func (p Project) suiteIdentity() string {
+	if p.TestRunnerNested != "" || p.Repo == "" || p.TestRunner == "" || p.Validate == "" || !runnerPinned() {
+		return ""
+	}
+	var attested []string
+	if json.Unmarshal([]byte(os.Getenv("MW_SUITE_LOCAL_ATTESTATION")), &attested) != nil ||
+		!slices.Equal(attested, []string{p.Repo, p.TestRunner, p.Validate, os.Getenv("MW_RUNNER_IDENTITY")}) {
+		return ""
+	}
+	// Separate these receipts from legacy Coordinator-only identities.
+	data, err := json.Marshal(attested)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(append([]byte("mw-local-suite-v1\x00"), data...))
+	return fmt.Sprintf("%x", sum[:16])
+}
+
 // suiteDigest binds a suite to its command and the exact candidate tree.
 func suiteDigest(id, command, tree string) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{"mw-suite-v1", id, command, tree}, "\x00")))
@@ -88,7 +110,7 @@ type reusePlan struct {
 // planReuse decides suite by suite. It records every reuse with the Test
 // Runner event it came from and names the reason for every fresh run.
 func (p Project) planReuse(ctx context.Context, a ledger.Assignment, r *ledger.Result, home string) *reusePlan {
-	plan := &reusePlan{candidate: a.Candidate, results: filepath.Join(home, "validation-suites.json"), command: p.Validate, runner: runnerIdentity(), reused: []string{}}
+	plan := &reusePlan{candidate: a.Candidate, results: filepath.Join(home, "validation-suites.json"), command: p.Validate, runner: p.suiteIdentity(), reused: []string{}}
 	rec := &ledger.SuiteRecord{Stage: "Validator", Candidate: a.Candidate, Base: a.Base}
 	r.Suites = rec
 	tree, treeErr := p.revTree(ctx, a.Candidate)
@@ -108,7 +130,7 @@ func (p Project) planReuse(ctx context.Context, a ledger.Assignment, r *ledger.R
 			reason = "no trusted Test Runner result"
 		case proof.Stage != "Test Runner":
 			reason = "the record does not come from a Test Runner run"
-		case proof.Candidate != a.Candidate || proof.Base != a.Base:
+		case a.Candidate == "" || a.Base == "" || proof.Candidate != a.Candidate || proof.Base != a.Base:
 			reason = "the Test Runner result describes another candidate or base"
 		case treeErr != nil:
 			reason = "the candidate tree could not be read"

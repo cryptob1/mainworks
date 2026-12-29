@@ -15,6 +15,23 @@ func extendPolicy(command string, args []string) error {
 	if len(args) != 1 || os.Getenv("MW_DATABASE_URL") == "" {
 		return fmt.Errorf("mw %s NEW_PROJECT.json requires MW_PROJECT and MW_DATABASE_URL", command)
 	}
+	if command == "extend-suites" {
+		repo, old, next, err := runner.SuiteExtension(os.Getenv("MW_PROJECT"), args[0])
+		if err != nil {
+			return err
+		}
+		ctx := context.Background()
+		s, err := ledger.Open(ctx, os.Getenv("MW_DATABASE_URL"), old)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		if err = s.ExtendSuites(ctx, repo, old, next); err != nil {
+			return err
+		}
+		fmt.Println("Suite policy extended. The project stays paused. Switch every process to the new project file before resuming.")
+		return nil
+	}
 	current, key, err := runner.Load(os.Getenv("MW_PROJECT"))
 	if err != nil {
 		return err

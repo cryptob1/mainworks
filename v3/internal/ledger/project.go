@@ -147,6 +147,38 @@ func (s *Store) ExtendPolicy(ctx context.Context, path, old, next, note string) 
 	return s.extendPolicy(ctx, path, old, next, note, false, nil)
 }
 
+// ExtendSuites installs the first suite policy after runner.SuiteExtension.
+// Claims and Finish take this same dispatch lock. An idle submission can
+// verify afresh, but a candidate or outstanding release cannot cross the swap.
+func (s *Store) ExtendSuites(ctx context.Context, path, old, next string) error {
+	guard := func(ctx context.Context, tx pgx.Tx, project string) error {
+		var pending bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mw3_work
+ WHERE project=$1 AND coalesce(body->>'stage','') NOT IN ('archived','live') AND (
+   coalesce(body->>'stage','') NOT IN ('ready','building','rework','queued','held')
+   OR coalesce(body->>'candidate','')<>''
+   OR coalesce(body->>'failed_release','')<>''
+   OR coalesce(body->>'included_revision','')<>''
+   OR coalesce(body->>'checked_revision','')<>''
+   OR coalesce(body->>'publish_order','0')<>'0'
+   OR coalesce(body->>'repairs','0')<>'0'
+   OR coalesce(body->>'recheck','false')<>'false'))`, project).Scan(&pending)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return errors.New("finish pending candidates, publication and release repairs before extending suites (mw state)")
+		}
+		// Keep history intact. Fence even a prior receipt for identical Git
+		// objects and suite IDs, independently of wall clocks and policy keys.
+		_, err = tx.Exec(ctx, `INSERT INTO mw3_suite_fence(project,event_id)
+ SELECT $1,coalesce(max(id),0) FROM mw3_events
+ ON CONFLICT(project) DO UPDATE SET event_id=greatest(mw3_suite_fence.event_id,excluded.event_id)`, project)
+		return err
+	}
+	return s.extendPolicy(ctx, path, old, next, "extend-suites", false, guard)
+}
+
 // ExtendLanes moves a project to a policy that only changes TestLanes.
 // Lowering the count is refused inside the same transaction while any
 // speculative test work still waits for or runs on the current capacity,

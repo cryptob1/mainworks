@@ -230,7 +230,7 @@ func (p Project) planFlows(ctx context.Context, base, candidate, home string) (*
 	if err != nil {
 		return nil, fmt.Errorf("Test Runner configuration fault: cannot read the tree of candidate %s: %w", candidate, err)
 	}
-	plan.base, plan.command, plan.tree, plan.runner = base, p.TestRunner, tree, runnerIdentity()
+	plan.base, plan.command, plan.tree, plan.runner = base, p.TestRunner, tree, p.suiteIdentity()
 	return plan, nil
 }
 

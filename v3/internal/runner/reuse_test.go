@@ -99,6 +99,15 @@ func suiteIDs(r ledger.Result, reused bool) []string {
 	return ids
 }
 
+func attestLocalSuites(t *testing.T, p Project, identity string) {
+	t.Helper()
+	data, err := json.Marshal([]string{p.Repo, p.TestRunner, p.Validate, identity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MW_SUITE_LOCAL_ATTESTATION", string(data))
+}
+
 func TestSuiteReuse(t *testing.T) {
 	p, _ := fixture(t)
 	p.RehearsalChecks, p.MigrationChecks, p.MigrationSandbox = nil, nil, nil
@@ -107,6 +116,7 @@ func TestSuiteReuse(t *testing.T) {
 	p.ReuseSuites = []string{"journey"}
 	p.TestRunner, p.Validate = runSuitesStrict, validateSuites
 	t.Setenv("MW_RUNNER_IDENTITY", "fixture-runner-1")
+	attestLocalSuites(t, p, "fixture-runner-1")
 	ctx := t.Context()
 	base, err := gitops.Base(ctx, p.Repo)
 	if err != nil {
@@ -190,6 +200,11 @@ func TestSuiteReuse(t *testing.T) {
 	if r, _ := validate(head, tested, tested.Suites, 0); !slices.Equal(suiteIDs(r, true), none) {
 		t.Fatalf("proof without its Test Runner event was accepted: %s", r.Detail)
 	}
+	t.Setenv("MW_SUITE_LOCAL_ATTESTATION", "")
+	if r, _ := validate(head, tested, tested.Suites, 41); len(suiteIDs(r, true)) != 0 || !slices.Equal(suiteIDs(r, false), journeyAndUnit) {
+		t.Fatalf("Coordinator pin alone authorized reuse: %s", r.Detail)
+	}
+	attestLocalSuites(t, p, "fixture-runner-1")
 	t.Setenv("MW_RUNNER_IDENTITY", "fixture-runner-2")
 	if r, _ := validate(head, tested, tested.Suites, 41); !slices.Equal(suiteIDs(r, true), none) || !strings.Contains(r.Detail, "identity differs") {
 		t.Fatalf("proof from another runner was accepted: %s", r.Detail)
@@ -232,6 +247,77 @@ func TestSuiteReuse(t *testing.T) {
 	failed, err := verify(broken)
 	if err == nil || failed.Outcome != "failed" || failed.Suites != nil {
 		t.Fatalf("regression: %v %s %+v\n%s", err, failed.Outcome, failed.Suites, failed.Detail)
+	}
+}
+
+func TestSuitePlacementCannotUseCoordinatorPin(t *testing.T) {
+	t.Setenv("MW_RUNNER_IDENTITY", "coordinator-only")
+	p, _ := fixture(t)
+	p.TestRunner, p.Validate, p.TestRunnerNested = "test", "validate", ""
+	p.TestFlows = map[string]TestFlow{"go": {Suites: []string{"unit"}}}
+	p.ReuseSuites = []string{"unit"}
+	base, err := gitops.Base(t.Context(), p.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"", "true", "null", "[]", `["incomplete"]`} {
+		t.Setenv("MW_SUITE_LOCAL_ATTESTATION", value)
+		if p.suiteIdentity() != "" {
+			t.Fatalf("accepted missing or malformed attestation %q", value)
+		}
+	}
+	attestLocalSuites(t, p, "coordinator-only")
+	local := p.suiteIdentity()
+	if local == "" || local == runnerIdentity() {
+		t.Fatal("local attestation must produce a distinct receipt identity")
+	}
+	check := func(q Project) {
+		t.Helper()
+		flow, err := q.planFlows(t.Context(), base, base, t.TempDir())
+		if err != nil || flow == nil || flow.runner != "" {
+			t.Fatalf("unattested Test Runner placement: %+v, %v", flow, err)
+		}
+		for _, id := range []string{local, runnerIdentity(), ""} {
+			proof := &ledger.SuiteRecord{Stage: "Test Runner", Candidate: base, Base: base,
+				Executed: []ledger.SuiteRun{{ID: "unit", Cases: 1, Digest: suiteDigest("unit", q.TestRunner, flow.tree), Runner: id}}}
+			a := ledger.Assignment{Work: ledger.Work{Candidate: base, Base: base}, SuiteProof: proof, SuiteProofEvent: 1}
+			plan := q.planReuse(t.Context(), a, &ledger.Result{}, t.TempDir())
+			if plan.runner != "" || len(plan.reused) != 0 {
+				t.Fatalf("unattested Validator placement: %+v", plan)
+			}
+		}
+	}
+	for _, adapter := range []string{"/opt/bin/mw-test -hosts worker,local -- test", "ssh worker test", "/opt/mw-gate-nested gate", "/opt/mw-gate-isolated gate", "custom-adapter"} {
+		q := p
+		q.TestRunner = adapter
+		check(q)
+		q = p
+		q.Validate = adapter
+		check(q)
+	}
+	p.TestRunnerNested = "/opt/another-worker"
+	check(p)
+}
+
+func TestFirstSuiteExtensionWithoutReuse(t *testing.T) {
+	p, _ := fixture(t)
+	p.TestFlows, p.ReuseSuites = nil, nil
+	write := func(name string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), name)
+		data, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	old := write("old.json")
+	p.TestFlows = map[string]TestFlow{"go": {Suites: []string{"go-unit"}}}
+	if _, _, _, err := SuiteExtension(old, write("new.json")); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -280,6 +366,7 @@ func TestReuseRunnerIdentity(t *testing.T) {
 	p.TestFlows = map[string]TestFlow{"release": {Suites: []string{"unit", "journey"}}}
 	p.ReuseSuites = []string{"journey"}
 	p.TestRunner, p.Validate = runSuitesStrict, validateSuites
+	attestLocalSuites(t, p, "fixture-runner-1")
 	ctx := t.Context()
 	runtime := filepath.Join(t.TempDir(), "mw-runtime")
 	if err := os.WriteFile(runtime, []byte("echo ok\n"), 0600); err != nil {
@@ -350,6 +437,7 @@ func TestBrowserSuiteReuse(t *testing.T) {
 	p.ReuseSuites = []string{"journey"}
 	p.TestRunner, p.Validate = runSuitesStrict, validateSuites
 	t.Setenv("MW_RUNNER_IDENTITY", "fixture-runner-1")
+	attestLocalSuites(t, p, "fixture-runner-1")
 	ctx := t.Context()
 	base, err := gitops.Base(ctx, p.Repo)
 	if err != nil {
@@ -477,6 +565,7 @@ func TestReuseNestedRoutingIdentity(t *testing.T) {
 	p.Validate = validateSuites
 	p.TestRunnerNested = runSuitesStrict
 	t.Setenv("MW_RUNNER_IDENTITY", "local-coordinator")
+	attestLocalSuites(t, p, "local-coordinator")
 	ctx := t.Context()
 	base, err := gitops.Base(ctx, p.Repo)
 	if err != nil {

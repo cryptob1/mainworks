@@ -170,7 +170,8 @@ When a validation is claimed, the ledger loads the latest Test Runner result of 
 - the record names its Test Runner event and describes the same candidate and base,
 - it lists the suite exactly once with at least one case,
 - the suite digest recomputed from the configured `TestRunner` command and the candidate tree matches,
-- `MW_RUNNER_IDENTITY` is set and non-blank on this host, and the runner identity recorded by the Test Runner matches it.
+- both stages have the same nonblank `MW_RUNNER_IDENTITY` and matching `MW_SUITE_LOCAL_ATTESTATION` for fixed local execution,
+- `TestRunnerNested` is empty and the recorded suite identity matches this attested repository, command pair and environment.
 
 Anything else runs the suite afresh: no Test Runner result, a failed run, a changed revision or base, another runner or environment, an unpinned or blank identity on either side, a missing, repeated or empty entry, or a changed digest. The hostname is never used as identity. A gate the trusted base policy routes to the nested-worker host (exit 79) executes its suites in another runner and environment; its record carries no runner identity, so it is never reused. The private log names the reason as `Suite <id> runs afresh in validation · candidate <revision> · <reason>`. A reuse appears as `Suite <id> reused from Test Runner event <event>` and in the `reused` list of the Validator result, apart from the suites the Validator executed.
 
@@ -190,12 +191,14 @@ Reuse covers only the listed deterministic suites. The Code Reviewer still revie
 ### Install guidance for every project
 
 1. Make the Test Runner adapter write `MW_SUITE_RESULTS` for every `TestFlows` suite as described above. Add `seconds` per suite to measure it.
-2. Set `MW_RUNNER_IDENTITY` in the Coordinator environment of each host to a stable label for the runner image and toolchain, for example the pinned image digest. Hosts that share a label can reuse each other's results. Change the label whenever that environment changes. Without it no suite is ever reused, even on the same host.
-3. Teach the Validator to skip the IDs in `MW_REUSED_SUITES` and to write `MW_SUITE_RESULTS` for what it ran. With the standard V3 trusted wrappers (`mw-test`, `scripts/mw-gate-isolated`, `scripts/mw-gate-nested`) nothing else is needed; they forward the variable as data. A custom wrapper must forward `MW_REUSED_SUITES` itself, exactly like `MW_BASE` and `MW_REVISION`, or its Validator keeps running every suite.
-4. When no work is unfinished, add `ReuseSuites` to the project file and restart the Coordinator.
+2. Leave `MW_SUITE_LOCAL_ATTESTATION` unset by default. Only after independently verifying that both commands always execute the suites locally in the same fixed environment, pin `MW_RUNNER_IDENTITY` to that environment's immutable image, adapters, dependencies and toolchain. In the protected service environment set `MW_SUITE_LOCAL_ATTESTATION` to a JSON array of four strings in order, `["<Repo>","<TestRunner>","<Validate>","<MW_RUNNER_IDENTITY>"]`. Use the exact loaded values. Reassess both commands and rotate the pin whenever the environment changes.
+3. Teach the Validator to skip only the IDs in `MW_REUSED_SUITES` and write `MW_SUITE_RESULTS` for what it ran. Forwarding the list supplies no execution identity. Leave the attestation unset for remote, isolated, nested, dynamically placed or opaque adapters. A configured `TestRunnerNested` disables reuse even for an ordinary run.
+4. For a first declaration on an existing binding follow [the paused rollout](testing.md#first-trusted-suite-rollout-on-a-bound-project). Otherwise change policy through ordinary binding only when every item is Live.
 5. Compare the `Validator command` times in the private log before and after.
 
-Rollback: remove `ReuseSuites` once current work finishes. The Validator then runs every suite again.
+To disable reuse, pause, drain and restart all dispatchers with the local attestation unset. Keep the bound project file intact. Confirm that validation executes every suite again before relying on the change.
+
+The operator attestation is a trust decision. Mainworks cannot inspect arbitrary shell commands to establish where they execute. A Coordinator pin alone and receipts recorded before this attestation mechanism never qualify.
 
 ### Running independent suites concurrently
 

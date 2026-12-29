@@ -388,6 +388,7 @@ const testTotalsPattern = `((?:^|\n)(?:# |ℹ )(?:tests|pass|fail) [0-9]+(?=\r?\
 const schema = `
 CREATE TABLE IF NOT EXISTS mw3_projects(repo text PRIMARY KEY, project text UNIQUE NOT NULL, policy text NOT NULL);
 CREATE TABLE IF NOT EXISTS mw3_policy_history(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, project text NOT NULL, repo text NOT NULL, old_policy text NOT NULL, new_policy text NOT NULL, note text NOT NULL, actor text DEFAULT session_user, at timestamptz DEFAULT clock_timestamp());
+CREATE TABLE IF NOT EXISTS mw3_suite_fence(project text PRIMARY KEY, event_id bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS mw3_changes(project text PRIMARY KEY, stamp text NOT NULL);
 CREATE TABLE IF NOT EXISTS mw3_control(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,project text NOT NULL,paused boolean NOT NULL,at timestamptz DEFAULT clock_timestamp(),actor text DEFAULT 'Lead');
 CREATE TABLE IF NOT EXISTS mw3_goals(project text, goal text, plan jsonb NOT NULL, ids bigint[] DEFAULT '{}', PRIMARY KEY(project,goal));
@@ -691,11 +692,15 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			// is stale. Output text never travels.
 			var latest string
 			var flows []byte
+			var floor int64
+			if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT event_id FROM mw3_suite_fence WHERE project=$1),0)`, s.project).Scan(&floor); err != nil {
+				return fmt.Errorf("load suite policy boundary: %w", err)
+			}
 			err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT result->>'Candidate' FROM mw3_events
-               WHERE work_id=$1 AND actor='Test Runner' AND action='passed' ORDER BY epoch DESC, id DESC LIMIT 1), ''),
+               WHERE work_id=$1 AND id>$3 AND actor='Test Runner' AND action='passed' ORDER BY epoch DESC, id DESC LIMIT 1), ''),
            COALESCE((SELECT result->'flows' FROM mw3_events
-               WHERE work_id=$1 AND actor='Test Runner' AND action='passed' AND result->>'Candidate'=$2
-               ORDER BY epoch DESC, id DESC LIMIT 1), '{}'::jsonb)`, id, a.Candidate).Scan(&latest, &flows)
+               WHERE work_id=$1 AND id>$3 AND actor='Test Runner' AND action='passed' AND result->>'Candidate'=$2
+               ORDER BY epoch DESC, id DESC LIMIT 1), '{}'::jsonb)`, id, a.Candidate, floor).Scan(&latest, &flows)
 			if err != nil {
 				return fmt.Errorf("load candidate test evidence: %w", err)
 			}
@@ -719,8 +724,8 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			var proofEvent int64
 			var proofJSON []byte
 			err = tx.QueryRow(ctx, `SELECT id, action, result->'suites' FROM mw3_events
- WHERE work_id=$1 AND actor='Test Runner' AND result->>'Candidate'=$2 AND result->>'Base'=$3
- ORDER BY epoch DESC, id DESC LIMIT 1`, id, a.Candidate, a.Base).Scan(&proofEvent, &proofAction, &proofJSON)
+ WHERE work_id=$1 AND id>$4 AND actor='Test Runner' AND result->>'Candidate'=$2 AND result->>'Base'=$3
+ ORDER BY epoch DESC, id DESC LIMIT 1`, id, a.Candidate, a.Base, floor).Scan(&proofEvent, &proofAction, &proofJSON)
 			if errors.Is(err, pgx.ErrNoRows) {
 				err, proofAction = nil, ""
 			}
@@ -729,10 +734,9 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			}
 			if proofAction == "passed" && len(proofJSON) > 0 && string(proofJSON) != "null" {
 				var proof SuiteRecord
-				if err = json.Unmarshal(proofJSON, &proof); err != nil {
-					return fmt.Errorf("load suite proof: %w", err)
+				if json.Unmarshal(proofJSON, &proof) == nil {
+					a.SuiteProof, a.SuiteProofEvent = &proof, proofEvent
 				}
-				a.SuiteProof, a.SuiteProofEvent = &proof, proofEvent
 			}
 		}
 		parked := a.Parked()
