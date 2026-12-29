@@ -8,7 +8,7 @@
 // Cleanup regression: with CHROMIUM missing, launch fails and the test must still exit 1 promptly,
 // never hanging on its open server listener. That is re-run in a child with CHROMIUM=/missing.
 // Install regression: the driver loads its layout probe from its own directory, so a fresh copy of
-// both files must work, and the docs' copy step must name both files.
+// all five files must work, and the docs' copy step must name every helper.
 const assert = require('node:assert/strict')
 const http = require('node:http')
 const fs = require('node:fs')
@@ -96,11 +96,11 @@ async function main() {
   }
 }
 
-// Resolve both helpers relative to a fresh installation of the driver.
+// Resolve every helper relative to a fresh installation of the driver.
 function checkInstall() {
   const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'mw-qa-install-'))
   try {
-    for (const name of ['qa-interactive.cjs', 'qa-layout.cjs', 'qa-interactive-wrapper.cjs', 'chromium-sandbox.cjs'])
+    for (const name of ['qa-interactive.cjs', 'qa-layout.cjs', 'qa-interactive-wrapper.cjs', 'chromium-sandbox.cjs', 'qa-table-wraps.cjs'])
       fs.copyFileSync(path.join(__dirname, '../scripts', name), path.join(fresh, name))
     const installed = require('node:module').createRequire(path.join(fresh, 'qa-interactive.cjs'))
     // Resolve exactly as the copied driver's require('./qa-layout.cjs') would.
@@ -111,12 +111,15 @@ function checkInstall() {
     const policyPath = installed.resolve('./chromium-sandbox.cjs')
     assert.equal(path.dirname(policyPath), fresh, 'copied policy sits beside the copied driver')
     assert.equal(typeof installed('./chromium-sandbox.cjs').chromiumSandbox, 'function')
-    // Both installation and upgrade instructions must include the policy helper.
+    const wrapsPath = installed.resolve('./qa-table-wraps.cjs')
+    assert.equal(path.dirname(wrapsPath), fresh, 'copied wrap probe sits beside the copied driver')
+    assert.equal(typeof installed('./qa-table-wraps.cjs').probe, 'function', 'copied wrap probe exports probe')
+    // Both installation and upgrade instructions must include every helper.
     const docs = fs.readFileSync(path.join(__dirname, '../docs/qa.md'), 'utf8')
     assert.match(docs, /Copy `qa-interactive\.cjs`, `qa-layout\.cjs` and `qa-interactive-wrapper\.cjs`/, 'install step names all three scripts')
     assert.match(docs, /Install the new `qa-interactive\.cjs`, `qa-layout\.cjs` and `qa-interactive-wrapper\.cjs`/, 'upgrade step names all three scripts')
-    assert.match(docs, /\*\*Install the scripts\.\*\*[^\n]*`chromium-sandbox\.cjs`/, 'install includes the policy helper')
-    assert.match(docs, /\*\*Upgrade\.\*\* Install the new `qa-interactive\.cjs`[^\n]*`chromium-sandbox\.cjs`/, 'upgrade includes the policy helper')
+    assert.match(docs, /\*\*Install the scripts\.\*\*[^\n]*`chromium-sandbox\.cjs`[^\n]*`qa-table-wraps\.cjs`/, 'install includes both helpers')
+    assert.match(docs, /\*\*Upgrade\.\*\* Install the new `qa-interactive\.cjs`[^\n]*`qa-table-wraps\.cjs`/, 'upgrade includes both helpers')
   } finally { fs.rmSync(fresh, { recursive: true, force: true }) }
 }
 

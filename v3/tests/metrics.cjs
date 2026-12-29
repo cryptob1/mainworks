@@ -172,6 +172,7 @@ const readGoals=()=>Object.fromEntries([...document.querySelectorAll('#improveme
   // The wrapper uses up to three workers. Loading holds have their own servers and scratch directory.
   await require('./qa-interactive.cjs')
   await require('./qa-layout.cjs')
+  await require('./qa-table-wraps.cjs')
   require('./qa-holds-wrapper.cjs')
   if (require('./qa-jobs.cjs')(4) === 4) {
     await Promise.all([require('./qa-interactive-wrapper.cjs'), require('./qa-holds.cjs')])

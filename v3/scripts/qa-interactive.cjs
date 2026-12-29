@@ -2,8 +2,11 @@
 // Run from an operator-owned wrapper: qa-interactive.cjs [--expect FILE | --expect-session FILE] <candidate preview URL> <absolute model executable>
 // --expect only checks the scenario's rendered state and never calls the model. See v3/docs/qa.md#preflight-the-rendered-state.
 // Isolated synthetic previews only. See v3/docs/qa.md for the model protocol and network isolation.
+// Each step adds bounded wrap diagnostics (v3/scripts/qa-table-wraps.cjs): counts of ordinary
+// words broken across lines in visible table headings and cells. Counts only, no page content;
+// they inform the model's judgement and never fail the run on their own.
 const { chromium } = require('playwright')
-// Install both helpers beside the driver from the same release.
+// Install all three helpers beside the driver from the same release.
 const { chromiumSandbox } = require('./chromium-sandbox.cjs')
 const { observeLayout } = require('./qa-layout.cjs')
 const { spawn } = require('node:child_process')
@@ -12,6 +15,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { MW_QA_DIR, MW_REVISION, MW_OBSERVED_REVISION, MW_TITLE = '', MW_CRITERIA = '', MW_QA_VIDEO, MW_QA_STEP_MS, MW_QA_MAX_STEPS, MW_QA_RUN_MS, MW_QA_HOLDS,
   MW_ID = '', MW_TEST_EVIDENCE = '', MW_REQUIRED_ASSERTS = '[]' } = process.env
+const { probe } = require('./qa-table-wraps.cjs')
 
 const MAX_SHOT_BYTES = 8 << 20, MAX_REPLY = 16384, MAX_REASON = 1000, MAX_ACTIONS = 40, MAX_TEXT = 200, MAX_MESSAGES = 5
 // The project's InteractiveSteps and InteractiveMinutes arrive as MW_QA_MAX_STEPS and MW_QA_RUN_MS.
@@ -779,7 +783,7 @@ async function run(argv) {
         secondsLeft: Math.max(0, Math.round((deadline - Date.now()) / 1000)), viewport,
         path: new URL(page.url()).pathname, choices,
         actions: actions.map(({ x, y, el, index, ...shown }, id) => ({ id, ...shown })),
-        messages, history: history.slice(-5), layout, notes: NOTES, screenshot: screenshot.toString('base64'),
+        messages, history: history.slice(-5), layout, notes: NOTES, tables: await page.evaluate(probe), screenshot: screenshot.toString('base64'),
         // Automated proof the model cannot see on screen, kept apart from the visible criteria.
         tests, asserts, fixtureOnly: asserts.length > 0 }
       const reply = parse(await ask(model, brief, deadline), choices, actions)

@@ -333,6 +333,11 @@ const last = brief.history[brief.history.length - 1] || {}
 if (brief.step === 1) {
   if (brief.history.length || brief.viewport !== 'desktop') fail('history not fresh')
   if (find('Help') < 0) fail('no Help link')
+  // Wrap diagnostics: viewport, safe roles and counts only, never page content.
+  const T = ['width', 'height', 'tables', 'headings', 'cells', 'words', 'breaks', 'headingBreaks', 'cellBreaks']
+  if (!brief.tables || Object.keys(brief.tables).some(k => !T.includes(k)) ||
+    T.some(k => !Number.isInteger(brief.tables[k]) || brief.tables[k] < 0)) fail('tables diagnostics')
+  if (brief.tables.breaks) fail('unexpected broken words')
   process.stdout.write(JSON.stringify({ action: 'click', target: find('Help') }))
 } else if (brief.step === 2) {
   if (brief.path !== '/help' || last.action !== 'click' || last.path !== '/help') fail('after click ' + brief.path + ' ' + last.action + ' ' + last.path)
@@ -491,7 +496,7 @@ const garbled = fake('garbled', `process.stdout.write('Sure, looks good')`)
 // Reads expanded to follow a case row left open on desktop through a resize, a scroll, a close and a reopen.
 const discloser = fake('discloser', `const find = label => brief.actions.findIndex(action => action.label === label)
 const state = label => find(label) < 0 ? 'absent' : brief.actions[find(label)].expanded
-const fields = 'actions,asserts,choices,criteria,fixtureOnly,history,layout,maxSteps,messages,notes,path,phase,revision,screenshot,secondsLeft,step,tests,title,viewport'
+const fields = 'actions,asserts,choices,criteria,fixtureOnly,history,layout,maxSteps,messages,notes,path,phase,revision,screenshot,secondsLeft,step,tables,tests,title,viewport'
 function decide() {
   const stop = why => ({ action: 'blocked', reason: 'Step ' + brief.step + ': ' + why })
   if (Object.keys(brief).sort().join() !== fields) return stop('unexpected brief fields ' + Object.keys(brief).sort().join())
