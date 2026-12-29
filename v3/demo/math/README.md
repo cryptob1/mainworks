@@ -2,7 +2,7 @@
 
 Run the V1 artifact checks with one real V3 Builder. This is a local adaptation. It does not create a V1 team or single-mode receipt. It does not compare models or team speeds.
 
-The setup needs the legacy Git objects including commit 680607b5d5a145669cbd301f109f8e43f5e954bb and its installed JavaScript dependencies, uv, Linux with Bubblewrap, Python, recent Node, Chromium at /usr/bin/chromium and a logged-in Codex CLI. Use a dedicated trusted pilot user. Only the Builder wrapper selects the account. The V3 Coordinator does not pass database credentials into the Builder. The original agent instructions assume an old submission command. The wrapper handles Git submission and V3 completion.
+The setup needs the legacy Git objects including commit 20ce030b2a83d37d86d2f841aea171d3a2a63ab4 and its installed JavaScript dependencies, uv, Linux with Bubblewrap, Python, recent Node, Chromium at /usr/bin/chromium and a logged-in Codex CLI. Use a dedicated trusted pilot user. Only the Builder wrapper selects the account. The V3 Coordinator does not pass database credentials into the Builder. The original agent instructions assume an old submission command. The wrapper handles Git submission and V3 completion.
 
 Start in the V3 root with a private pilot database. Supply a direct path to an installed Codex executable. The setup stage extracts files from local Git, installs the verifier's pinned Python dependencies in a separate environment and creates a bare repository. Set MW_PROJECT explicitly after setup.
 

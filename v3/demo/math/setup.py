@@ -3,7 +3,7 @@ from pathlib import Path
 import json, os, shlex, shutil, subprocess, sys
 
 legacy, target, runtime = [Path(a).resolve() for a in sys.argv[1:]]
-revision = "680607b5d5a145669cbd301f109f8e43f5e954bb"
+revision = "20ce030b2a83d37d86d2f841aea171d3a2a63ab4"
 target.mkdir(mode=0o700)
 
 def run(*args, cwd=target):

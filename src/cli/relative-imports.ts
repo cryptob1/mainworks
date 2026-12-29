@@ -18,9 +18,9 @@ export async function checkRelativeImports(git: (args: string[]) => Promise<stri
     let dependencies = paths;
     // The pinned setup copies this validator into the root of its Git archive.
     if (file === 'v3/demo/math/validate.mts' &&
-        (await git(['rev-parse', head + ':v3/demo/math/setup.py'])).trim() === 'dc4d50061abc2ae856bfbb894594cc998bef49c1') {
+        (await git(['rev-parse', head + ':v3/demo/math/setup.py'])).trim() === '181f9a4ae99e98618fe17910a832cb97ba704bdc') {
       location = 'validate.mts';
-      const archive = await git(['ls-tree', '-r', '-z', '--name-only', '680607b5d5a145669cbd301f109f8e43f5e954bb', '--', 'benchmarks/hard-math']);
+      const archive = await git(['ls-tree', '-r', '-z', '--name-only', '20ce030b2a83d37d86d2f841aea171d3a2a63ab4', '--', 'benchmarks/hard-math']);
       dependencies = new Set(archive.split('\0').filter(path => paths.has(path)));
     }
     for (const imported of preProcessFile(source, true, true).importedFiles) {
