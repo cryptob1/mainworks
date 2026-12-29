@@ -121,6 +121,7 @@ type leadView struct {
 	Decisions []leadDecision `json:"decisions"`
 	Goals     []leadGoal     `json:"goals"`
 	Turns     []leadTurn     `json:"turns"`
+	GapReview string         `json:"gap_review,omitempty"`
 }
 
 type leadSession struct {
@@ -496,6 +497,9 @@ func (l *leadSession) Report(w io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(w, "Decisions: %d · handed goals: %d · conversation turns: %d\n", len(sh.Decisions), len(sh.Goals), len(turns))
+	if line := gapStatusLine(snap.Paused); line != "" {
+		fmt.Fprintln(w, line)
+	}
 	if l.p.LeadDir != "" {
 		fmt.Fprintln(w, "Conversation: private, kept in "+l.p.LeadDir)
 	}
@@ -712,7 +716,7 @@ func (l *leadSession) view() (leadView, error) {
 		turns = []leadTurn{}
 	}
 	return leadView{Ready: planner, FollowUp: followUp, Problems: problems, Paused: snap.Paused, Open: snap.Open, Blockers: snap.Blockers,
-		Live: snap.Live, Decisions: sh.Decisions, Goals: sh.Goals, Turns: turns}, nil
+		Live: snap.Live, Decisions: sh.Decisions, Goals: sh.Goals, Turns: turns, GapReview: gapStatusLine(snap.Paused)}, nil
 }
 
 // leadState is GET /api/lead on the private operator console only.

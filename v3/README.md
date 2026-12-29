@@ -31,6 +31,8 @@ Set `Guidance` to share `AGENTS.md` and approved product or design guides with t
 
 Run `bin/mw qa-setup` after installing or upgrading to check browser QA readiness for the project in MW_PROJECT. It is read-only. See [Check readiness](docs/qa.md#check-readiness).
 
+Run `mw gaps` to compare an operator-selected approved product scope with delivered behavior. The Lead reports missing, unverified, blocked, underway and complete requirements, and commissions a bounded number through the usual planning path only when the operator enables building from that scope. It stays off by default. See [gap review](docs/gaps.md).
+
 Run `bin/mw lead-setup` to wire and check the two Lead roles for the same project. Both roles are project settings: `Planner` plans `mw goal` descriptions and `LeadFollowUp` reviews stalled work. On a fresh installation, install both trusted executables outside the repository and wire them together in one step:
 
 ```sh

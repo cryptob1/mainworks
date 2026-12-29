@@ -133,6 +133,16 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 			daily10Loop(stop, s, p, time.Minute)
 		}()
 	}
+	// Gap review runs only when the approved scope enables it. It reviews new
+	// approved revisions and, at startup, the current revision when ready work
+	// is low. Building from the scope stays off without gapReview.build.
+	if args[0] == "loop" && os.Getenv("MW_PRODUCT_SPEC") != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gapLoop(stop, s, p, time.Minute)
+		}()
+	}
 	// A drain is finished when all workers are idle at once. A single
 	// empty poll can mean another worker is still preparing a candidate.
 	var idle atomic.Int64
