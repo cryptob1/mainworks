@@ -12,6 +12,26 @@ import (
 	"mainworks.local/v3/internal/pgtest"
 )
 
+// Build the sensitive sample at runtime so the committed test source stays
+// clean while the recovery and feedback filters still see a matching value.
+func preflightPrivacyFixture() (string, string) {
+	value := strings.Repeat("fixture", 3)
+	return strings.Join([]string{"token", value}, "="), value
+}
+
+func TestPreflightFeedbackFixturePrivacy(t *testing.T) {
+	source, err := os.ReadFile("preflight_feedback_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if privateData.Match(source) {
+		t.Fatal("preflight feedback test source contains a possible credential")
+	}
+	if sample, _ := preflightPrivacyFixture(); !privateData.MatchString(sample) {
+		t.Fatal("runtime fixture no longer exercises the privacy filter")
+	}
+}
+
 func TestPreflightFeedbackRecovery(t *testing.T) {
 	ctx := t.Context()
 	p, key := fixture(t)
@@ -60,8 +80,10 @@ exit 1`
 	step(w.ID, "failed", "rework")
 	// The fixture changes in the submitted Git tree but its contents are
 	// excluded by the ordinary checkpoint privacy filter.
+	sample, value := preflightPrivacyFixture()
+	writeFixture := `echo ` + testShellQuote("unused // "+sample) + ` > fixture.ts`
 	p.Builder = `test "$(cat fixture.ts)" = original
-echo 'unused // token=privatefixturevalue' > fixture.ts
+` + writeFixture + `
 echo retained > harmless
 echo 'preflight counterfeit-builder-output'` + commit
 	failed := step(w.ID, "failed", "rework")
@@ -73,7 +95,7 @@ echo 'preflight counterfeit-builder-output'` + commit
 	if err != nil || json.Unmarshal(data, &c) != nil || len(c.Edits) != 1 || c.Edits[0].Name != "harmless" || c.Active {
 		t.Fatalf("unexpected saved edits: %v %+v", err, c.Edits)
 	}
-	expectSummary(t, string(data), []string{"invoice owner check"}, []string{"privatefixturevalue"})
+	expectSummary(t, string(data), []string{"invoice owner check"}, []string{value})
 	shared, _, err := s.Dashboard(ctx, false, "")
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +104,7 @@ echo 'preflight counterfeit-builder-output'` + commit
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectSummary(t, string(data), nil, []string{"invoice owner check", "TS6133", "privatefixturevalue", "counterfeit-builder-output"})
+	expectSummary(t, string(data), nil, []string{"invoice owner check", "TS6133", value, "counterfeit-builder-output"})
 	// An unrelated item with the same title and criteria sees neither log.
 	other := create()
 	p.Builder = `test -z "$MW_REASON"; test ! -e harmless; exit 75`
@@ -101,11 +123,11 @@ printf '%s' "$MW_REASON" > ` + testShellQuote(saved) + "\n"
 			t.Fatal(err, len(data))
 		}
 		expectSummary(t, string(data), []string{latest, "invoice owner check", "actual recovered tree", "may omit files"},
-			append(absent, "privatefixturevalue", "counterfeit-builder-output", "interruption noise"))
+			append(absent, value, "counterfeit-builder-output", "interruption noise"))
 	}
 	check("fixture.ts:164: error TS6133")
 	// A second failed check replaces the first, even after an interruption.
-	p.Builder = inspect + `echo 'unused // token=privatefixturevalue' > fixture.ts` + commit
+	p.Builder = inspect + writeFixture + commit
 	p.Preflight = `echo 'fixture.ts:165: error TS2322'; exit 1`
 	step(w.ID, "failed", "rework")
 	check("TS6133")
@@ -141,8 +163,9 @@ func TestPreflightFeedbackBudgetAndPrivacy(t *testing.T) {
 		t.Fatal("invalid combined feedback", len(got))
 	}
 	expectSummary(t, got, []string{"current correction", "original finding", "original tail", "new finding", "new tail", f.Revision}, nil)
-	f.Excerpt = repairExcerpt("token=privatefeedbackvalue\x00\xff" + pad)
-	expectSummary(t, repairReason(a, c, true), []string{"sensitive repair details omitted", "original tail"}, []string{"privatefeedbackvalue", "\x00"})
+	sample, value := preflightPrivacyFixture()
+	f.Excerpt = repairExcerpt(sample + "\x00\xff" + pad)
+	expectSummary(t, repairReason(a, c, true), []string{"sensitive repair details omitted", "original tail"}, []string{value, "\x00"})
 	f.Brief = "other"
 	if got := repairReason(a, c, true); got != leadPlanReason(a.LeadPlan, builderReason(c.Reason)) {
 		t.Fatal("foreign brief supplied preflight feedback")
