@@ -61,13 +61,15 @@ test('integration:worker-storage — admission reclaims abandoned scratch and re
   const script = resolve('v3/scripts/worker-scratch');
   execFileSync('bash',['-ec',`
 source "$1"
-mkdir job.99999999.abcdefgh job.99999998.abcdefgh job.$$.abcdefgh unrelated
+mkdir job.99999999.abcdefgh job.99999998.abcdefgh job.99999997.abcdefgh job.$$.abcdefgh unrelated
+for d in job.99999999.abcdefgh job.99999998.abcdefgh job.$$.abcdefgh; do printf 'mainworks-worker-scratch %s' "$d" > "$d.owner"; done
 exec 9<job.99999998.abcdefgh
 flock 9
 df(){ echo 'dummy 0 0 19000000 0% /'; }
 worker_scratch "$PWD" && exit 1 || [[ $? == 76 ]]
-test ! -e job.99999999.abcdefgh
+test ! -e job.99999999.abcdefgh && test ! -e job.99999999.abcdefgh.owner
 test -d job.99999998.abcdefgh && test -d job.$$.abcdefgh && test -d unrelated
+test -d job.99999997.abcdefgh && test -e job.99999998.abcdefgh.owner
 df(){ echo 'dummy 0 0 40000000 0% /'; }
 worker_scratch "$PWD"
 test -d "$work"

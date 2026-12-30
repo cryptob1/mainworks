@@ -1,23 +1,85 @@
 # Source from a trusted Bash worker before accepting the checkout.
 # The entire scratch parent is private to this installation. A busy return
-# lets the dispatcher try another host before the command starts.
+# lets the dispatcher try another host before the command starts, so the
+# disk check stays local to the selected worker and its own volume.
+#
+# Each scratch directory job.<pid>.<random> is locked with flock on the
+# directory before its runner-only marker <dir>.owner is written. The lock
+# descriptor stays open in this shell and in every child it starts, so it
+# is held until the trial and its children exited. A later call reclaims a
+# directory only when that marker names exactly it, its creator is gone,
+# its lock is free and no mount point sits at or below it. Unmarked,
+# foreign, held, symlinked and mounted directories and everything else
+# under the parent are preserved. See docs/migration-checks.md.
+
+# _worker_scratch_mounts lists the mount points of this mount namespace.
+_worker_scratch_mounts() {
+    awk '{print $5}' /proc/self/mountinfo
+}
+
+# _worker_scratch_mounted succeeds when a mount point sits at or below $1
+# or the mount table cannot be read, so nothing is removed then. The kernel
+# writes a space, tab, newline or backslash in a mount point as an octal
+# escape, so each point is decoded once before it is compared.
+_worker_scratch_mounted() {
+    local dir=$1 points point
+    points=$(_worker_scratch_mounts 2>/dev/null) || return 0
+    [[ -n $points ]] || return 0
+    while IFS= read -r point; do
+        point=${point//\\040/ }
+        point=${point//\\011/$'\t'}
+        point=${point//\\012/$'\n'}
+        point=${point//\\134/\\}
+        [[ $point == "$dir" || $point == "$dir"/* ]] && return 0
+    done <<<"$points"
+    return 1
+}
+
 worker_scratch() {
-    local root=$1 old pid free
+    local root=$1 marker old name pid real free
+    # The configured floor of isolated-test scratch in KiB, shared with the
+    # runner's workerScratchFloor: 30 GiB validation minimum plus 2 GiB of
+    # working room. Never lower it to push work through.
+    local floor=$((32*1024*1024))
     [[ -d $root && ! -L $root ]] || return 76
-    for old in "$root"/job.*; do
-        [[ -d $old && ! -L $old && ${old##*/} =~ ^job\.([0-9]+)\.[[:alnum:]]{8}$ ]] || continue
+    for marker in "$root"/job.*.owner; do
+        old=${marker%.owner}
+        name=${old##*/}
+        [[ $name =~ ^job\.([0-9]+)\.[[:alnum:]]{8}$ ]] || continue
         pid=${BASH_REMATCH[1]}
-        [[ ! -d /proc/$pid ]] || continue
-        (flock -n 5 && rm -r --one-file-system -- "$old") 5<"$old" 2>/dev/null || :
+        [[ -f $marker && ! -L $marker && -O $marker ]] || continue
+        [[ $(head -c 256 -- "$marker" 2>/dev/null) == "mainworks-worker-scratch $name" ]] || continue
+        if [[ ! -e $old && ! -L $old ]]; then
+            # Killed after removing the tree, before removing its marker.
+            rm -f -- "$marker"
+            continue
+        fi
+        [[ -d $old && ! -L $old && -O $old && ! -d /proc/$pid ]] || continue
+        real=$(readlink -f -- "$old") || continue
+        if _worker_scratch_mounted "$old" || _worker_scratch_mounted "$real"; then
+            echo "Worker scratch $old preserved: a mount point sits at or below it or the mount table is unreadable" >&2
+            continue
+        fi
+        if (flock -n 5 && rm -r --one-file-system -- "$old") 5<"$old" 2>/dev/null; then
+            rm -f -- "$marker"
+            echo "Reclaimed abandoned worker scratch $old" >&2
+        fi
     done
     free=$(df -Pk "$root" | awk 'END {print $4}') || return 76
-    # 30 GiB validation minimum plus 2 GiB of working room.
-    if [[ ! $free =~ ^[0-9]+$ ]] || (( free < 32*1024*1024 )); then
-        echo "Worker disk busy ($free KiB free, 32 GiB required)" >&2
+    if [[ ! $free =~ ^[0-9]+$ ]]; then
+        echo "Worker disk unreadable: no free space reported for $root" >&2
+        return 76
+    fi
+    if (( free < floor )); then
+        echo "Worker disk busy: scratch volume $root has $((free*1024)) bytes available, below the $((floor*1024)) bytes required (30 GiB validation minimum plus 2 GiB of working room). No checkout or test started. Free space on that volume; never lower the floor." >&2
         return 76
     fi
     work=$(mktemp -d "$root/job.$$.XXXXXXXX") || return 76
     exec 6<"$work" || return 76
-    flock -n 6 || return 76
-    trap 'rm -r --one-file-system -- "$work"' EXIT
+    flock -n 6 || { rmdir -- "$work"; return 76; }
+    if ! (set -C; printf 'mainworks-worker-scratch %s' "${work##*/}" >"$work.owner"); then
+        rm -r --one-file-system -- "$work"
+        return 76
+    fi
+    trap 'rm -r --one-file-system -- "$work" && rm -f -- "$work.owner"' EXIT
 }

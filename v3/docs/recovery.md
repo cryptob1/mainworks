@@ -66,6 +66,8 @@ kill -TERM "$snapshot"; wait "$snapshot" || :
 
 Clean up by hand only while no runner holds the work lock (`<repo>.mw-recovery/<work-id>.lock`). Removing `<repo>.mw-recovery/<work-id>/export` deletes only snapshots and the binding; never delete `checkpoint.json` while the work is unfinished.
 
+Test Runner job homes, snapshot checks and isolated-test scratch are separate disposable directories with their own lifetime lock. Their disk floor for the selected trial profile and the recovery of directories a killed run left behind are described in [Run legacy checks offline](migration-checks.md#scratch-disk-floor-and-abandoned-scratch).
+
 ## Account failover
 
 With named Builder accounts, a retry prefers an alias that already built the item, so ordinary rework keeps its context. When that alias is unavailable at resume, for example out of credit, dispatch tries the other eligible Builders in pool order. The new alias receives `MW_RESUMED=1` and the saved edits. Every alias that built the item stays recorded and can never review it. A new Builder is withheld while it is the last independent Code Reviewer. Without an independent reviewer, review waits and nothing launches.

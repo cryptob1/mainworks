@@ -803,7 +803,7 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	launched := false
 	routedNested := false
 	defer func() {
-		if a.Account != "" && !launched && result != nil && r.Outcome != "base-moved" {
+		if a.Account != "" && !launched && result != nil && r.Outcome != "base-moved" && r.Outcome != "slot" {
 			r.Outcome = "waiting"
 		}
 	}()
@@ -811,6 +811,17 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	var c checkpoint
 	historical := len(p.RehearsalChecks) > 0 || a.RehearsalBase != "" || a.ResumedFrom != ""
 	legacyFresh := a.Stage == "verifying" && !historical && p.legacyIsolatedPolicy != ""
+	// Reclaim disposable directories that killed runs left behind, after
+	// proving no live owner, then refuse verification below the selected
+	// trial profile's scratch floor before any candidate, checkout or test.
+	// The same profile later chooses where scratch is created.
+	profile := p.selectProfile(a)
+	p.reclaimScratch(profile, r)
+	if a.Stage == "verifying" {
+		if err = profile.check(r); err != nil {
+			return err
+		}
+	}
 	switch a.Stage {
 	case "building":
 		c, resumed, err = p.prepare(ctx, a)
@@ -981,11 +992,16 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	default:
 		return errors.New("unknown assignment")
 	}
-	home, err := os.MkdirTemp("", "mw-job-")
+	workspace, err := newDisposable(profile.Home, jobPrefix)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(home)
+	defer func() {
+		if e := workspace.Release(); e != nil {
+			r.Detail += "\nJob directory kept for a later reclaim: " + e.Error()
+		}
+	}()
+	home := workspace.Dir
 	if dir == "" {
 		dir = filepath.Join(home, "tree")
 		if err = gitops.Checkout(ctx, p.Repo, revision, dir); err != nil {
@@ -1198,7 +1214,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		}
 		r.Detail += "\nRequired check Test Runner · approved legacy isolated full gate\n"
 	}
-	if a.Stage == "verifying" && (historical || (p.MigrationSandbox != nil && !legacyFresh)) {
+	// The selected trial profile decides the sandboxed path, so the volumes
+	// measured above are the ones its checks write to.
+	if profile.Sandboxed {
 		checks := p.sourceChecks()
 		var names []string
 		switch {
@@ -1232,13 +1250,15 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 				"--ro-bind", "/usr/bin", "/usr/bin", "--symlink", "usr/bin", "/bin", "--ro-bind", "/usr/lib", "/usr/lib", "--ro-bind", "/usr/share", "/usr/share",
 				"--ro-bind", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev"}
 			args = append(args, mount...)
-			var scratch string
-			if sandbox := p.MigrationSandbox; sandbox != nil && sandbox.ScratchRoot != "" {
-				scratch, err = os.MkdirTemp(sandbox.ScratchRoot, "mw-check-")
+			var scratch *disposable
+			if profile.Scratch != "" {
+				// The runner owns the scratch lifetime lock outside /scratch,
+				// so the sandboxed check cannot touch its ownership proof.
+				scratch, err = newDisposable(profile.Scratch, checkPrefix)
 				if err != nil {
 					return err
 				}
-				args = append(args, "--bind", scratch, "/scratch")
+				args = append(args, "--bind", scratch.Dir, "/scratch")
 			}
 			args = append(args,
 				"--ro-bind", dir, "/work", "--remount-ro", "/", "--chdir", "/work", "--", "/bin/sh", "-c", `/bin/sh -ec "$1" || { code=$?; [ "$code" = 1 ] && exit 42; [ "$code" = 79 ] && exit 79; exit 75; }`, "check", command)
@@ -1254,9 +1274,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			check.Stdout, check.Stderr = &out, &out
 			r.Detail += "\nRequired check " + name
 			err = job.Run(check)
-			if scratch != "" {
-				if cleanupErr := os.RemoveAll(scratch); cleanupErr != nil {
-					return cleanupErr
+			// Released only after the check and its process group exited. A
+			// cleanup failure never replaces the check's own exit status.
+			if scratch != nil {
+				if cleanupErr := scratch.Release(); cleanupErr != nil {
+					r.Detail += "\nScratch kept for a later reclaim: " + cleanupErr.Error()
 				}
 			}
 			if err != nil {
@@ -1832,11 +1854,12 @@ func (b *logBuffer) Reset() {
 // Check an immutable submission or merge in a separate disposable checkout.
 // Never let test files or environment variables flow into the deploy command.
 func (p Project) snapshotCheck(ctx context.Context, a ledger.Assignment, r *ledger.Result, phase, script, rev string) error {
-	root, err := os.MkdirTemp("", "mw-check-")
+	work, err := newDisposable(p.selectProfile(a).Home, checkPrefix)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(root)
+	defer work.Release()
+	root := work.Dir
 	tree := filepath.Join(root, "tree")
 	if err = gitops.Checkout(ctx, p.Repo, rev, tree); err != nil {
 		return err
