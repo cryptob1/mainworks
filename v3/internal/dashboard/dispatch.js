@@ -68,6 +68,15 @@ function parkedNote(w){
  const reason=parkingLimits(w).map(k=>w[k]+' '+(k==='conflicts'?'merge conflicts':k)).join(', ')
  return 'Auto-parked'+(reason?' · '+reason:'')+'. The Lead or an operator must approve another attempt.'
 }
+// One concise blocked note per held item. Only a hold with a qa_hold public
+// view is a browser QA hold; any other attention hold keeps the previous
+// generic note, so no non-QA hold is mislabelled and no raw text is copied.
+// The who-acts-next explanation lives only in the inspector's hold block,
+// so the text never repeats and never offers a retry.
+function holdNote(w){
+ if(w.qa_hold)return 'Blocked for browser QA. Automatic work stops until the hold below is resolved.'
+ return 'Blocked for human attention. Automatic work stops until a person resolves the hold described below.'
+}
 function holdKind(w,q){
  if(w.attention||q?.reason==='attention')return 'blocked'
  if(q?.reason==='parked'||parkingLimits(w).length)return 'parked'
@@ -100,6 +109,9 @@ function describeDispatch(work,paused,now,queue){
    const why=queueReason(hold??q??(paused?{reason:'paused'}:null),now,w)
    w.wait=why.kind
    w.note=why.text
+   // A hold keeps one concise blocked note here; the full public-safe
+   // explanation renders once in the inspector's hold block, not twice.
+   if(w.attention){w.wait='attention';w.note=holdNote(w)}
    w.blocker=['lane','retest','unstable','unadmitted'].includes(q?.reason)?q.blocker:0
    continue
   }
@@ -119,7 +131,7 @@ function describeDispatch(work,paused,now,queue){
    if(!reasons.length)w.wait=kind
    reasons.push(text)
   }
-  if(w.attention)wait('attention','Blocked for human attention. Automatic work stops until a person resolves the hold described below.')
+  if(w.attention)wait('attention',holdNote(w))
   if(parkingLimits(w).length)wait('parked',parkedNote(w))
   if(w.waiting)wait('capacity',w.waiting)
   if(expired)wait('expired',assignedRole(w.owner)+' assignment expired.')

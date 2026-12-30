@@ -12,6 +12,12 @@
       "pattern": "^v3/tests/[^/]+\\.mjs$",
       "discover": "^v3/tests/[^/]+\\.mjs$",
       "command": ["node", "--disable-sigusr1", "--test", "--test-reporter=tap", "{path}"]
+    },
+    {
+      "id": "node-browser",
+      "pattern": "^v3/tests/hold-explains\\.cjs$",
+      "discover": "^v3/tests/hold-explains\\.cjs$",
+      "command": ["node", "--disable-sigusr1", "--test", "--test-reporter=tap", "{path}"]
     }
   ]
 }

@@ -117,6 +117,11 @@ func (p Project) holdForPerson(a ledger.Assignment, r *ledger.Result, kind, reas
 	}
 	r.Outcome = "attention"
 	r.Interactive.Verdict, r.Interactive.Reason = "blocked", truncate(reason, 4096)
+	// The trusted fixed stop wording of the shipped wrapper and driver gets a
+	// bounded public reason code, with every mapped fixture assertion checked
+	// against the trusted Test Runner receipts this assignment carries; raw
+	// model output, page text and unlisted names get none.
+	r.Interactive.Code = ledger.HoldCode(reason, a.TestFlows)
 	next := ""
 	if p.LeadQA != "" {
 		next = " The Coordinator asks the Lead to investigate this hold and may commission a repair."

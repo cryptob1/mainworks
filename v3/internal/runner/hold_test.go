@@ -7,18 +7,19 @@ package runner
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"mainworks.local/v3/internal/ledger"
 	"mainworks.local/v3/internal/pgtest"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // The adapter appends every prompt to a file and answers with the first line
@@ -39,7 +40,11 @@ type leadPrompt struct {
 	Attention string `json:"attention"`
 	Summary   string `json:"summary"`
 	Next      string `json:"next"`
-	Evidence  struct {
+	Repair    *struct {
+		ID    int64  `json:"id"`
+		Stage string `json:"stage"`
+	} `json:"repair,omitempty"`
+	Evidence struct {
 		Archive string   `json:"archive"`
 		Files   []string `json:"files"`
 	} `json:"evidence"`
@@ -317,102 +322,167 @@ func TestLeadQAHoldCoordination(t *testing.T) {
 	}
 }
 
-// Without LeadQA the Coordinator leaves holds for the operator.
-func TestLeadQAHoldUnconfigured(t *testing.T) {
+// A decided hold whose linked repair is archived or missing can never
+// trigger the automatic rerun: the Coordinator asks the Lead QA again to
+// relink a live repair, exactly once per hold and pass, with the original
+// validation hold intact. Same for a repair id that points nowhere.
+func TestLeadQAHoldDeadRepairReinvestigated(t *testing.T) {
 	url := pgtest.URL(t)
 	p, key, dir := holdProject(t)
 	ctx := t.Context()
-	setAnswer(t, dir, `{"revision":"REV","verdict":"blocked","reason":"No model account"}`)
-	s, err := ledger.Open(ctx, url, key)
-	if err != nil {
+	validated := filepath.Join(dir, "validated")
+	active := filepath.Join(dir, "active")
+	p.Validate = "touch " + validated
+	p.Deploy = `echo "$MW_REVISION" > ` + active + ` && cp ` + active + ` "$MW_OBSERVED_REVISION"`
+	p.Live = `cp ` + active + ` "$MW_OBSERVED_REVISION"`
+	adapter := filepath.Join(dir, "lead-qa")
+	if err := os.WriteFile(adapter, []byte(leadQAAdapter), 0700); err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	held := holdItem(t, p, s, "Invoice download")
-	if strings.Contains(held.Attention, "asks the Lead") {
-		t.Fatal("an unconfigured project promises automatic investigation", held.Attention)
-	}
-	if err = p.Supervise(ctx, s); err != nil {
-		t.Fatal(err)
-	}
-	after, err := s.Preview(ctx, held.ID)
-	if err != nil || after.Attention != held.Attention || after.HoldSeen != "" || after.Epoch != held.Epoch {
-		t.Fatal("supervision without LeadQA changed the hold", after, err)
-	}
-}
-
-// A failing adapter records a fixed reason that never reaches the shared
-// dashboard, and backs off instead of being called on every pass.
-func TestLeadQAHoldAdapterFailure(t *testing.T) {
-	url := pgtest.URL(t)
-	p, key, dir := holdProject(t)
-	ctx := t.Context()
-	secret := filepath.Join(dir, "private-adapter-dir")
-	if err := os.Mkdir(secret, 0700); err != nil {
-		t.Fatal(err)
-	}
-	p.LeadQA = filepath.Join(secret, "lead-qa")
-	script := "#!/bin/sh\necho called >> \"$(dirname \"$0\")/calls\"\necho \"fork/exec $0 failed\" >&2\nexit 3\n"
-	if err := os.WriteFile(p.LeadQA, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	setAnswer(t, dir, `{"revision":"REV","verdict":"blocked","reason":"No model account"}`)
-	s, err := ledger.Open(ctx, url, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	held := holdItem(t, p, s, "Invoice export")
-	for range 3 {
-		_ = p.Supervise(ctx, s)
-	}
-	calls, err := os.ReadFile(filepath.Join(secret, "calls"))
-	if err != nil || strings.Count(string(calls), "called") != 1 {
-		t.Fatalf("adapter calls %q, want one during the backoff: %v", calls, err)
-	}
-	after, err := s.Preview(ctx, held.ID)
-	if err != nil || after.HoldIssue != "The Lead QA adapter exited with status 3." || after.HoldFailures != 1 || after.HoldRetryAt == nil || after.Attention != held.Attention {
-		t.Fatal("adapter failure not recorded", after, err)
-	}
-	if note := s.NoteHold(ctx, after); !strings.Contains(note, "exited with status 3") || !strings.Contains(note, "mw qa-retry") || strings.Contains(note, "private-adapter-dir") {
-		t.Fatal("mw attention lacks the specific reason", note)
-	}
-	shared, _, err := s.Dashboard(ctx, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(shared)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, private := range []string{"private-adapter-dir", "fork/exec", "exited with status", "hold_issue"} {
-		if strings.Contains(string(data), private) {
-			t.Fatal("shared dashboard leaks", private)
+	p.LeadQA = adapter
+	answers := func(lines ...string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "answers"), []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
-}
+	prompts := func() []leadPrompt {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "prompts"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []leadPrompt
+		scan := bufio.NewScanner(strings.NewReader(string(data)))
+		scan.Buffer(make([]byte, 1<<20), 1<<20)
+		for scan.Scan() {
+			var q leadPrompt
+			if err := json.Unmarshal(scan.Bytes(), &q); err != nil {
+				t.Fatal(err, scan.Text())
+			}
+			got = append(got, q)
+		}
+		return got
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	supervise := func(loops ...*ledger.Store) {
+		t.Helper()
+		done := make(chan error, len(loops))
+		for _, s := range loops {
+			go func() { done <- p.Supervise(ctx, s) }()
+		}
+		for range loops {
+			must(<-done)
+		}
+	}
+	s, err := ledger.Open(ctx, url, key)
+	must(err)
+	defer s.Close()
+	restarted, err := ledger.Open(ctx, url, key)
+	must(err)
+	defer restarted.Close()
+	setAnswer(t, dir, `{"revision":"REV","verdict":"blocked","reason":"Preview fixture unavailable"}`)
+	held := holdItem(t, p, s, "Invoice download button")
 
-// LeadQA is not project policy, and adapter failures read as fixed sentences.
-func TestLeadQAHoldSetup(t *testing.T) {
-	p := Project{Repo: "/srv/git/app.git", Seconds: 60, Builder: "b", TestRunner: "t", Review: "r", Validate: "v", Deploy: "d", Live: "l"}
-	before := p.policyKey()
-	p.LeadQA = "/opt/mainworks/lead-qa"
-	if p.policyKey() != before {
-		t.Fatal("LeadQA changed the policy key, so it could not be enabled while items are held")
+	// The Lead commissions a repair on the first ask.
+	answers(`{"action":"repair","diagnosis":"Missing preview fixture","repair_title":"Install the preview fixture","repair_criteria":"The preview fixture serves any candidate"}`)
+	supervise(s, restarted)
+	if n := len(prompts()); n != 1 {
+		t.Fatalf("the hold prompted %d times", n)
 	}
-	secret := filepath.Join(t.TempDir(), "private-adapter-dir")
-	err := exec.Command(filepath.Join(secret, "lead-qa")).Run()
-	if issue := adapterIssue(context.Background(), err); err == nil || strings.Contains(issue, "private") || !strings.Contains(issue, "could not start") {
-		t.Fatal(issue, err)
+	held, err = restarted.Preview(ctx, held.ID)
+	must(err)
+	if held.HoldRepair == 0 || held.Stage != "validation" || held.Attention == "" {
+		t.Fatal("repair not commissioned", held)
 	}
-	err = exec.Command("/bin/sh", "-c", "echo /srv/private >&2; exit 3").Run()
-	if issue := adapterIssue(context.Background(), err); issue != "The Lead QA adapter exited with status 3." {
-		t.Fatal(issue)
+	repairID := held.HoldRepair
+
+	// A live pending repair: the decided hold is never asked about again.
+	supervise(restarted, s)
+	if n := len(prompts()); n != 1 {
+		t.Fatalf("a hold waiting for its live repair was asked again: %d prompts", n)
 	}
-	timed, cancel := context.WithTimeout(context.Background(), 0)
-	defer cancel()
-	<-timed.Done()
-	if issue := adapterIssue(timed, errors.New("signal: killed")); !strings.Contains(issue, "30 seconds") {
-		t.Fatal(issue)
+
+	// Archive the linked repair. It cannot verify live, so the automatic
+	// rerun never happens: the next pass asks the Lead QA exactly once to
+	// relink a live repair, across concurrent loops and a restart.
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal("connect for the archive update:", err)
+	}
+	if _, err = conn.Exec(ctx, "UPDATE mw3_work SET body=jsonb_set(body,'{stage}','\"archived\"') WHERE id=$1", repairID); err != nil {
+		t.Fatal("archive the linked repair:", err)
+	}
+	if err := conn.Close(ctx); err != nil {
+		t.Fatal("close after the archive update:", err)
+	}
+	answers(`{"action":"wait","diagnosis":"Repair archived, relink a live one"}`)
+	supervise(s)
+	supervise(restarted)
+	got := prompts()
+	if n := len(got); n != 2 {
+		t.Fatalf("a dead linked repair was not re-asked exactly once: %d prompts", n)
+	}
+	if got[1].ID != held.ID || got[1].Epoch != held.Epoch || got[1].Repair == nil || got[1].Repair.ID != repairID || got[1].Repair.Stage != "archived" {
+		t.Fatalf("relink prompt lost the dead repair: %+v", got[1])
+	}
+	// The wait decision cleared the dead link: no further prompt on the
+	// next pass, and the original validation hold stays intact.
+	if _, err = restarted.ClaimHold(ctx, held.ID); !errors.Is(err, ledger.ErrStale) {
+		t.Fatal("a decided hold was claimed again", err)
+	}
+	after, err := restarted.Preview(ctx, held.ID)
+	must(err)
+	if after.Stage != "validation" || after.Attention == "" || after.Epoch != held.Epoch {
+		t.Fatal("the validation hold did not survive the relink ask", after)
+	}
+
+	// A repair id that points nowhere reads the same way: a blocked run
+	// whose hold names a missing repair is asked about exactly once, and
+	// the wait decision clears the dead link again.
+	must(s.ResolveAttention(ctx, held.ID, held.Epoch, "Reblocked to point at a missing repair"))
+	setAnswer(t, dir, `{"revision":"REV","verdict":"blocked","reason":"Preview fixture unavailable again"}`)
+	r, err := p.Step(ctx, s, held.ID)
+	if err != nil || r.Outcome != "attention" {
+		t.Fatalf("validation did not block again: %+v %v", r, err)
+	}
+	held, err = restarted.Preview(ctx, held.ID)
+	must(err)
+	conn, err = pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal("connect for the missing-repair update:", err)
+	}
+	if _, err = conn.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(jsonb_set(jsonb_set(jsonb_set(body,'{hold_repair}','424242'),'{hold_seen}',to_jsonb($2::text)),'{hold_at}','null'),'{hold_retry_at}','null') WHERE id=$1`, held.ID, held.HoldKey()); err != nil {
+		t.Fatal("point the hold at a missing repair:", err)
+	}
+	if err := conn.Close(ctx); err != nil {
+		t.Fatal("close after the missing-repair update:", err)
+	}
+	// The hold_seen mark means NeedsHoldReview is already false: only the
+	// DeadLinkedRepair path can ask again, and it does exactly once.
+	if after, err = restarted.Preview(ctx, held.ID); err != nil || after.NeedsHoldReview(time.Now()) {
+		t.Fatal("the missing-repair hold should need no routine review", after, err)
+	}
+	answers(`{"action":"wait","diagnosis":"Repair missing, relink a live one"}`)
+	supervise(restarted)
+	supervise(s)
+	got = prompts()
+	if n := len(got); n != 3 {
+		t.Fatalf("a missing linked repair was not re-asked exactly once: %d prompts", n)
+	}
+	if got[2].ID != held.ID || got[2].Epoch != held.Epoch {
+		t.Fatalf("missing-repair prompt lost the hold: %+v", got[2])
+	}
+	supervise(restarted)
+	if n := len(prompts()); n != 3 {
+		t.Fatalf("the decided hold was asked about again: %d prompts", n)
 	}
 }

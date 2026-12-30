@@ -167,6 +167,10 @@ func run(args []string) error {
 	defer s.Close()
 	s.RequiredProofs = p.RequiredProofs
 	s.RepairLive = p.RepairLive
+	// The trusted current setup decides who investigates a QA hold; shared
+	// views read it from here instead of guessing from hold text.
+	s.LeadQA = p.LeadQA != ""
+	s.Doctor = p.Doctor != ""
 	s.PostMerge = p.PostMerge != ""
 	s.SetLanes(p.LaneLimit())
 	// 1 keeps the original limit. gaps is the reversible pilot that counts
@@ -320,6 +324,24 @@ func run(args []string) error {
 		}
 		if err = s.ResolveAttention(ctx, id, epoch, args[3]); err == nil {
 			fmt.Println("Work", id, "will rerun its held checks after any required fresh verification and review")
+		}
+		return err
+	case "hold-owner-request":
+		// Records a genuine owner request for a decision on one hold. It never
+		// resolves or approves: the hold stays blocked until a normal resolution.
+		if len(args) != 4 {
+			return errors.New("mw hold-owner-request ID EPOCH NOTE")
+		}
+		id, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil {
+			return err
+		}
+		epoch, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil {
+			return err
+		}
+		if err = s.RequestHoldOwner(ctx, id, epoch, args[3]); err == nil {
+			fmt.Println("Work", id, "stays held; the owner reviews the recorded evidence and decides")
 		}
 		return err
 	case "findings":

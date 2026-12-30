@@ -343,7 +343,11 @@ function report(work,events,paused,queue){
   a.append(el('h3','#'+w.id+' · '+w.title))
   heading.append(a,el('small',stageLabel(w.stage),issue(w)?'warn':''))
   box.append(heading)
-  if(w.note&&w.wait!=='paused')box.append(el('div',w.note,w.wait==='parked'?'warn':'meta'))
+  // Only a hold with a qa_hold public view publishes the full public-safe
+  // explanation. Any other attention hold keeps the concise generic note;
+  // raw attention text is never interpolated on this shared view.
+  if(w.wait==='attention'&&w.attention&&w.qa_hold)box.append(el('div',w.attention,'meta'))
+  else if(w.note&&w.wait!=='paused')box.append(el('div',w.note,w.wait==='parked'?'warn':'meta'))
   for(const prerequisite of w.needs||[]){
    const prev=byID.get(prerequisite)
    box.append(link('Depends on #'+prerequisite+(prev?' · '+prev.title+' · '+prev.stage:''),'/?work='+prerequisite+'#detail'))
@@ -381,10 +385,28 @@ function report(work,events,paused,queue){
    }
    root.append(outcomes)
   }
-  if(page==='overview'&&parked.length){
+  // Only browser QA holds (a qa_hold public view) are grouped under the
+  // browser QA heading. Other attention holds stay visible with a safe,
+  // accurate label and never show raw hold text.
+  const blockedAttention=deferred.filter(w=>w.wait==='attention'&&w.qa_hold)
+  const otherAttention=deferred.filter(w=>w.wait==='attention'&&!w.qa_hold)
+  if(page==='overview'&&(parked.length||blockedAttention.length||otherAttention.length)){
    const decisions=panel('Needs attention · Now','Factory','/factory')
-   decisions.append(el('h3','Operator review required · '+parked.length))
-   list(decisions,parked)
+   // A blocked browser QA hold needs a person, but the next actor is the
+   // Lead investigation or the recorded owner decision, not a retry: the
+   // entry explains what the check could not verify and who acts next.
+   if(blockedAttention.length){
+    decisions.append(el('h3','Blocked browser QA · '+blockedAttention.length))
+    list(decisions,blockedAttention)
+   }
+   if(otherAttention.length){
+    decisions.append(el('h3','Needs attention · '+otherAttention.length))
+    list(decisions,otherAttention)
+   }
+   if(parked.length){
+    decisions.append(el('h3','Operator review required · '+parked.length))
+    list(decisions,parked)
+   }
    root.append(decisions)
   }
   const goals=new Map()

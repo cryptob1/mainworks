@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -52,6 +53,42 @@ func (w Work) Held() bool {
 // HoldClaimed reports a recent, undecided investigation of this hold.
 func (w Work) HoldClaimed(now time.Time) bool {
 	return w.HoldSeen == w.HoldKey() && w.HoldAt != nil && now.Sub(*w.HoldAt) < holdClaim
+}
+
+// holdDecisionAction returns the event action for one more Lead decision on
+// this work and epoch. The schema keeps one event per work, epoch and action,
+// so the first decision is hold-repair, the second is hold-relink, and every
+// later replacement (a third or fourth dead repair) gets its own suffixed
+// action. Counting every prior repair and relink keeps the names distinct and
+// the append-only history intact; nothing is overwritten or re-saved.
+func holdDecisionAction(ctx context.Context, tx pgx.Tx, id, epoch int64) (string, error) {
+	var prior int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM mw3_events
+ WHERE work_id=$1 AND epoch=$2 AND (action='hold-repair' OR action LIKE 'hold-relink%')`, id, epoch).Scan(&prior); err != nil {
+		return "", err
+	}
+	switch prior {
+	case 0:
+		return "hold-repair", nil
+	case 1:
+		return "hold-relink", nil
+	}
+	return "hold-relink-" + strconv.Itoa(prior), nil
+}
+
+// DeadLinkedRepair reports a decided hold (the Lead recorded a decision and
+// released the claim) whose linked repair cannot re-trigger the automatic
+// rerun by itself. It enforces the same held-status and backoff preconditions
+// as NeedsHoldReview, so a dead link never bypasses them; the caller must
+// still confirm the repair stage is missing or archived before asking the
+// Lead again.
+//
+// holdDecisionAction below names each Lead decision event uniquely.
+func (w Work) DeadLinkedRepair(now time.Time) bool {
+	if !w.Held() || w.HoldRetryAt != nil && now.Before(*w.HoldRetryAt) {
+		return false
+	}
+	return w.HoldRepair != 0 && w.HoldSeen == w.HoldKey() && w.HoldAt == nil
 }
 
 // NeedsHoldReview reports a hold the Lead has not decided, nobody is
@@ -110,14 +147,60 @@ func (s *Store) ClaimHold(ctx context.Context, id int64) (Work, error) {
 			return err
 		}
 		now := time.Now()
-		if principal != "" || !w.NeedsHoldReview(now) {
+		if principal != "" {
 			return ErrStale
 		}
+		if !w.NeedsHoldReview(now) {
+			// A decided hold whose linked repair cannot verify live anymore
+			// (missing or archived) never triggers the automatic rerun, so
+			// it is pending again: ask the Lead to relink a live repair.
+			stage, err := repairStageTx(ctx, tx, s.project, w.HoldRepair)
+			if err != nil {
+				return err
+			}
+			dead := w.DeadLinkedRepair(now) && (stage == "" || stage == "archived")
+			if !dead {
+				return ErrStale
+			}
+		}
 		w.HoldSeen, w.HoldAt, w.HoldRepair, w.HoldIssue = w.HoldKey(), &now, 0, ""
-		_, err = tx.Exec(ctx, "UPDATE mw3_work SET body=$1 WHERE id=$2", w, w.ID)
-		return err
+		if _, err = tx.Exec(ctx, "UPDATE mw3_work SET body=$1 WHERE id=$2", w, w.ID); err != nil {
+			return err
+		}
+		// The claim changes the public hold state (pending → investigating), so
+		// the dashboard stamp must move with it: a shared client holding the
+		// previous ETag would otherwise keep seeing the stale pending view.
+		return s.changed(ctx, tx)
 	})
 	return w, err
+}
+
+// RequestHoldOwner records a genuine owner request for a decision on one
+// hold. It never resolves the hold and never approves work: the hold stays
+// blocked until a normal resolution. Shared views name an owner decision as
+// the next actor only after this event exists.
+func (s *Store) RequestHoldOwner(ctx context.Context, id, epoch int64, note string) error {
+	note, err := holdNote(note)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		w, principal, err := s.lockHeld(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if principal != "" || !w.Held() || w.Epoch != epoch {
+			return ErrStale
+		}
+		asked, err := ownerRequestTx(ctx, tx, s.project, w.ID, w.Epoch)
+		if err != nil {
+			return err
+		}
+		if asked {
+			return fmt.Errorf("an owner decision has already been requested for work %d epoch %d", w.ID, w.Epoch)
+		}
+		return s.save(ctx, tx, w, "Owner", "hold-owner-request", note, "", nil)
+	})
 }
 
 // FailHold records why the Lead could not investigate a claimed hold and
@@ -230,8 +313,16 @@ func (s *Store) LeadHold(ctx context.Context, seen Work, d HoldDecision) error {
 			return err
 		}
 		w.HoldRepair = repair.ID
+		// The ledger stores one event per work, epoch and action, so every
+		// decision at this epoch gets its own action name; the decision is
+		// never lost to a uniqueness conflict, however many repairs went
+		// dead before this one.
+		action, err := holdDecisionAction(ctx, tx, w.ID, w.Epoch)
+		if err != nil {
+			return err
+		}
 		detail := fmt.Sprintf("%s\nCommissioned repair #%d: %s. The held item rechecks only after the repair verifies live.", diagnosis, repair.ID, repair.Title)
-		return s.save(ctx, tx, w, "Lead", "hold-repair", detail, "", nil)
+		return s.save(ctx, tx, w, "Lead", action, detail, "", nil)
 	})
 }
 
@@ -255,6 +346,9 @@ func (s *Store) LinkHoldRepair(ctx context.Context, seen Work, repair int64, dia
 		if principal != "" || !w.Held() || w.HoldAt == nil || w.Epoch != seen.Epoch || w.Candidate != seen.Candidate || w.Attention != seen.Attention || w.HoldSeen != seen.HoldKey() {
 			return ErrStale
 		}
+		if w.HoldRepair == repair {
+			return fmt.Errorf("this hold is already linked to repair #%d", repair)
+		}
 		var stage string
 		err = tx.QueryRow(ctx, "SELECT body->>'stage' FROM mw3_work WHERE project=$1 AND id=$2", s.project, repair).Scan(&stage)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -268,8 +362,15 @@ func (s *Store) LinkHoldRepair(ctx context.Context, seen Work, repair int64, dia
 		if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&w.Updated); err != nil {
 			return err
 		}
+		// One decision event per work, epoch and action: every link on the
+		// same hold epoch is recorded under its own action name, never
+		// rejected with a raw uniqueness error.
+		action, err := holdDecisionAction(ctx, tx, w.ID, w.Epoch)
+		if err != nil {
+			return err
+		}
 		detail := fmt.Sprintf("%s\nShared repair #%d (%s) now covers this hold too. The held item rechecks only after the repair verifies live.", diagnosis, repair, stage)
-		return s.save(ctx, tx, w, "Lead", "hold-repair", detail, "", nil)
+		return s.save(ctx, tx, w, "Lead", action, detail, "", nil)
 	})
 }
 
@@ -279,24 +380,40 @@ func (s *Store) LinkHoldRepair(ctx context.Context, seen Work, repair int64, dia
 func (s *Store) holdRepair(ctx context.Context, tx pgx.Tx, held Work, title, criteria string) (Work, error) {
 	goal := fmt.Sprintf("QA hold repair #%d epoch %d", held.ID, held.Epoch)
 	plan := map[string]any{"hold": held.ID, "epoch": held.Epoch, "candidate": held.Candidate}
-	if _, err := tx.Exec(ctx, "INSERT INTO mw3_goals(project,goal,plan) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", s.project, goal, plan); err != nil {
-		return Work{}, err
-	}
-	var ids []int64
-	if err := tx.QueryRow(ctx, "SELECT coalesce(ids,'{}') FROM mw3_goals WHERE project=$1 AND goal=$2 FOR UPDATE", s.project, goal).Scan(&ids); err != nil {
-		return Work{}, err
-	}
-	if len(ids) > 0 {
+	for {
+		if _, err := tx.Exec(ctx, "INSERT INTO mw3_goals(project,goal,plan) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", s.project, goal, plan); err != nil {
+			return Work{}, err
+		}
+		var ids []int64
+		if err := tx.QueryRow(ctx, "SELECT coalesce(ids,'{}') FROM mw3_goals WHERE project=$1 AND goal=$2 FOR UPDATE", s.project, goal).Scan(&ids); err != nil {
+			return Work{}, err
+		}
+		if len(ids) == 0 {
+			w, err := s.insert(ctx, tx, Brief{Title: title, Criteria: criteria, Feature: held.Feature}, goal, nil)
+			if err != nil {
+				return Work{}, err
+			}
+			_, err = tx.Exec(ctx, "UPDATE mw3_goals SET ids=ARRAY[$3::bigint] WHERE project=$1 AND goal=$2 AND cardinality(coalesce(ids,'{}'))=0", s.project, goal, w.ID)
+			return w, err
+		}
 		var w Work
 		err := tx.QueryRow(ctx, "SELECT body FROM mw3_work WHERE project=$1 AND id=$2", s.project, ids[0]).Scan(&w)
-		return w, err
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The repair this goal points at is gone: it can never verify
+			// live, so the next re-ask must commission a fresh successor,
+			// never return the same dead id again.
+		} else if err != nil {
+			return Work{}, err
+		} else if w.Stage != "archived" {
+			return w, nil
+		}
+		// The earlier repair for this hold is archived or missing. Reusing
+		// the goal would hand back the same dead repair on every later
+		// re-ask and loop the Coordinator: chain a successor keyed on the
+		// dead repair id instead.
+		goal = fmt.Sprintf("%s after %d", goal, ids[0])
+		plan["after"] = ids[0]
 	}
-	w, err := s.insert(ctx, tx, Brief{Title: title, Criteria: criteria, Feature: held.Feature}, goal, nil)
-	if err != nil {
-		return Work{}, err
-	}
-	_, err = tx.Exec(ctx, "UPDATE mw3_goals SET ids=ARRAY[$3::bigint] WHERE project=$1 AND goal=$2 AND cardinality(coalesce(ids,'{}'))=0", s.project, goal, w.ID)
-	return w, err
 }
 
 // RecheckHold clears a hold after its linked repair verified live. The epoch,

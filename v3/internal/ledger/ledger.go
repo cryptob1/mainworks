@@ -39,30 +39,30 @@ type Work struct {
 	// Only FirstCandidate fills this private lease snapshot. It never enters
 	// the stored body, assignment payload or dashboard.
 	scanPrincipal    string
-	RetestFirst      bool     `json:"retest_first,omitempty"`
-	HoldReviewLane   bool     `json:"hold_review_lane,omitempty"`
-	Solo             bool     `json:"solo,omitempty"`
-	NeedsTestedBase  bool     `json:"needs_tested_base,omitempty"`
-	Isolated         bool     `json:"isolated,omitempty"`
-	Suspect          string   `json:"suspect,omitempty"`
-	FailedGate       string   `json:"failed_gate,omitempty"`
+	RetestFirst      bool               `json:"retest_first,omitempty"`
+	HoldReviewLane   bool               `json:"hold_review_lane,omitempty"`
+	Solo             bool               `json:"solo,omitempty"`
+	NeedsTestedBase  bool               `json:"needs_tested_base,omitempty"`
+	Isolated         bool               `json:"isolated,omitempty"`
+	Suspect          string             `json:"suspect,omitempty"`
+	FailedGate       string             `json:"failed_gate,omitempty"`
 	LastFailure      *FailureProvenance `json:"last_failure,omitempty"`
-	NoBatchCredit    bool     `json:"no_batch_credit,omitempty"`
-	Group            string   `json:"group,omitempty"`
-	LeadReviewed     bool     `json:"lead_reviewed,omitempty"`
-	Machine          string   `json:"machine,omitempty"`
-	ResumedFrom      string   `json:"resumed_from,omitempty"`
-	SourceChecks     []string `json:"source_checks,omitempty"`
-	CheckedRevision  string   `json:"checked_revision,omitempty"`
-	PublishOrder     int64    `json:"publish_order,omitempty"`
-	FailedRelease    string   `json:"failed_release,omitempty"`
-	IncludedRevision string   `json:"included_revision,omitempty"`
-	Repairs          int      `json:"repairs,omitempty"`
-	Recheck          bool     `json:"recheck,omitempty"`
-	Account          string   `json:"account,omitempty"`
-	Harness          string   `json:"harness,omitempty"`
-	Model            string   `json:"model,omitempty"`
-	Builders         []string `json:"builders,omitempty"`
+	NoBatchCredit    bool               `json:"no_batch_credit,omitempty"`
+	Group            string             `json:"group,omitempty"`
+	LeadReviewed     bool               `json:"lead_reviewed,omitempty"`
+	Machine          string             `json:"machine,omitempty"`
+	ResumedFrom      string             `json:"resumed_from,omitempty"`
+	SourceChecks     []string           `json:"source_checks,omitempty"`
+	CheckedRevision  string             `json:"checked_revision,omitempty"`
+	PublishOrder     int64              `json:"publish_order,omitempty"`
+	FailedRelease    string             `json:"failed_release,omitempty"`
+	IncludedRevision string             `json:"included_revision,omitempty"`
+	Repairs          int                `json:"repairs,omitempty"`
+	Recheck          bool               `json:"recheck,omitempty"`
+	Account          string             `json:"account,omitempty"`
+	Harness          string             `json:"harness,omitempty"`
+	Model            string             `json:"model,omitempty"`
+	Builders         []string           `json:"builders,omitempty"`
 	// RetryBuilders lists, oldest first, the Builder aliases whose latest
 	// launched attempt on this item ended in an infrastructure retry. Only
 	// Finish writes it from the trusted assignment. Any other Builder outcome
@@ -109,6 +109,13 @@ type Work struct {
 	HoldFailures int        `json:"hold_failures,omitempty"`
 	HoldRetryAt  *time.Time `json:"hold_retry_at,omitempty"`
 	HoldNote     string     `json:"hold_note,omitempty"`
+
+	// Hold is the safe public view of an unresolved QA hold on shared
+	// dashboard views: what the check could not verify, who acts next and
+	// whether evidence was archived. The raw attention text above stays
+	// private there. The JSON key avoids the client's own `hold` stage
+	// string. See publicHolds.
+	Hold *HoldPublic `json:"qa_hold,omitempty"`
 
 	// Ordered merge queue. Lane records entry order, QueueAfter binds the
 	// item to its expected predecessor work and QueueBase is that
@@ -199,6 +206,10 @@ type QARecord struct {
 	Files   []string `json:"qa_files,omitempty"`
 	Verdict string   `json:"qa_verdict,omitempty"`
 	Reason  string   `json:"qa_reason,omitempty"`
+	// Code is the safe bounded reason derived from the shipped wrapper's
+	// fixed stop wording for a blocked run. It carries only validated
+	// operator names; the raw Reason above stays private. See holdCode.
+	Code string `json:"qa_code,omitempty"`
 }
 type Event struct {
 	QARecord
@@ -283,10 +294,18 @@ type Store struct {
 	RequiredProofs []string
 	RepairLive     bool
 	PostMerge      bool
-	repo           string
-	db             *pgxpool.Pool
-	project        string
-	policy         string
+	// LeadQA and Doctor record the trusted current setup: whether an
+	// automatic Lead QA adapter and a Factory Doctor are configured. They
+	// decide who investigates an unresolved hold, so shared views must
+	// read them from here, never guess from hold text. Set after Open;
+	// not part of any stored or shared body.
+	LeadQA bool
+	Doctor bool
+
+	repo    string
+	db      *pgxpool.Pool
+	project string
+	policy  string
 	// lanes is the ordered merge queue capacity. The default of one keeps
 	// the single-lane behavior. SetLanes configures it after Open.
 	lanes int
@@ -1492,7 +1511,17 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT stamp FROM mw3_changes WHERE project=$1),'initial')", s.project).Scan(&stamp); err != nil {
 				return err
 			}
-			tag = fmt.Sprintf(`"summary-12-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
+			// The held claim count changes exactly when a claimed hold's investigation
+			// window expires, so the time-based investigating-to-pending flip in
+			// publicHolds always produces a new tag instead of a stale 304.
+			var claims int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM mw3_work
+ WHERE project=$1 AND coalesce(body->>'attention','')<>'' AND body->'hold_at' IS NOT NULL
+ AND (body->>'hold_at')::timestamptz + make_interval(secs => $2::double precision) > now()`,
+				s.project, holdClaim.Seconds()).Scan(&claims); err != nil {
+				return err
+			}
+			tag = fmt.Sprintf(`"summary-13-%t-%t-%d-%s-%s-%s-%x"`, compact, s.ShareQA, claims, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
 			if s.LimitUnreviewed {
 				tag = strings.TrimSuffix(tag, `"`) + `-limited"`
 				if s.LimitThroughReviewed {
@@ -1602,6 +1631,17 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 				}
 			}
 			state.Events = append(state.Events, e)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// Shared views replace every unresolved hold's raw attention with the
+		// safe public explanation and structured facts. The raw text, its
+		// recovery command and the epoch stay on private and CLI views.
+		if shared {
+			if err = s.publicHolds(ctx, tx, &state); err != nil {
+				return err
+			}
 		}
 		return rows.Err()
 	})

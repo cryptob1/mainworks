@@ -22,6 +22,9 @@ func holdStore(t *testing.T) (*Store, Work) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
+	// The public hold view keys its who-acts-next wording on the trusted
+	// current setup, so these tests run as a Lead-configured project.
+	s.LeadQA = true
 	w, err := s.Create(ctx, "Details toggle", "Opening details shows them", 1, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +43,11 @@ func holdStore(t *testing.T) (*Store, Work) {
 	if err != nil || a.Stage != "validation" {
 		t.Fatal(a.Work, err)
 	}
-	hold := Result{Outcome: "attention", Candidate: "tested", Attention: "Interactive QA was blocked. The preview never started", Detail: "wrapper exit 3"}
+	// The raw attention carries the fixed Coordinator sentence the runner
+	// appends when Lead QA is configured, as a real hold in such a project
+	// would. holdLeadSentence in holdpublic.go keys the public who-acts-next
+	// wording on it.
+	hold := Result{Outcome: "attention", Candidate: "tested", Attention: "Interactive QA was blocked. The preview never started" + holdLeadSentence, Detail: "wrapper exit 3"}
 	if err = s.Finish(ctx, a, hold); err != nil {
 		t.Fatal(err)
 	}

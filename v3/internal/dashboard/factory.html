@@ -854,7 +854,28 @@ function showDetails(w, history) {
   }
   panel.append(el('span','#'+w.id+' · '+label(w.stage)+(w.hold?' · '+capital(w.hold):''),'badge '+w.stage),el('h2',w.title),
     el('p',hostWait(w,Date.now())||w.note||(w.owner?'Assigned to '+assignedRole(w.owner)+'.':prompts[w.stage]),'prompt'));
-  if(w.attention)panel.append(el('div','Needs human attention · '+w.attention,'copy reason'))
+  if(w.qa_hold&&w.attention){
+   // The hold block carries the full public-safe explanation once: what
+   // the check could not verify, whether evidence exists and who acts
+   // next — the Lead, the operator, or an owner only on an explicit
+   // owner request. The heading follows the hold state.
+   const titles={pending:'Awaiting Lead QA review',investigating:'Lead QA is investigating',repair:'Linked repair in progress',recheck:'Replacement verified · recheck pending',waiting:'Needs attention · operator acts next','owner-request':'Owner decision requested · owner acts next'}
+   // The heading follows the trusted actor, so a Doctor-only project reads
+   // the Factory Doctor and an unconfigured project reads the operator,
+   // never a Lead QA that does not exist.
+   const doctors={pending:'Awaiting the Factory Doctor review',investigating:'The Factory Doctor is investigating'}
+   const operators={pending:'Needs attention · operator acts next',investigating:'Needs attention · operator acts next',repair:'Linked repair in progress',recheck:'Replacement verified · recheck pending'}
+   const holdState=w.qa_hold&&w.qa_hold.state
+   const holdTitle=(w.qa_hold&&w.qa_hold.actor==='doctor'&&doctors[holdState])||(w.qa_hold&&w.qa_hold.actor==='operator'&&operators[holdState])||(w.qa_hold&&titles[holdState])||'Needs attention'
+   const hold=el('div',null,'copy reason')
+   hold.append(el('b',holdTitle),el('p',w.attention))
+   panel.append(hold)
+  }else if(w.attention){
+   // An attention hold without a qa_hold public view (a live, merged or
+   // other non-QA-stage hold) is not a browser QA hold: it keeps a safe,
+   // accurate label and its raw text never reaches this shared view.
+   panel.append(el('div','Needs human attention. The hold details are not published on this shared view.','copy reason'))
+  }
   if(cursor===null&&w.stage==='queued'&&w.blocker){
     const blocking=el('a','Open blocking work #'+w.blocker+' →')
     blocking.href=viewURL(w.blocker,'')
@@ -938,7 +959,18 @@ function inspectWork() {
     const owner=['assigned','recovered'].includes(last.action)?(recordedRole(last)||stageRole[last.stage]):null;
     // A recorded attention hold stays blocked until a later event. Parking
     // depends on counters replay does not reconstruct, so it is never guessed.
-    const hold=last.action==='attention'?'blocked':''
+    // The Lead's hold-waiting and hold-repair decisions are recorded without
+    // clearing attention, so the hold stays blocked through them too; later
+    // relinks carry suffixed actions (hold-relink-2, …), matched by prefix.
+    // Any other later transition ends the replayed hold: a resolution
+    // (attention-resolved, hold-recheck) but also a retirement
+    // (retired-superseded, retired-obsolete) or any other non-hold move, so
+    // a terminal archived item never replays as blocked. A recorded owner
+    // request never resolves anything, so it keeps the hold blocked too.
+    const isHoldDecision=a=>a==='attention'||a==='hold-waiting'||a==='hold-repair'||a==='hold-owner-request'||a.startsWith('hold-relink')
+    const hold=isHoldDecision(last.action)?'blocked':''
+    // The replay carries no qa_hold view, so the note stays neutral: the
+    // recorded hold could be a browser QA hold or any other attention hold.
     return {id:w.id,title:w.title,stage:last.stage,updated_at:last.at,owner,hold,note:hold&&'Blocked for human attention at this point in the replay.'};
   }):work.filter(w=>w.stage!=='archived');
   const previous=byWork.get(edge?.work_id)?.at(-2)

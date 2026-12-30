@@ -31,11 +31,18 @@ func (p Project) investigateHolds(ctx context.Context, s *ledger.Store) error {
 			if e == nil && stage == "live" {
 				note := fmt.Sprintf("Repair %d verified live. Clearing the hold on candidate %s for fresh checks.", h.HoldRepair, h.Candidate)
 				e = s.RecheckHold(ctx, h, note)
+			} else if e == nil && (stage == "" || stage == "archived") {
+				// A repair that is missing or archived cannot verify live, so
+				// the automatic rerun never happens: ask the Lead QA again to
+				// relink a live repair. ClaimHold treats this hold as pending
+				// review.
+				e = p.investigateHold(ctx, s, h)
 			}
 			if e != nil && !errors.Is(e, ledger.ErrStale) && !errors.Is(e, ledger.ErrBusy) {
 				failures = errors.Join(failures, e)
 			}
-			// A decided hold waits for its repair and is never prompted again.
+			// A live decided hold waits for its repair and is never prompted
+			// again; a dead link is re-asked through investigateHold above.
 			continue
 		}
 		if !h.NeedsHoldReview(time.Now()) {
@@ -160,7 +167,22 @@ func (p Project) investigateHold(ctx context.Context, s *ledger.Store, w ledger.
 		return err
 	}
 	if !current.NeedsHoldReview(time.Now()) {
-		return ledger.ErrStale
+		// A decided hold whose linked repair is missing or archived can
+		// never trigger the automatic rerun: ask the Lead QA again to
+		// relink a live repair. ClaimHold re-checks the repair stage in its
+		// own transaction, so a repair that went live in between stays
+		// stale and the backoff, owner and epoch protections all still
+		// apply through it.
+		if !current.DeadLinkedRepair(time.Now()) {
+			return ledger.ErrStale
+		}
+		stage, err := s.RepairStage(ctx, current.HoldRepair)
+		if err != nil {
+			return err
+		}
+		if stage != "" && stage != "archived" {
+			return ledger.ErrStale
+		}
 	}
 	brief, err := p.holdContext(ctx, s, current)
 	if err != nil {
@@ -204,7 +226,10 @@ func (p Project) investigateHold(ctx context.Context, s *ledger.Store, w ledger.
 		case errors.Is(err, ledger.ErrHoldAnswer):
 			issue = "The Lead QA answer was refused. It must wait with a diagnosis, or commission a repair with a short title and criteria."
 		default:
-			return errors.Join(err, s.ReleaseHold(ctx, claimed.ID))
+			// The decision could not be persisted. Release would clear the
+			// claim and re-ask within seconds on every pass: record a fixed
+			// reason and back off through FailHold instead.
+			issue = "The Coordinator could not record the Lead's decision for this hold. It asks again after a backoff."
 		}
 	}
 	return errors.Join(fmt.Errorf("hold %d: %s", claimed.ID, issue), runErr, s.FailHold(ctx, claimed.ID, issue))

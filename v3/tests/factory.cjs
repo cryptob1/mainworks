@@ -635,10 +635,10 @@ const assert = require('node:assert/strict')
      if(conflicts===3)assert.match(await page.locator('#detail .prompt').textContent(),/Auto-parked · 3 merge conflicts/)
     }
     // A present validation hold reads as blocked in the inspector, never as a runnable wait.
-    await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:8,title:'Held validation',stage:'validation',attention:'Interactive QA was unavailable'}],queue:[],events:[]}}))
+    await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:8,title:'Held validation',stage:'validation',attention:'Interactive QA was unavailable',qa_hold:{state:'waiting',detail:'the browser check could not run',evidence:'No QA media was archived for this attempt.'}}],queue:[],events:[]}}))
     await page.goto(new URL('/factory?work=8',process.env.MW_URL).href)
     await page.locator('#detail .badge').getByText('#8 · Validation · Blocked').waitFor()
-    assert.match(await page.locator('#detail .prompt').textContent(),/Blocked for human attention/)
+    assert.equal(await page.locator('#detail .prompt').textContent(),'Blocked for browser QA. Automatic work stops until the hold below is resolved.')
     assert.doesNotMatch(await page.locator('#detail .prompt').textContent(),/Waiting for pre-merge/)
     assert.match(await why.textContent(),/Open a blocked item/)
     await page.locator('.ticket[data-id="8"]').getByText('Validation · Blocked').waitFor()

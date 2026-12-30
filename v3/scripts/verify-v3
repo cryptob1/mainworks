@@ -91,4 +91,36 @@ print(f"verify-v3: repository runner example receipted {len(required)} discovere
 EOF
 rm -f "$receipt"
 trap - EXIT
+# The hold-explains browser suite is receipted above through run-suites.py;
+# the Go wrapper around it is required here with verbose output, so the
+# receipt of record names TestHoldExplainsBrowser and its observed steps.
+# A missing Playwright or system Chromium is a missing capability: exit 75,
+# never a pass. The suite itself never skips a missing browser.
+(
+  cd "$root/v3/cmd/mw" || exit 75
+  if ! node -e "require('playwright')" >/dev/null 2>&1 \
+     && ! NODE_PATH="$root/node_modules" node -e "require('playwright')" >/dev/null 2>&1; then
+    echo "verify-v3: playwright is unavailable, the hold-explains browser suite cannot run here and this is not a pass" >&2
+    exit 75
+  fi
+  for chromium in "${CHROMIUM:-}" /usr/bin/chromium /usr/bin/chromium-browser /usr/bin/google-chrome /usr/bin/google-chrome-stable; do
+    [ -n "$chromium" ] && [ -x "$chromium" ] && break
+    chromium=
+  done
+  if [ -z "$chromium" ]; then
+    echo "verify-v3: no system Chromium found, the hold-explains browser suite cannot run here and this is not a pass" >&2
+    exit 75
+  fi
+  log=$(mktemp) || exit 75
+  trap 'rm -f "$log"' EXIT
+  status=0
+  CHROMIUM="$chromium" MW_REQUIRE_BROWSER_TESTS=1 NODE_PATH="$root/node_modules" \
+    go test -mod=readonly -v -count=1 -timeout=10m -run '^TestHoldExplainsBrowser$' . >"$log" 2>&1 || status=$?
+  cat "$log"
+  [ "$status" -eq 0 ] || exit "$status"
+  grep -q '^--- PASS: TestHoldExplainsBrowser (' "$log" \
+    || { echo 'verify-v3: missing executed TestHoldExplainsBrowser' >&2; exit 75; }
+  grep -q 'Hold ownership and missing-evidence views passed on' "$log" \
+    || { echo 'verify-v3: missing the hold-explains observed-steps pass line' >&2; exit 75; }
+) || exit $?
 exec "$root/v3/scripts/verify-runner" "$@"
