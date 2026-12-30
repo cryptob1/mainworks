@@ -24,6 +24,10 @@ export function checkedSubmissions(engine: Engine) {
 
 /** Keep a passing Builder trial check of `head` on item `id`. */
 export async function passTrialCheck(engine: Engine, id: string, head: string) {
-  await engine.store.pool.query(`UPDATE work_items SET document = jsonb_set(document, '{passedTrialCheck}', $2::jsonb) WHERE id::text = $1 OR document->>'key' = $1`,
+  // Resolve the ref through work_index, as the plane's own reads do (workIdByRef, GY-5060). Matching
+  // every document with `id::text OR document->>'key'` scanned the whole work_items table per call,
+  // so a fixture delivering thousands of items paid one full scan per item — quadratic build time.
+  const ref = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? `id = $1::uuid` : `key = $1`;
+  await engine.store.pool.query(`UPDATE work_items SET document = jsonb_set(document, '{passedTrialCheck}', $2::jsonb) WHERE id = (SELECT id FROM work_index WHERE ${ref})`,
     [id, JSON.stringify({ head, host: 'test', at: new Date().toISOString() } satisfies NonNullable<Work['passedTrialCheck']>)]);
 }
