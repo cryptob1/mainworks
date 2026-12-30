@@ -14,10 +14,18 @@ test('e2e:v3-repository-migration builds V3 and rehearses a legacy backup withou
   const destination = join(scratch, 'inventory');
   // A network-isolated trial can resolve the pinned modules from its image.
   const proxy = '/opt/mw-v3/modules/cache/download';
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env, GOTOOLCHAIN: 'go1.27.5', GOCACHE: join(scratch, 'build'),
     ...(existsSync(proxy) ? { GOFLAGS: '-modcacherw', GOPROXY: 'file://' + proxy, GOMODCACHE: join(scratch, 'modules') } : {}),
   };
+  // The rehearsal is a new, independent Go build and gate. Drop the outer node --test
+  // (NODE_TEST_CONTEXT) and outer gate (MW_GATE_NESTED) controls from this child copy
+  // only, so inner mw-gate fixtures run as a fresh gate and do not inherit them.
+  // process.env and the real outer gate keep their values.
+  delete env.NODE_TEST_CONTEXT;
+  delete env.MW_GATE_NESTED;
+  const outer = { NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT, MW_GATE_NESTED: process.env.MW_GATE_NESTED };
+  assert.notEqual(env, process.env);
   const tool = existsSync(proxy) ? '/usr/local/go/bin/go' : 'go';
   const go = (...args: string[]) => execFileSync(tool, args, {
     cwd: 'v3', env, encoding: 'utf8',
@@ -39,4 +47,5 @@ test('e2e:v3-repository-migration builds V3 and rehearses a legacy backup withou
   assert.equal(inventory.digest, JSON.parse(original.toString()).digest);
   assert.equal(inventory.work.length, 2);
   assert.deepEqual(await readFile(fixture), original);
+  assert.deepEqual({ NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT, MW_GATE_NESTED: process.env.MW_GATE_NESTED }, outer);
 });

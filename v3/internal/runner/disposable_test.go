@@ -289,7 +289,15 @@ func TestDisposableOwnerKilled(t *testing.T) {
 	// Killed before its cleanup ran: the next run proves no live owner.
 	mustScratch(t, helper.Process.Kill())
 	helper.Wait()
+	// The helper can be killed while it forks its sleep child. Until that
+	// child execs it still shares the close-on-exec lock descriptor, so the
+	// lock can stay held for a moment after the helper itself exited. Wait
+	// for that, bounded; the reclaimed set must still be exactly this dir.
 	got, err := reclaimDisposable(parent, checkPrefix)
+	for deadline := time.Now().Add(5 * time.Second); err == nil && len(got) == 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		got, err = reclaimDisposable(parent, checkPrefix)
+	}
 	if err != nil || !slices.Equal(got, []string{filepath.Base(dir)}) || scratchExists(dir) || scratchExists(dir+lockSuffix) {
 		t.Fatalf("abandoned scratch not reclaimed: %v %v", got, err)
 	}
