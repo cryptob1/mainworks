@@ -44,6 +44,13 @@ type Account struct {
 	// Trusted operator metadata per registry role ("worker" or "reviewer").
 	// One account can build with one model and review with another.
 	Agents map[string]AgentSetup `json:"agents,omitempty"`
+
+	// Optional operator preference, default off. When set, dispatch starts
+	// the reviewer rotation here for a repair that is holding successors
+	// (a FailedGate review or validation re-review on a multiple-lane
+	// project). The trusted probe must include the flag on every refresh to
+	// keep it, like any other registry field.
+	RepairReviewFirst bool `json:"repair_review_first,omitempty"`
 }
 
 // AgentSetup names the harness and model an account uses for one role.
@@ -368,6 +375,31 @@ func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
 	return p.rankCandidates(w, pool, nil, "")
 }
 
+// repairFirstOffset returns the pool index dispatch should start the
+// reviewer rotation from for a repair that is holding successors: a FailedGate
+// re-review (gate "review" or "validation") on a multiple-lane project. It
+// picks the first flagged account in configured order that is an independent
+// reviewer of this item and currently eligible on this host (role, health,
+// credit, budget; a merely busy reviewer still counts, since reserve moves on
+// when all its slots are taken). Role switches and the independent reviewer
+// pool are already applied to the incoming pool. With no flagged eligible
+// account, ordinary reviews, single-lane projects or Builder work it returns
+// -1 and the normal rotation keeps its current ordering.
+func (p Project) repairFirstOffset(w ledger.Work, pool []string, accounts map[string]Account, host string) int {
+	if ledger.ActiveStage(w.Stage) != "review" || p.LaneLimit() < 2 {
+		return -1
+	}
+	if w.FailedGate != "review" && w.FailedGate != "validation" {
+		return -1
+	}
+	for i, name := range pool {
+		if !slices.Contains(w.Builders, name) && p.reviewReady(accounts, host, name) && accounts[name].RepairReviewFirst {
+			return i
+		}
+	}
+	return -1
+}
+
 // rankCandidates is candidates with the registry snapshot reserve already
 // read. The last independent reviewer is judged twice: among the configured,
 // switched on reviewers, and among those the registry currently reports as
@@ -380,9 +412,16 @@ func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
 // ends the attempts. A reviewer that is only busy (all slots taken) still
 // counts, so transient load never blocks ordinary failover.
 func (p Project) rankCandidates(w ledger.Work, pool []string, accounts map[string]Account, host string) ([]string, bool) {
+	// A repair that is holding successors starts the rotation at the first
+	// flagged, eligible independent reviewer and still rotates by Retries,
+	// so later attempts move on and launch failures demote as usual.
+	start := w.ID
+	if offset := p.repairFirstOffset(w, pool, accounts, host); offset >= 0 {
+		start = int64(offset)
+	}
 	rotated := make([]string, len(pool))
 	for i := range pool {
-		rotated[i] = pool[(w.ID+int64(w.Retries+i))%int64(len(pool))]
+		rotated[i] = pool[(start+int64(w.Retries+i))%int64(len(pool))]
 	}
 	if ledger.ActiveStage(w.Stage) != "building" {
 		return demoteLaunchFailed(rotated, w.Launches), false
