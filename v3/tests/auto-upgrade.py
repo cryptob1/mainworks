@@ -11,10 +11,12 @@ import http.server
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -93,12 +95,10 @@ if mode == "broken":
 sys.exit(1)
 """
 
-current = {}
-
 
 class Served(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        revision = (current["root"] / "served").read_text()
+        revision = (self.server.root / "served").read_text()
         if self.path != "/api/version" or not revision:
             self.send_error(503)
             return
@@ -122,7 +122,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def attempt(port, local="3.0.0", target="3.1.0", paused=False, work=(), upgrade="ok", tamper=False,
+def attempt(server, local="3.0.0", target="3.1.0", paused=False, work=(), upgrade="ok", tamper=False,
             reported=None, pin=None, hold_lock=False, claim=False, name=NAME, unset=(), mw_project=None):
     base = Path(tempfile.mkdtemp(prefix="mw-auto-upgrade-"))
     try:
@@ -150,7 +150,7 @@ def attempt(port, local="3.0.0", target="3.1.0", paused=False, work=(), upgrade=
         if tamper:
             with open(bundle / "mw", "a") as f:
                 f.write("# tampered\n")
-        current["root"] = root
+        server.root = root
         config = str(base / "project.json")
         env = dict(os.environ, FAKE_ROOT=str(root), FAKE_UPGRADE=upgrade, FAKE_NAME=NAME,
                    FAKE_MW_PROJECT=config, FAKE_MW_DATABASE_URL=DATABASE,
@@ -163,7 +163,7 @@ def attempt(port, local="3.0.0", target="3.1.0", paused=False, work=(), upgrade=
         lock = os.open(transfer / ".mw-auto-upgrade.lock", os.O_RDWR | os.O_CREAT, 0o600)
         if hold_lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-        command = [PY, str(tools / "auto-upgrade"), name, str(port), str(feed)]
+        command = [PY, str(tools / "auto-upgrade"), name, str(server.server_address[1]), str(feed)]
         done = subprocess.run(command, cwd=transfer, env=env, capture_output=True, text=True, timeout=60)
         os.close(lock)
         log = (root / "log").read_text().splitlines() if (root / "log").exists() else []
@@ -184,7 +184,8 @@ def expect(condition, label, r):
         raise AssertionError(f"{label}: {r}")
 
 
-def cases(port):
+def upgrade_cases(server):
+    port = server.server_address[1]
     for local, target in (("3.0.0", "3.1.0"), ("3.1.0", "3.1.1"), ("3.0.0-dev", "3.0.1-dev"), ("3.1.2-dev", "3.1.3-dev"), ("3.1.7-dev", "3.1.8-dev"), ("3.1.8-dev", "3.1.9-dev"), ("3.1.9-dev", "3.1.10-dev"), ("3.1.10-dev", "3.1.11-dev"), ("3.1.11-dev", "3.1.12-dev"), ("3.1.12-dev", "3.1.13-dev"), ("3.1.13-dev", "3.1.14-dev"), ("3.1.14-dev", "3.1.15-dev"), ("3.1.15-dev", "3.1.16-dev"), ("3.1.16-dev", "3.1.17-dev"), ("3.1.17-dev", "3.1.18-dev"), ("3.1.18-dev", "3.1.19-dev"), ("3.1.19-dev", "3.1.20-dev"), ("3.1.20-dev", "3.1.21-dev"), ("3.1.21-dev", "3.1.22-dev"), ("3.1.22-dev", "3.1.23-dev"), ("3.1.23-dev", "3.1.24-dev"), ("3.1.24-dev", "3.1.25-dev"), ("3.1.25-dev", "3.1.26-dev"), ("3.1.26-dev", "3.1.27-dev"), ("3.1.27-dev", "3.1.28-dev"), ("3.1.28-dev", "3.1.29-dev"), ("3.1.29-dev", "3.1.30-dev"), ("3.1.30-dev", "3.1.31-dev"), ("3.1.31-dev", "3.1.32-dev"), ("3.1.32-dev", "3.1.33-dev"),
                           ("3.1.33-dev", "3.1.34-dev"), ("3.1.34-dev", "3.1.35-dev"),
                           ("3.1.35-dev", "3.1.36-dev"),
@@ -232,7 +233,7 @@ def cases(port):
                           ("3.1.77-dev", "3.1.78-dev"),
                           ("3.1.78-dev", "3.1.79-dev"),
                           ("3.1.79-dev", "3.1.80-dev")):
-        r = attempt(port, local, target)
+        r = attempt(server, local, target)
         calls = upgrades(r)
         expect(r.code == 0 and f"upgraded {local}" in r.out and len(calls) == 1, target, r)
         expect(calls[0].startswith(f"upgrade apply --project {NAME} --port {port} --bundle /"), "arguments", r)
@@ -241,9 +242,11 @@ def cases(port):
         expect(r.log.index("mw pause") < r.log.index(calls[0]) < r.log.index("mw resume"), "pause", r)
         expect(not r.state["paused"] and r.installed["version"] == target, "installed " + target, r)
 
+
+def other_cases(server):
     for work in (None, ABSENT):
         for paused in (False, True):
-            r = attempt(port, paused=paused, work=work)
+            r = attempt(server, paused=paused, work=work)
             pauses = ["mw pause", "mw resume"] if not paused else []
             expect(r.code == 0 and "upgraded" in r.out and len(upgrades(r)) == 1, f"work {work} paused {paused}", r)
             expect([line for line in r.log if line in ("mw pause", "mw resume")] == pauses, "null work pause", r)
@@ -252,7 +255,7 @@ def cases(port):
     contract = ({"name": "/srv/mainworks/project.json"}, {"name": "../opensdr"}, {"name": "opensdr-"}, {"unset": ("MW_PROJECT",)},
                 {"unset": ("MW_DATABASE_URL",)}, {"mw_project": "project.json"})
     for options in contract:
-        r = attempt(port, **options)
+        r = attempt(server, **options)
         expect(r.code == 2 and r.err and not r.log, f"contract {options}", r)
 
     refusals = (("3.1.33-dev", "3.1.33-dev", "up to date"), ("3.1.33-dev", "3.1.32-dev", "older"), ("3.1.33-dev", "3.1.33", "channels"), ("3.1.33-dev", "4.0.0-dev", "major"), ("3.1.32-dev", "3.1.32-dev", "up to date"), ("3.1.32-dev", "3.1.31-dev", "older"), ("3.1.32-dev", "3.1.32", "channels"), ("3.1.32-dev", "4.0.0-dev", "major"), ("3.1.31-dev", "3.1.31-dev", "up to date"), ("3.1.31-dev", "3.1.30-dev", "older"), ("3.1.31-dev", "3.1.31", "channels"), ("3.1.31-dev", "4.0.0-dev", "major"), ("3.1.30-dev", "3.1.30-dev", "up to date"), ("3.1.30-dev", "3.1.29-dev", "older"), ("3.1.30-dev", "3.1.30", "channels"), ("3.1.30-dev", "4.0.0-dev", "major"), ("3.1.29-dev", "3.1.29-dev", "up to date"), ("3.1.29-dev", "3.1.28-dev", "older"), ("3.1.29-dev", "3.1.29", "channels"), ("3.1.29-dev", "4.0.0-dev", "major"), ("3.1.28-dev", "3.1.28-dev", "up to date"), ("3.1.28-dev", "3.1.27-dev", "older"), ("3.1.28-dev", "3.1.28", "channels"), ("3.1.28-dev", "4.0.0-dev", "major"), ("3.1.27-dev", "3.1.27-dev", "up to date"), ("3.1.27-dev", "3.1.26-dev", "older"), ("3.1.27-dev", "3.1.27", "channels"), ("3.1.27-dev", "4.0.0-dev", "major"), ("3.1.26-dev", "3.1.26-dev", "up to date"), ("3.1.26-dev", "3.1.25-dev", "older"), ("3.1.26-dev", "3.1.26", "channels"), ("3.1.26-dev", "4.0.0-dev", "major"), ("3.1.25-dev", "3.1.25-dev", "up to date"), ("3.1.25-dev", "3.1.24-dev", "older"), ("3.1.25-dev", "3.1.25", "channels"), ("3.1.25-dev", "4.0.0-dev", "major"), ("3.1.24-dev", "3.1.24-dev", "up to date"), ("3.1.24-dev", "3.1.23-dev", "older"), ("3.1.24-dev", "3.1.24", "channels"), ("3.1.24-dev", "4.0.0-dev", "major"), ("3.1.23-dev", "3.1.23-dev", "up to date"), ("3.1.23-dev", "3.1.22-dev", "older"), ("3.1.23-dev", "3.1.23", "channels"), ("3.1.23-dev", "4.0.0-dev", "major"), ("3.1.22-dev", "3.1.22-dev", "up to date"), ("3.1.22-dev", "3.1.21-dev", "older"), ("3.1.22-dev", "3.1.22", "channels"), ("3.1.22-dev", "4.0.0-dev", "major"), ("3.1.21-dev", "3.1.21-dev", "up to date"), ("3.1.21-dev", "3.1.20-dev", "older"), ("3.1.21-dev", "3.1.21", "channels"), ("3.1.21-dev", "4.0.0-dev", "major"), ("3.1.20-dev", "3.1.20-dev", "up to date"), ("3.1.20-dev", "3.1.19-dev", "older"), ("3.1.19-dev", "3.1.19-dev", "up to date"), ("3.1.19-dev", "3.1.18-dev", "older"), ("3.1.18-dev", "3.1.19", "channels"), ("3.1.18-dev", "4.0.0-dev", "major"),
@@ -449,7 +452,7 @@ def cases(port):
         ("3.1.80-dev", "4.0.0-dev", "major"),
     )
     for local, target, reason in refusals:
-        r = attempt(port, local, target)
+        r = attempt(server, local, target)
         expect(r.code == 0 and reason in r.out and not upgrades(r) and "mw pause" not in r.log, reason, r)
 
     busy = (
@@ -460,45 +463,200 @@ def cases(port):
     )
     for work in busy:
         for paused in (False, True):
-            r = attempt(port, paused=paused, work=work)
+            r = attempt(server, paused=paused, work=work)
             untouched = "mw pause" not in r.log and "mw resume" not in r.log and r.state["paused"] == paused
             expect(r.code == 0 and "deferred" in r.out and not upgrades(r) and untouched, "busy", r)
 
-    r = attempt(port, claim=True)
+    r = attempt(server, claim=True)
     expect(r.code == 0 and "deferred" in r.out and not upgrades(r) and not r.state["paused"], "claim", r)
     expect(r.log.index("mw pause") < r.log.index("mw resume"), "claim resumes", r)
 
-    r = attempt(port, paused=True)
+    r = attempt(server, paused=True)
     untouched = "mw pause" not in r.log and "mw resume" not in r.log and r.state["paused"]
     expect(r.code == 0 and "upgraded" in r.out and len(upgrades(r)) == 1 and untouched, "paused", r)
 
     corrupt = ({"tamper": True}, {"pin": "0" * 64}, {"reported": {"revision": OLD}}, {"reported": {"arch": "arm64"}})
     for options in corrupt:
-        r = attempt(port, **options)
+        r = attempt(server, **options)
         expect(r.code == 1 and "corrupt" in r.err and not upgrades(r) and "mw pause" not in r.log, str(options), r)
 
-    r = attempt(port, upgrade="restored")
+    r = attempt(server, upgrade="restored")
     expect(r.code == 1 and "restored and healthy" in r.err and "mw resume" in r.log and not r.state["paused"], "rollback", r)
 
-    r = attempt(port, upgrade="broken")
+    r = attempt(server, upgrade="broken")
     expect(r.code == 1 and "stays paused" in r.err and "mw resume" not in r.log and r.state["paused"], "broken", r)
 
-    r = attempt(port, hold_lock=True)
+    r = attempt(server, hold_lock=True)
     expect(r.code == 0 and "deferred" in r.out and not r.log, "lock", r)
+
+
+GROUPS = {"upgrades": upgrade_cases, "checks": other_cases}
+
+
+def available_cpus():
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            return len(os.sched_getaffinity(0))
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def run_group(group):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Served)
+    server.root = None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        GROUPS[group](server)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def handle_signal(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+def install_signal_handlers():
+    for name in ("SIGTERM", "SIGHUP"):
+        sig = getattr(signal, name, None)
+        if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:
+            signal.signal(sig, handle_signal)
+
+
+def watch_parent(fd):
+    try:
+        while os.read(fd, 1):
+            pass
+    except OSError:
+        pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    pgid = os.getpgrp()
+    if pgid == os.getpid():
+        signal_target = lambda sig: os.killpg(pgid, sig)
+    else:
+        signal_target = lambda sig: os.kill(os.getpid(), sig)
+    try:
+        signal_target(signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    time.sleep(0.5)
+    try:
+        signal_target(signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def kill_groups(procs, sig):
+    for _, proc in procs:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                pass
+
+
+def terminate_procs(procs):
+    kill_groups(procs, signal.SIGTERM)
+    deadline = time.monotonic() + 2.0
+    try:
+        for _, proc in procs:
+            if proc.poll() is None:
+                remaining = max(0.0, deadline - time.monotonic())
+                try:
+                    proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    kill_groups(procs, signal.SIGKILL)
+                    break
+    finally:
+        kill_groups(procs, signal.SIGKILL)
+        for _, proc in procs:
+            if proc.poll() is None:
+                proc.wait()
+
+
+def run_parallel(names):
+    procs = []
+    death_r, death_w = os.pipe()
+    failed = []
+    try:
+        try:
+            for name in names:
+                out = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+                err = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+                try:
+                    proc = subprocess.Popen(
+                        [PY, str(Path(__file__).resolve()), "--group", name, "--parent-fd", str(death_r)],
+                        stdin=subprocess.DEVNULL,
+                        stdout=out,
+                        stderr=err,
+                        pass_fds=(death_r,),
+                        start_new_session=True,
+                    )
+                except BaseException:
+                    out.close()
+                    err.close()
+                    raise
+                procs.append((name, proc, out, err))
+        finally:
+            os.close(death_r)
+        for name, proc, out, err in procs:
+            proc.wait()
+            if proc.returncode != 0:
+                out.seek(0)
+                err.seek(0)
+                failed.append((name, proc.returncode, out.read(), err.read()))
+    except BaseException:
+        terminate_procs([(name, proc) for name, proc, _, _ in procs])
+        raise
+    finally:
+        os.close(death_w)
+        for _, _, out, err in procs:
+            out.close()
+            err.close()
+    if failed:
+        for name, code, out, err in failed:
+            if out:
+                sys.stderr.write(out)
+            if err:
+                sys.stderr.write(err)
+            print(f"auto-upgrade group {name} failed with exit {code}", file=sys.stderr)
+        sys.exit(1)
 
 
 def main():
     os.umask(0o077)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Served)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        cases(server.server_address[1])
-    finally:
-        server.shutdown()
-    print("auto-upgrade checks passed")
+    install_signal_handlers()
+    args = sys.argv[1:]
+    if len(args) in (2, 4) and args[0] == "--group" and args[1] in GROUPS:
+        if len(args) == 4:
+            if args[2] != "--parent-fd" or not args[3].isdigit():
+                sys.exit(f"usage: {sys.argv[0]} [--group {'|'.join(GROUPS)}]")
+            parent_fd = int(args[3])
+            os.set_inheritable(parent_fd, False)
+            threading.Thread(target=watch_parent, args=(parent_fd,), daemon=True).start()
+        run_group(args[1])
+        return
+    if args:
+        sys.exit(f"usage: {sys.argv[0]} [--group {'|'.join(GROUPS)}]")
+    names = tuple(GROUPS)
+    started = time.monotonic()
+    workers = min(2, len(names), available_cpus())
+    if workers > 1:
+        run_parallel(names)
+    else:
+        for name in names:
+            run_group(name)
+    elapsed = time.monotonic() - started
+    print("auto-upgrade checks passed", flush=True)
+    print(f"# auto-upgrade elapsed={elapsed:.2f}s workers={workers} groups={','.join(names)}", flush=True)
     # TAP line the repository runner (tests/run-suites.py) counts as an
     # executed case; the prose above alone is a skip, not executed evidence.
-    print("ok 1 - auto-upgrade checks ran to completion")
+    print("ok 1 - auto-upgrade checks ran to completion", flush=True)
 
 
 if __name__ == "__main__":
