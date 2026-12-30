@@ -3,9 +3,26 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runtimeLaunchProvider } from './helpers/runtime-launch-provider.js';
-import { resolverEnvironment } from './helpers/runtime-launch-session.js';
+import { assertMaskedLookup, resolverEnvironment } from './helpers/runtime-launch-session.js';
 import { runtimeLaunchTerminal } from './helpers/runtime-launch-terminal.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+
+test('unit:runtime-launch-real-progress-e2e-pinned — masked getent accepts only legacy and confirmed temporary DNS failures', () => {
+  const failed = { status: 13, signal: null, stdout: '', stderr: '' };
+  const diagnostic = { ...failed, stderr: 'getent: example.com: Temporary failure in name resolution\n' };
+  assertMaskedLookup({ ...failed, status: 2 }, () => assert.fail('legacy getent has no verbose mode'));
+  assertMaskedLookup(failed, () => diagnostic);
+  for (const invalid of [
+    { status: 0 }, { status: 1 }, { status: 127 }, { status: null }, { signal: 'SIGTERM' as const },
+    { error: new Error('ENOENT') }, { error: new Error('ETIMEDOUT') }, { stdout: '127.0.0.1 STREAM example.com\n' },
+  ]) {
+    assert.throws(() => assertMaskedLookup({ ...failed, ...invalid }, () => diagnostic));
+    assert.throws(() => assertMaskedLookup(failed, () => ({ ...diagnostic, ...invalid })));
+  }
+  assert.throws(() => assertMaskedLookup({ ...failed, status: 2, stderr: 'bwrap: execvp getent failed' }, () => diagnostic));
+  assert.throws(() => assertMaskedLookup(failed, () => failed));
+  assert.throws(() => assertMaskedLookup(failed, () => ({ ...failed, stderr: 'Permission denied' })));
+});
 
 test('unit:runtime-launch-real-progress-e2e-pinned — PTY process-info is queried live after output, provider binds explicit IPv4 loopback, and repaired DNS is not capped to 1 attempt / 1s', async () => {
   // 1. Provider base_url must target the explicit IPv4 loopback address its server listens on,

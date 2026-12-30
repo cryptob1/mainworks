@@ -16,6 +16,24 @@ export function resolverEnvironment(expected: 'fail' | 'succeed', env: NodeJS.Pr
   return { ...env, RES_OPTIONS: expected === 'fail' ? 'attempts:1 timeout:1' : 'attempts:3 timeout:5' };
 }
 
+type LookupResult = Pick<import('node:child_process').SpawnSyncReturns<string>, 'error' | 'signal' | 'status' | 'stdout' | 'stderr'>;
+
+export function assertMaskedLookup(failed: LookupResult, verbose: () => LookupResult) {
+  assert.ifError(failed.error);
+  assert.equal(failed.signal, null);
+  assert.equal(failed.stdout, '', 'masked resolver returned an answer');
+  assert.equal(failed.stderr, '', 'unexpected getent or confinement diagnostic');
+  if (failed.status === 2) return; // Older getent lacks -v.
+  assert.equal(failed.status, 13, 'unexpected masked getent exit status');
+  // glibc 2.44 reports temporary resolution failure separately. Confirm it inside the same mask.
+  const diagnostic = verbose();
+  assert.ifError(diagnostic.error);
+  assert.equal(diagnostic.signal, null);
+  assert.equal(diagnostic.status, 13, diagnostic.stderr);
+  assert.equal(diagnostic.stdout, '', 'verbose masked resolver returned an answer');
+  assert.match(diagnostic.stderr, /Temporary failure in name resolution/);
+}
+
 /**
  * GY-5001: the installed runtime starts under the production start bounds (agentStartTimeoutMs,
  * agentStartCeilingMs), never a tighter test-only one: cold, Codex's 300 MB binary on a loaded
@@ -33,7 +51,7 @@ export async function runtimeLaunchSession(base: string, resolver: boolean) {
   await writeFile(join(home, 'sentinel'), 'protected');
   const wrapper = readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: worktree, secretsBus: null });
   const execute = (words: readonly string[], command: string, args: string[], expected: 'fail' | 'succeed' = 'succeed') => spawnSync(words[0], [...words.slice(1), command, ...args], {
-    cwd: worktree, env: resolverEnvironment(expected), encoding: 'utf8', timeout: 20_000,
+    cwd: worktree, env: resolverEnvironment(expected, { ...process.env, LC_ALL: 'C' }), encoding: 'utf8', timeout: 20_000,
   });
   if (resolver) {
     const file = '/run/systemd/resolve/stub-resolv.conf';
@@ -41,7 +59,7 @@ export async function runtimeLaunchSession(base: string, resolver: boolean) {
     assert.ok(at >= 0, 'the canonical resolver is the only file restored under /run');
     const broken = [...wrapper]; broken.splice(at, 3);
     const failed = execute(broken, 'getent', ['ahosts', 'example.com'], 'fail');
-    assert.equal(failed.status, 2, `actual DNS lookup must fail with masked /run: ${failed.stderr}`);
+    assertMaskedLookup(failed, () => execute(broken, 'getent', ['-v', 'ahosts', 'example.com'], 'fail'));
     const fixed = execute(wrapper, 'getent', ['ahosts', 'example.com'], 'succeed');
     assert.equal(fixed.status, 0, `repaired DNS must resolve: ${fixed.stderr}`);
     assert.match(fixed.stdout, /STREAM/);

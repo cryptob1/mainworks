@@ -19,8 +19,19 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const proof = 'unit:session-test-concurrency';
 const runner = fileURLToPath(new URL('./helpers/run-tests.ts', import.meta.url));
-/** The caller's own session settings stay out: the runner sees only what the launch gives it. */
-const outside = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'NODE_TEST_CONTEXT' && !new RegExp(`^(VITEST_|PLAYWRIGHT_|${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name)));
+/** The synthetic runner shares the parent's isolated memory reading but inherits no session budget. */
+const outside = (environment: NodeJS.ProcessEnv = process.env) => Object.fromEntries(Object.entries(environment).filter(([name, value]) =>
+  name === 'MAINWORKS_HOST_MEMORY' && value === 'unreadable' ||
+  name !== 'NODE_TEST_CONTEXT' && !new RegExp(`^(VITEST_|PLAYWRIGHT_|${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name)));
+
+test(`${proof} — synthetic launches preserve only the suite's isolated memory setting among session controls`, () => {
+  assert.deepEqual(outside({
+    MAINWORKS_HOST_MEMORY: 'unreadable', VITEST_MAX_WORKERS: '4', MAINWORKS_TEST_PORT: '4319',
+    NODE_TEST_CONTEXT: 'child-v8', PLAYWRIGHT_WORKERS: '2', PATH: '/usr/bin',
+  }), { MAINWORKS_HOST_MEMORY: 'unreadable', PATH: '/usr/bin' });
+  assert.deepEqual(outside({ MAINWORKS_HOST_MEMORY: 'other' }), {});
+  assert.deepEqual(outside({}), {});
+});
 
 /** Start the suite runner through a watched Builder's launch with `properties` on its scope; the most files at once and the VITEST_MAX_WORKERS each saw. */
 async function runThroughLaunch(properties: string[], count: number) {

@@ -83,18 +83,19 @@ test('e2e:work-list — sign-in reads the board while the work snapshot is still
     },
   });
   await page.goto('/?sign-in#work');
-  // The poll reads the snapshot again only once the first read has landed, so its second snapshot read
-  // is the page's own signal that it is ready, however long the first one took (GY-4204).
-  let snapshots = 0, settleDashboard!: () => void;
-  const dashboardShown = new Promise<void>(resolve => { settleDashboard = resolve; });
-  page.on('request', request => { if (new URL(request.url()).pathname === '/api/work-snapshot' && ++snapshots === 2) settleDashboard(); });
-  const snapshot = page.waitForRequest('**/api/work-snapshot');
+  // Polls can overlap while the dashboard's initial open-work snapshot is still in flight.
+  const dashboardSnapshot = (url: URL) => url.pathname === '/api/work-snapshot' &&
+    !url.searchParams.has('view') && !url.searchParams.has('since');
+  const snapshot = page.waitForRequest(request => request.method() === 'GET' && dashboardSnapshot(new URL(request.url())));
+  const snapshotResponse = page.waitForResponse(response => response.ok() &&
+    response.request().method() === 'GET' && dashboardSnapshot(new URL(response.url())));
   await signIn(page, null);
   await snapshot;
   try {
     await expect.poll(() => page.requests().then(requests => requests.some(request => request.url().endsWith('/api/board')))).toBe(true);
   } finally { releaseSnapshot(); }
-  await dashboardShown;
+  const response = await snapshotResponse;
+  expect(await response.finished()).toBeNull();
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
   await expect(page.locator('[data-goal-tag="Six merges an hour"]')).toHaveCount(3);
 });
