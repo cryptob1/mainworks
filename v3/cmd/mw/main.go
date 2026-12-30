@@ -238,6 +238,21 @@ func run(args []string) error {
 		}
 		fmt.Printf("Work %d is archived as obsolete feedback for source work %d. Its hold and history stay recorded. Run mw resume when ready.\n", r.Feedback, r.Source)
 		return nil
+	case "retire-covered":
+		// Paused operator retirement of ordinary parked rework without a
+		// current submission that recorded live work on main covers. It
+		// archives the item with the replacement and never delivers, retries
+		// or passes it. See docs/recovery.md.
+		r, err := retireCoveredArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		descends := func(ctx context.Context, older, newer string) (bool, error) { return gitops.Ancestor(ctx, p.Repo, older, newer) }
+		if err = s.RetireCoveredRework(ctx, r, p.Base, descends); err != nil {
+			return err
+		}
+		fmt.Printf("Work %d is archived as covered by live work %d. Its history, evidence and failure counts stay recorded; nothing was delivered, retried or passed. Run mw resume when ready.\n", r.Work, r.Replacement)
+		return nil
 	case "recover-deploy":
 		// Paused operator recovery of a deployment refused before a later
 		// merged repair could ship. See docs/recovery.md.

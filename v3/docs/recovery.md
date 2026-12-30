@@ -190,6 +190,31 @@ mw resume
 
 A refusal names the failed condition and leaves the ledger unchanged. `TestRetireHeldCandidate`, `TestRetireHeldCandidateRefusesWithoutChange`, `TestRetireHeldCandidateConcurrent` and `TestRetireCandidateArgs` rehearse this on disposable PostgreSQL and Git: the archived evidence with two replacements, a repeated retirement, pause and drain, dependents, owned, unheld, queued and live-stage holds, investigations, pending repairs, publications, a Doctor feedback hold, missing, duplicate, self-named and empty replacements, failing, unreviewed and not yet live replacements, live evidence before the hold, drift, stale inputs, a replacement off main and an unknown ancestry, plus two concurrent retirements where exactly one wins.
 
+## Retire parked rework that live work covers
+
+A Builder can exit without a submission until ordinary rework parks with an empty head, base and candidate. When a later change already went live on main and integrated what that item asked for, nothing moves it: `mw supersede` needs a real submission, `mw retire-feedback` covers Doctor feedback held in candidate QA only, and `mw step` would run the Builder again. `mw retire-covered` is the narrow, paused procedure for exactly one such item: it archives the item and records the live replacement. It never delivers, retries, merges or passes the item, never clears a gate and never matches items automatically or in bulk.
+
+It records the retirement in one transaction under the dispatch lock, or changes nothing. It refuses unless all of these hold:
+
+- The project is paused, no work item has a lease or an interrupted assignment, and no unfinished item depends on the item, waits behind it in the queue or links it as a hold repair.
+- The item has exactly the given ID and epoch, sits unowned in `rework` parked by its limits, and has no head, base or candidate. An item with a current submission uses `mw supersede` instead, which is unchanged.
+- It has no attention hold, investigation or account wait, no pending hold repair or Lead repair plan, no shared group, no legacy record, no queue binding, rollback, recheck, rehearsal or publication, no recorded Builder submission it no longer carries, and no Doctor feedback goal.
+- The replacement is a different work item in this project that is cleanly live, with a Validator Live check passed on its current revision after the item was commissioned, and that revision is shared with no unfinished work.
+- The given main revision is current main (no drift) and the replacement's Live revision is its ancestor. An unreadable main or unknown ancestry refuses.
+- The scope confirmation is exactly `retire work ID epoch EPOCH as covered by work REPLACEMENT_ID`, and the note explains how the replacement covers the request.
+
+On success the item moves to `archived` at the next epoch with its failure counts, retries and every event unchanged, plus one `retired-covered` Operator event naming the replacement, its Live revision, main, the confirmed scope and the note. The earlier reason stays in the archived reason. The replacement and every other item are untouched.
+
+```sh
+mw pause
+mw state                         # wait until nothing is assigned; read the item's ID and epoch
+tip=$(git -C /srv/example/repo.git rev-parse refs/heads/main)
+mw retire-covered ID EPOCH REPLACEMENT_ID "$tip" "retire work ID epoch EPOCH as covered by work REPLACEMENT_ID" 'Live #6300 integrated this change; the browser check covers it'
+mw resume
+```
+
+Retire one item at a time, and only after confirming independently, for example with a current browser check, that the replacement covers what the item asked for. With an installed engine that predates this command, build the CLI from main as in the bootstrap above. A refusal names the failed condition and leaves the ledger unchanged. `TestRetireCoveredRework`, `TestRetireCoveredReworkRefusesWithoutChange` and `TestRetireCoveredArgs` rehearse this on disposable PostgreSQL and Git, including the unchanged plain supersede path.
+
 ### Recover local Builders after a hard stop
 
 For a dedicated Linux cgroup v2 service, first enable and test scratch snapshots.

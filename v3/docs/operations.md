@@ -831,6 +831,12 @@ a queued or returned submission, keeps its history and records the replacement.
 It awards no test, review or release credit. A stale submission, outstanding
 dependent, shared candidate or pending repair must be resolved separately.
 
+Parked rework without any current submission (empty head, base and
+candidate) cannot be superseded. When recorded live work on main already
+covers it, `mw retire-covered` archives exactly that item with the
+replacement and a typed scope confirmation, see
+[Retire parked rework that live work covers](recovery.md#retire-parked-rework-that-live-work-covers).
+
 ### Measuring build reuse
 
 Automated checks can run in a clean Bubblewrap sandbox. Docker trials still
