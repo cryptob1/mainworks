@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { hostableTrialCase, hostSafeMarker, remoteShardSummary } from '../src/merge-writer/remote-shards.js';
-import { trialE2eHosts } from './helpers/trial-e2e-hosts.js';
+import { recordingCase, trialE2eHosts } from './helpers/trial-e2e-hosts.js';
 
 // GY-4002 AC-1: a merge trial's local-environment e2e cases run on ready test machines through the
 // daily catalog's image path, spread across hosts; a case declaring a secret or naming an environment
@@ -14,8 +14,25 @@ const proof = 'integration:trial-e2e-cases-run-on-a-test-machine';
 const proofs = ['e2e:alpha', 'e2e:beta', 'e2e:gamma', 'e2e:delta', 'e2e:epsilon'];
 let fixture: Awaited<ReturnType<typeof trialE2eHosts>>;
 
-before(async () => { fixture = await trialE2eHosts('gy-4002-cases', { a: null, b: null }); });
+before(async () => { fixture = await trialE2eHosts('gy-4002-cases', { a: null, b: null }, (_, log) => ({
+  'e2e/cases/heavy.json': recordingCase('heavy', log),
+  'e2e/cases/heavy.d/extra.json': JSON.stringify([{ kind: 'command', run: 'true' }, { kind: 'command', run: 'true' }]),
+})); });
 after(() => fixture.restore());
+
+test(`${proof} — the gate sends one weighted batch per ready machine and keeps local cases here`, { timeout: 240_000 }, async () => {
+  const selected = ['e2e:alpha', 'e2e:delta', 'e2e:beta', 'e2e:heavy'];
+  const hosts = ['gy-compute@a', 'gy-compute@b'];
+  const batches = async (host: string) => (await fixture.commands(host)).filter(verb => verb.startsWith('run-e2e ')).length;
+  const before = await Promise.all(hosts.map(batches));
+  const spread = await fixture.trial(hosts, selected, () => ({}), { e2eOnly: true, key: 'batch-gate' });
+  assert.deepEqual(spread.result.e2e?.map(entry => entry.proof), selected, spread.result.logTail);
+  assert.deepEqual(spread.where('heavy'), ['a']);
+  assert.deepEqual(spread.where('alpha'), ['b']);
+  assert.deepEqual(spread.where('beta'), ['b']);
+  assert.equal(spread.result.e2e?.find(entry => entry.case === 'delta')?.host, undefined);
+  assert.deepEqual(await Promise.all(hosts.map(batches)), before.map(count => count + 1));
+});
 
 test(`${proof} — the trial's cases run on two ready hosts, a secret's and an environment's case here, a faulting host's case here once, and every case here with no host ready`, { timeout: 600_000 }, async () => {
   const spread = await fixture.trial(['gy-compute@a', 'gy-compute@b'], proofs);

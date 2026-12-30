@@ -17,7 +17,7 @@ import { generateTrialVerdictNonce, parseTrialVerdict, trialImage, trialVerdictM
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
 import { stateDirectory } from '../install/layout.js';
 import { declaredServe, declaredServeFromText, type TrialE2eCase } from './e2e-trial.js';
-import { loadCase, parseCase } from '../e2e/case.js';
+import { loadCase, loadCaseFromGit, parseCase } from '../e2e/case.js';
 import { localEnvironment } from '../app-environments.js';
 import { featureMapCaseId } from '../app-feature-check.js';
 import { machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
@@ -471,14 +471,59 @@ export async function computeLaneHosts(input: { run: ChildRun; cores: number; ho
   } finally { if (!input.transport) await transport.close(); }
 }
 
-/** Run hostable e2e proofs spread round-robin over the ready catalog hosts (most free cores first); host faults come back in `here` to run on this machine. */
-export async function trialE2eOnHosts(input: Parameters<typeof catalogHosts>[0] & { proofs: readonly string[]; hosts: readonly string[] }) {
-  const here: string[] = [], faults: string[] = [], cases: TrialE2eCase[] = [], remote = await catalogHosts({ ...input, screenshots: true });
+type TrialHostInput = Parameters<typeof catalogHosts>[0] & { proofs: readonly string[]; hosts: readonly string[] };
+
+/** Read only committed declarations. The worker's Git root can be a worktree without a checkout. */
+async function trialCaseGroups(input: TrialHostInput, count: number): Promise<string[][]> {
+  const groups = Array.from({ length: count }, (): string[] => []);
+  const assignment = input.proofs.map((_, index) => index % count);
+  if (count > 1 && input.proofs.length > count) {
+    // The case loader requests its drop-ins concurrently. Serialize Git children under the trial deadline.
+    let pending = Promise.resolve();
+    let incomplete = false;
+    const git = (args: readonly string[]) => {
+      const result = pending.then(async () => {
+        if (incomplete) throw new Error('Case estimate unavailable');
+        input.signal?.throwIfAborted();
+        const timeoutMs = input.deadline - Date.now();
+        if (timeoutMs <= 0) throw new Error('Trial deadline reached');
+        return input.run('git', ['-C', input.root, ...args], { timeoutMs, signal: input.signal });
+      });
+      // loadCaseFromGit tolerates a failed directory listing. For placement that would
+      // silently count a case with unknown fragments as just its base steps.
+      pending = result.then(() => {}, () => { incomplete = true; });
+      return result;
+    };
+    const work: { index: number; steps: number }[] = [];
+    for (const [index, proof] of input.proofs.entries()) {
+      const file = `e2e/cases/${proof.slice(4)}.json`;
+      const loaded = await loadCaseFromGit(git, input.commit, file).catch(() => null);
+      // An incomplete estimate leaves the original round-robin assignment intact.
+      if (!loaded || incomplete) break;
+      work.push({ index, steps: loaded.definition.steps.length });
+    }
+    if (work.length === input.proofs.length) {
+      const loads = groups.map(() => 0);
+      for (const { index, steps } of work.sort((a, b) => b.steps - a.steps || a.index - b.index)) {
+        const host = loads.indexOf(Math.min(...loads));
+        assignment[index] = host;
+        loads[host] = loads[host]! + steps;
+      }
+    }
+  }
+  input.proofs.forEach((proof, index) => groups[assignment[index]!]!.push(proof));
+  return groups;
+}
+
+/** Balance hostable cases across ready hosts, preferring more free cores on ties. Host faults return in `here`. */
+export async function trialE2eOnHosts(input: TrialHostInput, open = catalogHosts) {
+  const here: string[] = [], faults: string[] = [], cases: TrialE2eCase[] = [], remote = await open({ ...input, screenshots: true });
   try {
     const ready = [...remote.hosts].sort((a, b) => realFreeCores(b) - realFreeCores(a));
     if (!ready.length) return { cases, here: [...input.proofs], faults };
+    const groups = await trialCaseGroups(input, ready.length);
     await Promise.all(ready.map(async ({ name: host }, index) => {
-      const group = input.proofs.filter((_, at) => at % ready.length === index), ran = !group.length ? null : await remote.run(host, index + 1, group).catch((error: unknown) => { if (error instanceof HostGoneError) throw error; here.push(...group); faults.push(`${group.join(', ')} on ${host}: ${error instanceof Error ? error.message : String(error)}`); return null; });
+      const group = groups[index]!, ran = !group.length ? null : await remote.run(host, index + 1, group).catch((error: unknown) => { if (error instanceof HostGoneError) throw error; here.push(...group); faults.push(`${group.join(', ')} on ${host}: ${error instanceof Error ? error.message : String(error)}`); return null; });
       for (const proof of ran ? group : []) {
         const entry = ran!.find(result => result.proof === proof);
         if (!entry || entry.hostFailure) { here.push(proof); faults.push(`${proof} on ${host}: ${entry?.failingStep ?? 'no result came back'}`); }

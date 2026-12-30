@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { candidateGate } from '../src/daemon/v3-candidate-gate.js';
+import { loadCase } from '../src/e2e/case.js';
 import { runMergeTrial, type MergeTrialInput } from '../src/merge-writer/executor.js';
 import type { TrialE2eCase } from '../src/merge-writer/e2e-trial.js';
-import { computeLaneHosts, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
+import { computeLaneHosts, trialE2eOnHosts, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { patchEnv } from './helpers/env.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -35,6 +37,123 @@ async function fixture() {
     MW_PROOFS: JSON.stringify(['e2e:billing', 'e2e:billing@sha256:' + 'a'.repeat(64), 'dashboard-http']) };
   return { env, base };
 }
+
+const evidence = (proof: string): TrialE2eCase => ({ proof, case: proof.slice(4), executed: 1, failed: 0, durationMs: 17, target: 'http://fixture' });
+
+/** Exercise the worker's placement and evidence collection with only the remote session replaced. */
+async function dispatch(root: string, commit: string, proofs: string[], run: ChildRun = defaultChildRun,
+  hosts = ['east', 'west'], answer: (host: string, group: readonly string[]) => TrialE2eCase[] = (_, group) => group.map(evidence)) {
+  const batches: { host: string; proofs: string[] }[] = [];
+  const deadline = Date.now() + 60_000;
+  let closed = false;
+  const result = await trialE2eOnHosts({ root, commit, proofs, run, deadline, hosts, keepGoing: true }, async input => {
+    assert.equal(input.deadline, deadline);
+    assert.equal(input.screenshots, true);
+    assert.equal(input.keepGoing, true);
+    return {
+      hosts: hosts.map(name => ({ name, cores: name === 'large' ? 16 : 8, busy: 0, steal: 0, away: false, celsius: null, limit: 90 })),
+      run: async (host, index, group) => {
+        assert.equal(index, batches.length + 1);
+        batches.push({ host, proofs: [...group] });
+        return answer(host, group);
+      },
+      close: async () => { closed = true; },
+    };
+  });
+  assert.ok(closed);
+  assert.deepEqual([...result.cases.map(entry => entry.proof), ...result.here].sort(), [...proofs].sort());
+  assert.equal(new Set(batches.map(batch => batch.host)).size, batches.length);
+  for (const batch of batches) assert.deepEqual(batch.proofs, proofs.filter(proof => batch.proofs.includes(proof)));
+  return { ...result, batches };
+}
+
+test('integration:v3-candidate-gate — balance committed fragments and retry only lost evidence', async () => {
+  const { env } = await fixture();
+  const root = env.MW_SCENARIO_TREE;
+  const proofs = ['e2e:smoke', 'e2e:upgrade', 'e2e:billing', 'e2e:page-guard'];
+  const fragment = join(root, 'e2e/cases/billing.d/extra.json');
+  mkdirSync(dirname(fragment));
+  writeFileSync(fragment, JSON.stringify(Array.from({ length: 2 }, () => ({ kind: 'command', run: 'exit 99' }))));
+  execFileSync('git', ['-C', root, 'add', '.']);
+  execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=t@t', 'commit', '-qm', 'drop-ins']);
+  const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  writeFileSync(fragment, 'invalid uncommitted edit');
+  const expected = [{ host: 'large', proofs: ['e2e:billing'] }, { host: 'east', proofs: ['e2e:smoke', 'e2e:upgrade', 'e2e:page-guard'] }];
+  const placed = await dispatch(root, commit, proofs, defaultChildRun, ['east', 'large']);
+  assert.deepEqual(placed.batches, expected);
+  assert.deepEqual(placed.here, []);
+  assert.deepEqual(placed.faults, []);
+  // Lose the last listing after the heavy case was already measured. An empty
+  // directory is a successful Git read, whereas a failed read makes the plan incomplete.
+  let lostListing = false;
+  const partial: ChildRun = async (command, args, options) => {
+    if (args[2] === 'ls-tree' && args.at(-1) === 'e2e/cases/page-guard.d/') {
+      lostListing = true;
+      throw new Error('cannot list fragments');
+    }
+    return defaultChildRun(command, args, options);
+  };
+  const fallback = await dispatch(root, commit, proofs, partial, ['east', 'large']);
+  assert.ok(lostListing);
+  assert.deepEqual(fallback.batches, [{ host: 'large', proofs: ['e2e:smoke', 'e2e:billing'] }, { host: 'east', proofs: ['e2e:upgrade', 'e2e:page-guard'] }]);
+  assert.deepEqual(fallback.here, []);
+  const fault = await dispatch(root, commit, proofs, defaultChildRun, ['east', 'large'], (host, group) => {
+    if (host === 'large') throw new Error('connection lost');
+    return [{ ...evidence(group[0]!), failed: 1, failingStep: 'assertion', output: ['detail'] },
+      { ...evidence(group[1]!), hostFailure: true }, evidence('e2e:unexpected')];
+  });
+  assert.deepEqual(fault.batches, expected);
+  assert.deepEqual(fault.here.sort(), ['e2e:billing', 'e2e:page-guard', 'e2e:upgrade']);
+  assert.equal(fault.faults.length, 3);
+  assert.deepEqual(fault.cases, [{ ...evidence('e2e:smoke'), failed: 1, failingStep: 'assertion', output: ['detail'], host: 'east' }]);
+});
+
+test('unit:tests/v3-candidate-gate.test.ts — equal and unavailable estimates keep round robin and only ready hosts receive batches', async () => {
+  const { env } = await fixture();
+  const proofs = ['e2e:smoke', 'e2e:upgrade', 'e2e:billing', 'e2e:page-guard'];
+  const schedule = (hosts: string[], run: ChildRun) => dispatch(env.MW_SCENARIO_TREE, env.MW_REVISION, proofs, run, hosts);
+  const unavailable = () => { throw new Error('no declaration'); };
+  for (const run of [defaultChildRun, unavailable]) {
+    const placed = await schedule(['west', 'east'], run);
+    assert.deepEqual(placed.batches, [{ host: 'west', proofs: ['e2e:smoke', 'e2e:billing'] }, { host: 'east', proofs: ['e2e:upgrade', 'e2e:page-guard'] }]);
+  }
+  assert.deepEqual((await schedule(['east'], unavailable)).batches, [{ host: 'east', proofs }]);
+  const none = await schedule([], unavailable);
+  assert.deepEqual(none.batches, []);
+  assert.deepEqual(none.here, proofs);
+});
+
+test('integration:v3-candidate-gate — compare the same Mainworks core inventory on two hosts offline', async t => {
+  const root = join(import.meta.dirname, '..');
+  const core: string[] = JSON.parse(readFileSync(join(root, 'mainworks.json'), 'utf8')).gate.core;
+  const proofs = core.map(id => `e2e:${id}`);
+  const costs = new Map<string, number>();
+  for (const id of core) costs.set(`e2e:${id}`, (await loadCase(root, `e2e/cases/${id}.json`)).definition.steps.length);
+  // Supply the same snapshot to the Git reader even in an exported tree without .git.
+  const snapshot: ChildRun = async (command, args) => {
+    assert.equal(command, 'git');
+    assert.deepEqual(args.slice(0, 2), ['-C', root]);
+    if (args[2] === 'show') return readFileSync(join(root, args[3]!.replace(/^snapshot:/, '')), 'utf8');
+    assert.deepEqual(args.slice(2, 6), ['ls-tree', '--name-only', 'snapshot', '--']);
+    const dir = args[6]!;
+    const names = await readdir(join(root, dir)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    return names.map(name => dir + name).join('\n');
+  };
+  const placed = await dispatch(root, 'snapshot', proofs, snapshot);
+  assert.deepEqual(placed.here, []);
+  const total = (group: string[]) => group.reduce((sum, proof) => sum + costs.get(proof)!, 0);
+  const before = [0, 1].map(index => total(proofs.filter((_, at) => at % 2 === index)));
+  const after = placed.batches.map(batch => total(batch.proofs));
+  t.diagnostic(`${proofs.length} core cases, declared steps including fragments: ${before.join('/')} round robin, ${after.join('/')} balanced`);
+  assert.equal(after.length, 2);
+  assert.equal(before[0]! + before[1]!, total(proofs));
+  assert.equal(after[0]! + after[1]!, total(proofs));
+  assert.ok(Math.max(...after) < Math.max(...before));
+  assert.deepEqual(placed.batches.flatMap(batch => batch.proofs).sort(), [...proofs].sort());
+});
 
 test('e2e:v3-candidate-gate — use the verified and proposed release cases, bound cases and web guard in one trial', async () => {
   const { env, base } = await fixture();

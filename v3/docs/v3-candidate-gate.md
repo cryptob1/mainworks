@@ -50,6 +50,34 @@ lines. Each line drops terminal escapes, masks credentials with the
 shared redaction rule and is cut to a fixed length. Keep this stderr in
 the private producer log. Never publish it.
 
+## Measuring remote E2E placement
+
+The trusted worker counts declared steps from the candidate commit,
+including `.d` fragments and folded pins. It assigns larger cases first
+to the ready host with the least assigned work. Ties follow declaration
+order and then the existing host order by free cores. Each host runs one
+batch in declaration order. Equal costs or an unavailable case estimate
+keep round robin. Local-only cases and the trial deadline stay unchanged.
+
+From the repository root, run `node --disable-sigusr1 --import tsx --test tests/v3-candidate-gate.test.ts`
+to compare both placements on the same `mainworks.json` core inventory.
+The test loads each case with the case loader and totals the steps in
+the batches dispatched to two simulated hosts. For the 15 cases in the
+#6234 comparison, four `smoke.d` pins append test paths to an existing
+command. Counting each pin as a step gave the preliminary 51/83 and
+67/67 estimates. The assembled inventory has 130 steps, split 51/79
+by round robin and 65/65 by weighted placement. The earlier lanes at
+`e73459f13788` took about 150 and 275 seconds. The new wall time remains
+unmeasured.
+
+After review and passing gates, an operator must separately package and
+activate the [trusted worker](candidate-worker.md), update `worker_sha`
+and verify preflight. Merging the change alone leaves the installed worker
+unchanged. Compare repeated runs with the same candidate, verified base,
+proofs, approved hosts, capacity and image warmth. Record both worker
+revisions, the slowest host time, total gate time and any fallback. Check
+that every required proof has fresh evidence before comparing timings.
+
 ## Measuring candidate image reuse
 
 The Coordinator supplies `MW_SCENARIO_REPOSITORY` from its configured
