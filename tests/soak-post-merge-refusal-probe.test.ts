@@ -19,6 +19,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { registryFixture } from './helpers/registry-fixture.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { hostname } from 'node:os';
+import { leadSessionsOf } from '../src/remote-session.js';
 // Every instant this file holds is derived from the run's own clock (GY-1694): a base reading taken
 // at load and offsets from it. No calendar literal is constructed, so no wall-clock reading here is
 // judged against a fixed date.
@@ -81,9 +82,13 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
   await saveReviewerProfile(root, { name: 'reviewer-claude', agentName: 'review-claude-1', kind: 'claude', concurrency: 4 });
   const file = join(root, '.mainworks/master.json');
   const storedConfig = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>;
-  storedConfig.run = { ...(storedConfig.run ?? {}), worktreeRoot: worktrees };
+  // The recovery tick launches all three requests side by side, each holding a lead-host place
+  // (reserveLeadSession) until its headless start is observed; the default cap of two refused the
+  // third as a load wait after its registration, leaving it with no session. The fixture's lead host takes them all.
+  storedConfig.run = { ...(storedConfig.run ?? {}), worktreeRoot: worktrees, leadSessions: keys.length };
   await writeFile(file, JSON.stringify(storedConfig, null, 2));
   const config = await loadMasterConfig(root);
+  assert.ok(leadSessionsOf(config.run) >= keys.length, 'the lead host has room for every recovered request at once');
   const sessions = join(reviewerCredentialDirectory(config), 'sessions');
   const cursor = emptyDispatchCursor(config);
 
@@ -98,6 +103,8 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
   const realLaunch = (work: Work, id: string) => launchReview(root, work, 'reviewer-claude', [], at(), {
     run: herdr, requestId: id, filesystem: durable, probe: registryFixture(hostname(), ['claude'], ['reviewer'], 4, null, () => instantMs).probe,
     now: () => new Date(instantMs),
+    // No compute host: the session stays on the fixture's lead host and never reads the real hosts file.
+    sessionHost: async () => null,
     postMerge: { mergeSha: work.delivery!.mergeSha, ...mergeBaseTip(work) },
     registerLaunch: async (item, launch) => {
       registrations.push({ key: item.key, at: instantMs, postMerge: launch.postMerge, head: launch.head, baseTip: launch.baseTip });
@@ -168,7 +175,9 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
   // path — session recorded, nothing refused — and no probe ever comes again.
   const stranded = Object.fromEntries(keys.map(key => [key, attemptsOf(key).length]));
   cause = false;
-  await tick(hour);
+  const recovery = await tick(hour);
+  assert.deepEqual(recovery.launched.map(launch => launch.work).sort(), keys, 'the recovery tick launches each request once');
+  assert.deepEqual(recovery.waiting.filter(entry => keys.includes(entry.work)).map(entry => entry.reason), [], 'no recovered request is left waiting by the recovery tick');
   const ledger = await readReviewLedger(root);
   for (const key of keys) {
     const attempts = attemptsOf(key);
