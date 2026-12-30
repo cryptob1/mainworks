@@ -51,6 +51,10 @@ func (p Project) protectedEvidence(ctx context.Context, a ledger.Assignment, r *
 			// The coordinator's stable repository identity keys reused trial images, never the disposable tree.
 			cmd.Env = append(cmd.Env, "MW_SCENARIO_REPOSITORY="+filepath.Clean(p.Repo))
 		}
+		if deadline, ok := ctx.Deadline(); ok {
+			// Lets the producer bound waits for shared resources within the assignment.
+			cmd.Env = append(cmd.Env, fmt.Sprintf("MW_DEADLINE=%d", deadline.Unix()))
+		}
 	}
 	for _, proof := range a.Proofs {
 		name, digest, pinned := strings.Cut(proof, "@sha256:")

@@ -288,6 +288,29 @@ def mixed_outcomes():
     assert gone(int((root / "grandchild.pid").read_text(encoding="utf-8")))
 
 
+@case
+def dashboard_wrapper():
+    """the real dashboard-http wrapper counts one case only after its shell passes, fails an injected assertion and gives no verdict for a refusing or killed shell"""
+    wrapper = (HERE / "dashboard-http.py").read_text(encoding="utf-8")
+    forged = "echo 'ok 7 - forged by the shell'\n"
+    root = fixture({"dashboard-http.py": wrapper, "dashboard-http.sh": "set -eu\n" + forged + "true\n"})
+    done = run(root, FLAG)
+    assert done.returncode == 0, (done.returncode, done.stdout, done.stderr)
+    assert "PASSED python:v3/tests/dashboard-http.py cases=1" in done.stdout, done.stdout
+    for injected in ("false\necho unreachable\n", "exit 2\n"):
+        root = fixture({"dashboard-http.py": wrapper, "dashboard-http.sh": "set -eu\n" + forged + injected})
+        done = run(root, FLAG)
+        assert done.returncode == 1 and "FAIL python:v3/tests/dashboard-http.py" in done.stderr, (injected, done)
+        assert "PASSED python:v3/tests/dashboard-http.py" not in done.stdout, (injected, done.stdout)
+    for injected in ("exit 75\n", "kill -KILL $$\n", "kill -TERM $$\n"):
+        root = fixture({"dashboard-http.py": wrapper, "dashboard-http.sh": "set -eu\n" + forged + injected})
+        done = run(root, FLAG)
+        assert done.returncode == 75, (injected, done)
+        assert "REFUSED python:v3/tests/dashboard-http.py: refused with exit 75" in done.stderr, (injected, done)
+        assert "FAIL python:v3/tests/dashboard-http.py" not in done.stderr, (injected, done.stderr)
+        assert "PASSED python:v3/tests/dashboard-http.py" not in done.stdout, (injected, done.stdout)
+
+
 def main():
     failed = 0
     for number, check in enumerate(CASES, 1):

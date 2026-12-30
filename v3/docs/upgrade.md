@@ -218,6 +218,8 @@ Browser QA can now complete forms and multi-step journeys. It changes no stored 
 
 The trusted candidate worker is upgraded separately from the engine with `scripts/mw-candidate-worker`, which installs, preflights, rolls back and recovers the worker under its own root. It never downloads anything or touches the transfer directory or the units above, so an engine upgrade here neither updates nor requires the candidate worker; follow [candidate worker](candidate-worker.md) for that installation.
 
+The dashboard `ScenarioProducer` is also installed outside the transfer directory and is not replaced by this script. This engine passes `MW_DEADLINE` to candidate runs, so an upgraded producer waits for the shared test slot within the assignment deadline. Upgrade the producer separately as in [Check the V3 dashboard from a separate process](operations.md#check-the-v3-dashboard-from-a-separate-process).
+
 ## 3. Dry run
 
 Run from the transfer directory as the user that owns both units. Use the dashboard's loopback port.

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/ledger"
@@ -168,6 +170,43 @@ esac
 				t.Fatalf("outcome %s, wanted %s", r.Outcome, test.outcome)
 			}
 		})
+	}
+}
+
+// Candidate runs get the assignment deadline so the producer can bound waits
+// for shared resources; without a deadline it stays unset.
+func TestScenarioDeadlineExported(t *testing.T) {
+	p, _ := fixture(t)
+	revision, err := gitops.Base(t.Context(), p.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ScenarioProducer = filepath.Join(t.TempDir(), "producer")
+	p.Validate = "true" // The demo gate would run its own python checks.
+	if err := os.WriteFile(p.ScenarioProducer, []byte(`#!/bin/sh -e
+test "$MW_ENVIRONMENT" = candidate
+test "$MW_DEADLINE" -gt "$(date +%s)"
+printf '{"revision":"%s","environment":"candidate","passed":{"Alice":"a","Bob":"b","deadline":"%s"}}\n' "$MW_REVISION" "$MW_DEADLINE" > "$MW_EVIDENCE"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a := ledger.Assignment{Work: ledger.Work{Stage: "validation", Candidate: revision, Proofs: []string{"Alice", "Bob"}}}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var r ledger.Result
+	if err := p.execute(ctx, a, &r); err != nil || r.Evidence == nil || r.Evidence.Passed["deadline"] == "" {
+		t.Fatalf("deadline missing: %+v %v %s", r.Evidence, err, r.Detail)
+	}
+	// Without a deadline in the context the variable stays unset.
+	if err := os.WriteFile(p.ScenarioProducer, []byte(`#!/bin/sh -e
+test -z "${MW_DEADLINE-}"
+printf '{"revision":"%s","environment":"candidate","passed":{"Alice":"a","Bob":"b"}}\n' "$MW_REVISION" > "$MW_EVIDENCE"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r = ledger.Result{}
+	if err := p.execute(t.Context(), a, &r); err != nil || r.Evidence == nil {
+		t.Fatalf("no-deadline run failed: %+v %v %s", r.Evidence, err, r.Detail)
 	}
 }
 

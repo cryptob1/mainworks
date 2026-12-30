@@ -77,7 +77,33 @@ jq -es '. == [["dashboard-http"]]' <<< "$MW_PROOFS" >/dev/null || exit 75
 case "$MW_ENVIRONMENT" in
     candidate)
         exec 9>>"/run/user/$(id -u)/mw-test.lock"
-        flock -n 9 || exit 75
+        # Wait for a peer's test slot instead of failing the whole candidate. The
+        # wait stops early on a signal and leaves time for the build and probe.
+        if ! flock -n 9; then
+            slot_wait=900
+            if [[ -n ${MW_DEADLINE-} ]]; then
+                [[ $MW_DEADLINE =~ ^[1-9][0-9]{0,11}$ ]] || exit 75
+                left=$((MW_DEADLINE - $(date +%s) - 240))
+                if (( left < slot_wait )); then slot_wait=$left; fi
+            fi
+            if (( slot_wait < 1 )); then
+                echo 'The shared dashboard test slot is busy and too little assignment time remains to wait. Retry later.' >&2
+                exit 75
+            fi
+            waiter=
+            trap 'kill "$waiter" 2>/dev/null || true; echo "Stopped waiting for the shared dashboard test slot." >&2; exit 75' TERM INT HUP
+            echo "Waiting up to ${slot_wait}s for the shared dashboard test slot held by another candidate." >&2
+            flock -w "$slot_wait" -E 99 9 &
+            waiter=$!
+            slot=0
+            wait "$waiter" || slot=$?
+            trap - TERM INT HUP
+            if (( slot == 99 )); then
+                echo "Timed out after ${slot_wait}s waiting for the shared dashboard test slot. Retry later." >&2
+                exit 75
+            fi
+            (( slot == 0 )) || exit 75
+        fi
         awk '/^some / {sub(/^avg10=/,"",$2); ok=($2 ~ /^[0-9]+([.][0-9]+)?$/ && $2+0<=20)} END {exit !ok}' /proc/pressure/io || exit 75
         binary=()
         if [[ $# -ge 5 ]]; then
