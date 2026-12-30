@@ -25,6 +25,7 @@ import (
 // Otherwise the saved edits are authoritative and the tree can be discarded.
 type checkpoint struct {
 	Brief, Base, Reason string
+	Epoch               int64  `json:",omitempty"`
 	ScratchConflict     string `json:",omitempty"`
 	Active              bool
 	Edits               []edit
@@ -47,8 +48,9 @@ type checkpoint struct {
 
 type edit struct {
 	Name string
-	Mode os.FileMode // zero denotes a deletion
-	Data []byte
+	Mode os.FileMode  // zero denotes a deletion
+	Data []byte       `json:",omitempty"`
+	Ref  *baseRefEdit `json:",omitempty"`
 }
 
 func (p Project) recovery(id int64) string {
@@ -145,7 +147,10 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 			return c, false, fmt.Errorf("recording the reconciled repair checkout: %w", err)
 		}
 	}
-	if err = c.restore(tree); err != nil {
+	if resume && a.Epoch > 0 && c.Epoch > 0 && a.Epoch < c.Epoch {
+		return c, false, errors.New("stale recovery epoch")
+	}
+	if err = c.restore(ctx, p.Repo, root, tree); err != nil {
 		return c, false, err
 	}
 	if resume && len(c.Edits) > 0 && a.Head == "" && a.RehearsalBase == "" && c.ScratchConflict == "" {
@@ -174,7 +179,7 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 			}
 		}
 	}
-	c.Active, c.Edits = true, nil
+	c.Active, c.Edits, c.Epoch = true, nil, a.Epoch
 	if p.BuilderSnapshots {
 		// A fresh binding per assignment. Replacing the export directory
 		// drops any snapshot an earlier or stale writer left behind.
@@ -207,7 +212,7 @@ func (p Project) moveScratch(ctx context.Context, c *checkpoint, root string) er
 		if err = gitops.Checkout(ctx, p.Repo, c.Base, tree); err != nil {
 			return err
 		}
-		return c.restore(tree)
+		return c.restore(ctx, p.Repo, root, tree)
 	}
 	if err != nil {
 		return err
@@ -301,7 +306,12 @@ func (c *checkpoint) readEdits(ctx context.Context, repo, root string) error {
 				return err
 			}
 			if privateData.Match(e.Data) {
-				continue
+				ref, ok := c.buildBaseRefEdit(ctx, repo, root, start, name, e.Data)
+				if !ok {
+					continue
+				}
+				e.Data = nil
+				e.Ref = ref
 			}
 		}
 		c.Edits = append(c.Edits, e)
@@ -342,6 +352,11 @@ func editDigest(edits []edit) string {
 	slices.SortFunc(edits, func(a, b edit) int { return strings.Compare(a.Name, b.Name) })
 	h := sha256.New()
 	for _, e := range edits {
+		if e.Ref != nil {
+			raw, _ := json.Marshal(e.Ref)
+			fmt.Fprintf(h, "%q %d ref:%x\n", e.Name, e.Mode, sha256.Sum256(raw))
+			continue
+		}
 		fmt.Fprintf(h, "%q %d %x\n", e.Name, e.Mode, sha256.Sum256(e.Data))
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
@@ -395,7 +410,7 @@ func snapshot(ctx context.Context, repo, root, tree string) (string, error) {
 	return git("write-tree")
 }
 
-func (c checkpoint) restore(tree string) error {
+func (c checkpoint) restore(ctx context.Context, repo, root, tree string) error {
 	dst, err := os.OpenRoot(tree)
 	if err != nil {
 		return err
@@ -408,12 +423,18 @@ func (c checkpoint) restore(tree string) error {
 		if !filepath.IsLocal(e.Name) || filepath.Clean(e.Name) != e.Name {
 			return errors.New("invalid recovery path")
 		}
+		if privateName.MatchString(e.Name) {
+			return errors.New("unsafe private recovery path")
+		}
 		for dir := filepath.Dir(e.Name); dir != "."; dir = filepath.Dir(dir) {
 			if info, statErr := dst.Lstat(dir); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 				return errors.New("unsafe recovery parent symlink")
 			}
 		}
 		if e.Mode == 0 {
+			if e.Ref != nil || len(e.Data) > 0 {
+				return errors.New("invalid deletion recovery edit")
+			}
 			if err = removeEdit(dst, e.Name); err != nil {
 				return err
 			}
@@ -423,13 +444,28 @@ func (c checkpoint) restore(tree string) error {
 		if e.Mode == 0 {
 			continue
 		}
+		var data []byte
+		if e.Ref != nil {
+			if len(e.Data) > 0 {
+				return errors.New("conflicting recovery edit payload")
+			}
+			data, err = c.applyBaseRefEdit(ctx, repo, root, e.Name, e.Ref)
+			if err != nil {
+				return err
+			}
+		} else {
+			if privateData.Match(e.Data) {
+				return errors.New("sensitive data in recovery edit")
+			}
+			data = e.Data
+		}
 		if err = removeEdit(dst, e.Name); err != nil {
 			return err
 		}
 		if err = dst.MkdirAll(filepath.Dir(e.Name), 0700); err != nil {
 			return err
 		}
-		if err = dst.WriteFile(e.Name, e.Data, e.Mode); err != nil {
+		if err = dst.WriteFile(e.Name, data, e.Mode); err != nil {
 			return err
 		}
 	}
