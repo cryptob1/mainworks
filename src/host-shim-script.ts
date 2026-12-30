@@ -555,6 +555,7 @@ else:
         needs, may = {'file', 'services', 'argv', 'cpus', 'deadline'}, {'hotCelsius'}
         if verb in ('run-shard', 'run-e2e'):
             needs, may = {'files', 'argv', 'cpus', 'deadline'}, {'nonce', 'hotCelsius'}
+            if verb == 'run-e2e': may.add('isolated')
         if not isinstance(request, dict) or not needs <= set(request) <= needs | may: refuse()
         argv, cpus, deadline = request['argv'], request['cpus'], request['deadline']
         strings = lambda values, forbidden: isinstance(values, list) and 0 < len(values) <= 5000 and all(isinstance(value, str) and not set(forbidden) & set(value) for value in values)
@@ -621,11 +622,25 @@ else:
     elif verb == 'fetch-records': sys.stdout.write(read_or_empty(os.path.join(run, 'tests-' + args[1] + '.jsonl')))
     elif verb in ('run-shard', 'run-e2e'):
         if not strings(request['files'], '\\0\\n'): refuse()
+        isolated = request.get('isolated', False)
+        if type(isolated) is not bool or (isolated and nonce is None): refuse()
         listed, records = os.path.join(run, 'tests-' + args[1] + '.txt'), os.path.join(run, 'tests-' + args[1] + '.jsonl')
-        with open(listed, 'w') as file: file.write('\\n'.join(request['files']) + '\\n')
+        if not isolated:
+            with open(listed, 'w') as file: file.write('\\n'.join(request['files']) + '\\n')
         # The container-local /mnt stays visible when confinement masks /tmp and /var/tmp.
         held_share, shard_root = acquire_shares(('shards', 'containers')), None
         try:
+            if isolated:
+                if not held_share: refuse()
+                # Mount only this lane. Even the warm prelude writes to its checkout.
+                # The prepared source stays outside both containers and clean owns both copies.
+                prepared = run
+                run = tempfile.mkdtemp(prefix='lane-' + args[1] + '-', dir=prepared)
+                os.chmod(run, 0o2770)
+                shutil.copytree(os.path.join(prepared, 'repo'), os.path.join(run, 'repo'), symlinks=True)
+                shutil.copyfile(os.path.join(prepared, 'image'), os.path.join(run, 'image'))
+                listed, records = os.path.join(run, 'tests-' + args[1] + '.txt'), os.path.join(run, 'tests-' + args[1] + '.jsonl')
+                with open(listed, 'w') as file: file.write('\\n'.join(request['files']) + '\\n')
             shard_root = tempfile.mkdtemp(prefix='g-', dir=run) if verb == 'run-e2e' else None
             if shard_root: os.chmod(shard_root, 0o2770)
             code = launch('bridge' if verb == 'run-e2e' else 'none', [{'{list}': listed, '{records}': records}.get(word, word) for word in argv], {'MAINWORKS_E2E_ROOT': '/mnt'} if shard_root else {}, held_share=held_share, hot_override=hot_celsius, extra_mounts=[[shard_root, "/mnt", False]] if shard_root else ())

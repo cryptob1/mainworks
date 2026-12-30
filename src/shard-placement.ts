@@ -1,6 +1,6 @@
 import type { HostShareProbe } from './hosts.js';
 
-export interface HostReading { name: string; cores: number; busy: number; steal: number; celsius: number | null; limit: number; sensor?: string; hotCelsiusOverride?: number; away: boolean; reason?: string; compose?: boolean; sandbox?: boolean; verbs?: readonly string[]; /** GY-4812: the digest the host's helper printed; a host on another one takes this release's before its first shard. */ shim?: string | null; share?: HostShareProbe | null }
+export interface HostReading { name: string; cores: number; busy: number; steal: number; celsius: number | null; limit: number; sensor?: string; hotCelsiusOverride?: number; away: boolean; reason?: string; compose?: boolean; sandbox?: boolean; verbs?: readonly string[]; /** GY-4812: the digest the host's helper printed; a host on another one takes this release's before its first shard. */ shim?: string | null; share?: HostShareProbe | null; measuredCapacity?: boolean }
 export interface PlacedHost<R> { name: string; room: number; reading: HostReading; remote?: R }
 export interface ShardPlacement { ran: string[]; queuedWhileIdle: number; dropped: string[] }
 

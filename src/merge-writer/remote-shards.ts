@@ -133,6 +133,8 @@ export async function readShardHosts(targets: readonly string[], run: ChildRun, 
       const verbs = target ? probeShimVerbs(probe) : undefined;
       const oldVerbs = verbs && [supportsWarmImageV2, supportsCheckImages, supportsRunShardNonce, supportsNetworkedE2e, supportsHeatLimit].some(supports => !supports(verbs));
       return { name, cores: probe.cores ?? cores, busy: probe.load ?? 0, steal: probe.stat?.total ? probe.stat.steal / probe.stat.total : 0, celsius: probe.celsius, limit: override ?? probe.limit, away: false,
+        // Fallback values are sufficient for ordinary placement, never for an extra candidate lane.
+        ...(target && probe.cores !== null && probe.load !== null && probe.stat?.total && probe.sliceMemoryCapped === true ? { measuredCapacity: true } : {}),
         ...(probe.sensor ? { sensor: probe.sensor } : {}), ...(override !== undefined ? { hotCelsiusOverride: override } : {}), ...(target && probe.compose ? { compose: true } : {}),
         ...(target && probe.sandbox ? { sandbox: true } : {}), ...(oldVerbs || verbs?.includes('receive-image:5') ? { verbs } : {}), ...(target && probe.shim ? { shim: probe.shim } : {}), ...(target && probe.share ? { share: probe.share } : {}) };
     }));
@@ -250,7 +252,7 @@ export function remoteShardSession(input: CandidateMirror & { withHostStep?: Hos
   };
   const ready = new Map<string, Promise<string>>(), runs = new Map<string, string>(), ensureReady = (target: string) => ready.get(target) ?? ready.set(target, prepare(target).then(run => { runs.set(target, run); return run; })).get(target)!;
   const readHost = input.readHost ?? (async (name: string) => (await readRemoteHosts([name], input.run, transport, undefined, input.hostsFile))[0] ?? null);
-  const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean, timeoutMs?: number, signal?: AbortSignal): Promise<RemoteShardEnd> => {
+  const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean, timeoutMs?: number, signal?: AbortSignal, isolated = false): Promise<RemoteShardEnd> => {
     const runSignal = signal && input.signal ? AbortSignal.any([input.signal, signal]) : (signal ?? input.signal);
     runSignal?.throwIfAborted();
     const run = await ensureReady(target);
@@ -258,7 +260,7 @@ export function remoteShardSession(input: CandidateMirror & { withHostStep?: Hos
     runSignal?.throwIfAborted();
     const nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null, stepTimeoutMs = timeoutMs === undefined ? remainingMs(input.deadline) : Math.min(remainingMs(input.deadline), Math.max(1, timeoutMs));
     // `{budget}` is read here, after the host is prepared, from the same bound the run is killed at.
-    const request = JSON.stringify({ files, argv: argv.map(word => word === '{budget}' ? String(Math.max(1_000, stepTimeoutMs - shardReportMs)) : word), cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...hotOverride(target) });
+    const request = JSON.stringify({ files, argv: argv.map(word => word === '{budget}' ? String(Math.max(1_000, stepTimeoutMs - shardReportMs)) : word), cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...(isolated ? { isolated: true } : {}), ...hotOverride(target) });
     const silenceMs = input.silenceMs ?? remoteShardSilenceMs, pollMs = input.silencePollMs ?? Math.min(30_000, Math.max(50, Math.floor(silenceMs / 3)));
     const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, runSignal, input.hostsFile, input.onLog) : null;
     let end: Omit<RemoteShardEnd, 'records'>;
@@ -295,8 +297,8 @@ export function remoteShardSession(input: CandidateMirror & { withHostStep?: Hos
   };
   return {
     ready: ensureReady,
-    run: (target: string, index: number, files: readonly string[], argv: (list: string, records: string) => string[], cpus: number, verb: 'run-shard' | 'run-e2e' = 'run-shard', signal?: AbortSignal): Promise<RemoteShardEnd> =>
-      executeRemote(target, verb, index + 1, files, argv('{list}', '{records}'), cpus, 'shard', true, undefined, signal),
+    run: (target: string, index: number, files: readonly string[], argv: (list: string, records: string) => string[], cpus: number, verb: 'run-shard' | 'run-e2e' = 'run-shard', signal?: AbortSignal, isolated = false): Promise<RemoteShardEnd> =>
+      executeRemote(target, verb, index + 1, files, argv('{list}', '{records}'), cpus, 'shard', true, undefined, signal, isolated),
     async step(target: string, index: number, argv: readonly string[], cpus: number, options?: { network?: boolean; timeoutMs?: number }): Promise<RemoteStepEnd> {
       const network = options?.network === true;
       if (network && !supportsNetworkedE2e(verbsOf(target))) throw new HostDroppedError(target, 'host helper lacks run-e2e:1 for networked trial steps');
@@ -434,9 +436,9 @@ export async function catalogHosts(input: CandidateMirror & { withHostStep?: Hos
   const session = remoteShardSession({ candidateRepository: input.candidateRepository, withHostStep: input.withHostStep, root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, onLog: input.onLog, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
   return {
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),
-    run: async (host: string, index: number, cases: readonly string[], signal?: AbortSignal): Promise<TrialE2eCase[]> => {
+    run: async (host: string, index: number, cases: readonly string[], signal?: AbortSignal, isolatedCpus?: number): Promise<TrialE2eCase[]> => {
       const files = cases.map(proof => `e2e/cases/${proof.slice(4)}.json`), reading = readings.find(entry => entry.name === host);
-      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, '{budget}', input.screenshots ? 'screenshots' : 'none', ...(input.keepGoing ? ['keep-going'] : []), ...(input.caseDeadline === undefined ? [] : [`case-deadline=${input.caseDeadline}`])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e', signal);
+      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, '{budget}', input.screenshots ? 'screenshots' : 'none', ...(input.keepGoing ? ['keep-going'] : []), ...(input.caseDeadline === undefined ? [] : [`case-deadline=${input.caseDeadline}`])], isolatedCpus ?? Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e', signal, isolatedCpus !== undefined);
       // GY-4929: the e2e container's own reading of its load and cores reaches the trial log; the harness prints it last, so the last match is never a case's text.
       const lines = ended.out.split('\n').map(line => line.trim());
       const cpu = lines.filter(line => /^\[cpu\] e2e: load [\d.]+ \/ \d+ cores \(/.test(line)).at(-1);
@@ -478,7 +480,24 @@ export async function computeLaneHosts(input: { run: ChildRun; cores: number; ho
 }
 
 /** `onTiming` and `now` measure the coordinator's own remote E2E phases under fixed labels; a diagnostic never changes a result. */
-type TrialHostInput = Parameters<typeof catalogHosts>[0] & { proofs: readonly string[]; hosts: readonly string[]; onTiming?: (step: string, durationMs: number) => void; now?: () => number };
+type TrialHostInput = Parameters<typeof catalogHosts>[0] & { candidateE2eLanes?: 2; proofs: readonly string[]; hosts: readonly string[]; onTiming?: (step: string, durationMs: number) => void; now?: () => number };
+
+// The probe is only a placement hint. Each run-e2e still acquires both shares and a launcher slot.
+function candidateLaneCpus(input: TrialHostInput, ready: readonly HostReading[]): number | undefined {
+  const host = ready[0], share = host?.share;
+  if (input.candidateE2eLanes !== 2 || input.proofs.length < 2 || input.hosts.length !== 1 || ready.length !== 1 ||
+      !host || host.name !== input.hosts[0] || !readyHost(host) || !host.measuredCapacity || host.shim !== hostShimDigest ||
+      !supportsNetworkedE2e(host.verbs) || !supportsRunShardNonce(host.verbs) || !share?.install ||
+      !Number.isSafeInteger(host.cores) || !Number.isFinite(host.busy) || host.busy < 0 ||
+      !Number.isFinite(host.steal) || host.steal < 0 || realFreeCores(host) < 8) return;
+  const { shards, shardsTotal, shardsUsed, shardsOthers, containers, containersTotal, containersUsed } = share;
+  if (![shards, shardsTotal, shardsUsed, shardsOthers, containers, containersTotal, containersUsed].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      shardsOthers > shardsUsed || shards > shardsTotal || containers > containersTotal ||
+      shardsTotal - shardsUsed < 2 || shards - (shardsUsed - shardsOthers) < 2 ||
+      // The probe has no containers-others count. Charge all running containers conservatively.
+      containers - containersUsed < 2) return;
+  return Math.floor(realFreeCores(host) / 2);
+}
 
 /** Read only committed declarations. The worker's Git root can be a worktree without a checkout. */
 async function trialCaseGroups(input: TrialHostInput, count: number): Promise<string[][]> {
@@ -537,12 +556,13 @@ export async function trialE2eOnHosts(input: TrialHostInput, open = catalogHosts
   try {
     const ready = [...remote.hosts].sort((a, b) => realFreeCores(b) - realFreeCores(a));
     if (!ready.length) { note('tests: e2e remote groups', now() - startedAt); return { cases, here: [...input.proofs], faults }; }
-    const groups = await trialCaseGroups(input, ready.length);
+    const isolatedCpus = candidateLaneCpus(input, ready);
+    const groups = await trialCaseGroups(input, isolatedCpus === undefined ? ready.length : 2);
     note('tests: e2e remote groups', now() - startedAt);
     const dispatchedAt = now();
     try {
-      await Promise.all(ready.map(async ({ name: host }, index) => {
-        const group = groups[index]!;
+      const settled = await Promise.allSettled(groups.map(async (group, index) => {
+        const host = ready[isolatedCpus === undefined ? index : 0]!.name;
         if (!group.length) return;
         // Lanes are named by their dispatch ordinal only, never by host.
         const lane = `tests: e2e remote lane ${index + 1}`, laneAt = now();
@@ -551,7 +571,7 @@ export async function trialE2eOnHosts(input: TrialHostInput, open = catalogHosts
           if (mark === undefined) note(failed ? `${lane} ${started.has(host) ? 'preparation failed' : 'failed'}` : lane, end - laneAt);
           else { note(`${lane} preparation`, mark - laneAt); note(`${lane} execution${failed ? ' failed' : ''}`, end - mark); }
         };
-        const ran = await remote.run(host, index + 1, group).catch((error: unknown) => { phases(true); if (error instanceof HostGoneError) throw error; here.push(...group); faults.push(`${group.join(', ')} on ${host}: ${error instanceof Error ? error.message : String(error)}`); return null; });
+        const ran = await remote.run(host, index + 1, group, input.signal, isolatedCpus).catch((error: unknown) => { phases(true); if (error instanceof HostGoneError) throw error; here.push(...group); faults.push(`${group.join(', ')} on ${host}: ${error instanceof Error ? error.message : String(error)}`); return null; });
         if (!ran) return;
         phases(false);
         let missing = 0;
@@ -562,6 +582,9 @@ export async function trialE2eOnHosts(input: TrialHostInput, open = catalogHosts
         }
         if (missing) note(`${lane} missing ${missing}`, 0);
       }));
+      input.signal?.throwIfAborted();
+      const fatal = settled.find(result => result.status === 'rejected');
+      if (fatal) throw fatal.reason;
     } finally { note('tests: e2e remote wall', now() - dispatchedAt); }
     return { cases, here, faults };
   } finally { const closeAt = now(); await remote.close().catch(() => {}); note('tests: e2e remote cleanup', now() - closeAt); }

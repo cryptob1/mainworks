@@ -6,11 +6,12 @@ import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { candidateGate } from '../src/daemon/v3-candidate-gate.js';
 import { loadCase } from '../src/e2e/case.js';
 import { runMergeTrial, type MergeTrialInput } from '../src/merge-writer/executor.js';
 import type { TrialE2eCase } from '../src/merge-writer/e2e-trial.js';
-import { computeLaneHosts, mirrorName, remoteShardSession, trialE2eOnHosts, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
+import { computeLaneHosts, HostGoneError, mirrorName, remoteShardSession, trialE2eOnHosts, type HostReading, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { patchEnv } from './helpers/env.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -311,6 +312,104 @@ async function gateRemote(base: string, env: NodeJS.ProcessEnv): Promise<Remote>
   assert.equal(await candidateGate(base, env, passing(input => { seen.remote = input.remote; })), 0);
   return seen.remote!;
 }
+
+const capable: HostReading = {
+  name: 'box', cores: 24, busy: 0, steal: 0, away: false, celsius: 50, limit: 90,
+  measuredCapacity: true, shim: hostShimDigest, verbs: hostShimVerbs,
+  share: { install: 'owner', shards: 12, shardsTotal: 22, shardsUsed: 0, shardsOthers: 0,
+    containers: 6, containersTotal: 12, containersUsed: 0, sessions: 2, sessionsTotal: 4, sessionsUsed: 0, sessionsOthers: 0 },
+};
+
+test('unit:tests/v3-candidate-gate.test.ts — only the trusted single-host option permits a second lane with measured spare capacity', async () => {
+  const { env, base } = await fixture();
+  const settings = { ...env, MW_CANDIDATE_HOSTS: 'box' };
+  const enabled = await gateRemote(base, { ...settings, MW_CANDIDATE_E2E_LANES: '2' });
+  assert.equal(enabled.candidateE2eLanes, 2);
+  assert.deepEqual(enabled.hosts, ['box']);
+  for (const value of [undefined, '', '1'])
+    assert.equal((await gateRemote(base, { ...settings, MW_CANDIDATE_E2E_LANES: value })).candidateE2eLanes, undefined);
+  for (const hosts of ['', 'box peer'])
+    assert.equal((await gateRemote(base, { ...env, MW_CANDIDATE_HOSTS: hosts, MW_CANDIDATE_E2E_LANES: '2' })).candidateE2eLanes, undefined);
+  await assert.rejects(candidateGate(base, { ...settings, MW_CANDIDATE_E2E_LANES: '3' }), /MW_CANDIDATE_E2E_LANES/);
+  const proofs = ['e2e:smoke', 'e2e:upgrade'];
+  const place = async (reading: HostReading, lanes?: 2, hosts = ['box']) => {
+    const calls: (number | undefined)[] = [];
+    await trialE2eOnHosts({ root: env.MW_SCENARIO_TREE, commit: env.MW_REVISION, proofs, hosts,
+      candidateE2eLanes: lanes, run: defaultChildRun, deadline: Date.now() + 60_000 }, async () => ({
+      hosts: [reading], close: async () => {},
+      run: async (_, __, group, ___, cpus) => { calls.push(cpus); return group.map(evidence); },
+    }));
+    return calls;
+  };
+  assert.deepEqual(await place(capable), [undefined]);
+  assert.deepEqual(await place(capable, 2), [12, 12]);
+  assert.deepEqual(await place(capable, 2, ['box', 'peer']), [undefined]);
+  for (const change of [{ busy: 17 }, { steal: 0.8 }, { measuredCapacity: false }, { shim: 'old' }, { share: null },
+    { share: { ...capable.share!, shardsUsed: 11 } }, { share: { ...capable.share!, containersUsed: 5 } },
+    { share: { ...capable.share!, shardsUsed: 21, shardsOthers: 21 } }, { share: { ...capable.share!, containersUsed: NaN } }])
+    assert.deepEqual(await place({ ...capable, ...change }, 2), [undefined]);
+});
+
+test('integration:v3-candidate-gate — two admitted requests share preparation and settle before cleanup on loss, timeout or cancellation', { timeout: 60_000 }, async t => {
+  const { env } = await fixture();
+  patchEnv({ HOME: await temporaryDirectory('lane-home'), MAINWORKS_CLUSTER_HOME: await temporaryDirectory('lane-cluster') }, t);
+  const root = env.MW_SCENARIO_TREE, commit = env.MW_REVISION, image = 'mainworks-warm:123456789abc-none';
+  const proofs = ['e2e:smoke', 'e2e:upgrade', 'e2e:billing', 'e2e:page-guard'];
+  for (const mode of ['missing', 'drop', 'timeout', 'gone', 'cancel']) {
+    const deadline = Date.now() + 120_000, controller = new AbortController();
+    const events: string[] = [], timings: string[] = [], nonces = new Set<string>();
+    let release!: () => void;
+    const peer = new Promise<void>(resolve => { release = resolve; });
+    const transport: ShardSshSession = { async session(target, use) { assert.equal(target, 'box'); return use(['box']); }, async close() { events.push('close'); } };
+    const run: ChildRun = async (command, args, options) => {
+      if (command === 'git') return defaultChildRun(command, args, options);
+      const script = args.at(-1)!;
+      if (script.startsWith('prepare-run ')) { assert.ok(script.includes(commit)); events.push('prepare'); return 'run trial-abcdef\n'; }
+      if (script === 'clean trial-abcdef') { events.push('clean'); return ''; }
+      const id = /run-e2e trial-abcdef (\d+)/.exec(script)?.[1];
+      assert.ok(id);
+      const request = JSON.parse(script.slice(script.indexOf('{'), script.lastIndexOf('}') + 1));
+      assert.equal(request.deadline, deadline);
+      assert.equal(request.isolated, true);
+      assert.equal(request.cpus, 12);
+      nonces.add(request.nonce);
+      events.push(`start ${id}`);
+      if (id === '3') { await peer; events.push('peer ended'); }
+      if (id === '2' && mode === 'drop') throw Object.assign(new Error('dropped'), { status: 255 });
+      if (id === '2' && mode === 'timeout') throw Object.assign(new Error('timeout'), { timedOut: true });
+      const entry = id === '2' ? { ...evidence(proofs[0]!), failed: 1, failingStep: 'assertion', screenshot: 'shot' } : evidence(proofs[1]!);
+      const records = [entry, ...(id === '3' ? [evidence(proofs[3]!)] : [])].map(item => JSON.stringify(item)).join('\n');
+      return `mainworks-verdict:${request.nonce} ${JSON.stringify({ status: entry.failed, records })}\n`;
+    };
+    const result = trialE2eOnHosts({ root, commit, proofs, run, deadline, hosts: ['box'], candidateE2eLanes: 2,
+      signal: controller.signal, onTiming: step => timings.push(step) }, async input => {
+      assert.equal(input.screenshots, true);
+      const session = remoteShardSession({ root, sha: commit, image, run, deadline, transport, hosts: [capable],
+        withHostStep: input.withHostStep, warm: async () => image, silenceMs: 0 });
+      return { hosts: [capable], close: session.close, run: async (host, index, group, signal, cpus) => {
+        assert.deepEqual(group, proofs.filter((_, i) => i % 2 === index - 1));
+        const end = await session.run(host, index, group, (list, records) => ['fixture', list, records], cpus!, 'run-e2e', signal, cpus !== undefined);
+        if (index === 1 && mode === 'gone') throw new HostGoneError(host);
+        return end.records.split('\n').map(line => JSON.parse(line) as TrialE2eCase);
+      } };
+    });
+    const stop = Date.now() + 5_000;
+    while (!timings.some(step => step.includes('lane 1 execution')) && Date.now() < stop) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(events, ['prepare', 'start 2', 'start 3']);
+    assert.equal(nonces.size, 2);
+    if (mode === 'cancel') controller.abort();
+    release();
+    if (mode === 'gone' || mode === 'cancel') await assert.rejects(result, mode === 'gone' ? /went away/ : /abort/i);
+    else {
+      const placed = await result;
+      assert.deepEqual(placed.here, mode === 'missing' ? [proofs[2]] : [proofs[0], proofs[2]]);
+      assert.equal(placed.cases.filter(entry => entry.failed && entry.screenshot === 'shot').length, mode === 'missing' ? 1 : 0);
+      assert.deepEqual(placed.cases.filter(entry => !entry.failed).map(entry => entry.proof), [proofs[1], proofs[3]]);
+    }
+    assert.deepEqual(events.slice(-3), ['peer ended', 'clean', 'close']);
+    assert.deepEqual(timings.slice(-2), ['tests: e2e remote wall', 'tests: e2e remote cleanup']);
+  }
+});
 
 test('integration:v3-candidate-gate — fresh jobs reuse only their project mirror and transfer incremental packs', { timeout: 120_000 }, async t => {
   const fleet = await shardHosts('v3-mirror', ['box']);

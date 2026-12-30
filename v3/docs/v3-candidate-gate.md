@@ -55,7 +55,7 @@ the private producer log. Never publish it.
 The trusted worker counts declared steps from the candidate commit,
 including `.d` fragments and folded pins. It assigns larger cases first
 to the ready host with the least assigned work. Ties follow declaration
-order and then the existing host order by free cores. Each host runs one
+order and then the existing host order by free cores. By default each host runs one
 batch in declaration order. Equal costs or an unavailable case estimate
 keep round robin. Local-only cases and the trial deadline stay unchanged.
 
@@ -77,6 +77,33 @@ unchanged. Compare repeated runs with the same candidate, verified base,
 proofs, approved hosts, capacity and image warmth. Record both worker
 revisions, the slowest host time, total gate time and any fallback. Check
 that every required proof has fresh evidence before comparing timings.
+
+### Optional second lane on one approved host
+
+Keep `MW_CANDIDATE_E2E_LANES` unset or `1` in production. Only the
+protected producer may set it to `2` for the installed candidate gate.
+Keep exactly one approved alias in `MW_CANDIDATE_HOSTS`. Never repeat
+the alias or source either setting from the candidate checkout.
+
+The worker requires its matching helper, a capped compute memory slice,
+eight free cores after load and steal, and room for two shards and two
+containers within the reported shares. Missing capacity keeps one batch.
+The reading reserves nothing. Both requests independently enter the
+helper's share and container admission under the same deadline. Each
+receives at most half the measured free cores and a private writable copy
+of the prepared checkout. Allow disk space for both copies. Host limits
+and the shared memory cap stay in force.
+
+Before enabling this in production, preflight the reviewed worker and
+matching helper and run isolated comparisons with `1` and `2`. Repeat
+on the same worker revision, candidate SHA, verified base, image, host,
+proof list and cache warmth. Check every remote and local case, screenshots,
+verdicts, fallbacks and removal of both lanes after each run. Record peak
+compute-slice memory, memory pressure and OOM events, each lane's preparation
+and execution, remote wall time, cleanup and total gate time. Compare elapsed
+wall times separately from overlapping lane sums. The 65/65 step estimate
+does not establish a speedup. Enable only after reviewing real results.
+To reverse, remove the setting or set it to `1` before the next gate.
 
 ## Remote Git mirror reuse
 

@@ -78,6 +78,9 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
     throw new Error('Expected a canonical absolute MW_SCENARIO_REPOSITORY');
   // Validate before any checkout or dispatch. Never derive hosts from telemetry, candidate files or secrets.
   const hosts = candidateHosts(env.MW_CANDIDATE_HOSTS);
+  const lanes = env.MW_CANDIDATE_E2E_LANES;
+  if (lanes !== undefined && lanes !== '' && lanes !== '1' && lanes !== '2')
+    throw new Error('MW_CANDIDATE_E2E_LANES must be 1 or 2');
   const proofs: string[] = JSON.parse(MW_PROOFS ?? '');
   const bound = proofs.filter(p => p.startsWith('e2e:')).map(p => p.slice(4).replace(/@sha256:[0-9a-f]{64}$/, ''));
   // The coordinator owns the disposable scenario directory and removes it even if this producer exits early.
@@ -121,7 +124,10 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
       },
       changedFiles: [], boundOnly: true, proofs: cases, proofFiles: [], e2eProofs: cases,
       // Default: no host and a reader that answers none. Configured: the approved aliases and a reader that probes only them.
-      remote: candidateRemote(hosts, repository), timeoutMs: gateLimitMs,
+      remote: {
+        ...candidateRemote(hosts, repository),
+        ...(lanes === '2' && hosts.length === 1 ? { candidateE2eLanes: 2 as const } : {}),
+      }, timeoutMs: gateLimitMs,
       environment: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: scratch },
     };
     let result: Awaited<ReturnType<typeof trial>>;
