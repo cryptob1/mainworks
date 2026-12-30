@@ -70,6 +70,14 @@ suite has an outcome, ``complete: true`` with one entry per suite: its ID,
 the case counts this script parsed itself. A run stopped before the end
 therefore leaves an incomplete summary, never a complete one. The summary
 is report data for the Code Reviewer and never changes an exit status.
+
+Strict local mode (docs/testing.md#strict-python-inventory-mode). Only an
+operator selects it, with ``--strict-python-inventory`` (``--plan`` after it
+lists the plan and runs nothing); every other argument naming it is refused
+with exit 75. It runs the same catalog, and independently requires every
+top-level ``v3/tests/*.py`` except this script exactly once through the
+real python3, with a per-file timeout, an outer budget and process-group
+cleanup. Exit 1 is a real failure, 75 no verdict, 124 a trusted timeout.
 """
 
 import concurrent.futures
@@ -78,9 +86,12 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 CONFIG = pathlib.Path(__file__).resolve().parent / "suites.json"
 # The checkout root: this script lives in v3/tests/, and the Coordinator's
@@ -102,6 +113,20 @@ SKIP_DIRS = {".git", "node_modules"}
 NODE_SAFETY = "--disable-sigusr1"
 NODE_ARGS = [NODE_SAFETY, "--test", "--test-reporter=tap", "{path}"]
 PREFLIGHT_TIMEOUT = 60
+# Strict local mode, selected only by the operator (see the docstring).
+STRICT_FLAG = "--strict-python-inventory"
+STRICT_PLAN_FLAG = "--plan"
+STRICT_PYTHON_TIMEOUT = 90
+STRICT_BUDGET = 180
+STRICT_KILL_WAIT = 10
+TIMEOUT_EXIT = 124
+STRICT_DIR = "v3/tests"
+STRICT_SELF = "v3/tests/run-suites.py"
+STRICT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.py")
+# The reviewed python framework of suites.json, exactly; any other value is a config mismatch.
+STRICT_PROFILE = {"id": "python", "pattern": r"^v3/tests/[^/]+\.py$", "discover": r"^v3/tests/[^/]+\.py$",
+                  "exclude": [r"^v3/tests/run-suites\.py$"], "command": ["python3", "{path}"]}
+_live, _live_lock, _stopping = set(), threading.Lock(), threading.Event()
 
 
 def config_error(message):
@@ -400,8 +425,8 @@ def coordinator(receipt_path, frameworks, required):
                      f"were executed and reported as MISSED; {OWNER}")
 
 
-def local(frameworks):
-    """Local mode: run every file the frameworks claim or discover."""
+def catalog(frameworks):
+    """Every (id, framework, path, missed) the frameworks claim or discover, in path order."""
     suites = []
     for path in sorted(ROOT.rglob("*")):
         if not path.is_file() or SKIP_DIRS.intersection(path.relative_to(ROOT).parts):
@@ -411,6 +436,12 @@ def local(frameworks):
         if match:
             name, framework, missed = match
             suites.append((f"{name}:{rel}", framework, path, missed))
+    return suites
+
+
+def local(frameworks):
+    """Local mode: run every file the frameworks claim or discover."""
+    suites = catalog(frameworks)
     # Independent suites do not share state, so they overlap.
     revision = os.environ.get("MW_REVISION")
     write_summary(revision, [], False)
@@ -440,8 +471,274 @@ def local(frameworks):
         config_error(f"{len(missed)} discovered test file(s) omitted by the static suite patterns; {OWNER}")
 
 
+def strict_refuse(message):
+    """Strict mode reached no verdict: exit 75, never a pass and never a failed test."""
+    print(f"run-suites: strict: REFUSED, no verdict: {message}", file=sys.stderr)
+    raise SystemExit(CONFIG_EXIT)
+
+
+def strict_selection(argv):
+    """None for the unchanged modes, "run" or "plan" for strict mode; any other mention is refused."""
+    if not any(one.startswith("--strict") or one == STRICT_PLAN_FLAG for one in argv):
+        return None
+    if argv == [STRICT_FLAG]:
+        return "run"
+    if argv == [STRICT_FLAG, STRICT_PLAN_FLAG]:
+        return "plan"
+    strict_refuse(f"malformed strict selection {argv!r}: give exactly {STRICT_FLAG}, "
+                  f"optionally followed by {STRICT_PLAN_FLAG}")
+
+
+def strict_profile():
+    """Require the reviewed python framework of suites.json exactly."""
+    try:
+        declared = json.loads(CONFIG.read_text(encoding="utf-8"))["frameworks"]
+    except (OSError, ValueError, KeyError, TypeError) as why:
+        strict_refuse(f"cannot read {CONFIG}: {why}")
+    python = [fw for fw in declared if isinstance(fw, dict) and fw.get("id") == "python"] if isinstance(declared, list) else []
+    if len(python) != 1 or python[0] != STRICT_PROFILE:
+        strict_refuse(f"config mismatch: the python framework in {CONFIG} is not the reviewed profile "
+                      f"{json.dumps(STRICT_PROFILE)}; {OWNER}")
+
+
+def strict_inventory():
+    """Every top-level Python test, listed independently of the catalog."""
+    found = []
+    try:
+        with os.scandir(ROOT / STRICT_DIR) as entries:
+            listed = sorted((one.name, one.is_symlink(), one.is_file(follow_symlinks=False)) for one in entries)
+    except OSError as why:
+        strict_refuse(f"cannot list {STRICT_DIR}: {why}")
+    for name, link, regular in listed:
+        rel = f"{STRICT_DIR}/{name}"
+        if not name.endswith(".py") or rel == STRICT_SELF:
+            continue
+        if not STRICT_NAME.fullmatch(name) or link or not regular:
+            strict_refuse(f"unsafe test path {rel!r}: every top-level Python test must be a plainly named "
+                          f"regular file, never a symlink; {OWNER}")
+        found.append(rel)
+    if not found:
+        strict_refuse(f"no Python test in {STRICT_DIR}")
+    return found
+
+
+def strict_plan(frameworks):
+    """The catalog, refused unless it runs exactly the independent inventory once each."""
+    strict_profile()
+    suites = catalog(frameworks)
+    inventory = strict_inventory()
+    counts = {}
+    for one, _, _, missed in suites:
+        name, _, rel = one.partition(":")
+        parent, _, base = rel.rpartition("/")
+        if missed:
+            strict_refuse(f"MISSED {one}: discovered but omitted by its static pattern; {OWNER}")
+        if parent == STRICT_DIR and base.endswith(".py") and name != "python":
+            strict_refuse(f"wrong command: {rel} is claimed by framework {name}, not the reviewed python framework; {OWNER}")
+        if name == "python":
+            counts[rel] = counts.get(rel, 0) + 1
+    duplicated = sorted(rel for rel, seen in counts.items() if seen != 1)
+    omitted, unexpected = sorted(set(inventory) - set(counts)), sorted(set(counts) - set(inventory))
+    if duplicated or omitted or unexpected:
+        strict_refuse(f"the catalog and the independent inventory differ: duplicated {duplicated}, "
+                      f"omitted {omitted}, unexpected {unexpected}; {OWNER}")
+    for rel in inventory:
+        suite_path(rel)
+    return suites
+
+
+def strict_python():
+    """The real python3 on the runner's PATH, confirmed to run with assertions enabled."""
+    search = os.environ.get("PATH", "/usr/bin:/bin")
+    found = shutil.which("python3", path=search)
+    if not found or not os.path.isabs(found) or not os.path.isfile(os.path.realpath(found)):
+        strict_refuse(f"no real python3 interpreter on PATH {search!r}")
+    work = tempfile.mkdtemp(prefix="mw-preflight-")
+    try:
+        done = subprocess.run([found, "-c", "import sys; sys.exit(0 if sys.flags.optimize == 0 and __debug__ else 3)"],
+                              cwd=work, env={"PATH": search}, capture_output=True, timeout=PREFLIGHT_TIMEOUT)
+    except (OSError, ValueError, subprocess.SubprocessError) as why:
+        strict_refuse(f"{found} cannot start: {why}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if done.returncode != 0:
+        strict_refuse(f"{found} does not run with assertions enabled (exit {done.returncode})")
+    return found
+
+
+def kill_group(proc):
+    """Kill a suite's whole process group; one already gone is fine."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def strict_stop(signum, frame):
+    """A signal to the runner: kill every running suite and report no verdict."""
+    _stopping.set()
+    with _live_lock:
+        for proc in list(_live):
+            kill_group(proc)
+    print(f"run-suites: strict: INCOMPLETE, stopped by signal {signum}; no verdict", file=sys.stderr)
+    raise SystemExit(CONFIG_EXIT)
+
+
+def strict_outcome(code, out, err, timed_out, which):
+    """One suite's result from its exit status and the TAP lines this script parsed itself."""
+    passed, failed, skipped = tally(out)
+    tail = "\n".join((out + err).strip().splitlines()[-5:])
+    counts = {"passed": passed, "failed_cases": failed, "skipped": skipped}
+    if failed:
+        stopped = f" before {which} stopped it" if timed_out else ""
+        return dict(counts, failed=True, why=f"{failed} case(s) reported 'not ok'{stopped}\n{tail}")
+    if timed_out:
+        return {"timed_out": True, "why": f"no verdict within {which}; its process group was killed"}
+    if code < 0:
+        return {"config": f"stopped by signal {-code} with no verdict"}
+    if code == CONFIG_EXIT:
+        return {"config": "refused with exit 75 and no verdict"}
+    if code != 0:
+        return dict(counts, failed=True, why=f"exited {code}\n{tail}")
+    executed, skipped = count_cases(out)
+    if executed == 0:
+        return {"status": "skipped", "cases": 0, "skipped": skipped}
+    return {"status": "passed", "cases": executed, "skipped": skipped}
+
+
+def run_bounded(argv, path, deadline, limit):
+    """Run one suite in its own process group and disposable directory, within its limit and the budget.
+
+    The whole group is killed when the suite finishes or times out, so no child outlives it.
+    """
+    if _stopping.is_set():
+        return {"config": "the run was stopped before this suite started"}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"timed_out": True, "why": f"not started: the {STRICT_BUDGET}s outer budget was spent"}
+    timeout = min(limit, remaining)
+    which = f"the {limit}s per-file timeout" if timeout >= limit else f"the {STRICT_BUDGET}s outer budget"
+    work = tempfile.mkdtemp(prefix="mw-suite-")
+    proc = None
+    try:
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "MW_SUITE_FILE": str(path),
+               "MW_SUITE_ROOT": str(ROOT), "MW_SUITE_TMP": work}
+        try:
+            proc = subprocess.Popen(argv, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+        except (OSError, ValueError, subprocess.SubprocessError) as why:
+            return {"config": f"the framework interpreter cannot start: {why}"}
+        with _live_lock:
+            _live.add(proc)
+            if _stopping.is_set():
+                kill_group(proc)
+        timed_out = False
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            kill_group(proc)
+            try:
+                out, err = proc.communicate(timeout=STRICT_KILL_WAIT)
+            except subprocess.TimeoutExpired:
+                # A descendant left the group and still holds the output open.
+                proc.kill()
+                proc.wait()
+                out, err = "", ""
+        return strict_outcome(proc.returncode, out or "", err or "", timed_out, which)
+    finally:
+        if proc is not None:
+            kill_group(proc)
+            with _live_lock:
+                _live.discard(proc)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def strict(frameworks, plan_only):
+    """Strict local mode, selected only by the operator (docs/testing.md#strict-python-inventory-mode)."""
+    for one in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(one, strict_stop)
+    if os.environ.get("MW_REQUIRED_SUITES") or os.environ.get("MW_SUITE_RESULTS"):
+        strict_refuse("strict mode is a local operator mode; MW_REQUIRED_SUITES and MW_SUITE_RESULTS must be unset")
+    suites = strict_plan(frameworks)
+    ids = [one for one, _, _, _ in suites]
+    python_ids = [one for one in ids if one.startswith("python:")]
+    if plan_only:
+        for one in ids:
+            print(f"PLAN {one}")
+        print(f"strict plan: {len(python_ids)} Python file(s), each exactly once, and "
+              f"{len(ids) - len(python_ids)} other suite(s); nothing ran")
+        return
+    deadline = time.monotonic() + STRICT_BUDGET
+    python = strict_python()
+    revision = os.environ.get("MW_REVISION")
+    write_summary(revision, [], False)
+    node_preflight(frameworks, {one.partition(":")[0] for one in ids})
+    starts = {}
+
+    def run(item):
+        one, framework, path, _ = item
+        with _live_lock:
+            starts[one] = starts.get(one, 0) + 1
+        try:
+            if one in python_ids:
+                return one, run_bounded([python, str(path)], path, deadline, STRICT_PYTHON_TIMEOUT)
+            argv = [str(path) if part == "{path}" else part for part in framework["command"]]
+            return one, run_bounded(argv, path, deadline, SUITE_TIMEOUT)
+        except Exception as why:  # a runner fault is never a failed test
+            return one, {"config": f"runner fault: {why!r}"}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(suites), 8)) as pool:
+        results = dict(pool.map(run, suites))
+    entries = [summary_entry(one, results[one]) if one in results else {"id": one, "status": "inconclusive"}
+               for one in ids]
+    write_summary(revision, entries, all(one in results for one in ids))
+    failures, refusals, timeouts = [], [], []
+    for one in ids:
+        result = results.get(one)
+        if result is None:
+            refusals.append((one, "no outcome was recorded"))
+        elif result.get("failed"):
+            failures.append((one, result["why"]))
+        elif result.get("timed_out"):
+            timeouts.append((one, result["why"]))
+        elif "config" in result:
+            refusals.append((one, result["config"]))
+        elif one in python_ids and (result["status"] != "passed" or result["cases"] < 1):
+            refusals.append((one, f"no executed Python case ({result.get('skipped', 0)} skipped)"))
+        else:
+            print(f"{result['status'].upper()} {one} cases={result['cases']}")
+        if one in python_ids and starts.get(one) != 1:
+            refusals.append((one, f"started {starts.get(one, 0)} time(s), not exactly once"))
+    for one, why in failures:
+        print(f"FAIL {one}\n{why}", file=sys.stderr)
+    for one, why in timeouts:
+        print(f"TIMEOUT {one}: {why}", file=sys.stderr)
+    for one, why in refusals:
+        print(f"REFUSED {one}: {why}", file=sys.stderr)
+    if failures:
+        if timeouts or refusals:
+            print(f"run-suites: strict: INCOMPLETE: {len(timeouts)} suite(s) timed out and {len(refusals)} gave "
+                  f"no verdict beside the failures", file=sys.stderr)
+        print(f"run-suites: strict: {len(failures)} suite(s) failed", file=sys.stderr)
+        raise SystemExit(1)
+    if refusals:
+        print(f"run-suites: strict: REFUSED, no verdict: {len(refusals)} suite(s) gave no verdict"
+              + (f" and {len(timeouts)} timed out" if timeouts else ""), file=sys.stderr)
+        raise SystemExit(CONFIG_EXIT)
+    if timeouts:
+        print(f"run-suites: strict: TIMEOUT, no verdict: {len(timeouts)} suite(s) stopped by a trusted timeout", file=sys.stderr)
+        raise SystemExit(TIMEOUT_EXIT)
+    print(f"strict: every one of {len(python_ids)} Python file(s) ran exactly once with executed cases; "
+          f"{len(ids) - len(python_ids)} other suite(s) passed or were honestly skipped")
+
+
 def main():
+    selection = strict_selection(sys.argv[1:])
     frameworks = load_frameworks()
+    if selection:
+        strict(frameworks, selection == "plan")
+        return
     required = os.environ.get("MW_REQUIRED_SUITES")
     receipt = os.environ.get("MW_SUITE_RESULTS")
     if bool(required) != bool(receipt):

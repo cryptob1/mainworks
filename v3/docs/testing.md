@@ -110,6 +110,45 @@ Keep the executable, PATH and arguments in the trusted adapter. Exclude candidat
 
 `v3/tests/node-sigusr1.py` runs offline in a disposable directory. It signals a `node --disable-sigusr1` process and the test child of the configured `node --test` command and finds no inspector, checks that a control without the flag does start one, checks that every `process.execPath` launch in `v3/tests/*.mjs` and `v3/tests/*.test.ts`, the worker self-check and the documented gate, gate suite and QA producer commands in this guide, [the candidate gate](v3-candidate-gate.md), [the candidate worker guide](candidate-worker.md), [remote.md](remote.md) and [Visual QA](qa.md) pass the flag, runs the documented repository candidate gate suite command from `v3/` and checks that the nested repository suite really ran, with a nonzero pass count and no `skipping running files` notice (reported as a skip when `tsx` is not installed), runs a passing and a failing suite through a copy of `run-suites.py` with exit 0 and 1, checks exit 75 for a command without the flag, with an overridden or misplaced flag, an alternate interpreter, an inspector option or a `node` that rejects the flag, and checks that every process it started is gone. `v3/tests/mw-candidate-worker.py` pins the self-check argv and the producer preflight. This describes the repository entrypoints and the documented invocations. It does not show that any installed host or operator adapter has adopted the flag.
 
+## Strict Python inventory mode
+
+The ROG and MSI ui-test loops run each `v3/tests/*.py` directly. That list includes `v3/tests/run-suites.py`, which runs every Python and Node suite again, so one job runs every Python file twice. Offline on `81da1abd` on ROG the loop and the runner together took 133 s, and a catalog-only prototype took 71 s. Strict mode is a reviewed way for the Mainworks operator to run each discovered Python test once within a single validation or verification job. Only the operator selects it, and it is separate from local and Coordinator mode. Without its flag, `run-suites.py` behaves exactly as before for `verify-v3`, the Coordinator and every other caller.
+
+```sh
+python3 v3/tests/run-suites.py --strict-python-inventory          # run and verify
+python3 v3/tests/run-suites.py --strict-python-inventory --plan   # list the plan, run nothing
+```
+
+The selection must be exactly `--strict-python-inventory`, optionally followed by `--plan`. Any other argument that starts with `--strict`, `--plan` on its own, a repeated or extended flag, extra arguments, or `MW_REQUIRED_SUITES` or `MW_SUITE_RESULTS` in the environment stops the run with exit 75 before any test starts.
+
+Before any suite starts, strict mode refuses with exit 75 unless all of these hold:
+
+- The `python` framework in `v3/tests/suites.json` is exactly the reviewed profile: pattern and discover `^v3/tests/[^/]+\.py$`, exclude `^v3/tests/run-suites\.py$` and command `python3 {path}`.
+- A listing of `v3/tests`, taken independently of the catalog, finds at least one top-level `*.py` other than the runner, and each is a plainly named regular file, never a symlink.
+- The existing catalog discovery selects each of those files exactly once through the `python` framework, selects no other Python file, lets no other framework claim one and reports no `MISSED` file.
+- `python3` on the runner's PATH is an absolute regular file that runs with assertions enabled.
+
+It then runs the whole catalog like local mode: the same discovery and TAP parsing, the Node `--disable-sigusr1` command and preflight, a disposable working directory per suite and an environment of only `PATH` and the `MW_SUITE_*` values. Each Python file runs once as `<python3> <file>`, a direct argv with no shell. Every suite runs in its own process group. A Python file gets 90 s, and the whole run, Node suites included, gets 180 s from its start. When a suite finishes or its time ends, its whole group is killed, so no child outlives it. A SIGTERM, SIGINT or SIGHUP to the runner kills every running group and exits 75. `MW_TEST_SUMMARY` is written as in local mode.
+
+A Python file must exit 0 with at least one executed `ok <n>` case. Only skipped cases, a `1..0` plan or prose alone is no verdict. Node suites keep the local rule. The exit status:
+
+- **1** · a suite printed `not ok` or exited nonzero other than 75 or by a signal. Timed-out and refused suites in the same run are listed too, with an `INCOMPLETE` line, so incomplete work never hides a real failure.
+- **75** · no verdict: a suite refused with exit 75, was killed by a signal without a `not ok`, executed no Python case or had no outcome, or a Python file did not start exactly once. A refusal outranks a timeout.
+- **124** · the only missing verdicts are trusted timeouts from the runner's own 90 s or 180 s limit.
+- **0** · every Python file ran exactly once with at least one executed case and every other suite passed or was honestly skipped. Only then does the last line report success.
+
+A runner outage never counts as an assertion, and no other status claims success.
+
+### Adopt strict mode safely
+
+1. Review `v3/tests/run-suites.py` and `v3/tests/suites.json` at one revision and record their SHA-256 digests. Run strict mode only from an operator-owned checkout of the job's exact revision whose two files match those pinned digests, and refuse to start the job on any mismatch.
+2. Run it in isolation once per job, in a fresh checkout or worktree. Never reuse its result across jobs, stages or revisions. It needs no network and no new accounts, and it changes no adapter, policy or Coordinator setting.
+3. Keep the existing direct checks in the same job until strict mode is verified on both ROG and MSI. Compare the files and case counts of both on each host, and account for the cwd and environment differences: the direct loop starts each file from `v3/` with the operator's environment, while strict mode starts it in a disposable directory with only `PATH` and the `MW_SUITE_*` values. Resolve every file that passes only one way before dropping the direct loop.
+4. Return to the direct checks whenever the inputs depart from that reviewed profile, such as another runner or config digest, a new host, Python or Node version, a changed PATH or a strict refusal that cannot be explained.
+5. An outer backstop such as `timeout` must allow more than 180 s. Treat its expiry as a runner outage with no verdict, not as the trusted 124.
+
+`v3/tests/run-suites-strict.py` proves this offline. It plans the real Python and Node inventory without running it and checks that every top-level Python file appears exactly once. In isolated fixture checkouts with a copy of the runner and config, the real `python3` and, when it accepts the flag, the real `node`, it checks a passing run, the unchanged default mode, malformed selections, a new, an unsafe and a linked file, skipped cases, failures, config mismatches and refusals, a lost signal, the per-file timeout and outer budget with child cleanup, a SIGTERM to the runner and a mixed run. `v3/tests/claude-usage-gate.py` prints its numbered TAP cases only after all of its checks have run with assertions enabled, and refuses with exit 75 under `python -O`.
+
 ## Regression tests
 
 When a defect reaches review, validation or live, add a test before closing the work. The test must fail on the defective revision and pass on the repair. Put it at the lowest layer that can observe the defect, and keep a journey check when a person could see it. Name the defect in the test so a later failure explains itself. The evidence is the recorded Test Runner or Validator verdict on each revision in the ledger.

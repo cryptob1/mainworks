@@ -18,6 +18,17 @@ from datetime import datetime
 from email.utils import formatdate
 from pathlib import Path
 
+if not __debug__:
+    print("Bail out! assertions are disabled (python -O), so no check would execute")
+    sys.exit(75)
+
+CHECKS = []
+
+
+def checked(name):
+    """Record one block of checks that has actually executed."""
+    CHECKS.append(name)
+
 for name in ("https_proxy", "HTTPS_PROXY"):
     os.environ[name] = "http://127.0.0.1:9"
 for name in ("no_proxy", "NO_PROXY"):
@@ -96,6 +107,7 @@ second_load = runpy.run_path(str(GATE))["status"]
 assert second_load("a", policy, provider, T0 + 90) == "available" and provider.calls == 1, "an independent load shares it"
 assert status("a", policy, provider, T0 + 180) == "available" and provider.calls == 2
 assert saved(home)["observation"]["observed_at"] == T0 + 180
+checked("repeated refreshes share one observation without extending its freshness")
 
 # HTTP 429 honors Retry-After for every caller until the cooldown expires, and the published
 # valid_until stays within the registry's two-minute row validity even for a long cooldown.
@@ -114,6 +126,7 @@ home, policy = setup()
 long_outcome = observe("a", policy, Provider(limited("1800")), T0)
 assert long_outcome == {"state": "unavailable", "valid_until": T0 + 120}, long_outcome
 assert saved(home)["cooldown"]["until"] == T0 + 1800, "the shared cooldown itself keeps the provider's window"
+checked("HTTP 429 honors Retry-After within the two-minute row validity")
 
 # Without Retry-After a failed request waits a bounded cooldown that doubles.
 home, policy = setup()
@@ -136,6 +149,7 @@ assert saved(home)["cooldown"]["until"] == T0 + 60, "Retry-After waits at least 
 home, policy = setup()
 observe("a", policy, Provider(limited(formatdate(T0 + 600, usegmt=True))), T0)
 assert saved(home)["cooldown"]["until"] == T0 + 600, "an HTTP-date Retry-After is honored"
+checked("a failed request without Retry-After waits a bounded doubling cooldown")
 
 # The cooldown runs from the provider's answer, not from when the request was sent.
 home, policy = setup()
@@ -161,6 +175,7 @@ try:
     assert saved(home)["observation"]["observed_at"] == T0 + 304, "a slow answer never makes the observation fresher"
 finally:
     time.time = real_time
+checked("the cooldown runs from the provider's answer, not from the request")
 
 # Concurrent callers on one login send one request and share its outcome.
 for answer, expected in ((limited("600"), "unavailable"), (usage(20), "available")):
@@ -174,6 +189,7 @@ for answer, expected in ((limited("600"), "unavailable"), (usage(20), "available
         thread.join()
     assert provider.calls == 1, provider.calls
     assert results == [expected] * 8, results
+checked("concurrent callers on one login send one request and share its outcome")
 
 # Shared state that exists but cannot be used fails closed before any request; only a missing file is a first read.
 for broken in ("directory", "not json", "[]"):
@@ -188,6 +204,7 @@ for broken in ("directory", "not json", "[]"):
         assert status("a", policy, provider, T0 + at) == "unavailable", (broken, at)
         assert observe("a", policy, provider, T0 + at)["state"] == "unavailable", (broken, at)
     assert provider.calls == 0, (broken, provider.calls)
+checked("unusable shared state fails closed before any request")
 
 # Disabled, ineligible, foreign or misconfigured accounts read nothing and send nothing.
 for changes in ({"enabled": False}, {"eligible": False}, {"host": "another-host"}, {"runtime": "codex"},
@@ -199,6 +216,7 @@ for changes in ({"enabled": False}, {"eligible": False}, {"host": "another-host"
 home, policy = setup()
 provider = Provider(usage(1))
 assert status("b", policy, provider, T0) == "unavailable" and provider.calls == 0, "an unknown alias is unavailable"
+checked("disabled, ineligible, foreign or misconfigured accounts send nothing")
 
 # Expired, unverifiable or non-subscription logins are never sent.
 for oauth in ({"expires": T0 * 1000 - 1}, {"expires": "soon"}, {"subscription": "pro"}, {"token": ""}):
@@ -215,6 +233,7 @@ login(home, expires=(T0 + 100) * 1000)
 provider = Provider(usage(1))
 assert observe("a", policy, provider, T0) == {"state": "available", "valid_until": T0 + 100}, "valid_until ends with the token"
 assert status("a", policy, provider, T0 + 101) == "unavailable" and provider.calls == 1, "an expired token reuses nothing"
+checked("expired, unverifiable or non-subscription logins are never sent")
 
 # The subscription-only checks are kept exactly.
 for percents, extra, expected in (((89.9,), False, "available"), ((90,), False, "exhausted"), ((10, 95), False, "exhausted"),
@@ -231,6 +250,7 @@ for body in ({"limits": [{"percent": 1}]}, {"extra_usage": None, "limits": [{"pe
 home, policy = setup()
 assert status("a", policy, Provider(lambda headers: (200, {}, b"not json")), T0) == "unavailable"
 assert saved(home)["cooldown"]["status"] == 200, "an unreadable answer cools down instead of being retried at once"
+checked("the subscription-only checks are kept exactly")
 
 # A rotated login asks again; a login replaced in flight inherits nothing.
 home, policy = setup()
@@ -245,12 +265,14 @@ assert status("a", policy, provider, T0) == "unavailable"
 assert saved(home)["observation"]["login"] == fingerprint("fixture"), "the observation names the login that was sent"
 second = Provider(lambda headers: (401, {}, b""))
 assert status("a", policy, second, T0 + 1) == "unavailable" and second.calls == 1
+checked("a rotated or replaced login inherits nothing")
 
 # An observation dated in the future is not a fresh read.
 home, policy = setup()
 observe("a", policy, Provider(usage(12)), T0 + 3600)
 provider = Provider(limited())
 assert status("a", policy, provider, T0) == "unavailable" and provider.calls == 1
+checked("an observation dated in the future is not a fresh read")
 
 # One login's cooldown never blocks another; two aliases on one login are refused.
 first, second_home = Path(tempfile.mkdtemp(dir=root)), Path(tempfile.mkdtemp(dir=root))
@@ -266,6 +288,7 @@ policy = {"accounts": [account("a", first), account("b", link)]}
 provider = Provider(usage(5))
 assert status("a", policy, provider, T0 + 700) == "unavailable" and status("b", policy, provider, T0 + 700) == "unavailable"
 assert provider.calls == 0
+checked("one login's cooldown never blocks another and shared logins are refused")
 
 # The probe command and a launcher load share one decision without any request.
 policy_path = root / "policy.json"
@@ -303,6 +326,12 @@ assert launcher("a") == "available" and launcher("b") == "unavailable"
 assert saved(cli_b)["cooldown"] == cooling
 run = probe("a", environment={"PATH": os.environ.get("PATH", "")})
 assert run.returncode == 75 and run.stdout == "unavailable\n", run
+checked("the probe command and a launcher load share one decision without any request")
 
 shutil.rmtree(root, ignore_errors=True)
-print("claude-usage-gate checks passed")
+# Every block above ran with assertions enabled; only now is any case reported.
+assert len(CHECKS) == 13, CHECKS
+for number, name in enumerate(CHECKS, 1):
+    print(f"ok {number} - {name}")
+print(f"1..{len(CHECKS)}")
+print("# claude-usage-gate checks passed")
