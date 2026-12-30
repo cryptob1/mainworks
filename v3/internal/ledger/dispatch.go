@@ -414,7 +414,7 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 	var pending int64
 	var pendingStage string
 	if s.LimitUnreviewed && s.lanes > 3 && len(ready) == 0 {
-		err = tx.QueryRow(ctx, unreviewedBlocker, s.project).Scan(&pending, &pendingStage)
+		err = tx.QueryRow(ctx, s.unreviewedQuery(), s.project).Scan(&pending, &pendingStage)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}

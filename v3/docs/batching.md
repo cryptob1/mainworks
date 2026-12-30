@@ -29,6 +29,74 @@ Review progress or a lost predecessor changes the next admission decision.
 Builders, later gates, manual steps and stricter recovery rules keep their
 existing behavior. Clean runs can lose overlap and defects can surface later.
 
+### Pilot: count through reviewed candidates
+
+The limit above stops counting at the first candidate that has cleared
+review, even when it still depends on an older candidate in review. On
+December 29 the rejection of #6290 after 58 minutes invalidated #6318, #6317
+and #6319 (approved) and #6275 (in review). To trial a bound that counts
+through those reviewed gaps, set `MW_LIMIT_UNREVIEWED=gaps` instead of `1`
+for the same processes and restart them. It needs four or more lanes, like
+the limit. The default and `MW_LIMIT_UNREVIEWED=1` behave exactly as before.
+
+- From the candidate the next entrant would build on, the walk follows exact
+  predecessor and candidate links to strictly lower lanes. A detached,
+  mismatched, parked, held or out-of-order link ends the walk.
+- New automatic verification waits while any ancestor in the walk that is
+  still testing or awaiting review already has two later candidates above
+  it, in any stage. Reviewed and approved candidates no longer end the count.
+- A shared candidate counts once and stays pending until every active member
+  clears review. A retained reviewer wait counts.
+- `mw state` reports `unreviewed` and names a pending member of the oldest
+  such ancestor, which can be older than the three nearest candidates.
+- Builders, reviews, validations, publication, manual steps, repairs and
+  stricter waits are unchanged. Checks already running are never stopped and
+  every rebuilt candidate is checked again from the Test Runner.
+
+`TestUnreviewedPilotReviewedGap` replays six submissions on ten lanes on
+disposable PostgreSQL: the lead stays in review while two followers pass
+review and validation, then the lead passes or is rejected. The default and
+the limit start four checks and lose three on rejection; the pilot starts
+three and loses two, and on a pass starts the fourth one review later.
+`TestUnreviewedComparison` runs the shared, split and retained-review trials
+in all three modes, and `TestUnreviewedPilotBreaks` checks link breaks,
+manual entry and both switches:
+`MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -v ./internal/ledger -run Unreviewed`.
+
+Adoption: run the pilot for at least two weeks on one project with the same
+lane count and reviewer capacity as the baseline period. Rollback: set
+`MW_LIMIT_UNREVIEWED=1` or unset it and restart the same processes. Nothing
+is stored, so no schema, policy or work needs changing. Nothing rolls out
+automatically and no gate is weakened. Compare these for project `$1` before
+and after; keep the pilot only if fewer rechecks justify the latency and the
+later first failures.
+
+```sql
+-- Throughput and latency: Live items per day, creation to passed live check.
+WITH done AS (
+ SELECT e.work_id,
+  max(e.at) FILTER (WHERE e.actor='Validator' AND e.action='passed' AND e.stage='live') AS live,
+  min(e.at) FILTER (WHERE e.action='created') AS created
+ FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+ WHERE w.project=$1 AND w.body->>'stage'='live' GROUP BY e.work_id)
+SELECT date_trunc('day',live) AS day, count(*),
+ percentile_cont(0.5) WITHIN GROUP (ORDER BY live-created) AS p50,
+ percentile_cont(0.95) WITHIN GROUP (ORDER BY live-created) AS p95
+FROM done WHERE live>now()-interval '14 days' GROUP BY 1 ORDER BY 1;
+-- Rechecks: started Test Runner checks and lost followers per day.
+SELECT date_trunc('day',e.at) AS day,
+ count(*) FILTER (WHERE e.actor='Test Runner' AND e.action IN ('assigned','recovered')) AS checks,
+ count(*) FILTER (WHERE e.action='requeued' AND e.detail LIKE 'Expected predecessor work % did not land%') AS lost
+FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+WHERE w.project=$1 AND e.at>now()-interval '14 days' GROUP BY 1 ORDER BY 1;
+-- Delayed discovery: each review failure, from the item's last test start.
+SELECT e.work_id, e.at,
+ e.at-(SELECT max(t.at) FROM mw3_events t WHERE t.work_id=e.work_id AND t.actor='Test Runner' AND t.action IN ('assigned','recovered') AND t.at<e.at) AS discovery
+FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+WHERE w.project=$1 AND e.action='failed' AND e.actor='Code Reviewer'
+ AND e.at>now()-interval '14 days' ORDER BY e.at;
+```
+
 ## Optional wait before a costly dependent test
 
 The pilot is off by default. Set `MW_COSTLY_TEST_PATH=expensive/checks`

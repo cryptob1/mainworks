@@ -190,7 +190,7 @@ func (s *Store) automaticFilter() string {
 	}
 	filter := automaticBase + orderedGate(s.lanes) + suspectClear + unstableClear + laneWriter
 	if s.LimitUnreviewed && s.lanes > 3 {
-		filter += ` AND (w.body->>'stage'<>'queued' OR NOT EXISTS (` + unreviewedBlocker + `))`
+		filter += ` AND (w.body->>'stage'<>'queued' OR NOT EXISTS (` + s.unreviewedQuery() + `))`
 	}
 	return filter + s.costGate()
 }
@@ -220,6 +220,45 @@ SELECT blocker.id,blocker.stage FROM tip
    AND oldest.lane<middle.lane
  JOIN active blocker ON blocker.id=oldest.pending
  WHERE tip.pending IS NOT NULL AND middle.pending IS NOT NULL`
+
+// unreviewedChainBlocker is the reversible pilot of unreviewedBlocker. From
+// the same tip it follows every exact parent and candidate link to a strictly
+// lower lane, through reviewed and approved candidates. A missing, changed,
+// parked or out-of-order link ends the walk. An ancestor still verifying or in
+// review that already has two descendant candidates in the walk holds new
+// automatic verification. A shared candidate stays pending until every active
+// member clears review. The oldest such ancestor explains the wait.
+const unreviewedChainBlocker = `WITH RECURSIVE active AS MATERIALIZED (
+ SELECT r.id, r.body->>'candidate' AS candidate,
+        coalesce((r.body->>'lane')::bigint,0) AS lane,
+        (r.body->>'queue_after')::bigint AS parent, r.body->>'queue_base' AS base,
+        r.body->>'stage' AS stage,
+        min(r.id) FILTER (WHERE r.body->>'stage' IN ('verifying','review')) OVER (
+          PARTITION BY coalesce(nullif(r.body->>'group',''),r.id::text),
+                       r.body->>'candidate',r.body->>'lane') AS pending
+ FROM mw3_work r WHERE r.project=$1` + inFlight + `
+ AND coalesce(r.body->>'candidate','')<>''
+), chain AS (
+ SELECT tip.id, tip.candidate, tip.lane, tip.parent, tip.base, tip.pending, 0 AS depth
+ FROM (SELECT * FROM active ORDER BY lane DESC,id DESC LIMIT 1) tip
+ UNION ALL
+ SELECT up.id, up.candidate, up.lane, up.parent, up.base, up.pending, chain.depth+1
+ FROM chain JOIN active up ON up.id=chain.parent AND up.candidate=chain.base
+   AND up.lane<chain.lane
+)
+SELECT blocker.id,blocker.stage FROM chain
+ JOIN active blocker ON blocker.id=chain.pending
+ WHERE chain.depth>=2
+ ORDER BY chain.lane,chain.id LIMIT 1`
+
+// unreviewedQuery selects the optional admission bound. MW_LIMIT_UNREVIEWED=gaps
+// keeps counting through reviewed candidates, see unreviewedChainBlocker.
+func (s *Store) unreviewedQuery() string {
+	if s.LimitThroughReviewed {
+		return unreviewedChainBlocker
+	}
+	return unreviewedBlocker
+}
 
 // suspectClear holds automatic entry of a queued item while a suspect, a
 // member isolated from a failed shared test, is still verifying: the entrant

@@ -160,7 +160,11 @@ func run(args []string) error {
 	s.RepairLive = p.RepairLive
 	s.PostMerge = p.PostMerge != ""
 	s.SetLanes(p.LaneLimit())
-	s.LimitUnreviewed = os.Getenv("MW_LIMIT_UNREVIEWED") == "1"
+	// 1 keeps the original limit. gaps is the reversible pilot that counts
+	// through reviewed candidates. Anything else leaves both off.
+	limit := os.Getenv("MW_LIMIT_UNREVIEWED")
+	s.LimitUnreviewed = limit == "1" || limit == "gaps"
+	s.LimitThroughReviewed = limit == "gaps"
 	switch args[0] {
 	case "resume-item":
 		if len(args) != 4 || len(p.MigrationChecks) == 0 {

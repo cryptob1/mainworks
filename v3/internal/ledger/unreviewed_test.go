@@ -11,18 +11,20 @@ import (
 // Each prepared revision represents one started check, including a batch.
 func TestUnreviewedComparison(t *testing.T) {
 	for _, scenario := range []string{"clean", "reject", "split"} {
-		for _, limit := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/limit=%t", scenario, limit), func(t *testing.T) {
-				unreviewedTrial(t, scenario, limit)
+		// The pilot adds no reviewed gap here, so it must match the limit.
+		for _, mode := range []string{"off", "limit", "pilot"} {
+			t.Run(fmt.Sprintf("%s/%s", scenario, mode), func(t *testing.T) {
+				unreviewedTrial(t, scenario, mode)
 			})
 		}
 	}
 }
 
-func unreviewedTrial(t *testing.T, scenario string, limit bool) {
+func unreviewedTrial(t *testing.T, scenario, mode string) {
 	ctx := t.Context()
 	s, ids, must := laneStore(t, 6, 5)
-	s.LimitUnreviewed = limit
+	limit := mode != "off"
+	s.LimitUnreviewed, s.LimitThroughReviewed = limit, mode == "pilot"
 	start := time.Now()
 	started := 0
 	prepare := func(all []Assignment, base string) []Assignment {
@@ -175,7 +177,7 @@ func unreviewedTrial(t *testing.T, scenario string, limit bool) {
 			wantStarts, wantInvalidated = 9, 2
 		}
 	}
-	t.Logf("started=%d invalidated=%d finished_live=%d elapsed=%s", started, invalidated, finished, time.Since(start))
+	t.Logf("mode=%s started=%d invalidated=%d finished_live=%d elapsed=%s", mode, started, invalidated, finished, time.Since(start))
 	if started != wantStarts || invalidated != wantInvalidated || finished != 6 {
 		t.Fatalf("want %d starts, %d invalidations and 6 live", wantStarts, wantInvalidated)
 	}
@@ -214,6 +216,139 @@ func TestUnreviewedBreaksAndManualEntry(t *testing.T) {
 			must(err)
 			if a.QueueBase != base || a.QueueAfter != ids[2] {
 				t.Fatal("wrong binding after release", a.QueueAfter, a.QueueBase)
+			}
+		})
+	}
+}
+
+// Replay six submissions on ten lanes. The lead stays in review while two
+// followers pass review and validation, then the lead passes or is rejected.
+// The limit stops counting at the approved tip, the pilot counts through it.
+func TestUnreviewedPilotReviewedGap(t *testing.T) {
+	for _, outcome := range []string{"pass", "fail"} {
+		for _, mode := range []string{"off", "limit", "pilot"} {
+			t.Run(outcome+"/"+mode, func(t *testing.T) {
+				ctx := t.Context()
+				s, ids, must := laneStore(t, 6, 10)
+				s.LimitUnreviewed, s.LimitThroughReviewed = mode != "off", mode == "pilot"
+				started := 0
+				verify := func(id int64, base string) string {
+					t.Helper()
+					started++
+					return passVerify(t, s, id, base)
+				}
+				base := verify(ids[0], "m1")
+				for _, id := range ids[1:3] {
+					base = verify(id, base)
+					reviewWaitPass(t, s, id, "review")
+					reviewWaitPass(t, s, id, "validation")
+				}
+				next, err := s.Next(ctx, ids[:3]...)
+				must(err)
+				if mode == "pilot" {
+					if next != 0 {
+						t.Fatal("fourth candidate selected behind a pending ancestor", next)
+					}
+					if _, err = s.ClaimAutomatic(ctx, ids[3], time.Minute); !errors.Is(err, ErrBusy) {
+						t.Fatal("automatic claim bypassed the reviewed gap", err)
+					}
+					if q := unstableReason(t, s, ids[3]); q.Reason != "unreviewed" || q.Blocker != ids[0] || q.BlockerStage != "review" {
+						t.Fatal("explanation does not name the pending ancestor", q)
+					}
+				} else {
+					if next != ids[3] {
+						t.Fatal("approved tip held admission", next)
+					}
+					base = verify(ids[3], base)
+				}
+				if outcome == "pass" {
+					reviewWaitPass(t, s, ids[0], "review")
+					if mode == "pilot" {
+						a, err := s.ClaimAutomatic(ctx, ids[3], time.Minute)
+						must(err)
+						if a.QueueAfter != ids[2] || a.QueueBase != base {
+							t.Fatal("wrong binding after review", a.QueueAfter, a.QueueBase)
+						}
+					}
+				} else {
+					unstableFail(t, s, ids[0], "review")
+					for _, id := range ids[1:4] {
+						w, err := s.Preview(ctx, id)
+						must(err)
+						if w.Stage != "queued" || w.Candidate != "" || w.Failures != 0 {
+							t.Fatal("rejection did not restore clean submissions", w)
+						}
+					}
+				}
+				var lost int
+				must(s.db.QueryRow(ctx, `SELECT count(*) FROM mw3_events WHERE work_id=ANY($1) AND action='requeued'`, ids[1:4]).Scan(&lost))
+				wantStarts, wantLost := 4, 3
+				if mode == "pilot" {
+					wantStarts, wantLost = 3, 2
+				}
+				if outcome == "pass" {
+					wantLost = 0
+				}
+				t.Logf("outcome=%s mode=%s started=%d lost=%d", outcome, mode, started, lost)
+				if started != wantStarts || lost != wantLost {
+					t.Fatalf("want %d starts and %d lost candidates", wantStarts, wantLost)
+				}
+			})
+		}
+	}
+}
+
+// The pilot follows only exact links in strictly descending lanes. Each
+// break releases admission, while a reviewed gap still holds it.
+func TestUnreviewedPilotBreaks(t *testing.T) {
+	for _, mode := range []string{"gap", "oldest", "stale", "detached", "lanes", "parked", "manual", "limit", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			s, ids, must := laneStore(t, 5, 4)
+			s.LimitUnreviewed, s.LimitThroughReviewed = true, true
+			ctx := t.Context()
+			base := "m1"
+			for _, id := range ids[:3] {
+				base = passVerify(t, s, id, base)
+			}
+			if q := unstableReason(t, s, ids[3]); q.Reason != "unreviewed" || q.Blocker != ids[0] {
+				t.Fatal(q)
+			}
+			var err error
+			switch mode {
+			case "gap":
+				reviewWaitPass(t, s, ids[1], "review")
+				if _, err = s.ClaimAutomatic(ctx, ids[3], time.Minute); !errors.Is(err, ErrBusy) {
+					t.Fatal("reviewed gap released the pending ancestor", err)
+				}
+				if q := unstableReason(t, s, ids[3]); q.Reason != "unreviewed" || q.Blocker != ids[0] || q.BlockerStage != "review" {
+					t.Fatal(q)
+				}
+				return
+			case "oldest":
+				reviewWaitPass(t, s, ids[0], "review")
+			case "stale":
+				_, err = s.db.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{candidate}','"replacement"') WHERE id=$1`, ids[1])
+			case "detached":
+				_, err = s.db.Exec(ctx, `UPDATE mw3_work SET body=body-'queue_after' WHERE id=$1`, ids[2])
+			case "lanes":
+				_, err = s.db.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{lane}',(SELECT body->'lane' FROM mw3_work WHERE id=$2)) WHERE id=$1`, ids[0], ids[1])
+			case "parked":
+				_, err = s.db.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{retries}','3') WHERE id=$1`, ids[1])
+			case "manual":
+				_, err = s.Claim(ctx, ids[3], time.Minute)
+				must(err)
+				return
+			case "limit":
+				s.LimitThroughReviewed = false
+				reviewWaitPass(t, s, ids[1], "review")
+			case "disabled":
+				s.LimitUnreviewed = false
+			}
+			must(err)
+			a, err := s.ClaimAutomatic(ctx, ids[3], time.Minute)
+			must(err)
+			if a.QueueBase != base || a.QueueAfter != ids[2] {
+				t.Fatal("wrong binding after release", mode, a.QueueAfter, a.QueueBase)
 			}
 		})
 	}

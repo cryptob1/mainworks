@@ -295,6 +295,9 @@ type Store struct {
 	LimitUnreviewed bool
 	// CostlyPath is a literal repository path selected by the Coordinator.
 	CostlyPath string
+	// LimitThroughReviewed is the reversible pilot, MW_LIMIT_UNREVIEWED=gaps.
+	// With LimitUnreviewed it keeps counting through reviewed candidates.
+	LimitThroughReviewed bool
 }
 type Assignment struct {
 	previouslyWaiting                                                        bool
@@ -1492,6 +1495,9 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			tag = fmt.Sprintf(`"summary-12-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
 			if s.LimitUnreviewed {
 				tag = strings.TrimSuffix(tag, `"`) + `-limited"`
+				if s.LimitThroughReviewed {
+					tag = strings.TrimSuffix(tag, `"`) + `-gaps"`
+				}
 			}
 			if s.CostlyPath != "" {
 				tag = strings.TrimSuffix(tag, `"`) + fmt.Sprintf(`-cost-%x"`, sha256.Sum256([]byte(s.CostlyPath)))
