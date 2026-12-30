@@ -18,6 +18,8 @@ const policy = z.object({
     host: z.string(), home: z.string().refine(isAbsolute), enabled: z.boolean(), eligible: z.boolean(),
     roles: z.array(role), held: z.array(role), maxSessions: count.nullable(),
     daily_cents: count.optional(), max_cents: count.optional(), remaining_credits: count.optional(),
+    review_first: z.boolean().optional(),
+    repair_review_first: z.boolean().optional(),
   })),
 });
 
@@ -234,6 +236,8 @@ export async function localRegistry(raw: unknown, fetch = globalThis.fetch, now 
     // Both roles share one alias lock. A dual-role alias uses the smaller cap.
     const slots = review ?? Math.min(build, free);
     return [a.name, { host, roles, slots, state: !slots && state === 'available' ? 'unavailable' : state,
+      ...(a.review_first ? { review_first: true } : {}),
+      ...(a.repair_review_first ? { repair_review_first: true } : {}),
       daily_cents, max_cents, remaining_credits, valid_until: new Date(until).toISOString() }] as const;
   }));
 }

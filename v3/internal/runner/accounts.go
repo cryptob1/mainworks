@@ -51,6 +51,10 @@ type Account struct {
 	// project). The trusted probe must include the flag on every refresh to
 	// keep it, like any other registry field.
 	RepairReviewFirst bool `json:"repair_review_first,omitempty"`
+
+	// Start ordinary multi-lane reviews here. Rejected repairs use only
+	// RepairReviewFirst, even when both preferences are configured.
+	ReviewFirst bool `json:"review_first,omitempty"`
 }
 
 // AgentSetup names the harness and model an account uses for one role.
@@ -375,27 +379,29 @@ func (p Project) candidates(w ledger.Work, pool []string) ([]string, bool) {
 	return p.rankCandidates(w, pool, nil, "")
 }
 
-// repairFirstOffset returns the pool index dispatch should start the
-// reviewer rotation from for a repair that is holding successors: a FailedGate
-// re-review (gate "review" or "validation") on a multiple-lane project. It
-// picks the first flagged account in configured order that is an independent
-// reviewer of this item and currently eligible on this host (role, health,
-// credit, budget; a merely busy reviewer still counts, since reserve moves on
-// when all its slots are taken). Role switches and the independent reviewer
-// pool are already applied to the incoming pool. With no flagged eligible
-// account, ordinary reviews, single-lane projects or Builder work it returns
-// -1 and the normal rotation keeps its current ordering.
-func (p Project) repairFirstOffset(w ledger.Work, pool []string, accounts map[string]Account, host string) int {
-	if ledger.ActiveStage(w.Stage) != "review" || p.LaneLimit() < 2 {
+// reviewFirstOffset finds the first eligible preference in configured order
+// after role switches and independent reviewer filtering. A busy alias still
+// participates in rotation because reserve tries the next free slot.
+func (p Project) reviewFirstOffset(w ledger.Work, pool []string, accounts map[string]Account, host string) int {
+	if p.Registry == "" || ledger.ActiveStage(w.Stage) != "review" || p.LaneLimit() < 2 {
 		return -1
 	}
-	if w.FailedGate != "review" && w.FailedGate != "validation" {
-		return -1
-	}
+	repair := w.FailedGate == "review" || w.FailedGate == "validation"
 	for i, name := range pool {
-		if !slices.Contains(w.Builders, name) && p.reviewReady(accounts, host, name) && accounts[name].RepairReviewFirst {
-			return i
+		a := accounts[name]
+		preferred := a.ReviewFirst
+		if repair {
+			preferred = a.RepairReviewFirst
 		}
+		if !preferred || slices.Contains(w.Builders, name) || !p.reviewReady(accounts, host, name) {
+			continue
+		}
+		if !repair && a.DailyCents > 0 {
+			if ok, err := p.budget(name, a, false); err != nil || !ok {
+				continue
+			}
+		}
+		return i
 	}
 	return -1
 }
@@ -412,11 +418,10 @@ func (p Project) repairFirstOffset(w ledger.Work, pool []string, accounts map[st
 // ends the attempts. A reviewer that is only busy (all slots taken) still
 // counts, so transient load never blocks ordinary failover.
 func (p Project) rankCandidates(w ledger.Work, pool []string, accounts map[string]Account, host string) ([]string, bool) {
-	// A repair that is holding successors starts the rotation at the first
-	// flagged, eligible independent reviewer and still rotates by Retries,
-	// so later attempts move on and launch failures demote as usual.
+	// Preferences change only the starting point. Retries still rotate
+	// through the pool and launch failures demote as usual.
 	start := w.ID
-	if offset := p.repairFirstOffset(w, pool, accounts, host); offset >= 0 {
+	if offset := p.reviewFirstOffset(w, pool, accounts, host); offset >= 0 {
 		start = int64(offset)
 	}
 	rotated := make([]string, len(pool))

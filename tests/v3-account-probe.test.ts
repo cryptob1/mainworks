@@ -53,6 +53,25 @@ test('e2e:v3-account-probe — installed probe preserves only allowed fields and
   assert.equal(readFileSync(join(dir, 'session-ended'), 'utf8'), 'stale');
 });
 
+test('ordinary review preference passes through without changing eligibility or usage reads', async t => {
+  const { a, policy } = await fixture(t);
+  const usage = provider(usageAnswer(5));
+  const now = Date.now();
+  const publish = async (review_first?: boolean, repair_review_first?: boolean) =>
+    (await localRegistry({ ...policy, accounts: [{ ...a, review_first, repair_review_first }] }, usage.fetch, now)).a;
+  const original = await publish();
+  assert.equal('review_first' in original, false);
+  assert.equal('repair_review_first' in original, false);
+  assert.deepEqual(await publish(true), { ...original, review_first: true });
+  assert.deepEqual(await publish(false), original);
+  assert.deepEqual(await publish(true, true), { ...original, review_first: true, repair_review_first: true });
+  assert.deepEqual(await publish(false, true), { ...original, repair_review_first: true });
+  assert.deepEqual(original.roles, ['worker']);
+  a.held = [];
+  assert.deepEqual((await publish(true)).roles, ['reviewer', 'worker']);
+  assert.equal(usage.seen.calls, 0);
+});
+
 test('unit:tests/v3-account-probe.test.ts — foreign, disabled, paused, held, exhausted and stale accounts cannot launch', async t => {
   const { policy, a, save, dir } = await fixture(t);
   for (const change of [{ host: 'another-host', home: '/missing-on-this-host' }, { eligible: false }, { enabled: false }, { held: a.roles }, { remaining_credits: 0 }]) {
