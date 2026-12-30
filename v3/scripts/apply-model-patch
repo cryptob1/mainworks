@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""Apply a model-authored unified diff to a local worktree, safely.
+
+Trusted launchers on local installations (OpenSDR, Cortex) pass model patches
+straight to `git apply --recount`. That fails on valid multi-file headerless
+unified diffs: git cannot find the file boundaries without `diff --git`
+separators, so the first file is reported as not applying even though the
+patch is valid. This helper is the shared replacement.
+
+For each patch it builds candidates in order and checks each one with
+`git apply --check` using exactly the bytes and options it would later apply:
+
+1. the original patch bytes, unchanged;
+2. the same original bytes again without `--recount` — only for multi-file
+   patches with timestamped section headers, where `--recount` itself is
+   what breaks the valid patch (the bytes are never rewritten);
+3. the same patch with `diff --git a/... b/...` boundaries inserted for each
+   file section (only when the patch has no Git headers of its own);
+4. the original bytes with blank lines between file sections removed — git's
+   `--recount` miscounts such a separator into the preceding hunk.
+
+The first candidate whose check passes is applied byte for byte with the same
+options. `git apply` is atomic, so a failing hunk anywhere leaves the whole
+tree untouched: there is never a partial application.
+
+Usage (from a trusted launcher, with the patch in a file or on stdin):
+
+    apply-model-patch --target /srv/example/worktree --recount --patch /tmp/p.diff
+
+Restrictions preserved and enforced here:
+
+- the target must be an existing working tree (never a bare repository or a
+  `.git` directory), is resolved to its real path first, and must be the
+  top of that working tree (git apply from a subdirectory silently ignores
+  out-of-scope files, which would be a partial application);
+- every path the patch names — in `---`/`+++` headers, `diff --git a/… b/…`
+  boundaries, `rename from`/`rename to` and `copy from`/`copy to` extended
+  headers, in file sections or in the leading preamble — must be relative and
+  stay inside the target; absolute paths, `..` escapes and anything under
+  `.git/` are refused before git runs;
+- the helper never adds `--reject`, `--include` or `--exclude` and applies
+  the whole patch or nothing.
+
+See docs/apply-model-patch.md for rollout and rollback instructions.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timedelta
+from pathlib import Path, PurePosixPath
+
+
+EXTENDED_HEADERS = (b"index ", b"old mode ", b"new mode ", b"new file mode ",
+                    b"deleted file mode ", b"similarity ", b"dissimilarity ",
+                    b"rename from ", b"rename to ", b"copy from ", b"copy to ",
+                    b"Binary files ", b"GIT binary patch")
+
+PATH_BEARING_HEADERS = (b"rename from ", b"rename to ",
+                        b"copy from ", b"copy to ")
+
+
+def hunk_counts(header):
+    """(old_remaining, new_remaining) declared by an @@ line, or None."""
+    text = header[2:].split(b"@@")[0].strip()
+    counts = []
+    for part in text.split(b" "):
+        part = part[1:] if part[:1] in (b"-", b"+") else part
+        if b"," in part:
+            part = part.split(b",", 1)[1]  # `start,count`: the count trails
+        try:
+            counts.append(int(part))
+        except ValueError:
+            return None
+    if len(counts) != 2:
+        return None
+    return counts
+
+
+def split_hunks(lines):
+    """Group patch lines into file sections without mistaking hunk content
+    that resembles headers (`--- x` from a removed line starting with `-- `)
+    for a new section. Returns a list of (old_path, new_path, lines) plus any
+    leading preamble lines, or None when the layout is not a plain sequence
+    of sections this helper understands.
+
+    Blank lines between file sections are recorded in `dropped` (indices into
+    `lines`) rather than refused: git's `--recount` miscounts such a separator
+    into the preceding hunk, and dropping it is the only faithful repair. A
+    blank is a separator only straight after a fully consumed hunk and only
+    when the rest of the patch is just more blanks (trailing) or a new section
+    (`--- `/`+++ ` pair or `diff --git ` boundary); anything else is refused.
+    """
+    sections = []
+    preamble = []
+    dropped = []
+    current = None
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if line == b"" and i == n - 1:
+            break  # artifact of splitting on the final newline
+        if line.startswith(b"--- ") and i + 1 < n and lines[i + 1].startswith(b"+++ "):
+            current = [line, lines[i + 1]]
+            sections.append(current)
+            i += 2
+            continue
+        if line.startswith(b"@@") and current is not None:
+            current.append(line)
+            i += 1
+            # Consume exactly the lines the hunk declares so a body line such
+            # as `--- a/fake` never opens a new section.
+            counts = hunk_counts(line)
+            if counts is None:
+                return None
+            old, new = counts
+            while (old or new) and i < n:
+                body = lines[i]
+                c = body[:1]
+                if c == b"":
+                    # An empty line inside a hunk is a context line whose
+                    # trailing space was stripped.
+                    old -= 1
+                    new -= 1
+                elif c == b" ":
+                    old -= 1
+                    new -= 1
+                elif c == b"-":
+                    old -= 1
+                elif c == b"+":
+                    new -= 1
+                elif c == b"\\":
+                    pass
+                else:
+                    break
+                current.append(body)
+                i += 1
+                if old < 0 or new < 0:
+                    return None
+            if old or new:
+                return None  # hunk did not deliver its declared counts
+            continue
+        if current is not None:
+            # `\ No newline at end of file` after a hunk's last counted line.
+            if line.startswith(b"\\"):
+                current.append(line)
+                i += 1
+                continue
+            # Extended header lines (index, mode, rename...) and the boundary
+            # of the next Git-headered section within an ongoing patch.
+            if line.startswith(EXTENDED_HEADERS) or line.startswith(b"diff --git "):
+                current.append(line)
+                i += 1
+                continue
+            # Blank separators between files are valid in a plain unified
+            # diff, but only straight after a fully consumed hunk and only
+            # when a new section or the end of the patch follows.
+            if line == b"":
+                j = i
+                while j < n and lines[j] == b"":
+                    j += 1
+                new_section = (j + 1 < n and lines[j].startswith(b"--- ")
+                               and lines[j + 1].startswith(b"+++ "))
+                git_section = lines[j].startswith(b"diff --git ") if j < n else False
+                if j == n or new_section or git_section:
+                    dropped.extend(range(i, j))
+                    i = j
+                    continue
+            return None  # unrecognised line inside a section: refuse to rewrite
+        preamble.append(line)
+        i += 1
+    return (preamble, sections, dropped) if sections else None
+
+
+def parse_section_paths(section_lines):
+    """Return (old_path, new_path) bytes from a section's ---/+++ lines, or
+    None when either header is missing or malformed."""
+    old_header = section_lines[0][4:].rstrip(b"\r\n")
+    new_header = section_lines[1][4:].rstrip(b"\r\n")
+    # Strip a trailing timestamp (tab-separated, as diff produces).
+    old = old_header.split(b"\t")[0]
+    new = new_header.split(b"\t")[0]
+    if old.startswith(b'"') or new.startswith(b'"'):
+        return None  # quoted names: leave the patch untouched
+    return old, new
+
+
+EPOCH_INSTANT = datetime(1970, 1, 1)
+
+
+def timestamp_is_epoch(timestamp):
+    """Whether a timestamp denotes exactly 1970-01-01 00:00:00 UTC — git's
+    rule for a nonexistent side in a traditional patch header. Only the
+    ISO-like offset form diff writes (`YYYY-MM-DD HH:MM:SS[.fraction]
+    ±HHMM[[:MM]]`) is honoured: offset and fraction are parsed and the UTC
+    instant must equal the epoch exactly. `Z`-suffixed and traditional ctime
+    stamps are not recognised by git's parser, so they must not be treated
+    as markers either; anything unparseable is not the epoch marker.
+
+    Like git, the stamp must start at the first byte and the zone must end
+    the line: leading or trailing padding (a space after the tab, a trailing
+    space, tab or CR) means this is not the marker, and a stamp whose
+    calendar values are invalid is simply not the epoch either."""
+    try:
+        text = timestamp.decode("ascii")
+    except UnicodeDecodeError:
+        return False
+    match = re.match(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?) ([+-]\d{2}:?\d{2})$", text)
+    if not match:
+        return False
+    stamp, zone = match.groups()
+    try:
+        instant = datetime.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return False  # e.g. 24:00:00, month 13, Feb 30: never the epoch
+    sign = 1 if zone[0] == "+" else -1
+    digits = zone[1:].replace(":", "")
+    offset = sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
+    if instant - offset != EPOCH_INSTANT:
+        return False
+    fraction = stamp[19:]
+    return not (fraction and any(ch != "0" for ch in fraction[1:]))
+
+
+def epoch_timestamp(header_line):
+    """Classify the tab-separated timestamp on a `--- `/`+++ ` header line.
+    Returns True when it denotes exactly 1970-01-01 00:00:00 UTC: Unix diff's
+    marker for a nonexistent side (creation when it is on `---`, deletion
+    when it is on `+++`), which git's traditional-patch parser honours
+    exactly like /dev/null. Returns False when the header carries any other
+    timestamp, and None when there is no timestamp at all. The stamp must
+    start immediately after the tab and run to the end of the line: any
+    padding before or after it — including a trailing CR on a CRLF header —
+    means this is an ordinary timestamp, not the marker."""
+    parts = header_line[4:].split(b"\t", 1)
+    if len(parts) != 2:
+        return None
+    return timestamp_is_epoch(parts[1])
+
+
+def git_path(raw, strip_prefix):
+    """Normalise one patch path to a repo-relative PurePosixPath, or None for
+    /dev/null and anything unsafe or unrepresentable."""
+    if strip_prefix and raw[:2] in (b"a/", b"b/"):
+        raw = raw[2:]
+    if raw in (b"/dev/null", b""):
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    path = PurePosixPath(text)
+    if path.is_absolute() or ".." in path.parts:
+        return None
+    return path
+
+
+def extended_header_paths(line):
+    """Paths named by one extended-header line. Returns a list of raw path
+    bytes for path-bearing lines, an empty list for other extended headers,
+    or None when the line names paths that cannot be trusted (quoted names,
+    unrecognisable `diff --git` layout)."""
+    if line.startswith(b"diff --git "):
+        rest = line[11:].rstrip(b"\r\n")
+        if b'"' in rest or not rest.startswith(b"a/"):
+            return None
+        # git writes `diff --git a/X b/Y`; a path may itself contain ` b/`,
+        # so collect every plausible split — the gate then refuses unless
+        # ALL of them are safe, which is the strict reading.
+        paths = []
+        start = 0
+        while True:
+            idx = rest.find(b" b/", start)
+            if idx < 0:
+                break
+            old = rest[2:idx]
+            new = rest[idx + 3:]
+            if old:
+                paths.extend((old, new))
+            start = idx + 1
+        return paths if paths else None
+    for prefix in PATH_BEARING_HEADERS:
+        if line.startswith(prefix):
+            raw = line[len(prefix):].rstrip(b"\r\n")
+            if raw.startswith(b'"') or not raw:
+                return None
+            return [raw]
+    return []
+
+
+def section_header_lines(section_lines):
+    """The extended-header lines of one parsed section (everything between
+    the ---/+++ pair and each hunk, plus `diff --git` boundaries), found with
+    the same count-aware consumption split_hunks uses so hunk body lines are
+    never mistaken for headers."""
+    headers = []
+    i = 2
+    n = len(section_lines)
+    while i < n:
+        line = section_lines[i]
+        if line == b"" and i == n - 1:
+            break  # artifact of splitting on the final newline
+        if line.startswith(b"@@"):
+            counts = hunk_counts(line)
+            if counts is None:
+                return None
+            old, new = counts
+            i += 1
+            while (old or new) and i < n:
+                c = section_lines[i][:1]
+                if c == b"" or c == b" ":
+                    old -= 1
+                    new -= 1
+                elif c == b"-":
+                    old -= 1
+                elif c == b"+":
+                    new -= 1
+                elif c == b"\\":
+                    pass
+                else:
+                    return None
+                i += 1
+            if old or new:
+                return None
+            continue
+        if line.startswith(EXTENDED_HEADERS) or line.startswith(b"diff --git "):
+            headers.append(line)
+            i += 1
+            continue
+        if line.startswith(b"\\"):
+            i += 1
+            continue
+        return None
+    return headers
+
+
+def patch_paths(lines):
+    """Collect every repo-relative path a patch may touch, plus whether the
+    patch carries Git headers. Returns None when a path cannot be trusted.
+
+    Section headers are found with the same count-aware parser used for
+    normalisation, so a hunk body line that merely resembles a header (a
+    removed line starting with `-- `, an added line starting with `++ `) is
+    never mistaken for a path. Paths in `diff --git a/… b/…` boundaries and
+    `rename`/`copy` extended headers are validated with the same rules as
+    `---`/`+++` headers — including such lines in the leading preamble
+    before the first `---`/`+++` pair. When the layout cannot be parsed at
+    all, the scan falls back to every header-looking line: conservative, but
+    never permissive."""
+    has_git_headers = any(line.startswith(b"diff --git ") for line in lines)
+    parsed = split_hunks(lines)
+    if parsed is not None:
+        header_lines = []
+        for section in parsed[1]:
+            header_lines.extend(section[:2])
+            extra = section_header_lines(section)
+            if extra is None:
+                return None
+            header_lines.extend(extra)
+        # Preamble lines before the first ---/+++ pair are validated with the
+        # same gate: a Git boundary or rename/copy header there names paths
+        # just as much as one inside a section does.
+        for line in parsed[0]:
+            if line.startswith(b"diff --git ") or line.startswith(PATH_BEARING_HEADERS):
+                header_lines.append(line)
+    else:
+        header_lines = [line for line in lines
+                        if line.startswith((b"--- ", b"+++ ", b"diff --git "))
+                        or line.startswith(PATH_BEARING_HEADERS)]
+    paths = set()
+    for line in header_lines:
+        if line.startswith((b"diff --git ",)) or line.startswith(PATH_BEARING_HEADERS):
+            raws = extended_header_paths(line)
+            if raws is None:
+                return None
+            for raw in raws:
+                path = git_path(raw, strip_prefix=True)
+                if path is None:
+                    return None
+                paths.add(path)
+            continue
+        raw = line[4:].split(b"\t")[0].rstrip(b"\r\n")
+        if raw.startswith(b'"'):
+            return None
+        is_devnull = raw == b"/dev/null"
+        strip = not is_devnull
+        path = git_path(raw, strip)
+        if path is None:
+            if not is_devnull:
+                return None
+        else:
+            paths.add(path)
+    return paths, has_git_headers
+
+
+def safe_paths(paths):
+    """Whether every path is relative, stays inside the tree and never touches
+    git's own metadata."""
+    for path in paths:
+        parts = path.parts
+        if not parts or path.is_absolute() or ".." in parts:
+            return False
+        if parts[0] == ".git" or ".git" in parts:
+            return False
+    return True
+
+
+def strip_separators(patch):
+    """Remove blank lines recorded as file separators by split_hunks, keeping
+    every other byte identical. Returns None when there is nothing to strip or
+    the layout cannot be parsed."""
+    lines = patch.split(b"\n")
+    parsed = split_hunks(lines)
+    if parsed is None:
+        return None
+    dropped = parsed[2]
+    if not dropped:
+        return None
+    remove = set(dropped)
+    out = [line for i, line in enumerate(lines) if i not in remove]
+    result = b"\n".join(out)
+    if patch.endswith(b"\n") and not result.endswith(b"\n"):
+        result += b"\n"
+    return result
+
+
+def normalize(patch):
+    """Insert `diff --git a/... b/...` boundaries into a headerless multi-file
+    unified diff. Returns new bytes, or None when the patch already has Git
+    headers or its layout cannot be trusted for rewriting."""
+    lines = patch.split(b"\n")
+    if any(line.startswith(b"diff --git ") for line in lines):
+        return None  # never rewrite a patch that carries Git headers
+    parsed = split_hunks(lines)
+    if parsed is None:
+        return None
+    preamble, sections, _dropped = parsed
+    out = list(preamble)
+    for section in sections:
+        parsed_paths = parse_section_paths(section)
+        if parsed_paths is None:
+            return None
+        old_raw, new_raw = parsed_paths
+        # git's traditional-patch parser infers creation from a timestamp
+        # denoting exactly 1970-01-01 00:00:00 UTC on `---`, and deletion
+        # from one on `+++`, exactly like /dev/null. Detect both so such a
+        # section is never rewritten into a content modification (which
+        # would empty a deleted file or overwrite a created one under
+        # --recount). A header carrying any other timestamp must not be
+        # normalised either: guessing disagrees with git's parser, so the
+        # section is left alone and the original bytes stay candidate 1.
+        old_epoch = (epoch_timestamp(section[0])
+                     if old_raw != b"/dev/null" else None)
+        new_epoch = (epoch_timestamp(section[1])
+                     if new_raw != b"/dev/null" else None)
+        if old_epoch is False or new_epoch is False:
+            return None  # timestamped, but not exactly the epoch marker
+        if old_epoch is True and new_epoch is True:
+            return None  # ambiguous side markers: git itself rejects this
+        creation = old_raw.startswith(b"/dev/null") or old_epoch is True
+        deletion = new_raw.startswith(b"/dev/null") or new_epoch is True
+        old = git_path(old_raw, not creation)
+        new = git_path(new_raw, not deletion)
+        # A headerless section whose --- and +++ names differ is a rename as
+        # far as the sender is concerned, but inserting a Git boundary makes
+        # git read the differing names as an abbreviated rename and DELETE the
+        # old file — a semantics change the original bytes never carried.
+        # Never rewrite such a section; the original bytes are tried as the
+        # first candidate anyway, and a patch git itself rejects stays
+        # rejected.
+        if not creation and not deletion and old != new:
+            return None
+        chosen = old if old is not None else new
+        if chosen is None:
+            return None
+        quoted = chosen.as_posix().encode()
+        out.append(b"diff --git a/" + quoted + b" b/" + quoted)
+        if creation:
+            # With a Git boundary git insists on the extended header and a
+            # b/-prefixed name for the new file.
+            out.append(b"new file mode 100644")
+            out.append(b"--- /dev/null")
+            out.append(b"+++ b/" + quoted)
+            out.extend(section[2:])
+        elif deletion:
+            out.append(b"deleted file mode 100644")
+            out.append(b"--- a/" + quoted)
+            out.append(b"+++ /dev/null")
+            out.extend(section[2:])
+        else:
+            # Prefix the names canonically: with a Git boundary, git misreads
+            # unprefixed names in subdirectories.
+            out.append(b"--- a/" + old.as_posix().encode() if old is not None else section[0])
+            out.append(b"+++ b/" + new.as_posix().encode() if new is not None else section[1])
+            out.extend(section[2:])
+    result = b"\n".join(out)
+    if patch.endswith(b"\n") and not result.endswith(b"\n"):
+        result += b"\n"
+    return result
+
+
+def normalize_patch(patch):
+    """Public normalisation entry point (used by the tests)."""
+    return normalize(patch)
+
+
+def has_tabbed_section_header(patch):
+    """Whether split_hunks parses the patch into multiple file sections and at
+    least one real section header (its --- or +++ line) carries a
+    tab-separated timestamp. Such patches fail `git apply --check --recount`
+    in multi-file form even though they are valid: recount only works when
+    every section boundary is unambiguous. For these the original bytes are
+    also offered without --recount, which is exactly how plain git applies
+    them — never a rewrite, never a timestamp strip."""
+    parsed = split_hunks(patch.split(b"\n"))
+    if parsed is None or len(parsed[1]) < 2:
+        return False
+    return any(b"\t" in header for section in parsed[1] for header in section[:2])
+
+
+def candidates(patch, extra_options):
+    """Ordered (bytes, options) candidates: the original patch first with the
+    requested options, then — for multi-file patches with timestamped section
+    headers, where --recount itself is what breaks the valid patch — the same
+    original bytes without --recount, then the boundary-normalised rewrite
+    (headerless patches only), then the same bytes with blank file separators
+    removed. The same bytes and options are used for the check and for the
+    apply."""
+    out = [(patch, list(extra_options))]
+    if any(option == "--recount" for option in extra_options) \
+            and has_tabbed_section_header(patch):
+        without = [option for option in extra_options if option != "--recount"]
+        out.append((patch, without))
+    normalized = normalize_patch(patch)
+    if normalized is not None and normalized != patch:
+        out.append((normalized, list(extra_options)))
+    stripped = strip_separators(patch)
+    if stripped is not None and stripped != patch and all(stripped != data for data, _ in out):
+        out.append((stripped, list(extra_options)))
+    return out
+
+
+def git_apply(target, data, options, check_only):
+    command = ["git", "-C", str(target), "apply"]
+    if check_only:
+        command.append("--check")
+    command.extend(options)
+    with tempfile.NamedTemporaryFile(prefix="apply-model-patch.", suffix=".diff", delete=False) as f:
+        f.write(data)
+        temporary = f.name
+    try:
+        result = subprocess.run(command + [temporary], capture_output=True)
+    finally:
+        os.unlink(temporary)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", required=True, type=Path,
+                        help="working tree the patch applies to")
+    parser.add_argument("--patch", type=Path,
+                        help="patch file (default: standard input)")
+    parser.add_argument("--recount", action="store_true",
+                        help="pass --recount to git apply, as launchers do")
+    parser.add_argument("--whitespace", default=None, metavar="ACTION",
+                        help="pass --whitespace=ACTION to git apply")
+    args = parser.parse_args()
+
+    try:
+        target = args.target.resolve(strict=True)
+    except (FileNotFoundError, OSError):
+        parser.error("target does not exist")
+    if not target.is_dir():
+        parser.error("target must be a directory")
+    if target.name == ".git" or ".git" in target.parts:
+        parser.error("target must be a working tree, not git metadata")
+    probe = subprocess.run(["git", "-C", str(target), "rev-parse", "--is-inside-work-tree"],
+                           capture_output=True)
+    if probe.returncode != 0 or probe.stdout.strip() != b"true":
+        parser.error("target is not inside a git working tree")
+    # git apply from a subdirectory silently ignores out-of-scope files and
+    # exits 0: that is a partial application. Require the tree's toplevel.
+    toplevel = subprocess.run(["git", "-C", str(target), "rev-parse", "--show-toplevel"],
+                              capture_output=True)
+    if toplevel.returncode != 0 or Path(os.fsdecode(toplevel.stdout.strip())).resolve() != target:
+        parser.error("target must be the top of the git working tree")
+
+    options = []
+    if args.recount:
+        options.append("--recount")
+    if args.whitespace:
+        options.append("--whitespace=" + args.whitespace)
+
+    try:
+        patch = args.patch.read_bytes() if args.patch else sys.stdin.buffer.read()
+    except OSError as error:
+        print(f"apply-model-patch: refused: cannot read patch: {error}", file=sys.stderr)
+        return 2
+
+    parsed = patch_paths(patch.split(b"\n"))
+    if parsed is None:
+        print("apply-model-patch: refused: unreadable path in patch", file=sys.stderr)
+        return 2
+    paths, _ = parsed
+    if not paths:
+        print("apply-model-patch: refused: patch touches no files", file=sys.stderr)
+        return 2
+    if not safe_paths(paths):
+        print("apply-model-patch: refused: patch path escapes the target or touches .git",
+              file=sys.stderr)
+        return 2
+
+    for data, candidate_options in candidates(patch, options):
+        checked = git_apply(target, data, candidate_options, check_only=True)
+        if checked.returncode == 0:
+            applied = git_apply(target, data, candidate_options, check_only=False)
+            if applied.returncode != 0:
+                print(f"apply-model-patch: apply failed after check: "
+                      f"{applied.stderr.decode(errors='replace').strip()}", file=sys.stderr)
+                return 1
+            if applied.stderr.strip():
+                # Surface git's own warnings (e.g. whitespace) on a
+                # successful apply: captured, never swallowed, and decoded
+                # so the helper's own contract (0 or a clean refusal) holds.
+                sys.stderr.write(applied.stderr.decode(errors="replace"))
+            return 0
+    print("apply-model-patch: refused: no candidate applies:\n"
+          f"{checked.stderr.decode(errors='replace').strip()}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
