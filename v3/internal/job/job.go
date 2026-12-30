@@ -46,7 +46,19 @@ func RunGrace(cmd *exec.Cmd, grace time.Duration) error {
 // Run takes an exec.CommandContext command. End background work even on a
 // normal exit, before the caller captures edits or deletes the checkout.
 func Run(cmd *exec.Cmd) error {
+	return runGroup(cmd, nil)
+}
+
+// RunInLeaf places the process in a delegated cgroup atomically at fork.
+func RunInLeaf(cmd *exec.Cmd, leaf *os.File) error {
+	return runGroup(cmd, leaf)
+}
+
+func runGroup(cmd *exec.Cmd, leaf *os.File) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	if leaf != nil {
+		cmd.SysProcAttr.UseCgroupFD, cmd.SysProcAttr.CgroupFD = true, int(leaf.Fd())
+	}
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		if errors.Is(err, syscall.ESRCH) {

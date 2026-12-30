@@ -158,7 +158,10 @@ func (p Project) batchKeys(ctx context.Context, s *ledger.Store, lead ledger.Ass
 func monitorAssignment(job context.Context, s *ledger.Store, p Project, a ledger.Assignment, cancel context.CancelFunc, obsolete *atomic.Bool) func() {
 	// The first lane can lose its lease too when a direct push invalidates
 	// the entire chain. Stop its process so the next attempt can take the lock.
-	if a.Stage != "verifying" && a.Stage != "review" && a.Stage != "validation" {
+	_, remote := os.LookupEnv("MW_SNAPSHOT_WORKER")
+	snapshot := remote && (a.Stage == "building" && p.Preflight != "" ||
+		a.Stage == "merged" && p.PostMerge != "" && a.CheckedRevision != a.Candidate)
+	if !snapshot && a.Stage != "verifying" && a.Stage != "review" && a.Stage != "validation" {
 		return func() {}
 	}
 	watch, stop := context.WithCancel(job)

@@ -25,6 +25,15 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "snapshot-worker" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		if err := runner.SnapshotWorker(ctx, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(75)
+		}
+		return
+	}
 	// Trusted npm integrity check with its own exit codes: 0 clean, 1 test
 	// failure, 75 infrastructure. It opens no project, database or network.
 	if len(os.Args) > 1 && os.Args[1] == "npm-integrity-check" {

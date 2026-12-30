@@ -1,5 +1,95 @@
 ## Compute management
 
+### Offloading bound Preflight and PostMerge checks
+
+Unset `MW_SNAPSHOT_WORKER` keeps local execution. Set it on every dispatch
+process to the trusted worker's lowercase 32-character `/etc/machine-id`.
+An empty, invalid or local identity refuses placement. Both checks move
+together. TestRunner, publication, deployment and project bindings stay intact.
+
+Use a dedicated Linux worker with a unique machine ID, synchronized clock,
+Git, a private `/var/tmp/mw-snapshot` with at least 32 GiB free, a writable
+user runtime directory and a delegated cgroup v2 parent
+(`MW_SNAPSHOT_CGROUP_PARENT`, defaulting to `/sys/fs/cgroup/mw-snapshot`) with
+`memory`, `cpu` and `pids` enabled in the empty parent's `cgroup.subtree_control`,
+`cgroup.kill` and `clone3` `CLONE_INTO_CGROUP` placement. By the Linux cgroup v2
+common-ancestor rule, `mw snapshot-worker` itself must run inside a sibling leaf
+under that delegated parent; running directly from an `sshd` session scope
+outside the delegation fails closed before launching any check. Each
+check runs under a fixed 8 GiB cgroup memory limit (never raised automatically).
+One outer slot serializes snapshots. Admission requires at least 32 GiB free on
+`/var/tmp/mw-snapshot`, `/proc/pressure/io` `some avg10` at most 20 percent,
+`MemAvailable` at least 8 GiB and `/proc/pressure/memory` `full avg10` below
+1 percent; unsuitable or unreadable readings refuse placement with no verdict
+and no local fallback. Before enabling placement, complete offline memory and
+shard sizing for the actual bound Preflight and PostMerge suites (including
+inline browser sandboxes and parallel shards) within the 8 GiB limit.
+Preserve the original offline sandbox, browser, full suite, nested slot locks
+and all immutable dependencies at their reviewed absolute paths. Only approve
+scripts that isolate candidate code and classify setup failures separately from
+exit 1. Set `MW_TEST_SLOTS` (1-16) and optional `MW_DOCTOR` (absolute path) in
+the worker's operator-owned forced-command environment, never on the wire.
+Expose the Coordinator's complete bare repository read-only at
+`/srv/mainworks/snapshot.git` (for example a `ro,nosuid,nodev,noexec` NFSv4 or
+SSHFS mount) so `refs/mw/submissions/<sha>` created right before Preflight and
+`refs/mw/candidates/<sha>` / `refs/heads/main` for PostMerge are live. The
+exposed `/srv/mainworks/snapshot.git` directory (or an operator-owned bare
+mirror at that path) must be owned by the worker execution account's UID (for
+example via matching UID/NFSv4 ID mapping, SSHFS `uid=` mapping or a local
+mirror owned by the worker account), because Git runs with
+`GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null` and refuses
+foreign-owned repositories (`safe.directory` is intentionally not injected).
+Before checkout, worker admission verifies that `/srv/mainworks/snapshot.git`
+is owned by the worker's effective UID; on mismatch it fails closed with a
+`retry` receipt (no verdict consumed) and an explicit `ownership mismatch`
+diagnostic naming both UIDs. A
+one-time clone or `main`-only mirror cannot work; if using a separate bare
+mirror, sync `refs/heads/main`, `refs/mw/submissions/*` and
+`refs/mw/candidates/*` via a trusted operator-owned channel before dispatch
+with no credentials or candidate-controlled fetch destinations in checks. A
+missing revision or base history fails closed with a retry receipt and reason.
+Keep the reviewed project policy digest in `/etc/mainworks/snapshot/policy`
+and the exact decoded script bytes in `preflight` and `post-merge` there.
+Protect these files and all adapters against writes by the execution account.
+
+Pin the worker host key, dedicated identity and destination for `mw-snapshot`
+in operator-owned `/etc/mainworks/snapshot-ssh.conf`. Restrict that key to
+a forced command with forwarding and PTY disabled that starts the installed
+`mw snapshot-worker` inside a sibling leaf of the delegated parent. For a
+systemd user-slice layout (no root helper in SSH), enable lingering
+(`loginctl enable-linger <user>`), delegate `cpu io memory pids` to
+`user@.service` (`Delegate=cpu io memory pids`), configure a user slice
+`mw-snapshot.slice` with `MemoryAccounting=yes`, `CPUAccounting=yes` and
+`TasksAccounting=yes`, set `XDG_RUNTIME_DIR=/run/user/<uid>` and
+`MW_SNAPSHOT_CGROUP_PARENT=/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/mw-snapshot.slice`
+in the forced-command environment, and run:
+`systemd-run --user --scope --quiet --slice=mw-snapshot.slice -- /usr/local/bin/mw snapshot-worker`.
+When using the default `/sys/fs/cgroup/mw-snapshot` instead, the forced command
+must enter a sibling leaf under `/sys/fs/cgroup/mw-snapshot` (for example
+`/sys/fs/cgroup/mw-snapshot/worker`) before execing `mw snapshot-worker`.
+Give the worker no database, signing, deployment or provider secrets.
+Use SSH client-alive limits on the server to detect a disconnected Coordinator.
+
+Before enabling live placement, run the real-kernel cgroup placement rehearsal
+from inside a sibling leaf of the delegated parent and require a passing run
+(not skipped):
+
+```sh
+systemd-run --user --scope --quiet --slice=mw-snapshot.slice -- \
+  env MW_SNAPSHOT_CGROUP_PARENT=/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/mw-snapshot.slice \
+  go test -count=1 -v ./internal/runner -run '^TestRealSnapshotCgroupPlacement$'
+```
+
+After gates, pause dispatch, drain active leases, stop loops and configure all
+dispatchers consistently. Restart and resume. The operator verifies both
+phases on disposable work against worker logs and checks the desktop stays idle.
+An interrupted or invalid response leaves `<Repo>.mw-snapshot-<ID>-<phase>`
+beside the bare repository. Pause and drain before reconciling that attempt.
+Confirm the worker has stopped, inspect its logs and verify cleanup before
+removing the matching marker to authorize another assignment. A missing
+receipt provides no verdict. Never clear pending markers automatically.
+For reversal pause and drain again, remove the setting and restart before resume.
+
 The self-hosted Mainworks engine dashboard is on tailnet port 8451. Its `/api/version` endpoint reported revision `e50c95a` on December 14 before the Factory tab upgrade. Port 8449 serves the separate invoice pilot and 8450 serves the math pilot. Check the engine revision after publication before relying on the new navigation.
 
 Open Factory → Machines to compare the three hosts. In a Dec 13 sample worker-east showed 1.5% busy CPU and 76% I/O pressure. A process can hold a worker slot while it waits for a disk. Linux pressure measures all workloads. This reading cannot attribute the wait to Mainworks or identify a specific disk.

@@ -1917,6 +1917,9 @@ func (b *logBuffer) Reset() {
 // Check an immutable submission or merge in a separate disposable checkout.
 // Never let test files or environment variables flow into the deploy command.
 func (p Project) snapshotCheck(ctx context.Context, a ledger.Assignment, r *ledger.Result, phase, script, rev string) error {
+	if worker, enabled := os.LookupEnv("MW_SNAPSHOT_WORKER"); enabled {
+		return p.remoteSnapshot(ctx, a, r, phase, script, rev, worker)
+	}
 	work, err := newDisposable(p.selectProfile(a).Home, checkPrefix)
 	if err != nil {
 		return err
