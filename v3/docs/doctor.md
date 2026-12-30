@@ -161,9 +161,26 @@ A linked repair that passed its live check before the work's latest failure
 or hold went live without fixing the occurrence. It is stale: the doctor
 drops the link wherever it came from (the open record, an inherited record,
 the cross-host marker or the hold), so a new `repair` verdict commissions a
-fresh repository brief. Repository `feedback` is never refused as a
-duplicate: it becomes its own linked Builder feedback brief. Only a repair
-still in progress, or live after the latest failure, keeps its link.
+fresh repository brief for ordinary work. First-level `feedback` keeps its
+one project goal per source, submission and failure.
+
+### Recovering stalled feedback
+
+Doctor follows the project goal's recorded work ID back to its source.
+Renaming a brief leaves that link intact. Existing chains remain in the
+ledger. Doctor waits for a linked repair and verifies it through the usual
+Live and retry checks. An unlinked feedback job cannot commission another
+brief through a `feedback` or `repair` answer.
+
+1. Find the escalation with `mw doctor inspect`. Read the private note in
+   `MW_DOCTOR_DIR/doctor-history.json` for the source ID, feedback ID,
+   failing role and stage, named browser check when available, and findings.
+2. Inspect the referenced work events and any in-flight repair before acting.
+   Keep the existing briefs and evidence. If a distinct fix is necessary,
+   the Lead or operator can authorize a separate ordinary brief with its own
+   acceptance criteria, independent review and QA.
+3. Verify the fix and use the authorized retry or QA recheck path. Closing
+   an incident with `mw doctor resolve INCIDENT` grants no retry or approval.
 
 Queue stalls must be seen on every pass: a pause of more than five minutes
 between sightings, a restart or a stall that cleared and came back restarts

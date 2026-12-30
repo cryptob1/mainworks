@@ -11,6 +11,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// DoctorFeedbackSource follows the immutable single-outcome plan created by
+// Doctor. Both ends must belong to this project. The source may have moved
+// to another submission since the plan was committed.
+func (s *Store) DoctorFeedbackSource(ctx context.Context, id int64) (int64, error) {
+	var source int64
+	err := s.db.QueryRow(ctx, `SELECT parent.id
+ FROM mw3_work child
+ JOIN mw3_goals g ON g.project=child.project AND g.goal=child.body->>'goal'
+ AND g.ids=ARRAY[child.id]
+ JOIN mw3_work parent ON parent.project=g.project AND parent.id::text=split_part(g.goal,' ',5)
+ WHERE child.project=$1 AND child.id=$2 AND parent.id<>child.id
+ AND g.goal ~ '^Doctor feedback for work [1-9][0-9]* failure [0-9a-f]{16}$'`, s.project, id).Scan(&source)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return source, err
+}
+
 // DoctorMarker is the safe cross-host Factory Doctor dedup record: a hash of
 // the private incident key, the work item and epoch it binds to, the linked
 // repair, the repair state already verified and the time until which the

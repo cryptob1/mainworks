@@ -22,9 +22,17 @@ const keyA = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK8q6YQk2xPpQ0n3Wl1m8VbR0bNfH2
 const keyB = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHTV6f52ARa/vlYRkS8yKc4Chbk2xf06bI6Tny1m2lZq install-b';
 const keyC = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBm0e7y1Qw3cV2n8Zk4Lr6Tp9Xs5Hd1Fg7Jk3Mn2Pq8R install-c';
 const target = 'gy-compute@box';
+const owners = 'mainworks-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc', older = 'mainworks-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-dddddddddddd';
+const own = 'mainworks-warm:111111111111-222222222222-333333333333';
+const replacement = 'mainworks-warm:111111111111-222222222222-999999999999';
 let hosts: ShardHostsFixture, keys: string, config: string, restoreEnv: (() => void) | undefined;
 before(async () => {
-  hosts = await shardHosts('shared-key-escape', ['box'], {});
+  hosts = await shardHosts('shared-key-escape', ['box'], {
+    [older]: `sha256:${'1'.repeat(64)}`,
+    [owners]: `sha256:${'2'.repeat(64)}`,
+    [own]: `sha256:${'7'.repeat(64)}`,
+    [replacement]: `sha256:${'9'.repeat(64)}`,
+  });
   config = await temporaryDirectory('shared-key-escape-config');
   restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: config });
   keys = join(hosts.home('box'), '.ssh', 'authorized_keys');
@@ -56,14 +64,21 @@ test(`${proof} — a shared key is refused update-shim, share and unshare of the
 });
 
 test(`${proof} — a shared key cannot re-tag or remove a warm image the owner's install loaded`, () => {
-  const owners = 'mainworks-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc', older = 'mainworks-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-dddddddddddd';
-  for (const [tag, id] of [[older, '1'], [owners, '2']]) assert.equal(call(`receive-image ${tag}`, JSON.stringify({ name: tag, id: `sha256:${id.repeat(64)}` })).status, 0);
-  const refused = call(`receive-image ${owners}`, JSON.stringify({ name: owners, id: `sha256:${'9'.repeat(64)}` }), keyB);
+  const docker = join(hosts.bin, 'docker');
+  const receive = (tag: string, key?: string) => call(`receive-image ${tag}`, execFileSync(docker, ['save', tag]), key);
+  for (const tag of [older, owners]) {
+    const loaded = receive(tag);
+    assert.equal(loaded.status, 0, `owner receive-image ${tag}: ${loaded.stderr}`);
+  }
+  assert.equal(tagged(owners), `sha256:${'2'.repeat(64)}`);
+  // Change only the sender's tag so the archive names the owner's tag with a different image ID.
+  execFileSync(docker, ['tag', replacement, owners]);
+  const refused = receive(owners, keyB);
   assert.equal(refused.status, 1);
   assert.equal(refused.stderr, `mainworks-host-shim refuses: receive-image ${owners}\n`);
   assert.equal(tagged(owners), `sha256:${'2'.repeat(64)}`, "the owner's tag still names its image");
-  const own = 'mainworks-warm:111111111111-222222222222-333333333333';
-  assert.equal(call(`receive-image ${own}`, JSON.stringify({ name: own, id: `sha256:${'7'.repeat(64)}` }), keyB).status, 0, 'its own tag loads');
+  const loaded = receive(own, keyB);
+  assert.equal(loaded.status, 0, `shared key receive-image ${own}: ${loaded.stderr}`);
   assert.equal(tagged(older), `sha256:${'1'.repeat(64)}`, "loading its own leaves the owner's older warm image");
   assert.equal(tagged(own), `sha256:${'7'.repeat(64)}`);
 });

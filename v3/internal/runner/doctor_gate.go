@@ -155,6 +155,13 @@ func (p Project) doctorGate(ctx context.Context, s *ledger.Store, h *doctor.Hist
 	if fresh.Gate.Status != "unlinked" || fresh.Gate.Events[acting.ID] != g.Events[acting.ID] {
 		return ErrDoctorSkip
 	}
+	source, err := s.DoctorFeedbackSource(ctx, acting.ID)
+	if err != nil {
+		return err
+	}
+	if source != 0 {
+		return escalate(doctorFeedbackNote(source, acting, inc, v))
+	}
 	if v.Action == doctor.Feedback {
 		v = doctorFeedback(acting, v)
 	}

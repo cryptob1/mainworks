@@ -262,6 +262,26 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 	if !ok {
 		return ErrDoctorSkip
 	}
+	source, err := s.DoctorFeedbackSource(ctx, acting.ID)
+	if err != nil {
+		return err
+	}
+	if source != 0 && inc.HostFault() == "" {
+		// Serialize the investigation through marker publication across hosts.
+		// A competing pass may have finished since this snapshot was taken.
+		unlock, acquired, err := s.TryGoalLock(ctx)
+		if err != nil {
+			return err
+		}
+		if !acquired {
+			return ErrDoctorSkip
+		}
+		defer unlock()
+		fresh, err := doctorPreview(ctx, s, acting.ID)
+		if err != nil || fresh.Epoch != acting.Epoch || fresh.Stage != acting.Stage || doctorRevision(fresh) != doctorRevision(acting) {
+			return errors.Join(err, ErrDoctorSkip)
+		}
+	}
 	// The previous sighting, before this pass touches it, tells whether a
 	// queue stall was watched continuously or only seen again after a gap.
 	_, prevSeen := h.Rank(inc.Key)
@@ -348,6 +368,24 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 	// link so a fresh repair or Builder feedback stays commissionable.
 	if record.Repair != 0 && doctorRepairStale(st, acting.ID, record.Repair) {
 		record.Repair, record.RepairStage, record.RepairChecked = 0, "", ""
+	}
+	if source != 0 && fault == "" {
+		// The original incident can now be acting on its own failed repair.
+		// That incoming link supplies provenance, never remediation.
+		if record.Repair == acting.ID {
+			record.Repair, record.RepairStage, record.RepairChecked = 0, "", ""
+		}
+		if record.Repair == 0 {
+			// Recover an older installation's outgoing plan even if it stopped
+			// between committing the goal and publishing the incident marker.
+			ids, err := s.Goal(ctx, doctorFeedbackGoal(acting))
+			if err != nil {
+				return err
+			}
+			if len(ids) == 1 && ids[0] != acting.ID && marker.Checked != doctorUsed(ids[0]) && !doctorRepairStale(st, acting.ID, ids[0]) {
+				record.Repair = ids[0]
+			}
+		}
 	}
 	repairStage := record.RepairStage
 	token := ""
@@ -441,6 +479,17 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 		record.Mark(doctor.None, verdict.Code, doctor.OutcomeObserved, "the work changed while the doctor ran", now)
 		return errors.Join(ledger.ErrStale, p.publishDoctor(ctx, s, acting.ID, code, record, now))
 	}
+	feedbackNote := ""
+	if source != 0 && fault == "" && (verdict.Action == doctor.Feedback || verdict.Action == doctor.Repair) {
+		feedbackNote = doctorFeedbackNote(source, current, inc, verdict)
+		if record.Repair == 0 {
+			// Neither another feedback verdict nor a model-supplied repair
+			// title independently authorizes a descendant. Escalate only the
+			// acting item, leaving unrelated siblings with their owners.
+			verdict.Action = doctor.Escalate
+			inc.Affected = []int64{current.ID}
+		}
+	}
 	// Verified resumes are bounded per incident across epochs and hosts: a
 	// fault that keeps recurring after resumes escalates instead.
 	if verdict.Action == doctor.Resume {
@@ -455,7 +504,7 @@ func (p Project) doctorIncident(ctx context.Context, s *ledger.Store, h *doctor.
 	if outcome == doctor.OutcomeResumed && applyErr != nil {
 		outcome = doctor.OutcomeRefused
 	}
-	note := ""
+	note := feedbackNote
 	if applyErr != nil {
 		note = doctor.ClampLine(applyErr.Error(), 300)
 	} else if fault != "" && outcome == doctor.OutcomeEscalated {
@@ -764,6 +813,21 @@ func (p Project) doctorApply(ctx context.Context, s *ledger.Store, st ledger.Sta
 		}
 		return v.Action, doctor.OutcomeEscalated, 0, nil
 	case doctor.Feedback:
+		if linked != 0 {
+			source, err := s.DoctorFeedbackSource(ctx, w.ID)
+			if err != nil {
+				return v.Action, doctor.OutcomeRefused, 0, err
+			}
+			if source != 0 {
+				ids, err := s.Goal(ctx, doctorFeedbackGoal(w))
+				if err != nil {
+					return v.Action, doctor.OutcomeRefused, 0, err
+				}
+				if len(ids) != 1 || ids[0] != linked {
+					return v.Action, doctor.OutcomeObserved, linked, nil
+				}
+			}
+		}
 		// Actionable Builder feedback stays commissionable, on held and
 		// unheld work alike, but only once per source work, failed
 		// submission and failure, across main movement, restarts,
@@ -858,6 +922,19 @@ func (p Project) doctorApply(ctx context.Context, s *ledger.Store, st ledger.Sta
 	return v.Action, doctor.OutcomeRefused, 0, errors.New("unhandled doctor action")
 }
 
+// Keep the actionable findings in private history. The triaged assignment
+// identifies the failing gate even when FailedGate fences a later queue stage.
+func doctorFeedbackNote(source int64, w ledger.Work, inc doctor.Incident, v doctor.Verdict) string {
+	gate := inc.Actor + " / " + inc.Stage
+	if inc.Gate != nil {
+		gate += " / " + inc.Gate.Label()
+	}
+	return fmt.Sprintf("Feedback #%d for source #%d stopped at %s. Review events:work/%d before authorizing a distinct repair. Finding: %s. Suggested fix: %s. Regression check: %s. Evidence: %s",
+		w.ID, source, gate, w.ID, doctor.ClampLine(v.Diagnosis, 300),
+		doctor.ClampLine(v.SuggestedFix, 300), doctor.ClampLine(v.RegressionCheck, 300),
+		doctor.ClampLine(inc.Excerpts[w.ID], 300))
+}
+
 // doctorFeedback turns a feedback verdict into the linked repair brief that
 // carries it, bounded inside the ledger's title, criteria and note limits.
 func doctorFeedback(w ledger.Work, v doctor.Verdict) doctor.Verdict {
@@ -927,6 +1004,15 @@ func doctorFeedbackApply(ctx context.Context, s *ledger.Store, st ledger.State, 
 		return doctor.OutcomeRefused, 0, err
 	}
 	if len(ids) == 0 {
+		// Keep the creation boundary safe for direct callers too. Existing
+		// plans above still follow the same verification path below.
+		source, err := s.DoctorFeedbackSource(ctx, w.ID)
+		if err != nil {
+			return doctor.OutcomeRefused, 0, err
+		}
+		if source != 0 {
+			return doctor.OutcomeRefused, 0, fmt.Errorf("%w: feedback #%d for source #%d requires operator review", errDoctorFeedbackBlocked, w.ID, source)
+		}
 		f := doctorFeedback(w, v)
 		brief := ledger.Brief{Title: f.RepairTitle, Feature: w.Feature,
 			Criteria: fmt.Sprintf("Doctor incident %s (%s) for work %d. %s", incident, f.Code, w.ID, f.RepairCriteria)}
