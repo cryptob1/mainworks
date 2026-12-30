@@ -134,8 +134,11 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
   };
   // GY-3275, GY-3420: build repository trial Dockerfile image (base tip, or head when introducing/replacing/gating).
   const image = async (options?: { keepStep?: boolean }): Promise<TrialRun | undefined> => {
+    // Candidate provisioning includes inspection, lock contention and hits. A build-only
+    // notification arrives too late to distinguish those costs from checkout.
+    if (a.input.candidateImage && !options?.keepStep) a.enterStep('install: repository image');
     const buildImg = (tip: string) => repositoryTrialImage({ root: a.input.root, tip, candidateImage: a.input.candidateImage, scratch: a.temporary!, env: a.env, run: a.run, timeoutMs: a.remaining(),
-      log: line => a.log.push(line), ...(options?.keepStep ? {} : { onStep: (label: string) => a.enterStep(label) }) });
+      log: line => a.log.push(line), ...(options?.keepStep || a.input.candidateImage ? {} : { onStep: (label: string) => a.enterStep(label) }) });
     const changed = a.input.changedFiles.includes(trialDockerfile);
     let own: string | null = null;
     if (changed) {

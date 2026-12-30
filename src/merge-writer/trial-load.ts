@@ -1,5 +1,6 @@
 import { legacyName } from '../../bin/legacy-names.mjs';
 import { trialCpuMonitor, trialOverloadPrefix } from './trial-cpu.js';
+import { type TrialStepReport } from './trial-log.js';
 // Concern: GY-3189 — what a trial container start waits for: one machine-wide count of running
 // containers, the hottest CPU sensor and the disk floor. Merge trials, the batch gate and workers'
 // verification runs share the launcher (trial-container.ts); trials also divide their CPU lanes.
@@ -328,10 +329,10 @@ def admit():
 `;
 
 /** The launcher's own lines from `chunks` of its stderr, each passed to `line` as it arrives (GY-3332): what a waiting start shows its caller. */
-/** GY-5810: a container start's wait, naming the holders it waits for, becomes the trial's step; its start puts back the step it waited in. */
-export const containerWaitSteps = (onStep: ((step: string) => void) | undefined, step: () => string) => launcherLines(line => {
+/** GY-5810: a container start's wait, naming the holders it waits for, becomes the trial's step; its start puts back the step it waited in, marked `started` so a queue/wait measurement can tell the launcher's own resume from a bare step re-print. */
+export const containerWaitSteps = (onStep: ((step: string, report?: TrialStepReport) => void) | undefined, step: () => string) => launcherLines(line => {
   if (line.startsWith('waiting: ')) onStep?.(`waiting for a trial container: ${line.slice('waiting: '.length)}`);
-  else if (line === 'starting') onStep?.(step());
+  else if (line === 'starting') onStep?.(step(), { started: true });
 });
 export function launcherLines(line: (text: string) => void): (chunk: string) => void {
   let rest = '';

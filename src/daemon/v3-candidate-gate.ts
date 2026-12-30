@@ -13,6 +13,7 @@ import { gateTrialKey } from '../merge-writer/trial-load.js';
 import { maskSecrets } from '../redaction.js';
 import { releaseCore } from './batch-gate-ports.js';
 import { caseFailed, lines } from './catalog-shards.js';
+import { gateTimingCollector, timingReport } from './v3-candidate-timings.js';
 
 const sha = /^[0-9a-f]{40}$/;
 // Approved SSH aliases for Docker shard and case execution. Only the trusted producer environment names them.
@@ -83,6 +84,9 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
   const scratch = mkdtempSync(join(dirname(tree), 'mw-candidate-gate-'));
   const root = join(scratch, 'repo');
   const cleanup: (() => Promise<void>)[] = [];
+  const timing = gateTimingCollector();
+  let setupMs: number | undefined, wallMs: number | undefined, trialMs: number | undefined, e2eCases: { durationMs?: number; host?: string }[] | undefined;
+  const gateStarted = Date.now();
   try {
     // Share only the private scenario Git store. Tracked paths such as node_modules cannot become host mounts.
     await defaultChildRun('git', ['-C', tree, 'worktree', 'add', '--quiet', '--no-checkout', '--detach', root, 'HEAD']);
@@ -120,7 +124,16 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
       remote: candidateRemote(hosts, repository), timeoutMs: gateLimitMs,
       environment: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: scratch },
     };
-    const result = await trial(input);
+    let result: Awaited<ReturnType<typeof trial>>;
+    const started = Date.now();
+    setupMs = started - gateStarted;
+    try { result = await trial({ ...input, onTiming: timing.onTiming, onWait: timing.onTiming }); } finally { wallMs = Date.now() - started; }
+    trialMs = typeof result.durationMs === 'number' && Number.isFinite(result.durationMs) && result.durationMs >= 0 ? result.durationMs : undefined;
+    if (result.e2e) e2eCases = cases.map(proof => {
+      const entry = result.e2e?.find(item => item.proof === proof);
+      if (!entry || entry.missing || entry.deferred || entry.hostFailure || !entry.executed || entry.reusedFrom) return {};
+      return { durationMs: entry.durationMs, ...(entry.host ? { host: 'remote' } : {}) };
+    });
     const failed = cases.filter(proof => {
       const entry = result.e2e?.find(e => e.proof === proof);
       return !entry || entry.deferred || caseFailed(entry);
@@ -134,8 +147,21 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
     console.log('Candidate gate passed', mergeSha, ...cases);
     return 0;
   } finally {
-    for (const release of cleanup) await release().catch(() => console.error('Candidate image cleanup failed'));
-    await defaultChildRun('git', ['-C', tree, 'worktree', 'remove', '--force', root]).catch(() => {});
-    rmSync(scratch, { recursive: true, force: true });
+    // Cleanup time is measured whether the trial passed, failed or never reached dispatch; the timing
+    // diagnostic is written beside the verdict whenever the gate began its own work, with everything
+    // it did not measure left unknown. Candidate image cleanup callbacks run inside the timed cleanup.
+    const cleanupAt = Date.now();
+    try {
+      for (const release of cleanup) await release().catch(() => console.error('Candidate image cleanup failed'));
+      await defaultChildRun('git', ['-C', tree, 'worktree', 'remove', '--force', root]).catch(() => {});
+      rmSync(scratch, { recursive: true, force: true });
+    } finally {
+      const ended = Date.now();
+      try {
+        const report = timingReport({ steps: timing.steps, setupMs: setupMs ?? cleanupAt - gateStarted,
+          wallMs, trialMs, e2eCases, cleanupMs: ended - cleanupAt, elapsedMs: ended - gateStarted });
+        for (const line of report) console.error(line);
+      } catch { /* Private diagnostics must never replace a verdict or the original error. */ }
+    }
   }
 }

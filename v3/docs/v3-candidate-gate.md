@@ -141,3 +141,88 @@ Cleanup keeps eight idle families plus active users. It removes a stale
 alias only after the owner's PID has gone in the same PID namespace.
 After an interrupted run, check the next gate cleanup. Investigate
 foreign namespaces and failed removals before reclaiming any image.
+
+## Reading the timing diagnostics
+
+After every trial that ran, the adapter prints a few `timings:` lines on
+stderr beside the verdict — on success as well as failure. They show
+where a long wait went, reusing the trial's own step and wait
+measurements:
+
+    timings: total 656.3s = setup 2.1s + wall 651s + cleanup 3.2s, trial 640s
+    timings: setup: install 45s, checkout 12s
+    timings: image: install: repository image 30s
+    timings: selection: selection 2s
+    timings: build: build 60s
+    timings: shards local 2 shards sum 211s, slowest tests: shard 1 115s; remote 1 shard sum 400s, slowest tests: shard 3 on remote 400s (remote)
+    timings: queue/wait local: waiting for a trial container: slots busy 130s (2×)
+    timings: queue/wait remote: waiting for a free build machine: merge trials go first 25s
+    timings: e2e lane tests: e2e 180s; e2e cases 4 of 5 timed, sum 180s, slowest 60s (remote 1, sum 45s)
+    timings: longest step tests: shard 3 on remote 400s (remote)
+    timings: step times sum 1095s over wall 651s (steps may overlap; their sum is not elapsed time)
+
+- `total` measures elapsed time from the start of checkout through the
+  end of cleanup, including candidate image releases and verdict handling.
+  The breakdown shows pre-trial `setup`, the entire trial call (`wall`)
+  and `cleanup`. A comma replaces the equals sign when these parts do
+  not account for the entire interval. A pre-dispatch checkout failure
+  still has a total, with `wall unknown`. `trial` comes from the returned
+  verdict and can exclude retries and teardown.
+- `setup` covers checkout and dependency install, `image` the trial
+  image preparation including lookup and lock time, `selection` the test selection, `build` the repository
+  build, and `shards` the test shards split by where they ran — local
+  and remote workers are summed and named apart, a remote step marked
+  `(remote)`. The `e2e` count is how many bound cases the trial
+  actually timed, with the share that ran on other workers summed
+  apart.
+- `queue/wait` is time the trial spent waiting instead of executing —
+  a trial slot, a trial container, a base build or a free build
+  machine — measured by the trial apart from execution steps, split by
+  where it waited: `local` waits queue for this machine, `remote`
+  waits queue for another worker. A lane with no measured wait says
+  `unknown`; the concurrent lanes' waits never close each other — a
+  container wait closes only on the launcher's own `starting` line,
+  never on a step re-label or shard progress from the lane running
+  beside it — and a re-print of a wait with a changed reason keeps the
+  one wait's start time, so a wait is reported once with its true
+  length. A wait still pending when the attempt times out or throws is
+  reported too.
+- `longest step` names the one step that took the most time across the
+  whole trial. Because the umbrella `tests` (or `tests: e2e`) step
+  spans all of its shards and lanes, it is usually the one named here;
+  the slow individual shard itself is identified on the `shards` line,
+  where the slowest shard per side is named explicitly. Host names,
+  paths, endpoints and commands are dropped, wherever in the label
+  they appear: a remote step only ever says `on remote`, and a
+  `placement` step is counted without its host detail.
+- The step sum includes overlapping lanes, enclosing steps and waits
+  inside those steps. Shard times include dispatch and preparation.
+  Case times are reported separately and are excluded from the step sum.
+  Use the local and remote case counts, sums and slowest durations to
+  compare workers. Missing, deferred and unexecuted cases remain untimed.
+  A missing queue measurement says `unknown`. Subtracting the step sum
+  from elapsed time cannot establish how long the gate waited.
+
+Run `node --disable-sigusr1 --import tsx --test tests/v3-candidate-timings.test.ts`
+from the repository root for the disposable offline fixture. Its clock
+assigns 500 ms to shard 1 and 100 ms to shard 2 on one lane. The report
+identifies shard 1 and shows 600 ms for the enclosing tests step.
+
+The report never changes a verdict and is written even when the trial
+threw. Keep it in the private producer log beside the case diagnostics;
+never publish it.
+
+## Verifying the installed producer version
+
+The timing diagnostics describe the code that produced them. Before
+trusting them, confirm the installed producer is the release you think
+it is: run `mw-candidate-worker preflight --root /opt/mainworks-candidate
+--expect "$worker_sha"` as in the candidate worker guide. It exits 0
+only when the active worker matches the trusted release record; on a
+mismatch it prints one line per problem and the adapter exits 75 before
+any trial runs.
+
+Use the worker release SHA from the trusted change record. Include
+`--producer /absolute/path/to/producer` to check that the installed
+producer actually invokes the active tree. An engine upgrade alone
+leaves the worker unchanged.

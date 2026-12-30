@@ -92,6 +92,8 @@ export interface RunTrialInput {
   onAttempt?: (attempt: number) => void;
   onStep?: (step: string, report?: TrialStepReport) => void;
   onTiming?: (step: string, durationMs: number) => void;
+  /** Queue/wait observability: each `waiting for …` step (a trial slot, a trial container, a base build) is measured apart from execution steps, so a long wait is distinguishable in private timing diagnostics. */
+  onWait?: (step: string, durationMs: number) => void;
   onLog?: (line: string) => void;
   signal?: AbortSignal;
   temporaryRoots?: readonly string[];
@@ -128,6 +130,67 @@ export interface RunTrialInput {
 
 /** GY-5608: a Builder's check trial and every batch gate trial run each e2e case's every step, so one run names all of a case's failing steps. */
 export const casesKeepGoing = (input: Pick<RunTrialInput, 'keepGoing' | 'key'>) => !!input.keepGoing || input.key === gateTrialKey;
+
+/**
+ * Queue/wait measurement for one attempt. `waiting for …` steps name a wait; the wait ends when the lane that
+ * opened it leaves it, so overlapping lanes measure their own waits apart. A container wait ends only when its
+ * own lane really resumes the step it waited in — the launcher's own `starting` line, which puts the step back
+ * marked `started`; a bare re-print of that step (the test lane finishing first, GY-5144) is not a resume, so
+ * the test lane's shard progress and step re-labels never close it early. Re-prints of a wait with a changed
+ * reason — the launcher re-prints `waiting: <why>` whenever the holders or pressure change (GY-5810) — keep
+ * the one wait's start time, so one wait is measured once, not once per reason. Every other wait ends at the
+ * next step. `flush` reports any wait still pending when the attempt ends, so a timeout or a thrown failure
+ * still accounts for the time it sat in the wait.
+ */
+export const trialWaitReporter = (onWait: ((step: string, durationMs: number) => void) | undefined, now: () => number) => {
+  const pending = new Map<string, { at: number; label: string; resume: string }>();
+  let lastStep = '', e2eStepSeen = '';
+  const close = (kind: string) => { const wait = pending.get(kind); if (!wait) return; pending.delete(kind); onWait?.(wait.label, Math.max(0, now() - wait.at)); };
+  const launchers = new Set<() => void>();
+  return {
+    wrap: (onStep: RunTrialInput['onStep']): RunTrialInput['onStep'] => (step, report) => {
+      if (step.startsWith('waiting for')) {
+        // One wait per kind (`waiting for a trial container`, … a free build machine, … base build): a re-print
+        // with a changed reason keeps the original start time, so the wait is reported once with its true length.
+        const kind = step.slice(0, step.includes(':') ? step.indexOf(':') : undefined);
+        const open = pending.get(kind);
+        if (open) open.label = step;
+        else pending.set(kind, { at: now(), label: step, resume: kind === 'waiting for a trial container' && e2eStepSeen ? e2eStepSeen : lastStep });
+      } else {
+        lastStep = step;
+        if (step.startsWith('tests: e2e')) e2eStepSeen = step;
+        for (const [kind, wait] of [...pending])
+          if (kind !== 'waiting for a trial container' || (step === wait.resume && report?.started)) close(kind);
+      }
+      onStep?.(step, report);
+    },
+    // Each launcher owns its own stderr stream. Two simultaneous shards can wait
+    // for the same reason and resume in either order, even under the same label.
+    launcher: (onStep: RunTrialInput['onStep'], step: () => string) => {
+      let at: number | undefined, label = '';
+      const finish = () => {
+        if (at === undefined) return;
+        const duration = Math.max(0, now() - at);
+        at = undefined;
+        launchers.delete(finish);
+        onWait?.(label, duration);
+      };
+      const read = containerWaitSteps((name, report) => {
+        if (report?.started) finish();
+        else if (onWait) {
+          at ??= now(); label = name;
+          launchers.add(finish);
+        }
+        onStep?.(name, report);
+      }, step);
+      return Object.assign(read, { finish });
+    },
+    flush: () => {
+      for (const finish of launchers) finish();
+      for (const kind of [...pending.keys()]) close(kind);
+    },
+  };
+};
 
 /** Runs `runTrialAttempt`, retrying once (`trialRetries`) on host/timeout/cancel no-verdict errors (GY-1832). */
 export async function runTrial(given: RunTrialInput): Promise<TrialRun> {
@@ -167,6 +230,10 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const enter = (next: TrialPhase = phase) => { const at = now(); phases[phase] += Math.max(0, at - phaseAt); phase = next; phaseAt = at; return { ...phases }; };
   const timeoutError = (targetPhase: TrialPhase = phase, detail = tail(), running: readonly string[] = []) => new TrialTimeoutError(targetPhase, Math.max(0, now() - startedAt), detail, running);
   // GY-2963: report step starts and log each step's duration. GY-4881: run beside the test checks, the e2e lane's step is kept in e2eStep and written when that lane ends.
+  const waits = trialWaitReporter(input.onWait, now);
+  const originalStep = input.onStep;
+  const launcher = (step: () => string) => waits.launcher(originalStep, step);
+  if (input.onWait) input = { ...input, onStep: waits.wrap(originalStep) };
   const hostSteps = hostTrialSteps(input.slotsDirectory ?? setting(slotsDirectoryVariable), input.localSlot ?? testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), input.trialHost, setting(projectVariable), AbortSignal.any([...(input.signal ? [input.signal] : []), AbortSignal.timeout(input.timeoutMs)]), input.onStep, input.yieldHost?.retake);
   let stepLabel = 'checkout', stepAt = startedAt, stepClosed = false, e2eStep = { label: '', at: startedAt };
   const closeStep = () => { if (!stepClosed && !stepLabel.startsWith('waiting for ')) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
@@ -182,6 +249,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let localPrepared = false, localDepsReady = false, localBuilt = false;
   // GY-5079: the attempt's runner output and environment steps live beside their concerns; they share this attempt's state through `attempt`.
   const attempt: TrialAttempt = {
+    launcher,
     get input() { return input; }, get run() { return run; }, get now() { return now; }, get startedAt() { return startedAt; },
     get deadline() { return deadline; }, get signal() { return signal; }, set signal(value) { signal = value; },
     get joined() { return joined; }, set joined(value) { joined = value; }, get log() { return log; }, get e2e() { return e2e; },
@@ -288,7 +356,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env: casesKeepGoing(input) ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
         networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), caseDeadline: input.caseDeadline, run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
-        containerWait: () => containerWaitSteps(input.onStep, () => e2eStep.label || stepLabel),
+        containerWait: () => launcher(() => e2eStep.label || stepLabel),
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
       const hereOnLanes = async (proofs: readonly string[], hosts: readonly string[]) => {
@@ -694,6 +762,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const cpu = trialCpuMonitor(input.cpu, input.cores);
   let settled: { verdict: TrialRun } | { error: unknown };
   try { settled = { verdict: await trial() }; } catch (error) { settled = { error }; } finally {
+    waits.flush();
     cpu.close(); closeStep(); await closeRemoteTrial(); await shardTransport?.close().catch(() => {});
     const activeFallback = localFallbackSlot as HeldSlot | null;
     if (activeFallback) { activeFallback.release(); localFallbackSlot = null; }

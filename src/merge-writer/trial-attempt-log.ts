@@ -20,6 +20,7 @@ import type { TrialRun, RunTrialInput, TrialGroup } from './trial.js';
 /** What one trial attempt's lifted steps read and write of runTrialAttempt's own state (GY-5079). */
 export interface TrialAttempt {
   readonly input: RunTrialInput;
+  readonly launcher?: (step: () => string) => ((chunk: string) => void) & { finish: () => void };
   readonly run: ChildRun;
   readonly now: () => number;
   readonly startedAt: number;
@@ -125,7 +126,14 @@ export function trialAttemptLog(a: TrialAttempt) {
     const entries = options.entries ?? a.log, cpuBefore = a.cpu.sample();
     let out: string;
     if (a.signal?.aborted) throw a.signal.reason;
-    try { out = String(await a.run(command, args, { group: true, cwd: a.worktree, env: (options.env ?? a.env) as Record<string, string>, timeoutMs: a.remaining(), ...(options.wrapper ?? a.wrapper ? { wrapper: options.wrapper ?? a.wrapper } : {}), ...(a.signal ? { signal: a.signal } : {}), onStderr: containerWaitSteps(a.input.onStep, () => a.stepLabel) })); }
+    // Direct child callers also need live holder and resume updates without a timing collector.
+    const step = () => a.stepLabel;
+    const launcher = a.launcher?.(step);
+    const onStderr = launcher ?? containerWaitSteps(a.input.onStep, step);
+    try {
+      try { out = String(await a.run(command, args, { group: true, cwd: a.worktree, env: (options.env ?? a.env) as Record<string, string>, timeoutMs: a.remaining(), ...(options.wrapper ?? a.wrapper ? { wrapper: options.wrapper ?? a.wrapper } : {}), ...(a.signal ? { signal: a.signal } : {}), onStderr })); }
+      finally { launcher?.finish(); }
+    }
     catch (error) {
       const out = output(error), ended = endedOf(error, out);
       const timedOut = a.isTimedOut(error) || a.now() >= a.deadline || repositoryCheckFailure(out).timedOut || /Timed out waiting \d+ms from config\.webServer|file timed out|file timeout/i.test(out);

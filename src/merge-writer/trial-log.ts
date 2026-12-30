@@ -78,7 +78,7 @@ export function slowestFile(records: string): { file: string; durationMs: number
   return slowest;
 }
 interface TrialCounts { passed: number; failed: number; files: number; slowest?: { file: string; durationMs: number } }
-export interface TrialStepReport { output?: string; tests?: TrialCounts }
+export interface TrialStepReport { output?: string; tests?: TrialCounts; /** Set only by the container launcher's own `starting` line: the step it waited in is really back, so a queue/wait measurement may close. */ started?: boolean }
 export const runnerDiagnosticTailLength = 1200;
 /** GY-4773: the test files a per-file runner's output (tests/helpers/bounded-tests.mjs) shows started and not ended. */
 export function runningFiles(out: string): string[] {

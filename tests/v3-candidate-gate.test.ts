@@ -226,6 +226,77 @@ test('integration:v3-candidate-gate — the installed command refuses cases need
   assert.match(result.stderr, /Requires separate protected environment for e2e:protected/);
 });
 
+test('unit:tests/v3-candidate-gate.test.ts — report where the wait went on success, with unmeasured parts unknown and the verdict unchanged', async t => {
+  const { env, base } = await fixture();
+  const errors = t.mock.method(console, 'error', () => {}), logs = t.mock.method(console, 'log', () => {});
+  const code = await candidateGate(base, env, async input => {
+    assert.equal(typeof input.onTiming, 'function');
+    assert.equal(typeof input.onWait, 'function');
+    input.onTiming!('checkout', 12_000);
+    input.onTiming!('tests: shard 1', 115_000);
+    input.onTiming!('tests: shard 2 on gpu-box', 400_000);
+    input.onWait!('waiting for a trial container: slots busy', 90_000);
+    const e2e: TrialE2eCase[] = input.e2eProofs!.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 }));
+    e2e[0]!.durationMs = 60_000;
+    return { build: 'pass', tests: { files: 0, failed: [], passed: 0 }, e2e, files: [], proofs: {}, durationMs: 640_000, logTail: '' };
+  });
+  assert.equal(code, 0);
+  assert.match(logs.mock.calls.map(call => call.arguments.join(' ')).join('\n'), /^Candidate gate passed/m);
+  const text = errors.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+  assert.match(text, /timings: total [0-9.]+s(?: = |, )setup [0-9.]+s \+ wall [0-9.]+s \+ cleanup [0-9.]+s, trial 640s/);
+  assert.match(text, /timings: shards local 1 shard sum 115s, slowest tests: shard 1 115s; remote 1 shard sum 400s, slowest tests: shard 2 on remote 400s \(remote\)/);
+  assert.match(text, /timings: queue\/wait local: waiting for a trial container: slots busy 90s/);
+  assert.match(text, /timings: queue\/wait remote: unknown/);
+  assert.match(text, /timings: e2e lane unknown; e2e cases 1 of 5 timed, sum 60s, slowest 60s/);
+  assert.match(text, /timings: longest step tests: shard 2 on remote 400s \(remote\)/);
+  assert.ok(!text.includes('gpu-box'), 'no host alias reaches the diagnostic');
+});
+
+test('unit:tests/v3-candidate-gate.test.ts — report timings beside a failure and after a thrown trial, verdicts unchanged', async t => {
+  const { env, base } = await fixture();
+  const errors = t.mock.method(console, 'error', () => {});
+  // A failed gate with no measurements at all still reports its total time, unknown kept unknown.
+  assert.equal(await candidateGate(base, env, async input => ({ build: 'fail', tests: { files: 0, failed: [], passed: 0 }, files: [], proofs: {}, durationMs: 5_000, logTail: '' })), 1);
+  const reported = (from = 0) => errors.mock.calls.slice(from).map(call => call.arguments.join(' ')).join('\n');
+  let text = reported();
+  assert.match(text, /timings: total [0-9.]+s(?: = |, )setup [0-9.]+s \+ wall [0-9.]+s \+ cleanup [0-9.]+s, trial 5s/);
+  assert.match(text, /timings: no step measurements; e2e unknown/);
+  // A trial that throws keeps its step measurements and cleanup in the report, and the error still propagates.
+  const before = errors.mock.calls.length;
+  let released = false, scratch = '';
+  await assert.rejects(candidateGate(base, env, async input => {
+    scratch = dirname(input.root);
+    input.candidateImage!.onCleanup(async () => { released = true; });
+    input.onTiming?.('install', 45_000);
+    throw new Error('host unreachable');
+  }), /host unreachable/);
+  assert.equal(released, true);
+  assert.equal(existsSync(scratch), false);
+  text = reported(before);
+  assert.match(text, /timings: total [0-9.]+s(?: = |, )setup [0-9.]+s \+ wall [0-9.]+s \+ cleanup [0-9.]+s, trial unknown/);
+  assert.match(text, /setup: install 45s/);
+  // A gate that fails after its own setup began — before any dispatch — still accounts for the setup time it spent,
+  // with setup ending exactly where cleanup begins: on a deterministic clock, setup + cleanup is the whole elapsed
+  // time and cleanup is never counted inside setup nor twice.
+  const beforeDispatch = errors.mock.calls.length;
+  let ticks = 0, firstTick = 0, lastTick = 0;
+  const clock = t.mock.method(Date, 'now', () => { const at = 1_700_000_000_000 + (++ticks) * 5_000; if (ticks === 1) firstTick = at; lastTick = at; return at; });
+  await assert.rejects(candidateGate('0'.repeat(40), env), /merge-base|Candidate HEAD/);
+  clock.mock.restore();
+  text = reported(beforeDispatch);
+  const parts = /setup ([0-9.]+)s \+ wall unknown \+ cleanup ([0-9.]+)s/.exec(text);
+  assert.ok(parts, `setup and cleanup measured: ${text}`);
+  const elapsedSeconds = (lastTick - firstTick) / 1000;
+  assert.equal(Number(parts[1]) + Number(parts[2]), elapsedSeconds, 'setup ends where cleanup begins: no double count');
+  assert.ok(Number(parts[2]) > 0, 'cleanup time is positive');
+  assert.ok(text.includes(`timings: total ${elapsedSeconds}s, setup`));
+  assert.match(text, /no step measurements/);
+  // A gate that fails before any of its own work launches no trial and reports no timings.
+  const earlier = errors.mock.calls.length;
+  await assert.rejects(candidateGate(base, { ...env, MW_ENVIRONMENT: 'live' }), /Expected a V3 candidate/);
+  assert.equal(errors.mock.calls.slice(earlier).filter(call => call.arguments.some(arg => String(arg).startsWith('timings:'))).length, 0);
+});
+
 type Trial = NonNullable<Parameters<typeof candidateGate>[2]>;
 type Remote = NonNullable<MergeTrialInput['remote']>;
 const passing = (check: (input: MergeTrialInput) => unknown): Trial => async input => {
