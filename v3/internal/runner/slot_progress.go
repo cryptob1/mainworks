@@ -171,6 +171,7 @@ func (project Project) runTestCommand(ctx context.Context, cmd *exec.Cmd, path s
 		ticker := time.NewTicker(200 * time.Millisecond)
 		defer ticker.Stop()
 		var last int64
+		admitted := false
 		for {
 			select {
 			case <-done:
@@ -178,13 +179,31 @@ func (project Project) runTestCommand(ctx context.Context, cmd *exec.Cmd, path s
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				p, ok := job.ReadTestProgress(path, start.UnixMilli(), time.Now().UnixMilli())
+				now := time.Now().UnixMilli()
+				p, ok := job.ReadTestProgress(path, start.UnixMilli(), now)
 				if !ok {
 					continue
 				}
 				waiting := p.Waiting
-				if p.Attempt != 0 {
+				if p.Attempt == 0 {
+					// The adapter cleared Attempt after a host declined the
+					// placement. That transient is not execution: re-arm the
+					// fence so a pure capacity wait can never look admitted.
+					if admitted && waiting != 0 && s.TestAdmission(ctx, a, false) == nil {
+						admitted = false
+					}
+				} else {
 					waiting = 0
+					// Admit only on a trusted positive admission signal: the
+					// supervisor's verified start frame. Attempt alone is a
+					// timing value and a declined placement can be refused
+					// arbitrarily slowly, so no delay can separate it from
+					// execution. The approved migration wrapper is different:
+					// its contract reports Attempt only after its own trusted
+					// post-admission marker, so its live attempt is the signal.
+					if !admitted && (p.Started || project.legacyTestProgress) && s.TestAdmission(ctx, a, true) == nil {
+						admitted = true
+					}
 				}
 				if waiting != last && s.TestWait(ctx, a, waiting) == nil {
 					last = waiting

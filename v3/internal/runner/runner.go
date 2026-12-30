@@ -809,6 +809,8 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	}()
 	resumed := false
 	var c checkpoint
+	historical := len(p.RehearsalChecks) > 0 || a.RehearsalBase != "" || a.ResumedFrom != ""
+	legacyFresh := a.Stage == "verifying" && !historical && p.legacyIsolatedPolicy != ""
 	switch a.Stage {
 	case "building":
 		c, resumed, err = p.prepare(ctx, a)
@@ -905,6 +907,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			return err
 		}
 		if s != nil && s.Lanes() > 1 && a.Group == "" {
+			if a.Stage == "verifying" && p.progressAdapter(a, historical) {
+				if err := s.TestAdmission(ctx, a, false); err != nil && !errors.Is(err, ledger.ErrStale) {
+					return err
+				}
+			}
 			if err = s.PrepareCandidates(ctx, []ledger.Assignment{a}, r.Base, r.Candidate); err != nil {
 				return err
 			}
@@ -1182,8 +1189,6 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			return err
 		}
 	}
-	historical := len(p.RehearsalChecks) > 0 || a.RehearsalBase != "" || a.ResumedFrom != ""
-	legacyFresh := a.Stage == "verifying" && !historical && p.legacyIsolatedPolicy != ""
 	if legacyFresh {
 		// Preserve the complete trusted adapter, including its slot locks,
 		// isolation, receipts and nested routing. Never retry a sandbox
@@ -1386,6 +1391,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			r.Detail += "\nThe trusted base policy names a suite or check in the resolved selection; the whole gate runs on the nested-worker test host.\n"
 			nested := exec.CommandContext(ctx, "/bin/sh", "-ec", p.TestRunnerNested)
 			nested.Dir, nested.Env, nested.Stdout, nested.Stderr = cmd.Dir, baseEnv, cmd.Stdout, cmd.Stderr
+			// The nested host runs the suites in its own runner, so there is no
+			// local progress channel to sample: the admission fence set before
+			// publication stays up for the whole nested gate and lifts at Finish
+			// (or on any requeue). Followers wait out the gate rather than bind
+			// a candidate the nested run may discard.
 			cmd = nested
 			err = job.Run(cmd)
 			// The suites actually execute in the nested host's other runner and
@@ -1622,6 +1632,24 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 // Record the highest attempted rollout before any external side effect. A
 // process may die after switching traffic and before publishing its receipt.
 // The project lock serializes these attempts. The same revision may retry.
+// progressAdapter reports whether this verifying assignment runs a test
+// adapter trusted to report slot-wait progress. Only such adapters carry a
+// trusted admission signal for the candidate; all others keep followers
+// ungated.
+func (p Project) progressAdapter(a ledger.Assignment, historical bool) bool {
+	if a.Stage != "verifying" {
+		return false
+	}
+	legacyFresh := !historical && p.legacyIsolatedPolicy != ""
+	// The sandbox source-check branch bypasses runTestCommand entirely and
+	// never emits admission progress or a TestWait sample, so it carries no
+	// trusted signal: fencing there would block followers until Finish.
+	if historical || (p.MigrationSandbox != nil && !legacyFresh) {
+		return false
+	}
+	return p.trustedTestAdapter() || legacyFresh && p.legacyTestProgress
+}
+
 func (p Project) reserveRollout(ctx context.Context, revision string) error {
 	const ref = "refs/mw/rollout-intent"
 	tip, err := p.Base(ctx)

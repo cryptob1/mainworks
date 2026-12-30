@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -38,6 +39,44 @@ const (
 // launchMargin is the least remaining budget in which a new placement may
 // start. Nothing launches closer to the deadline than this.
 const launchMargin = 200 * time.Millisecond
+
+// admissionStart is the private one-byte stdout frame the trusted host
+// supervisor sends only after it verified the container start, before any
+// candidate output. mw-test strips exactly this first frame per placement
+// and records the admission; candidate output passes through verbatim. The
+// byte is never passed into the container, so a candidate can neither mint
+// nor suppress an admission.
+const admissionStart = '\x03'
+
+// startFrame wraps one placement's stdout writer. It consumes at most the
+// single admission frame, reports Started atomically, and forwards every
+// remaining byte unbuffered and verbatim. It never inspects or waits on
+// candidate output beyond the one byte it was built to strip.
+type startFrame struct {
+	out    io.Writer
+	report func()
+	p      *job.TestProgress
+	mu     sync.Mutex
+	seen   bool
+}
+
+func (w *startFrame) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(b) == 0 {
+		return 0, nil
+	}
+	if !w.seen {
+		w.seen = true
+		if b[0] == admissionStart {
+			w.p.Started = true
+			w.report()
+			n, err := w.out.Write(b[1:])
+			return n + 1, err
+		}
+	}
+	return w.out.Write(b)
+}
 
 // admissionLock is overridden only when linking disposable test binaries.
 var admissionLock string
@@ -204,6 +243,7 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 	// only occupied slots is a capacity wait. Anything else is a retry.
 	stopped := func(other bool) int {
 		progress.Attempt = 0
+		progress.Started = false
 		if parent.Err() == context.Canceled {
 			report()
 			fmt.Fprintln(log, "Test Runner slot wait cancelled before launch")
@@ -235,12 +275,16 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 				return stopped(other)
 			}
 			progress.Attempt = time.Now().UnixMilli()
+			progress.Started = false
 			report()
-			code := c.execute(parent, ctx, host, stdout, log, deadline)
+			// Strip the trusted supervisor's admission frame from this
+			// placement's stdout only; the candidate never sees it.
+			code := c.execute(parent, ctx, host, &startFrame{out: stdout, report: report, p: &progress}, log, deadline)
 			switch code {
 			case memoryLow:
 				shortage, other = true, true
 				progress.Attempt = 0
+				progress.Started = false
 				continue
 			case oomKilled, job.CgroupOOMExit:
 				progress.Revision, progress.Cause = revision, job.OutOfMemory
@@ -270,6 +314,7 @@ func runContext(parent context.Context, args []string, revision, reused string, 
 				return code
 			}
 			progress.Attempt = 0
+			progress.Started = false
 			other = other || code == hostSkipped
 		}
 		if other {

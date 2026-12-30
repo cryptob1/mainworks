@@ -36,7 +36,7 @@ const (
 type Work struct {
 	// Only FirstCandidate fills this private lease snapshot. It never enters
 	// the stored body, assignment payload or dashboard.
-	scanPrincipal string
+	scanPrincipal    string
 	RetestFirst      bool     `json:"retest_first,omitempty"`
 	HoldReviewLane   bool     `json:"hold_review_lane,omitempty"`
 	Solo             bool     `json:"solo,omitempty"`
@@ -64,14 +64,14 @@ type Work struct {
 	// launched attempt on this item ended in an infrastructure retry. Only
 	// Finish writes it from the trusted assignment. Any other Builder outcome
 	// clears it. Private, never shown in shared views.
-	RetryBuilders    []string `json:"retry_builders,omitempty"`
+	RetryBuilders []string `json:"retry_builders,omitempty"`
 	// Launches lists, oldest first, the aliases whose latest attempt failed
 	// to launch before any model request, from a validated launch code.
-	Launches         []string `json:"launches,omitempty"`
+	Launches []string `json:"launches,omitempty"`
 	// LaunchNote is the fixed public note of the latest launch failure.
-	LaunchNote       string   `json:"launch_note,omitempty"`
-	Waiting          string   `json:"waiting,omitempty"`
-	Attention        string   `json:"attention,omitempty"`
+	LaunchNote string `json:"launch_note,omitempty"`
+	Waiting    string `json:"waiting,omitempty"`
+	Attention  string `json:"attention,omitempty"`
 
 	// WaitingSince marks when the current reviewer wait began. It bounds how
 	// long a waiting review keeps its lane and descendants, see retainsWait.
@@ -123,8 +123,14 @@ type Work struct {
 	Conflicts int `json:"conflicts,omitempty"`
 	// ConflictSeen is "base:head" of the latest early conflict check, so a
 	// submission is inspected once per main revision. It never approves.
-	ConflictSeen  string     `json:"conflict_seen,omitempty"`
-	TestWaitMS    int64      `json:"test_wait_ms,omitempty"`
+	ConflictSeen string `json:"conflict_seen,omitempty"`
+	TestWaitMS   int64  `json:"test_wait_ms,omitempty"`
+	// TestAdmitted records that the trusted test adapter has admitted this
+	// candidate into a real test attempt. Absent means unknown: adapters
+	// without a trusted signal never gate speculative successors. Written
+	// only by the Coordinator from the trusted progress report, fenced by
+	// the current assignment. See TestAdmission below.
+	TestAdmitted  *bool      `json:"test_admitted,omitempty"`
 	Slot          bool       `json:"slot,omitempty"`
 	RetryAt       *time.Time `json:"retry_at,omitempty"`
 	ID            int64      `json:"id"`
@@ -217,12 +223,12 @@ func (r *AgentRecord) clean() *AgentRecord {
 }
 
 type State struct {
-	DoctorScope string `json:"-"`
-	QAEnabled bool          `json:"qa_enabled"`
-	Paused    bool          `json:"paused"`
-	Work      []Work        `json:"work"`
-	Events    []Event       `json:"events"`
-	Queue     []QueueReason `json:"queue"`
+	DoctorScope string        `json:"-"`
+	QAEnabled   bool          `json:"qa_enabled"`
+	Paused      bool          `json:"paused"`
+	Work        []Work        `json:"work"`
+	Events      []Event       `json:"events"`
+	Queue       []QueueReason `json:"queue"`
 }
 
 type Store struct {
@@ -752,6 +758,19 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		}
 		a.Epoch++
 		a.TestWaitMS = 0
+		// Lease recovery must not leave the recovered candidate bindable in the
+		// window before the replacement re-fences: carry an existing fence into
+		// the next verifying epoch. Only a false mark carries; absent stays
+		// absent, so adapters without a trusted signal keep binding. The fresh
+		// principal fences the carried mark, so a stale signal from the lost
+		// epoch can never release it.
+		carriedFence := a.Stage == "verifying" && a.Candidate != "" && step.active == "verifying" &&
+			a.TestAdmitted != nil && !*a.TestAdmitted
+		a.TestAdmitted = nil
+		if carriedFence {
+			fenced := false
+			a.TestAdmitted = &fenced
+		}
 		a.Owner, a.Stage = step.actor, step.active
 		// Late review findings travel with the next Builder and Code Reviewer requests.
 		if step.active == "building" || step.active == "review" {
@@ -832,6 +851,52 @@ func (s *Store) TestWait(ctx context.Context, a Assignment, since int64) error {
 	})
 }
 
+// TestAdmission records whether the trusted test adapter has admitted this
+// assignment's candidate into a real test attempt. admitted=false fences
+// speculative successors while the candidate still waits for test capacity,
+// including the interval before the adapter's first wait sample; admitted=true
+// restores the ordinary overlap once execution begins. One fenced admission
+// covers a shared candidate: every leased verifier of the same group and
+// candidate is released together. The update is fenced by the current
+// assignment principal and epoch, so a stale signal can never release
+// another epoch. Adapters without a trusted progress report never call it,
+// and a cleared field keeps their followers ungated.
+func (s *Store) TestAdmission(ctx context.Context, a Assignment, admitted bool) error {
+	if a.Stage != "verifying" || a.principal == "" {
+		return ErrStale
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// storedGroup comes from the fenced row itself: the runner overwrites
+		// the assignment's Group with a comma-separated work list for the test
+		// command environment, so the parameter can never identify the batch
+		// group. Only the trusted stored identity releases siblings.
+		var storedGroup string
+		err := tx.QueryRow(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{test_admitted}',to_jsonb($5::boolean))
+ WHERE project=$1 AND id=$2 AND principal=$3 AND (body->>'epoch')::bigint=$4
+ AND body->>'stage'='verifying' AND expires>clock_timestamp()
+ RETURNING coalesce(body->>'group','')`, s.project, a.ID, a.principal, a.Epoch, admitted).Scan(&storedGroup)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrStale
+			}
+			return err
+		}
+		// One fenced admission covers a shared candidate in both directions:
+		// a release admits every leased verifier of the same group and
+		// candidate, and a re-arm re-fences them all. Propagating only the
+		// release would leave higher-ranked batch siblings admitted after a
+		// decline, and bindQueue would bind followers to the shared
+		// still-unadmitted candidate.
+		if storedGroup != "" && a.Candidate != "" {
+			if _, err = tx.Exec(ctx, `UPDATE mw3_work SET body=jsonb_set(body,'{test_admitted}',to_jsonb($4::boolean))
+ WHERE project=$1 AND body->>'group'=$2 AND body->>'candidate'=$3 AND body->>'stage'='verifying'`, s.project, storedGroup, a.Candidate, admitted); err != nil {
+				return err
+			}
+		}
+		return s.changed(ctx, tx)
+	})
+}
+
 // Finish binds a result to the assignment capability under a row lock.
 // Retry of an already committed result acknowledges it without another event.
 func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
@@ -879,6 +944,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		}
 		w.Owner, w.Reason, w.Account, w.Machine = "", r.Detail, "", ""
 		w.TestWaitMS = 0
+		w.TestAdmitted = nil
 		w.Harness, w.Model = "", ""
 		// Only a validated launch code on a building or review retry is kept,
 		// with one of the fixed notes. Raw output never classifies anything.

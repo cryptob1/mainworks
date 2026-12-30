@@ -113,12 +113,33 @@ func conflictResolved(alias string) string {
 // enter while the retest waits, so ordinary later work cannot rebuild the
 // discarded speculative chain again and again. Ready submissions are not
 // gated: a Builder claim starts no speculative chain.
+// unadmittedHold blocks a queued entrant while the latest in-flight member
+// with a published candidate has not been admitted into a real test attempt
+// yet: the entrant would bind a speculative successor to a candidate the
+// test host may never take, and a no-slot outcome would discard it with no
+// defect. Once that member starts executing (or leaves the pipeline, or an
+// admitted later member takes the newest candidate), the hold lifts and the
+// ordinary overlap resumes. Only queued entry is held; Builders, reviews,
+// publications and every other stage pass unchanged. Adapters without a
+// trusted signal leave test_admitted absent, coalesce reads true, and no
+// entrant is ever held on their account.
+func unadmittedHold() string {
+	// inFlight and published reference the r alias; the inner check needs the
+	// same predicates against r2 so the later row itself is proven eligible.
+	inFlightR2 := strings.ReplaceAll(inFlight, "r.body", "r2.body")
+	const publishedR2 = ` AND coalesce(r2.body->>'candidate','')<>''`
+	return ` AND NOT EXISTS (SELECT FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id` + inFlight + published + `
+   AND coalesce((r.body->>'test_admitted')::boolean,true)=false
+   AND NOT EXISTS (SELECT FROM mw3_work r2 WHERE r2.project=w.project AND r2.id<>r.id` + inFlightR2 + publishedR2 + `
+     AND (coalesce((r2.body->>'lane')::bigint,0),r2.id) > (coalesce((r.body->>'lane')::bigint,0),r.id)))`
+}
+
 func orderedGate(lanes int) string {
 	if lanes < 1 {
 		lanes = 1
 	}
 	return ` AND (w.body->>'stage'<>'queued' OR (
-   (SELECT count(DISTINCT coalesce(nullif(r.body->>'group',''),r.id::text)) FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id` + inFlight + `) < ` + fmt.Sprint(lanes) + conflictResolved("w") + `
+   (SELECT count(DISTINCT coalesce(nullif(r.body->>'group',''),r.id::text)) FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id` + inFlight + `) < ` + fmt.Sprint(lanes) + conflictResolved("w") + unadmittedHold() + `
    AND NOT EXISTS (SELECT FROM mw3_work r JOIN mw3_work stale
      ON stale.project=r.project AND stale.body->>'stage'='queued'
        AND stale.body->>'stale_predecessor'=r.body->>'candidate'
@@ -179,7 +200,14 @@ const automaticBase = ` AND coalesce((body->>'failures')::int,0)<3
 
 // bindQueue assigns the entry order and speculative base to a queued item
 // entering the pipeline. The predecessor is the latest in-flight member with
-// a proven candidate; without one the item verifies on today's main.
+// a proven candidate; without one the item verifies on today's main. A
+// candidate that no trusted test attempt has admitted yet never binds
+// followers, see TestAdmission. Adapters without a trusted signal leave the
+// field absent, and coalesce keeps their candidates binding as before.
+const published = ` AND coalesce(r.body->>'candidate','')<>''`
+
+const admittedBase = ` AND coalesce((r.body->>'test_admitted')::boolean,true)`
+
 func (s *Store) bindQueue(ctx context.Context, tx pgx.Tx, a *Assignment) error {
 	err := tx.QueryRow(ctx, `SELECT coalesce(max(coalesce((body->>'lane')::bigint,0)),0)+1 FROM mw3_work WHERE project=$1`, s.project).Scan(&a.Lane)
 	if err != nil {
@@ -188,8 +216,7 @@ func (s *Store) bindQueue(ctx context.Context, tx pgx.Tx, a *Assignment) error {
 	var id int64
 	var base string
 	err = tx.QueryRow(ctx, `SELECT r.id,(r.body->>'candidate') FROM mw3_work r WHERE r.project=$1
-`+inFlight+`
- AND coalesce(r.body->>'candidate','')<>''
+`+inFlight+published+admittedBase+`
  ORDER BY coalesce((r.body->>'lane')::bigint,0) DESC, r.id DESC LIMIT 1`, s.project).Scan(&id, &base)
 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -294,6 +321,7 @@ func (s *Store) requeueCandidate(ctx context.Context, tx pgx.Tx, d Work, detail 
 	d.Account, d.Machine, d.Harness, d.Model, d.Waiting = "", "", "", "", ""
 	d.WaitingSince = nil
 	d.TestWaitMS = 0
+	d.TestAdmitted = nil
 	d.Stage, d.Candidate, d.QueueAfter, d.QueueBase, d.Lane, d.Reason, d.Owner = "queued", "", 0, "", 0, detail, ""
 	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&d.Updated); err != nil {
 		return err

@@ -63,6 +63,11 @@ def relay(proc):
             return
         if time.monotonic() < end:
             started.set()
+            # Private one-byte admission attestation, sent by this trusted
+            # supervisor only after the verified container start and before
+            # any candidate output. The coordinator strips and consumes it
+            # privately; the candidate can neither mint nor suppress it.
+            os.write(1, b'\x03')
         while True:
             data = os.read(proc.stdout.fileno(), 65536)
             if not data:

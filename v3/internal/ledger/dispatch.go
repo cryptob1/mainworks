@@ -423,6 +423,13 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 	var testing, testingLane int64
 	verifyBase := map[string]int64{}
 	inFlightBase := map[string]bool{}
+	// latestHold tracks the in-flight member with the newest published
+	// candidate, exactly as bindQueue picks a speculative base. When that
+	// member has not been admitted into a real test attempt yet, queued
+	// followers are held by unadmittedHold in queue.go, and the reason
+	// names the member everyone is waiting on.
+	var latestCandidate, latestCandidateLane int64
+	var latestCandidateAdmitted *bool
 	var unstable, unstableLane int64
 	var unstableStage string
 	for _, w := range st.Work {
@@ -431,6 +438,9 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 			!w.Parked() && w.Attention == "" && (w.Waiting == "" || w.HoldReviewLane) {
 			if w.Candidate != "" {
 				inFlightBase[w.Candidate] = true
+				if w.Lane > latestCandidateLane || w.Lane == latestCandidateLane && w.ID > latestCandidate {
+					latestCandidateLane, latestCandidate, latestCandidateAdmitted = w.Lane, w.ID, w.TestAdmitted
+				}
 			}
 			if w.FailedGate != "" && (w.Stage == "verifying" || w.Stage == "review" || w.Stage == "validation") &&
 				(unstable == 0 || w.Lane < unstableLane || w.Lane == unstableLane && w.ID < unstable) {
@@ -540,6 +550,11 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 			// predecessor already landed is no longer bound to an in-flight
 			// candidate, so it reports retest too.
 			r.Reason, r.Blocker, r.BlockerStage = "retest", turn, turnStage
+		case s.lanes > 1 && open[w.ID] && latestCandidate != 0 &&
+			latestCandidateAdmitted != nil && !*latestCandidateAdmitted:
+			// The newest published candidate is still waiting for test
+			// capacity, so unadmittedHold keeps speculative successors out.
+			r.Reason, r.Blocker, r.BlockerStage = "unadmitted", latestCandidate, "verifying"
 		case open[w.ID] && len(ready) > 0 && (blocker == 0 ||
 			(!w.NeedsTestedBase || testing == 0) && !inFlightBase[w.QueueBase] && w.RehearsalBase == "" && w.ResumedFrom == "" && w.Repairs == 0 && len(w.SourceChecks) == 0):
 			// Another submission can start now. Its place in line is

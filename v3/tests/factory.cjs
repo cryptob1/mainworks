@@ -524,6 +524,20 @@ const assert = require('node:assert/strict')
     delete storyEvents[7].qa_verdict
     delete storyEvents[7].qa_files
     await page.unroute('**/api/state',stripped)
+    // The ledger can hold followers before the first host wait sample arrives.
+    const admissionState=r=>r.fulfill({json:{work:[
+     {id:15,title:'Waiting for capacity',stage:'verifying',owner:'Test Runner',expires:future},
+     {id:16,title:'Follower',stage:'queued'}],
+     queue:[{work_id:16,reason:'unadmitted',blocker:15,blocker_stage:'verifying'}],events:[]}})
+    await page.route('**/api/state',admissionState)
+    await page.goto(new URL('/factory?work=16',process.env.MW_URL).href)
+    await page.locator('#detail .prompt').getByText(/Waiting for #15 to get a test slot.*build on its candidate once testing starts/).waitFor()
+    assert.match(await why.textContent(),/1 waiting for #15 · Testing to get a test slot/)
+    assert.doesNotMatch(await why.textContent(),/no recorded reason|previously failed/)
+    assert.equal(await why.locator('a').getAttribute('href'),'/factory?work=15#detail')
+    await page.locator('#detail a',{hasText:'Open blocking work #15'}).click()
+    await page.locator('#detail h2').getByText('Waiting for capacity').waitFor()
+    await page.unroute('**/api/state',admissionState)
     await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:5,title:'Blocker',stage:'verifying'},{id:6,title:'Waiting',stage:'queued'}],queue:[{work_id:6,reason:'lane',blocker:5,blocker_stage:'verifying'}],events:[]}}))
     await page.goto(new URL('/factory?work=6',process.env.MW_URL).href)
     await page.locator('#detail .prompt').getByText(/Waiting for #5 · Testing/).waitFor()

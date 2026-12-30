@@ -24,7 +24,10 @@ const (
 	OutOfMemory      = "oom"
 )
 
-// Attempt precedes admission. Only the host supervisor can attest expiry.
+// Attempt precedes admission and stays a timing value: a placement can be
+// refused arbitrarily slowly. Only Started attests admission, and it is
+// written from the trusted host supervisor's verified container start —
+// never derived from candidate output or elapsed time.
 type TestProgress struct {
 	Waiting  int64
 	Attempt  int64
@@ -32,6 +35,7 @@ type TestProgress struct {
 	Revision string `json:",omitempty"`
 	Cause    string `json:",omitempty"`
 	Deadline int64  `json:",omitempty"`
+	Started  bool
 }
 
 // Write replaces the report atomically. An empty path disables reporting.
@@ -61,6 +65,9 @@ func ReadTestProgress(path string, start, now int64) (TestProgress, bool) {
 	if !valid(p.Waiting) || !valid(p.Attempt) ||
 		p.Attempt != 0 && p.Attempt < p.Waiting ||
 		p.Busy && (p.Waiting == 0 || p.Attempt != 0) ||
+		// A start attestation without a live placement, or beside a capacity
+		// wait, is an inconsistent record and releases nothing.
+		p.Started && (p.Attempt == 0 || p.Busy) ||
 		p.Waiting == 0 && p.Attempt == 0 && p.Cause != MemoryShortage {
 		return TestProgress{}, false
 	}

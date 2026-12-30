@@ -310,6 +310,22 @@ func (p Project) verifyGroup(ctx context.Context, s *ledger.Store, limit time.Du
 			stopWatch = monitorAssignment(job, s, p, all[0], cancel, nil)
 		}
 		if s.Lanes() > 1 {
+			// Fence speculative successors for the shared candidate across the
+			// whole wait, including the interval before the lead adapter's
+			// first progress sample. Every kept member carries the shared
+			// candidate, and bindQueue picks the highest (lane, id) member as
+			// base, so all of them must be fenced before publication. Fence
+			// errors fail closed: an unfenced member would let speculative
+			// followers bind a candidate the test host may never take. A stale
+			// lease is ignored; the lease watcher owns that epoch.
+			for _, member := range all {
+				if !p.progressAdapter(member, len(p.RehearsalChecks) > 0) {
+					continue
+				}
+				if err := s.TestAdmission(job, member, false); err != nil && !errors.Is(err, ledger.ErrStale) {
+					return shared, err
+				}
+			}
 			if err = s.PrepareCandidates(job, all, shared.Base, shared.Candidate); err != nil {
 				// The lease watcher can cancel a pending database call before it
 				// observes the revoked assignment. Keep parent shutdown distinct.
