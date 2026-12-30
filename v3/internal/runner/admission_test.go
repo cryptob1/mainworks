@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,18 +76,32 @@ git -c user.email=b@l -c user.name=B commit -qm "work $MW_ID"`,
 	return p, key
 }
 
+// Keep Attempt published until the test acknowledges this particular
+// placement. The delay exercises the sampler even on a fast database.
+const placementSignals = `#!/bin/sh
+set -e
+test -n "${MW_TEST_PROGRESS-}" || exit 98
+hold_placement() {
+  : > "$0.pending.$1"
+  sleep "$2"
+  : > "$0.elapsed.$1"
+  while [ ! -f "$0.release.$1" ]; do
+    sleep 0.01
+  done
+}
+`
+
 // decliningAdapter mirrors mw-test's declining placement loop: Attempt is
 // written before each placement and cleared after the host declines, and the
 // final report is a Busy capacity wait. No test ever launches.
-const decliningAdapter = `#!/bin/sh
-test -n "${MW_TEST_PROGRESS-}" || exit 98
+const decliningAdapter = placementSignals + `
 now=$(date +%s%3N)
 printf '{"Waiting":%s}' "$now" > "$MW_TEST_PROGRESS"
 n=0
 while [ "$n" -lt 8 ]; do
   a=$(date +%s%3N)
   printf '{"Waiting":%s,"Attempt":%s}' "$now" "$a" > "$MW_TEST_PROGRESS"
-  sleep 0.3
+  hold_placement "$n" 0.3
   printf '{"Waiting":%s}' "$now" > "$MW_TEST_PROGRESS"
   n=$((n+1))
 done
@@ -130,70 +146,124 @@ func TestDecliningTrustedAdapterKeepsFollowersOff(t *testing.T) {
 			t.Fatalf("build %d: %v", id, err)
 		}
 	}
-	done := make(chan error, 1)
+	checkDeclinedPlacements(t, p, s, adapter, w1.ID, w2.ID, 8)
+}
+
+// Only release a refusal after the last guarded claim has returned.
+func checkDeclinedPlacements(t *testing.T, p Project, s *ledger.Store, adapter string, leadID, followerID int64, attempts int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	done := make(chan struct{})
+	var verifyErr error
 	go func() {
-		// The lead's whole declining slot wait: the first placement refusal
-		// round-trip lasts 300 ms and repeats, so the 200 ms sampler observes
-		// the {Waiting, Attempt} transient throughout. Nothing launches.
-		_, err := p.Step(ctx, s, w1.ID)
-		done <- err
+		defer close(done)
+		_, verifyErr = p.Step(ctx, s, leadID)
 	}()
-	// While the lead only shows placement transients, the follower must stay
-	// queued and the lead must stay unadmitted.
-	samples := 0
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("lead verify: %v", err)
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	wait := func(path string, sample func()) {
+		t.Helper()
+		for {
+			_, err := os.Stat(path)
+			if err == nil {
+				return
 			}
-			// The lead ended in a slot outcome without any test launch. A
-			// bound follower would now be discarded as a canceled run.
-			if samples == 0 {
-				t.Fatal("the lead's slot wait produced no guarded sample")
+			if !os.IsNotExist(err) {
+				t.Fatal(err)
 			}
-			st, err := s.State(ctx)
+			if sample != nil {
+				sample()
+			}
+			select {
+			case <-done:
+				t.Fatalf("lead finished before %s: %v", path, verifyErr)
+			case <-ctx.Done():
+				t.Fatalf("waiting for %s: %v", path, ctx.Err())
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+
+	for n := 0; n < attempts; n++ {
+		suffix := fmt.Sprintf(".%d", n)
+		wait(adapter+".pending"+suffix, nil)
+		check := func() {
+			t.Helper()
+			lead, err := s.Preview(ctx, leadID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var follower *ledger.Work
-			for i := range st.Work {
-				if st.Work[i].ID == w2.ID {
-					follower = &st.Work[i]
-				}
+			if lead.Stage != "verifying" || lead.TestAdmitted == nil || *lead.TestAdmitted {
+				t.Fatalf("placement %d must remain verifying and unadmitted: %+v", n, lead)
 			}
-			if follower == nil || follower.Stage != "queued" || follower.TestAdmitted != nil {
-				t.Fatalf("follower left the queue during the slot wait: %+v", follower)
+			if err := pendingClaimError(s.ClaimAutomatic(ctx, followerID, time.Minute)); err != nil {
+				t.Fatalf("placement %d: %v", n, err)
 			}
-			// The slot outcome discards only the lead's own candidate; the
-			// follower starts fresh on main instead of binding a dead base.
-			a, err := s.ClaimAutomatic(ctx, w2.ID, time.Minute)
-			if err != nil {
-				t.Fatalf("follower claim after the slot outcome: %v", err)
-			}
-			if a.QueueBase != "" || a.QueueAfter != 0 {
-				t.Fatalf("follower must not bind the discarded candidate: base %q after %d", a.QueueBase, a.QueueAfter)
-			}
-			return
-		default:
 		}
-		lead, err := s.Preview(ctx, w1.ID)
-		if err != nil {
+		check()
+		wait(adapter+".elapsed"+suffix, check)
+		check()
+		if err := os.WriteFile(adapter+".release"+suffix, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if lead.Stage == "verifying" {
-			if lead.TestAdmitted != nil && *lead.TestAdmitted {
-				t.Fatal("a declined placement transient must never latch admission")
-			}
-			if _, err := s.ClaimAutomatic(ctx, w2.ID, time.Minute); err == nil {
-				t.Fatalf("follower bound while the lead only showed placement transients (samples guarded: %d)", samples)
-			}
-			samples++
-		}
-		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatal("the lead's slot wait did not finish in time")
+	select {
+	case <-done:
+		if verifyErr != nil {
+			t.Fatalf("lead verify: %v", verifyErr)
+		}
+	case <-ctx.Done():
+		t.Fatal("the lead's slot wait did not finish in time")
+	}
+
+	lead, err := s.Preview(ctx, leadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lead.Stage != "queued" || lead.TestAdmitted != nil && *lead.TestAdmitted {
+		t.Fatalf("declined lead must return to the queue without admission: %+v", lead)
+	}
+	st, err := s.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var follower *ledger.Work
+	for i := range st.Work {
+		if st.Work[i].ID == followerID {
+			follower = &st.Work[i]
+		}
+	}
+	if follower == nil || follower.Stage != "queued" || follower.TestAdmitted != nil {
+		t.Fatalf("follower left the queue during the slot wait: %+v", follower)
+	}
+	a, err := s.ClaimAutomatic(ctx, followerID, time.Minute)
+	if err != nil {
+		t.Fatalf("follower claim after the slot outcome: %v", err)
+	}
+	if a.QueueBase != "" || a.QueueAfter != 0 {
+		t.Fatalf("follower must not bind the discarded candidate: base %q after %d", a.QueueBase, a.QueueAfter)
+	}
+}
+
+func pendingClaimError(a ledger.Assignment, err error) error {
+	if err == nil {
+		return fmt.Errorf("follower bound during pending placement: base %q after %d", a.QueueBase, a.QueueAfter)
+	}
+	if !errors.Is(err, ledger.ErrBusy) {
+		return err
+	}
+	return nil
+}
+
+func TestPendingPlacementRejectsEarlyBinding(t *testing.T) {
+	var early ledger.Assignment
+	early.QueueBase, early.QueueAfter = "lead-candidate", 1
+	if pendingClaimError(early, nil) == nil {
+		t.Fatal("a successful early binding must fail the placement guard")
+	}
 }
 
 // acceptedAdapter takes one placement and runs: the trusted supervisor's
@@ -339,13 +409,12 @@ func TestUnsupportedAdapterKeepsImmediateBinding(t *testing.T) {
 // without starting anything, and finally reports a capacity wait. A declined
 // placement can be arbitrarily slow, so only a positive start frame — which
 // never arrives — may admit.
-const slowDeclineAdapter = `#!/bin/sh
-test -n "${MW_TEST_PROGRESS-}" || exit 98
+const slowDeclineAdapter = placementSignals + `
 now=$(date +%s%3N)
 printf '{"Waiting":%s}' "$now" > "$MW_TEST_PROGRESS"
 a=$(date +%s%3N)
 printf '{"Waiting":%s,"Attempt":%s}' "$now" "$a" > "$MW_TEST_PROGRESS"
-sleep 3.6
+hold_placement 0 3.6
 printf '{"Waiting":%s,"Busy":true}' "$now" > "$MW_TEST_PROGRESS"
 echo 'Every eligible Test Runner host has all its slots busy' >&2
 exit 76
@@ -382,57 +451,5 @@ func TestSlowDeclinedPlacementNeverAdmits(t *testing.T) {
 			t.Fatalf("build %d: %v", id, err)
 		}
 	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := p.Step(ctx, s, w1.ID)
-		done <- err
-	}()
-	// Throughout the 3.6s refusal the follower must stay queued: a timer on
-	// Attempt would admit here and irreversibly bind it.
-	held := 0
-	var finished error
-	for finished == nil {
-		select {
-		case err := <-done:
-			finished = err
-			if err != nil {
-				t.Fatalf("lead verify: %v", err)
-			}
-			if held == 0 {
-				t.Fatal("the sampler never guarded the slow decline")
-			}
-			lead, err := s.Preview(ctx, w1.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if lead.TestAdmitted != nil && *lead.TestAdmitted {
-				t.Fatal("a slow declined placement must never latch admission")
-			}
-			// The slot outcome leaves the follower queued and unbound; it
-			// starts fresh on main instead of a discarded candidate.
-			a, err := s.ClaimAutomatic(ctx, w2.ID, time.Minute)
-			if err != nil {
-				t.Fatalf("follower claim after the slot outcome: %v", err)
-			}
-			if a.QueueBase != "" || a.QueueAfter != 0 {
-				t.Fatalf("follower must not bind the discarded candidate: base %q after %d", a.QueueBase, a.QueueAfter)
-			}
-			return
-		default:
-		}
-		lead, err := s.Preview(ctx, w1.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if lead.Stage == "verifying" {
-			if lead.TestAdmitted != nil && *lead.TestAdmitted {
-				t.Fatal("a slow declined placement must never latch admission")
-			}
-			if _, err := s.ClaimAutomatic(ctx, w2.ID, time.Minute); err == nil {
-				t.Fatalf("follower bound during the slow declined placement (guarded samples: %d)", held)
-			}
-			held++
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	checkDeclinedPlacements(t, p, s, adapter, w1.ID, w2.ID, 1)
 }
