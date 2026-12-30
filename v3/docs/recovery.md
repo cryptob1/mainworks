@@ -163,6 +163,33 @@ mw resume
 
 Confirm independently that the source work's Live check covers what the feedback asked for before running the command. With an installed engine that predates this command, build the CLI from main as in the bootstrap above. A refusal names the failed condition and leaves the ledger unchanged. `TestRetireObsoleteFeedback`, `TestRetireObsoleteFeedbackRefusesWithoutChange` and `TestRetireFeedbackArgs` rehearse this on disposable PostgreSQL and Git: the archived evidence, a repeated retirement, pause and drain, dependents, owned, unheld and ordinary holds, investigations, pending repairs, publications, missing, foreign and shared links, unrelated, failing, unreviewed and not yet live sources, drift, stale inputs, a source off main and an unknown ancestry.
 
+## Retire a held ordinary candidate obsoleted by Live replacement work
+
+An ordinary feature held in candidate validation can otherwise stay there forever after explicit replacement work ships: `mw supersede` refuses holds and validation, `mw qa-retry` would rerun the obsolete submission and `mw retire-feedback` applies only to Doctor feedback. `mw retire-candidate` is the supported, paused procedure for exactly that case. It archives the obsolete submission only. It never merges, approves, credits or retries the old submission and never infers a replacement from a title, criteria or a moved base: the operator names the replacements explicitly.
+
+It records the retirement in one transaction under the dispatch lock, or changes nothing. It refuses unless all of these hold:
+
+- The project is paused, no work item has a lease or an interrupted assignment, and no unfinished item depends on the held item, waits behind it in the queue or links it as a hold repair.
+- The held item has exactly the given ID, epoch, head and candidate, sits unowned in `validation` with a QA attention hold, has no undecided investigation and no linked hold repair, and belongs to no group, rollback, recheck, active queue binding or publication. A historical lane number left over from queue entry order does not refuse: the attention transition keeps it but it is not active membership. A queued hold rechecks on its own and a live-stage hold is not a candidate hold, so both refuse.
+- The hold is not Doctor feedback: any durable Doctor feedback goal listing the item refuses, and that item goes through `mw retire-feedback` instead.
+- At least one distinct replacement work is named by ID. Every named replacement is cleanly live: no attention, no unfinished failed release and no owner. After its latest failure or conflict it passed code review, and a Validator Live check then passed on its current candidate after that failure, its review and the item's recorded QA attention hold at the held epoch began (an attention hold recorded at a different epoch, or none at all, refuses).
+- The given main revision is current main (no drift) and every replacement's Live revision is its ancestor. An unreadable main or unknown ancestry refuses.
+
+The operator verifies the scope: before running the command, confirm independently that the named replacements really cover what the held submission set out to deliver, and say so in the note. The ledger checks the structural proofs; only the operator can confirm coverage.
+
+On success the held item moves to `archived` at the next epoch with its head, candidate, attention text, hold markers and every event unchanged, plus one `retired-superseded` Operator event naming the replacements and their Live revisions. The earlier reason stays in the archived reason. The archived item never counts as Live, is excluded from holds and underway, and stays recorded as immutable evidence. Every replacement and all other items are untouched. No existing holds are migrated: each one is retired individually through this command.
+
+```sh
+mw pause
+mw state                         # wait until nothing is assigned
+mw attention                     # the held item: ID, epoch, head and candidate
+tip=$(git -C /srv/example/repo.git rev-parse refs/heads/main)
+mw retire-candidate HELD_ID EPOCH HEAD CANDIDATE REPLACEMENT_IDS "$tip" 'Verified Live replacement #6220 and #6221 cover the held work on current main'
+mw resume
+```
+
+A refusal names the failed condition and leaves the ledger unchanged. `TestRetireHeldCandidate`, `TestRetireHeldCandidateRefusesWithoutChange`, `TestRetireHeldCandidateConcurrent` and `TestRetireCandidateArgs` rehearse this on disposable PostgreSQL and Git: the archived evidence with two replacements, a repeated retirement, pause and drain, dependents, owned, unheld, queued and live-stage holds, investigations, pending repairs, publications, a Doctor feedback hold, missing, duplicate, self-named and empty replacements, failing, unreviewed and not yet live replacements, live evidence before the hold, drift, stale inputs, a replacement off main and an unknown ancestry, plus two concurrent retirements where exactly one wins.
+
 ### Recover local Builders after a hard stop
 
 For a dedicated Linux cgroup v2 service, first enable and test scratch snapshots.

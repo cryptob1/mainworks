@@ -210,6 +210,20 @@ func run(args []string) error {
 			return s.Retest(ctx, w, args[4], args[5])
 		}
 		return s.Supersede(ctx, id, epoch, args[3], args[4], args[5])
+	case "retire-candidate":
+		// Paused operator retirement of one held ordinary candidate obsoleted
+		// by verified Live replacement work on current main. It archives the
+		// submission only and never approves or retries it. See docs/recovery.md.
+		r, err := retireCandidateArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		descends := func(ctx context.Context, older, newer string) (bool, error) { return gitops.Ancestor(ctx, p.Repo, older, newer) }
+		if err = s.RetireHeldCandidate(ctx, r, p.Base, descends); err != nil {
+			return err
+		}
+		fmt.Printf("Work %d is archived as superseded by verified Live replacement work. Its hold and history stay recorded. Run mw resume when ready.\n", r.Held)
+		return nil
 	case "retire-feedback":
 		// Paused operator retirement of an obsolete Doctor feedback item held
 		// in candidate validation after its source verified live. It archives

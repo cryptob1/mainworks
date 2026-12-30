@@ -5,11 +5,167 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// Retiring a held ordinary candidate obsoleted by Live replacement work. An
+// ordinary feature held in candidate validation can otherwise stay there
+// forever after explicit replacement work ships and verifies live: mw
+// supersede refuses holds and validation, and mw qa-retry would rerun the
+// obsolete submission. This is a narrow, supported operator decision for
+// exactly that case. It never approves, merges or retries the old
+// submission and never infers a replacement from a title or a moved base.
+
+// RetireHeldCandidate archives one held ordinary candidate in one
+// transaction under the dispatch lock, or changes nothing. Every proof is
+// checked here: a paused drained project, an original unowned candidate-only
+// QA hold at exactly the given epoch, head and candidate, the current main
+// revision, and every named replacement cleanly live with a Live check on
+// current main recorded after the hold began. The project stays paused.
+func (s *Store) RetireHeldCandidate(ctx context.Context, r RetiredCandidate, mainTip func(context.Context) (string, error), descends func(context.Context, string, string) (bool, error)) error {
+	note := strings.TrimSpace(r.Note)
+	reps := slices.Compact(slices.Sorted(slices.Values(r.Replacements)))
+	switch {
+	case r.Held <= 0:
+		return errors.New("name the held work item; nothing changed")
+	case strings.TrimSpace(r.Head) == "" || strings.TrimSpace(r.Candidate) == "" || !deployRevision.MatchString(r.Revision):
+		return errors.New("the held submission, its candidate and a full main revision are required; nothing changed")
+	case len(r.Replacements) == 0 || len(reps) != len(r.Replacements) || slices.Contains(r.Replacements, r.Held) || slices.Contains(r.Replacements, 0):
+		return errors.New("name at least one distinct replacement work besides the held item; nothing changed")
+	case note == "" || len(note) > 2000 || strings.ContainsRune(note, 0):
+		return errors.New("explain and confirm the scope of the retirement in a short note; nothing changed")
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := s.lockDispatch(ctx, tx); err != nil {
+			return err
+		}
+		if err := s.checkPolicy(ctx, tx); err != nil {
+			return err
+		}
+		var paused, busy bool
+		if err := tx.QueryRow(ctx, pausedSQL, s.project).Scan(&paused); err != nil {
+			return err
+		}
+		if !paused {
+			return errors.New("pause the project first (mw pause) and wait until mw state shows nothing assigned; nothing changed")
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mw3_work WHERE project=$1 AND
+ (principal IS NOT NULL OR expires IS NOT NULL OR (body->>'stage' NOT IN ('live','archived') AND
+ (body->'needs' @> jsonb_build_array($2::bigint) OR $2::bigint IN ((body->>'after')::bigint,(body->>'hold_repair')::bigint,(body->>'queue_after')::bigint)))))`, s.project, r.Held).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return fmt.Errorf("an assignment is active or another item depends on work %d: wait until mw state shows nothing assigned; nothing changed", r.Held)
+		}
+		var w Work
+		var principal string
+		err := tx.QueryRow(ctx, "SELECT body,coalesce(principal,'') FROM mw3_work WHERE project=$1 AND id=$2 FOR UPDATE", s.project, r.Held).Scan(&w, &principal)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: work %d is missing; nothing changed", ErrStale, r.Held)
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case w.Epoch != r.Epoch || w.Head != r.Head || w.Candidate != r.Candidate:
+			return fmt.Errorf("%w: work %d is at epoch %d with %s (candidate %s), not epoch %d with %s (candidate %s); nothing changed", ErrStale, w.ID, w.Epoch, w.Head, w.Candidate, r.Epoch, r.Head, r.Candidate)
+		case w.Stage != "validation" || w.Attention == "" || w.Owner != "" || principal != "":
+			return fmt.Errorf("work %d is not an unowned QA hold in candidate validation; a queued hold rechecks on its own and mw supersede covers queued work; nothing changed", w.ID)
+		case w.HoldAt != nil:
+			return fmt.Errorf("the hold of work %d is being investigated; let that finish first; nothing changed", w.ID)
+		case w.HoldRepair != 0:
+			return fmt.Errorf("work %d has a pending repair #%d for its hold; let it finish or resolve it on its own path; nothing changed", w.ID, w.HoldRepair)
+		case w.Group != "" || w.After != 0 || w.QueueAfter != 0 || w.StalePredecessor != "" || w.Waiting != "" || len(w.Legacy) > 0 || w.Recheck || w.FailedRelease != "" || w.PublishOrder != 0 || w.RehearsalBase != "":
+			return fmt.Errorf("work %d belongs to a group, a rollback, a recheck, an active queue binding or a publication; nothing changed", w.ID)
+		}
+		var goals []string
+		if err = tx.QueryRow(ctx, `SELECT coalesce(array_agg(goal ORDER BY goal),'{}') FROM mw3_goals WHERE project=$1 AND $2::bigint=ANY(ids)`, s.project, w.ID).Scan(&goals); err != nil {
+			return err
+		}
+		for _, goal := range goals {
+			if feedbackGoal.MatchString(goal) {
+				return fmt.Errorf("work %d is Doctor feedback, not an ordinary candidate; retire it with mw retire-feedback; nothing changed", w.ID)
+			}
+		}
+		// The hold began when the Validator recorded the unresolved QA
+		// attention at this item's current epoch; that transition keeps the
+		// historical lane number but is the one true hold marker. Compare
+		// against that event, not the item's creation: a replacement that
+		// verified live before the hold began proves nothing about it.
+		var held int64
+		if err = tx.QueryRow(ctx, `SELECT coalesce(max(id),0) FROM mw3_events WHERE work_id=$1 AND action='attention' AND stage='validation' AND epoch=$2`, w.ID, w.Epoch).Scan(&held); err != nil {
+			return err
+		}
+		if held == 0 {
+			return fmt.Errorf("work %d has no recorded QA hold at epoch %d; nothing changed", w.ID, w.Epoch)
+		}
+		replaced := make([]Work, 0, len(r.Replacements))
+		for _, id := range r.Replacements {
+			var rep Work
+			var repPrincipal string
+			err := tx.QueryRow(ctx, "SELECT body,coalesce(principal,'') FROM mw3_work WHERE project=$1 AND id=$2 FOR UPDATE", s.project, id).Scan(&rep, &repPrincipal)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("replacement work %d is missing; nothing changed", id)
+			}
+			if err != nil {
+				return err
+			}
+			if rep.Stage != "live" || rep.Candidate == "" || rep.Attention != "" || rep.FailedRelease != "" || rep.Owner != "" || repPrincipal != "" {
+				return fmt.Errorf("replacement work %d is at %s, not cleanly live; it does not yet cover work %d; nothing changed", rep.ID, rep.Stage, w.ID)
+			}
+			var failed, reviewed, live int64
+			if err = tx.QueryRow(ctx, `SELECT
+ coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND action IN ('failed','conflict')),0),
+ coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND action='passed'),0),
+ coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND actor='Validator' AND action='passed' AND stage='live' AND result->>'Candidate'=$2),0)`, rep.ID, rep.Candidate).Scan(&failed, &reviewed, &live); err != nil {
+				return err
+			}
+			switch {
+			case reviewed == 0 || reviewed < failed:
+				return fmt.Errorf("replacement work %d has no passed code review after its latest failure; nothing changed", rep.ID)
+			case live == 0 || live < failed || live < reviewed || live < held:
+				return fmt.Errorf("replacement work %d has no Live check passed on %s after its latest failure, its review and the hold of work %d; nothing changed", rep.ID, rep.Candidate, w.ID)
+			}
+			replaced = append(replaced, rep)
+		}
+		tip, err := mainTip(ctx)
+		if err != nil {
+			return fmt.Errorf("main is unreadable, so drift is unknown; nothing changed: %w", err)
+		}
+		if tip != r.Revision {
+			return fmt.Errorf("drift: main is %s, not %s; nothing changed", tip, r.Revision)
+		}
+		for _, rep := range replaced {
+			ok, err := descends(ctx, rep.Candidate, r.Revision)
+			if err != nil {
+				return fmt.Errorf("the ancestry of %s and %s is unknown; nothing changed: %w", rep.Candidate, r.Revision, err)
+			}
+			if !ok {
+				return fmt.Errorf("the Live revision %s of replacement work %d is not on main %s; nothing changed", rep.Candidate, rep.ID, r.Revision)
+			}
+		}
+		names := make([]string, len(replaced))
+		for i, rep := range replaced {
+			names[i] = fmt.Sprintf("work %d as %s", rep.ID, rep.Candidate)
+		}
+		prior := w.Reason
+		w.Epoch++
+		w.Stage = "archived"
+		detail := fmt.Sprintf("Held candidate retired as superseded by the operator. Verified Live replacement work covers it on main %s: %s. Submission %s (candidate %s) was never merged, approved, credited or retried; its QA hold stays recorded as history.\n%s", r.Revision, strings.Join(names, ", "), w.Head, w.Candidate, note)
+		w.Reason = detail
+		if prior != "" {
+			w.Reason += "\nPrevious reason: " + prior
+		}
+		if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&w.Updated); err != nil {
+			return err
+		}
+		return s.save(ctx, tx, w, "Operator", "retired-superseded", detail, "", nil)
+	})
+}
 
 // Retiring obsolete Doctor feedback. The Factory Doctor commissions one
 // Builder feedback brief per failing source work under the ledger goal
@@ -20,6 +176,19 @@ import (
 // the candidate and every event stay as historical evidence. Nothing is
 // merged, approved, credited or cleared, and no source is ever inferred from
 // a title.
+
+// RetiredCandidate names exactly what the operator verified: one ordinary
+// feature held in candidate validation, its exact identity and one or more
+// verified Live replacement works that cover it on current main.
+type RetiredCandidate struct {
+	Held         int64   // the held ordinary work item
+	Epoch        int64   // its current epoch
+	Head         string  // its held submission
+	Candidate    string  // its held candidate
+	Replacements []int64 // one or more verified Live replacements, named explicitly
+	Revision     string  // current main, which carries every replacement's Live revision
+	Note         string  // the operator's explanation and scope verification
+}
 
 // ObsoleteFeedback names exactly what the operator verified.
 type ObsoleteFeedback struct {
