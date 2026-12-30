@@ -254,6 +254,9 @@ type Assignment struct {
 	TestReport     string
 	PreviousReview string
 	SubmissionBase string // Base of the accepted Builder head, before any integration attempts.
+	// Preflight is private feedback from a completed Builder assignment.
+	// It is never part of the work body or a shared status projection.
+	Preflight *PreflightFailure `json:"-"`
 	// TestFlows holds the trusted Test Runner receipts for this work item and
 	// exact candidate, loaded at a validation claim. TestMatch is matched,
 	// stale or missing, and receipts are loaded only when matched.
@@ -351,6 +354,15 @@ type TestTiming struct {
 	ExecutionMS *int64 `json:"execution_ms,omitempty"`
 }
 
+// PreflightFailure records only the configured check's bounded feedback.
+// Revision identifies the rejected submission, never a recovery source.
+type PreflightFailure struct {
+	Brief    string `json:"brief"`
+	Previous string `json:"previous"`
+	Revision string `json:"revision"`
+	Excerpt  string `json:"excerpt"`
+}
+
 type Result struct {
 	// Flows holds the per-journey suite receipts the flow check recorded for
 	// this candidate. See SuiteProof.
@@ -379,6 +391,9 @@ type Result struct {
 	// Findings is the late findings delivery this request received. It is
 	// recorded privately in the findings tables, never in event results.
 	Findings *FindingsDelivery `json:"-"`
+	// Only a failed Builder preflight supplies this private event field.
+	// The normal Finish transaction fences it with the assignment verdict.
+	Preflight *PreflightFailure `json:"preflight,omitempty"`
 }
 
 var ErrBusy = errors.New("no available assignment")
@@ -666,6 +681,24 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
             ), '')`, id, a.Head).Scan(&a.SubmissionBase)
 			if err != nil {
 				return fmt.Errorf("load accepted submission base: %w", err)
+			}
+		}
+		if step.active == "building" && a.Epoch > 0 {
+			// A passed handoff or early conflict starts a new repair, even if
+			// the same commit is submitted again. Interruptions and reservation
+			// releases do not supersede a completed preflight verdict.
+			err = tx.QueryRow(ctx, `SELECT (
+                SELECT CASE WHEN action='failed' THEN result->'preflight' END
+                FROM mw3_events WHERE work_id=$1 AND actor='Builder' AND epoch<=$2
+                  AND (action IN ('passed','conflict') OR
+                       (action='failed' AND result->'preflight' IS NOT NULL))
+                ORDER BY epoch DESC, id DESC LIMIT 1
+            )`, id, a.Epoch).Scan(&a.Preflight)
+			if err != nil {
+				return fmt.Errorf("load Builder preflight feedback: %w", err)
+			}
+			if a.Preflight != nil && a.Preflight.Previous != a.Head {
+				a.Preflight = nil
 			}
 		}
 		if a.Stage == "merged" || a.Stage == "released" {

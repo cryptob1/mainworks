@@ -98,10 +98,7 @@ func (p Project) prepare(ctx context.Context, a ledger.Assignment) (checkpoint, 
 	if !resume {
 		// Find the failure before cutting the ledger reason. A resumed Builder
 		// keeps this same excerpt alongside the recovered edits.
-		c = checkpoint{Base: c.Base, Brief: brief, Reason: feedbackExcerpt(a.Reason, reasonLimit)}
-		if privateData.MatchString(c.Reason) {
-			c.Reason = "[sensitive repair details omitted]"
-		}
+		c = checkpoint{Base: c.Base, Brief: brief, Reason: repairExcerpt(a.Reason)}
 	} else if c.Active {
 		if err = c.capture(ctx, p.Repo, root); err != nil {
 			return c, false, err
@@ -222,6 +219,17 @@ func (p Project) moveScratch(ctx context.Context, c *checkpoint, root string) er
 		return c.readEdits(ctx, p.Repo, root)
 	}
 	return nil
+}
+
+// Check before excerpting so a cut cannot separate a credential from its
+// identifying prefix. Treat each source independently so a sensitive log
+// cannot suppress the other repair context.
+func repairExcerpt(raw string) string {
+	raw = strings.ToValidUTF8(strings.ReplaceAll(raw, "\x00", ""), "�")
+	if privateData.MatchString(raw) {
+		return "[sensitive repair details omitted]"
+	}
+	return feedbackExcerpt(raw, reasonLimit)
 }
 
 // Ignore account files even if the project forgot to add them to .gitignore.
