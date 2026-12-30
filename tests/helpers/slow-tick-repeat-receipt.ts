@@ -16,9 +16,9 @@ import { countProofCases } from '../../src/cli/verify.js';
 // outcome, and judges a receipt by what it binds — the source, the sequence, the artifact — never
 // by what it claims. The retained receipt below was executed by this module against
 // 6d2aabbb31952557c2772935b2f18ba52fb38322 (GY-1886's reviewed head, whose tree is pinned beside
-// it); integration:slow-tick-exact-head-twenty-consecutive independently re-executes the same
-// twenty passes and refuses a receipt that binds another head, holds fewer runs, loses its order
-// or records a failure. The retained receipt, its run logs and the failed first attempt are
+// it). Fresh executions use the separately pinned sanitized main ancestor. The two trees differ,
+// so each execution is judged against its own source and neither supplies evidence for the other.
+// The retained receipt, its run logs and the failed first attempt are
 // committed under tests/fixtures/gy-1907-slow-tick-receipt, so every checkout can resolve them.
 
 /** The proof the receipt is about, and the source it must have run against. */
@@ -26,6 +26,9 @@ export const slowTickProof = 'unit:slow-tick-names-cause';
 export const pinnedSourceSha = '6d2aabbb31952557c2772935b2f18ba52fb38322';
 /** The tree of the pinned commit: the source identity a receipt must bind, not just its name. */
 export const pinnedSourceTree = '18677ba6b73eb275c9dc6118697536b0c1945144';
+/** The sole source for new runs. The operator supplies this shallow fixture offline. */
+export const executionSourceSha = 'e9ee131bd60bc65672c075528ccf1f2d9d59f2d1';
+export const executionSourceTree = '5d92580c88c29e5f30c98889510d590e5f4c1dc1';
 export const pinnedProofFile = 'tests/reconcile-tick-cause.test.ts';
 /** GY-1886's AC-1 bound: twenty consecutive executed passes, or the receipt is not one. */
 export const requiredPasses = 20;
@@ -84,7 +87,7 @@ function buildSlowTickReceipt(input: { runs: SlowTickReceiptRun[]; artifact: str
   let consecutivePasses = 0;
   for (const run of input.runs) { if (!run.passed) break; consecutivePasses++; }
   return {
-    schema: 1, proof: slowTickProof, pinnedSource: pinnedSourceSha, pinnedTree: pinnedSourceTree,
+    schema: 1, proof: slowTickProof, pinnedSource: executionSourceSha, pinnedTree: executionSourceTree,
     command: ['node', '--import', 'tsx', '--test', '--test-reporter=tap', pinnedProofFile],
     recordedAt: (input.at ?? new Date()).toISOString(),
     environment: input.environment ?? { node: process.version, platform: process.platform, arch: process.arch, cpus: cpus().length, ci: !!process.env.CI },
@@ -100,8 +103,16 @@ function buildSlowTickReceipt(input: { runs: SlowTickReceiptRun[]; artifact: str
  * unexecuted case, or a lost log digest refuses the receipt), the command that ran the proof
  * file, the runner it ran under, and the artifact the run logs are retained at.
  */
-export function verifySlowTickReceipt(receipt: SlowTickReceipt, options: { sha?: string; tree?: string; passes?: number } = {}): { ok: boolean; faults: string[] } {
-  const sha = options.sha ?? pinnedSourceSha, tree = options.tree ?? pinnedSourceTree, passes = options.passes ?? requiredPasses;
+export function verifySlowTickReceipt(receipt: SlowTickReceipt) {
+  return verifyReceiptAt(receipt, pinnedSourceSha, pinnedSourceTree);
+}
+
+export function verifyExecutedSlowTickReceipt(receipt: SlowTickReceipt) {
+  return verifyReceiptAt(receipt, executionSourceSha, executionSourceTree);
+}
+
+function verifyReceiptAt(receipt: SlowTickReceipt, sha: string, tree: string): { ok: boolean; faults: string[] } {
+  const passes = requiredPasses;
   const faults: string[] = [];
   const fault = (line: string) => faults.push(line);
   if (receipt.schema !== 1) fault(`the receipt's schema is ${JSON.stringify(receipt.schema)}, not 1`);
@@ -120,7 +131,7 @@ export function verifySlowTickReceipt(receipt: SlowTickReceipt, options: { sha?:
     runs.forEach((run, index) => {
       if (run.run !== index + 1) fault(`run ${index + 1} is numbered ${JSON.stringify(run.run)}: the runs must be ${passes}, numbered 1..${passes} in execution order`);
       if (run.exitCode !== 0) fault(`run ${run.run} exited ${JSON.stringify(run.exitCode)}, not 0`);
-      if (run.executed < 1) fault(`run ${run.run} executed no case of the proof`);
+      if (!Number.isInteger(run.executed) || run.executed < 1) fault(`run ${run.run} executed no case of the proof`);
       if (run.failed !== 0) fault(`run ${run.run} records ${run.failed} failed case(s): a failure breaks the sequence`);
       if (run.skipped !== 0) fault(`run ${run.run} skipped ${run.skipped} case(s)`);
       if (run.passed !== true) fault(`run ${run.run} is not a passed run`);
@@ -137,8 +148,47 @@ export function verifySlowTickReceipt(receipt: SlowTickReceipt, options: { sha?:
   return { ok: faults.length === 0, faults };
 }
 
-const git = (root: string, args: string[], timeout?: number) =>
-  spawnSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...(timeout ? { timeout } : {}) });
+const offlineGit = () => ({ ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' });
+const git = (root: string, args: string[]) =>
+  spawnSync('git', args, { cwd: root, env: offlineGit(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
+
+async function extractExecutionSource(root: string, tree: string) {
+  const commit = git(root, ['rev-parse', '--verify', `${executionSourceSha}^{commit}`]);
+  if (commit.status !== 0 || commit.stdout.trim() !== executionSourceSha)
+    throw new Error(`missing offline slow-tick fixture ${executionSourceSha}; the operator must supply it in the history pack`);
+  const archived = git(root, ['rev-parse', '--verify', `${executionSourceSha}^{tree}`]);
+  if (archived.status !== 0 || archived.stdout.trim() !== executionSourceTree)
+    throw new Error(`the offline fixture ${executionSourceSha} must have tree ${executionSourceTree}, got ${archived.stdout.trim() || 'unresolvable'}`);
+  await mkdir(tree);
+  const extract = spawnSync('bash', ['-o', 'pipefail', '-c', 'git archive --format=tar "$1" | tar -x -C "$2"', 'bash', executionSourceSha, tree],
+    { cwd: root, env: offlineGit(), encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] });
+  if (extract.status !== 0 || extract.error) throw new Error(`could not extract ${executionSourceSha}: ${extract.error?.message ?? extract.stderr}`);
+
+  // This revision uses EmbeddedPostgres directly and imports temp-dirs, Engine, Store and
+  // the model. Check their extracted bytes and the wider transitive source and policy too.
+  const files = git(root, ['ls-tree', '-rz', executionSourceTree, '--', 'src', 'tests/helpers', pinnedProofFile, 'package.json', 'mainworks.json', 'tsconfig.json']);
+  if (files.status !== 0) throw new Error(`cannot inspect execution dependencies of ${executionSourceTree}`);
+  await verifyExecutionDependencies(tree, files.stdout);
+}
+
+/** Check the extracted files against the recursive Git tree listing obtained above. */
+export async function verifyExecutionDependencies(tree: string, listing: string) {
+  const blobs = new Map<string, string>();
+  for (const entry of listing.split('\0').filter(Boolean)) {
+    const match = /^100(?:644|755) blob ([0-9a-f]{40})\t(.+)$/s.exec(entry);
+    if (!match) throw new Error(`unexpected execution dependency ${entry}`);
+    blobs.set(match[2], match[1]);
+  }
+  for (const file of [pinnedProofFile, 'package.json', 'src/engine.ts', 'src/store.ts', 'src/model.ts', 'tests/helpers/temp-dirs.ts'])
+    if (!blobs.has(file)) throw new Error(`missing execution dependency ${file} in ${executionSourceTree}`);
+  for (const [file, digest] of blobs) {
+    const bytes = await readFile(join(tree, file)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') throw new Error(`missing extracted execution dependency ${file}`);
+      throw error;
+    });
+    if (createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== digest) throw new Error(`altered execution dependency ${file}`);
+  }
+}
 
 /** The install the working tree resolves its dependencies from: the nearest node_modules above it (a worktree without its own uses the coordinator checkout's). */
 async function nearestNodeModules(from: string): Promise<string> {
@@ -154,9 +204,8 @@ async function nearestNodeModules(from: string): Promise<string> {
  * beside it), guarded to be the pinned commit and to hold the proof, and given the current
  * install's node_modules and the suite's isolated environment and port window. Every run's TAP
  * output is retained in the artifact directory beside the receipt, with its sha256 digest in the
- * receipt. A shallow checkout that lacks the pinned commit fetches it once, bounded. An execution
- * that names no artifact directory of its own retains its runs beside the retained receipt's, under
- * its own `runs-<pid>`, so a later execution never overwrites an earlier receipt's logs.
+ * receipt. A missing offline fixture fails before any run. Fresh logs default to a separate
+ * directory under .mainworks keyed by the sanitized commit.
  */
 export async function executeSlowTickReceiptRuns(options: { runs?: number; root?: string; artifactDirectory?: string; onRun?: (run: SlowTickReceiptRun) => void } = {}): Promise<{ receipt: SlowTickReceipt; release: (drop?: { logs?: boolean }) => Promise<void> }> {
   const runs = options.runs ?? requiredPasses;
@@ -165,7 +214,7 @@ export async function executeSlowTickReceiptRuns(options: { runs?: number; root?
   // tmpdir: a host reclaim pass reads an owner marker's pid outside this session's PID namespace and
   // reads a live run as gone (the failure this module's first execution died of), while nothing
   // scans the worktree — the same reason verify's base tree lives under .mainworks/verify (GY-1240).
-  const stateRoot = options.artifactDirectory ? options.artifactDirectory : join(root, '.mainworks', 'receipts', `slow-tick-repeat-${pinnedSourceSha.slice(0, 12)}`, `runs-${process.pid}`);
+  const stateRoot = options.artifactDirectory ? options.artifactDirectory : join(root, '.mainworks', 'receipts', `slow-tick-repeat-${executionSourceSha.slice(0, 12)}`, `runs-${process.pid}`);
   await mkdir(stateRoot, { recursive: true });
   const scratchParent = join(stateRoot, 'scratch');
   await mkdir(scratchParent, { recursive: true });
@@ -175,18 +224,8 @@ export async function executeSlowTickReceiptRuns(options: { runs?: number; root?
   // command-line execution keeps them for committing beside the retained receipt.
   const release = (drop: { logs?: boolean } = {}) => rm(drop.logs && !options.artifactDirectory ? stateRoot : scratchParent, { recursive: true, force: true });
   try {
-    if (git(root, ['cat-file', '-e', `${pinnedSourceSha}^{commit}`]).status !== 0) {
-      const fetched = git(root, ['fetch', '--no-tags', '--depth=1', 'origin', pinnedSourceSha], 120_000);
-      if (fetched.status !== 0 || git(root, ['cat-file', '-e', `${pinnedSourceSha}^{commit}`]).status !== 0)
-        throw new Error(`the pinned source ${pinnedSourceSha} is neither present nor fetchable: ${String(fetched.stderr).trim() || `exit ${fetched.status}`}`);
-    }
     const tree = join(scratch, 'tree');
-    await mkdir(tree);
-    const extract = spawnSync('sh', ['-c', 'git archive --format=tar "$1" | tar -x -C "$2"', 'sh', pinnedSourceSha, tree], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] });
-    if (extract.status !== 0 || extract.error) throw new Error(`the pinned source ${pinnedSourceSha} could not be extracted: ${(extract.error?.message ?? String(extract.stderr ?? '').trim()) || `exit ${extract.status}`}`);
-    const archived = git(root, ['rev-parse', `${pinnedSourceSha}^{tree}`]);
-    if (archived.stdout.trim() !== pinnedSourceTree) throw new Error(`the pinned source's tree is ${archived.stdout.trim() || `unresolvable (${archived.status})`}, not the recorded ${pinnedSourceTree}`);
-    // Source binding, checked where it would break: the tree holds the proof, and only the proof file this receipt is about.
+    await extractExecutionSource(root, tree);
     const proofSource = await readFile(join(tree, pinnedProofFile), 'utf8');
     if (!proofSource.includes(slowTickProof)) throw new Error(`the pinned source's ${pinnedProofFile} does not hold ${slowTickProof}`);
     try { await symlink(await nearestNodeModules(root), join(tree, 'node_modules')); } catch (error: any) { throw new Error(`the pinned source could not use this install's node_modules: ${error.message}`); }
@@ -364,6 +403,8 @@ export function verifyRetainedFailedAttemptFixture(
   const root = options.root ?? fileURLToPath(new URL('../..', import.meta.url));
   const faults: string[] = [];
   const verdict = verifySlowTickReceipt(receipt);
+  if (receipt.pinnedSource !== pinnedSourceSha || receipt.pinnedTree !== pinnedSourceTree || receipt.proof !== slowTickProof)
+    faults.push(`the historical failure must bind ${slowTickProof} at ${pinnedSourceSha} (tree ${pinnedSourceTree})`);
   if (verdict.ok || !verdict.faults.some(fault => fault.includes('a failure breaks the sequence'))) {
     faults.push('a retained failed-attempt fixture must be a rejected historical failure, never a passing receipt');
   }
@@ -412,9 +453,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   // command keeps stdout clear: the receipt is read from the artifact directory it names.
   const execution = await executeSlowTickReceiptRuns({ onRun: run => console.error(`run ${run.run}: exit ${run.exitCode}, ${run.executed} executed, ${run.failed} failed, ${run.durationMs} ms${run.passed ? '' : ' FAILED'}`) });
   try {
-    const verdict = verifySlowTickReceipt(execution.receipt);
-    console.error(`receipt: ${join(execution.receipt.artifact, 'receipt.json')} (copy the directory under ${retainedReceiptDirectory} to retain it)`);
+    const verdict = verifyExecutedSlowTickReceipt(execution.receipt);
+    console.error(`sanitized execution receipt: ${join(execution.receipt.artifact, 'receipt.json')}`);
     if (!verdict.ok) { console.error(`the executed receipt does not verify:\n${verdict.faults.map(fault => `  - ${fault}`).join('\n')}`); process.exitCode = 1; }
-    else console.error(`the executed receipt verifies: ${execution.receipt.passed} consecutive passed runs of ${pinnedSourceSha}`);
+    else console.error(`the executed receipt verifies: ${execution.receipt.passed} consecutive passed runs of ${executionSourceSha} (tree ${executionSourceTree})`);
   } finally { await execution.release(); }
 }

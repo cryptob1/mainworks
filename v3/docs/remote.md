@@ -252,3 +252,27 @@ boundary commits as shallow. The limits are 300–2,000 first-parent steps,
 first-parent commits. Checks requiring older history still run locally.
 The receiver verifies reachability, the expected count, cutoff, checkout and
 base lockfile. These checks do not replace the Test Runner or its evidence.
+
+### Offline slow-tick proof
+
+The operator must install the reviewed `mw-history` on both ends before
+dispatching the full suite. Following the #6258 transport procedure, include
+the sanitized main ancestor `e9ee131bd60bc65672c075528ccf1f2d9d59f2d1`
+with tree `5d92580c88c29e5f30c98889510d590e5f4c1dc1` in the normal pack.
+The sender checks ancestry against the assigned base. Outside the window
+this adds one shallow commit with its complete tree, within the same limits.
+Keep the pins in the installed script. Never accept a candidate fixture list,
+restore pre-cleanup history or give the offline worker remote access.
+
+With the usual dependencies installed and `SHARD` unset, run this diagnostic
+in the isolated unpacked checkout from the repository root.
+
+```sh
+node --import tsx tests/helpers/run-tests.ts --file-timeout 1100000 tests/slow-tick-repeat-receipt.test.ts
+```
+
+Retain the output showing the sanitized commit and tree, twenty consecutive
+passes, twenty zero exits, zero skips and the log digests. Require the source
+and altered-log negatives to pass too. The default 300000 ms targeted run
+defers the integration case. Leave gate budgets unchanged. Historical GY-1907
+receipts and the #6293 failed-attempt binding remain separate evidence.

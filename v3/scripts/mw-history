@@ -4,11 +4,23 @@
 set -Eeuo pipefail
 umask 077
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1
+export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=
 [[ $# == 3 && $2 =~ ^[0-9a-f]{40}$ && $3 =~ ^[0-9a-f]{40}$ ]] || exit 75
 trap 'exit 75' ERR
 
+# Installed operator policy. Never read fixture IDs from the candidate or the packet.
+readonly fixture=e9ee131bd60bc65672c075528ccf1f2d9d59f2d1
+readonly fixture_tree=5d92580c88c29e5f30c98889510d590e5f4c1dc1
+check_fixture() {
+  [[ $(git cat-file -t "$fixture") == commit ]] || exit 75
+  [[ $(git rev-parse --verify "$fixture^{tree}") == "$fixture_tree" ]] || exit 75
+  git cat-file -e "$fixture:tests/reconcile-tick-cause.test.ts" || exit 75
+}
+
 pack() {
   [[ $(git rev-parse --is-bare-repository) == true && $(git rev-parse --is-shallow-repository) == false ]] || exit 75
+  check_fixture
+  git merge-base --is-ancestor "$fixture" "$2" || exit 75
   # The component lookup needs 1,000 matching merges, not just 1,000 commits.
   depth=$(git log --format=%s --first-parent -2001 "$1" |
     LC_ALL=C awk '/^Merge[[:space:]]+[A-Z][A-Z0-9]+-[0-9]+:/ && ++hits==1000 {last=NR}
@@ -28,9 +40,16 @@ pack() {
   export GIT_SHALLOW_FILE="$dir/shallow"
   count=$(git rev-list --count "$1")
   (( count == $(wc -l <"$dir/revs") && count <= 16000 )) || exit 75
+  # A fixture outside the window contributes exactly one commit and its tree.
+  # Never truncate an existing path through a fixture already inside the window.
+  if ! grep -Eq "^-?${fixture}$" "$dir/revs"; then
+    (( n < 128 && count < 16000 )) || exit 75
+    echo "$fixture" >>"$dir/shallow"
+    n=$((n+1))
+  fi
   printf 'history-v3 %s %s %s\n' "$depth" "$n" "$count"
   cat "$dir/shallow"
-  git rev-list --objects --no-object-names "$1" | git pack-objects --threads=2 --stdout
+  git rev-list --objects --no-object-names "$1" "$fixture" | git pack-objects --threads=2 --stdout
 }
 
 unpack() {
@@ -45,7 +64,14 @@ unpack() {
     echo "$boundary" >>.git/shallow
   done
   git index-pack --stdin >/dev/null
+  check_fixture
   [[ $(git rev-list --count "$1") == "$count" ]] || exit 75
+  if ! git merge-base --is-ancestor "$fixture" "$1"; then
+    grep -Fxq "$fixture" .git/shallow || exit 75
+    (( count < 16000 )) || exit 75
+    [[ $(git rev-list --count "$1" "$fixture") == "$((count+1))" ]] || exit 75
+  fi
+  git rev-list --objects "$fixture" >/dev/null
   floor=$(git rev-parse --verify "$1~$depth")
   grep -Fxq "$floor" .git/shallow || exit 75
   git merge-base --is-ancestor "$2" "$1" || exit 75

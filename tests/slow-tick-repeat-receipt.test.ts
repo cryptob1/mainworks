@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gitRepo } from './helpers/git-repo.js';
 import {
+  executionSourceSha, executionSourceTree, verifyExecutedSlowTickReceipt, verifyExecutionDependencies,
   executeSlowTickReceiptRuns, independentSlowTickExecution, pinnedProofFile, pinnedSourceSha, pinnedSourceTree, requiredPasses,
   retainedFailedSlowTickAttempts, retainedFailedSlowTickFixtures, retainedReceiptDirectory, retainedSlowTickReceipt, runLogName,
   slowTickProof, verifyIndependentExecution, verifyRetainedArtifact, verifyRetainedFailedAttemptFixture, verifySlowTickReceipt,
@@ -47,6 +49,52 @@ test('unit:slow-tick-receipt-source-binding — a receipt is judged by the sourc
   // The binding is to the commit and its tree together: the retained receipt carries both.
   assert.equal(retainedSlowTickReceipt.pinnedSource, pinnedSourceSha);
   assert.equal(retainedSlowTickReceipt.pinnedTree, pinnedSourceTree);
+});
+
+test('unit:slow-tick-offline-source — historical and sanitized receipts require distinct exact pairs', () => {
+  assert.equal(executionSourceSha, 'e9ee131bd60bc65672c075528ccf1f2d9d59f2d1');
+  assert.equal(executionSourceTree, '5d92580c88c29e5f30c98889510d590e5f4c1dc1');
+  const fresh = aReceipt({ pinnedSource: executionSourceSha, pinnedTree: executionSourceTree });
+  assert.deepEqual(verifyExecutedSlowTickReceipt(fresh).faults, []);
+  assert.equal(verifySlowTickReceipt(fresh).ok, false);
+  assert.equal(verifyExecutedSlowTickReceipt(retainedSlowTickReceipt).ok, false);
+  for (const mixed of [{ ...fresh, pinnedSource: pinnedSourceSha }, { ...fresh, pinnedTree: pinnedSourceTree }]) {
+    assert.equal(verifyExecutedSlowTickReceipt(mixed).ok, false);
+    assert.equal(verifySlowTickReceipt(mixed).ok, false);
+  }
+  const fixture = retainedFailedSlowTickFixtures[0];
+  const changed = { ...fixture.receipt, pinnedSource: executionSourceSha, pinnedTree: executionSourceTree };
+  assert.ok(includesFault(verifyRetainedFailedAttemptFixture({ ...fixture, receipt: changed }).faults, 'historical failure must bind'));
+});
+
+test('unit:slow-tick-offline-missing — a checkout with a lookalike proof cannot supply the fixture', async () => {
+  const { root, git } = await gitRepo({ label: 'slow-tick-offline', files: { [pinnedProofFile]: slowTickProof } });
+  git('update-ref', `refs/replace/${executionSourceSha}`, 'HEAD');
+  let started = 0;
+  await assert.rejects(executeSlowTickReceiptRuns({ root, runs: 1, onRun: () => started++ }), new RegExp(`missing offline slow-tick fixture ${executionSourceSha}`));
+  assert.equal(started, 0);
+});
+
+test('unit:slow-tick-offline-dependencies — missing or modified pinned dependencies stop execution', async () => {
+  const files = {
+    [pinnedProofFile]: slowTickProof, 'package.json': '{}',
+    'src/engine.ts': 'engine', 'src/store.ts': 'store', 'src/model.ts': 'model',
+    'tests/helpers/temp-dirs.ts': 'scratch', 'src/transitive.ts': 'transitive',
+  };
+  const { root, git } = await gitRepo({ label: 'slow-tick-dependencies', files });
+  const listing = git('ls-tree', '-rz', 'HEAD');
+  await verifyExecutionDependencies(root, listing);
+  for (const file of ['tests/helpers/temp-dirs.ts', 'src/model.ts'] as const) {
+    const without = listing.split('\0').filter(entry => !entry.endsWith(`\t${file}`)).join('\0');
+    await assert.rejects(verifyExecutionDependencies(root, without), { message: `missing execution dependency ${file} in ${executionSourceTree}` });
+    await rm(join(root, file));
+    await assert.rejects(verifyExecutionDependencies(root, listing), { message: `missing extracted execution dependency ${file}` });
+    await writeFile(join(root, file), `${files[file]}\n`);
+    await assert.rejects(verifyExecutionDependencies(root, listing), { message: `altered execution dependency ${file}` });
+    await writeFile(join(root, file), files[file]);
+  }
+  await writeFile(join(root, 'src/transitive.ts'), 'changed');
+  await assert.rejects(verifyExecutionDependencies(root, listing), /altered execution dependency src\/transitive\.ts/);
 });
 
 test('unit:slow-tick-receipt-sequence — twenty ordered consecutive executed passes, or the receipt is refused: a missing run, a hole, a reordering, a failure, a crash, a skip or a lost log is named', () => {
@@ -185,19 +233,30 @@ const deferred = process.env.SHARD
     ? `a runner bounding this file at ${process.env.MAINWORKS_FILE_TIMEOUT_MS} ms leaves the twenty-run execution to the proof producer`
     : false;
 
-test('integration:slow-tick-exact-head-twenty-consecutive — an independent execution re-runs the pinned source twenty consecutive times and its receipt verifies beside the retained one', { timeout: 900_000, skip: deferred }, async t => {
+test('integration:slow-tick-exact-head-twenty-consecutive — twenty offline runs verify at the sanitized source separately from historical evidence', { timeout: 900_000, skip: deferred }, async t => {
   const execution = await executeSlowTickReceiptRuns();
   try {
-    const verdict = verifySlowTickReceipt(execution.receipt);
+    const verdict = verifyExecutedSlowTickReceipt(execution.receipt);
     assert.deepEqual(verdict.faults, [], `the executed receipt verifies: ${verdict.faults.join(' | ')}`);
-    assert.equal(execution.receipt.pinnedSource, pinnedSourceSha);
+    assert.equal(execution.receipt.pinnedSource, executionSourceSha);
+    assert.equal(execution.receipt.pinnedTree, executionSourceTree);
+    assert.equal(verifySlowTickReceipt(execution.receipt).ok, false);
     assert.equal(execution.receipt.runs.length, requiredPasses);
     assert.equal(execution.receipt.consecutivePasses, requiredPasses);
-    // The retention is real: the first and last runs' TAP output is readable at the artifact reference.
-    const first = await readFile(join(process.cwd(), execution.receipt.artifact, runLogName(1)), 'utf8');
-    assert.ok(first.includes(`ok 1 - ${slowTickProof}`), 'the first run\'s retained log holds the passing case');
+    assert.equal(execution.receipt.passed, 20);
+    for (const run of execution.receipt.runs) {
+      const tap = await readFile(join(process.cwd(), execution.receipt.artifact, runLogName(run.run)), 'utf8');
+      assert.ok(tap.includes(`ok 1 - ${slowTickProof}`), `run ${run.run} holds the passing case`);
+      assert.match(tap, /^# skipped 0$/m);
+      assert.match(tap, /^# fail 0$/m);
+      assert.equal(run.executed, 1);
+      assert.equal(run.skipped, 0);
+    }
     const logs = verifyRetainedArtifact(execution.receipt, { root: process.cwd() });
     assert.deepEqual(logs.faults, [], `every executed run's log matches its digest: ${logs.faults.join(' | ')}`);
+    const last = join(process.cwd(), execution.receipt.artifact, runLogName(requiredPasses));
+    await writeFile(last, `${await readFile(last, 'utf8')}\n`);
+    assert.ok(includesFault(verifyRetainedArtifact(execution.receipt).faults, `run ${requiredPasses}'s retained log digests to`));
     const retained = verifySlowTickReceipt(retainedSlowTickReceipt);
     assert.deepEqual(retained.faults, [], `the retained receipt still verifies: ${retained.faults.join(' | ')}`);
     const retainedLogs = verifyRetainedArtifact(retainedSlowTickReceipt);
@@ -207,6 +266,6 @@ test('integration:slow-tick-exact-head-twenty-consecutive — an independent exe
     const retainedDigest = createHash('sha256').update(await readFile(join(process.cwd(), retainedReceiptDirectory, 'receipt.json'))).digest('hex');
     const { environment, runs } = execution.receipt;
     t.diagnostic(`verified ${retainedReceiptDirectory}/receipt.json sha256 ${retainedDigest} for ${slowTickProof} at ${pinnedSourceSha} (tree ${pinnedSourceTree})`);
-    t.diagnostic(`independent execution: ${runs.length} consecutive passes on node ${environment.node} ${environment.platform}/${environment.arch}, ${environment.cpus} cpus, ci ${environment.ci}; exit statuses ${runs.map(run => run.exitCode).join(',')}; log sha256 ${runs.map(run => run.logDigest.slice(0, 12)).join(',')}`);
+    t.diagnostic(`sanitized execution at ${executionSourceSha} (tree ${executionSourceTree}): ${runs.length} consecutive passes, ${runs.reduce((sum, run) => sum + run.skipped, 0)} skips on node ${environment.node} ${environment.platform}/${environment.arch}, ${environment.cpus} cpus, ci ${environment.ci}; exit statuses ${runs.map(run => run.exitCode).join(',')}; log sha256 ${runs.map(run => run.logDigest.slice(0, 12)).join(',')}`);
   } finally { await execution.release({ logs: true }); }
 });
