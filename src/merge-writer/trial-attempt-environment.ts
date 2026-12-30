@@ -44,6 +44,7 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
   };
   const openRemoteSession = (transport: ShardSshSession | undefined, hosts: HostReading[], extra: Partial<Parameters<typeof remoteShardSession>[0]> = {}) =>
     remoteShardSession({ root: a.input.root, sha: a.input.mergeSha, baseTip: a.input.baseTip, image: a.runImage ?? trialImage(), run: a.run, deadline: a.deadline, signal: a.signal, transport, hosts, onWait: a.imageWait, silenceMs: a.input.remote?.silenceMs, silencePollMs: a.input.remote?.silencePollMs, hostsFile: a.input.remote?.hostsFile,
+      candidateRepository: a.input.remote?.candidateRepository,
       withHostStep: (target, body) => a.hostSteps.run(target, a.stepLabel, body), ...extra });
   const recordHeat = (kind: 'check' | 'shard', count: number, hosts: string[]) =>
     recordHeatFallback(a.input.root, { kind, count, at: new Date().toISOString(), hosts }).catch(() => {});

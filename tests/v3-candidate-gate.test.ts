@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -9,7 +10,7 @@ import { candidateGate } from '../src/daemon/v3-candidate-gate.js';
 import { loadCase } from '../src/e2e/case.js';
 import { runMergeTrial, type MergeTrialInput } from '../src/merge-writer/executor.js';
 import type { TrialE2eCase } from '../src/merge-writer/e2e-trial.js';
-import { computeLaneHosts, trialE2eOnHosts, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
+import { computeLaneHosts, mirrorName, remoteShardSession, trialE2eOnHosts, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { patchEnv } from './helpers/env.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -238,6 +239,90 @@ async function gateRemote(base: string, env: NodeJS.ProcessEnv): Promise<Remote>
   assert.equal(await candidateGate(base, env, passing(input => { seen.remote = input.remote; })), 0);
   return seen.remote!;
 }
+
+test('integration:v3-candidate-gate — fresh jobs reuse only their project mirror and transfer incremental packs', { timeout: 120_000 }, async t => {
+  const fleet = await shardHosts('v3-mirror', ['box']);
+  const image = 'mainworks-warm:123456789abc-none';
+  mkdirSync(fleet.state('box'), { recursive: true });
+  writeFileSync(join(fleet.state('box'), 'images.tsv'), `${image}\tsha256:${'a'.repeat(64)}\n`);
+  patchEnv({ PATH: `${fleet.bin}:${process.env.PATH}`, MAINWORKS_CLUSTER_HOME: await temporaryDirectory('v3-mirror-cluster') }, t);
+  const state = join(fleet.home('box'), '.mainworks'), mirrors = join(state, 'mirrors');
+  const retained = () => readdirSync(mirrors).filter(name => name.endsWith('.git')).sort();
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
+  const advance = (tree: string, file: string, data: string | Buffer) => {
+    writeFileSync(join(tree, file), data);
+    git(tree, 'add', file);
+    git(tree, 'commit', '-qm', file);
+    return git(tree, 'rev-parse', 'HEAD');
+  };
+  const bytes = (mirror: string) => {
+    const dir = join(mirror, 'objects', 'pack');
+    return readdirSync(dir).filter(name => name.endsWith('.pack')).reduce((sum, name) => sum + statSync(join(dir, name)).size, 0);
+  };
+  const roots = new Set<string>(), runs = new Set<string>(), packs: string[] = [];
+  const run: ChildRun = async (command, args, options) => {
+    if (command === 'sh' && args[1]?.includes('pack-objects')) packs.push(args[1]);
+    return defaultChildRun(command === 'sh' ? 'bash' : command, args, options);
+  };
+  const validate = async ({ base, env }: Awaited<ReturnType<typeof fixture>>, repository: string | undefined, revision: string) => {
+    const request = { ...env, MW_CANDIDATE_HOSTS: 'box', MW_SCENARIO_REPOSITORY: repository, MW_REVISION: revision };
+    assert.equal(await candidateGate(base, request, passing(async input => {
+      assert.equal(input.remote?.candidateRepository, repository);
+      assert.deepEqual(input.remote?.hosts, ['box']);
+      assert.equal(input.caches, undefined);
+      assert.ok(!roots.has(input.root));
+      roots.add(input.root);
+      // Map the approved alias to the fixture's SSH login. The real shim owns all Git operations.
+      const transport: ShardSshSession = {
+        async session(target, use) { assert.equal(target, 'box'); return use(['gy-compute@box']); },
+        async close() {},
+      };
+      const session = remoteShardSession({ root: input.root, sha: input.mergeSha, candidateRepository: input.remote?.candidateRepository,
+        run, image, warm: async () => image, transport, deadline: Date.now() + 60_000 });
+      try {
+        const id = await session.ready('box'), checkout = join(state, 'runs', id, 'repo');
+        assert.ok(!runs.has(id));
+        runs.add(id);
+        assert.equal(git(checkout, 'rev-parse', 'HEAD'), revision);
+        assert.equal(git(checkout, 'rev-parse', 'HEAD^{tree}'), git(input.root, 'rev-parse', `${revision}^{tree}`));
+        git(checkout, 'fsck', '--full', '--no-progress');
+      } finally { await session.close(); }
+      if (!repository) assert.ok(retained().includes(`${mirrorName(input.root)}.git`));
+    })), 0);
+    assert.deepEqual(readdirSync(join(state, 'runs')), []);
+    for (const root of roots) assert.equal(existsSync(root), false);
+  };
+  const project = await fixture(), tree = project.env.MW_SCENARIO_TREE, identity = '/trusted/one/repo.git';
+  const first = advance(tree, 'payload', randomBytes(256 * 1024));
+  await validate(project, identity, first);
+  assert.equal(retained().length, 1);
+  assert.match(retained()[0]!, /^v3-[a-f0-9]{64}\.git$/);
+  const mirror = join(mirrors, retained()[0]!), cold = bytes(mirror);
+  assert.equal(git(mirror, 'rev-parse', 'refs/mainworks/last'), first);
+  const second = advance(tree, 'mainworks.trial.Dockerfile', 'FROM scratch\n');
+  await validate(project, identity, second);
+  const incremental = bytes(mirror) - cold;
+  assert.equal(retained().length, 1);
+  assert.equal(packs.length, 2);
+  assert.ok(packs[1]!.includes(`^${first}`));
+  assert.ok(incremental > 0 && incremental < cold / 10, `${cold} cold, ${incremental} incremental`);
+  t.diagnostic(`Git pack bytes cold=${cold} incremental=${incremental}, retained mirrors=${retained().length} across ${roots.size} scratch roots`);
+  await validate(project, identity, second);
+  assert.equal(packs.length, 2, 'a present commit still gets a fresh run');
+  const other = await fixture(), unrelated = advance(other.env.MW_SCENARIO_TREE, 'other', 'another project');
+  await validate(other, '/trusted/two/repo.git', unrelated);
+  assert.equal(retained().length, 2);
+  assert.throws(() => git(mirror, 'cat-file', '-e', unrelated));
+  const stale = git(mirror, 'commit-tree', `${first}^{tree}`, '-m', 'remote-only tip');
+  git(mirror, 'update-ref', 'refs/mainworks/last', stale);
+  const third = advance(tree, 'third', 'next');
+  await validate(project, identity, third);
+  assert.ok(!packs.at(-1)!.includes('^'), 'unknown prior falls back to the requested history');
+  assert.equal(git(mirror, 'rev-parse', 'refs/mainworks/last'), third);
+  git(mirror, 'fsck', '--full', '--no-progress');
+  await validate(project, undefined, third);
+  assert.equal(retained().length, 3);
+});
 
 test('unit:tests/v3-candidate-gate.test.ts — stay on this machine by default and pass only the approved SSH aliases', async () => {
   const { env, base } = await fixture();

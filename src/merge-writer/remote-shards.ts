@@ -152,6 +152,12 @@ const lastLine = (out: string) => out.trim().split('\n').at(-1) ?? '';
 
 export const mirrorName = (root: string) => `${createHash('sha1').update(root).digest('hex').slice(0, 8)}-${basename(root).replace(/[^A-Za-z0-9._-]/g, '-')}`.slice(0, 100);
 
+// The shim confines mirrors to the installation's home. Within it, reserve a separate
+// namespace for trusted V3 project paths. Never send the path or use it as a Git source.
+type CandidateMirror = { candidateRepository?: string };
+const projectMirror = (root: string, repository?: string) => !repository
+  ? mirrorName(root) : `v3-${createHash('sha256').update(repository).digest('hex')}`;
+
 /** GY-4198: abort a remote shard that goes silent with no CPU activity for `silenceMs`, so it reruns elsewhere; GY-5238: bench its host only if its probe fails. */
 function watchShardSilence(target: string, id: number, silenceMs: number, pollMs: number, readHost: (target: string) => Promise<HostReading | null>, signal?: AbortSignal, hostsFile?: string, onLog?: (line: string) => void) {
   const abort = new AbortController(), onAbort = () => abort.abort(signal?.reason);
@@ -183,9 +189,9 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
 
 /** One trial's remote hosts: prepares each host once via `prepare-run`, runs shards/steps/checks, and cleans up on `close`. */
 type HostStep = <T>(host: string, body: () => Promise<T>) => Promise<T>;
-export function remoteShardSession(input: { withHostStep?: HostStep; root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void; /** GY-5833: a Builder session's preparation: a bench a trial shard earned says nothing about whether a session can run there, so it holds the session out of nothing. */ ignoreBench?: boolean }) {
+export function remoteShardSession(input: CandidateMirror & { withHostStep?: HostStep; root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void; /** GY-5833: a Builder session's preparation: a bench a trial shard earned says nothing about whether a session can run there, so it holds the session out of nothing. */ ignoreBench?: boolean }) {
   const withHostStep: HostStep = (host, body) => input.withHostStep ? input.withHostStep(host, body) : body();
-  const repo = mirrorName(input.root), local = localRunner(input.run, input.deadline), transport = input.transport ?? shardSshSession(input.run);
+  const repo = projectMirror(input.root, input.candidateRepository), local = localRunner(input.run, input.deadline), transport = input.transport ?? shardSshSession(input.run);
   // GY-4839: `end` fires when this run closes, so every remote step still open ends with it and none starts after it.
   const end = new AbortController(), sendSignal = input.signal ? AbortSignal.any([input.signal, end.signal]) : end.signal;
   const hostsByName = new Map((input.hosts ?? []).map(host => [host.name, host])), verbsOf = (target: string) => hostsByName.get(target)?.verbs;
@@ -231,7 +237,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
         const answer = lastLine(await shim(target, `prepare-run ${repo} ${input.sha} ${image}`));
         if (answer.startsWith('run ')) return answer.slice(4);
         if (answer.startsWith('need-pack ')) {
-          const last = answer.slice('need-pack '.length), known = /^[0-9a-f]+$/.test(last) && await local('git', ['-C', input.root, 'cat-file', '-e', `${last}^{commit}`]).then(() => true, () => false);
+          const last = answer.slice('need-pack '.length), known = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(last) && last.length === input.sha.length && await local('git', ['-C', input.root, 'cat-file', '-e', `${last}^{commit}`]).then(() => true, () => false);
           await shim(target, `receive-pack ${repo} ${input.sha}`, `printf '%s\\n' ${[input.sha, ...(known ? [`^${last}`] : [])].join(' ')} | git -C ${shellQuote(input.root)} pack-objects --revs --stdout -q`);
         } else if (answer === 'need-image') {
           const plan = await warmTransfer(image, verbsOf(target), command => shim(target, command), () => imageId(local, image));
@@ -420,12 +426,12 @@ export function zeroRemoteShareAttention(runs: readonly RemoteShardRun[], probes
 
 
 const catalogHarness = `\${MAINWORKS_WARM_DIR:-${warmDirectory}}/harness`;
-export async function catalogHosts(input: { withHostStep?: HostStep; root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; keepGoing?: boolean; /** GY-5786: a Builder's budgeted check: the epoch time after which its shard starts no case, each case left being deferred to the merge trial. */ caseDeadline?: number; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
+export async function catalogHosts(input: CandidateMirror & { withHostStep?: HostStep; root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; keepGoing?: boolean; /** GY-5786: a Builder's budgeted check: the epoch time after which its shard starts no case, each case left being deferred to the merge trial. */ caseDeadline?: number; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
   const targets = input.hosts ?? await shardHosts(), transport = shardSshSession(input.run), image = input.image ?? trialImage();
   const read = (named: readonly string[]) => readRemoteHosts(named, input.run, transport, input.read);
   // GY-4839: a probe that fails before any session owns the transport still closes the masters the earlier probes opened.
   const readings = await (async () => targets.length ? rereadHotHosts(await read(targets), read, { delayMs: input.heatRereadMs, sleep: input.heatSleep, signal: input.signal }) : [])().catch(async error => { await transport.close(); throw error; });
-  const session = remoteShardSession({ withHostStep: input.withHostStep, root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, onLog: input.onLog, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
+  const session = remoteShardSession({ candidateRepository: input.candidateRepository, withHostStep: input.withHostStep, root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, onLog: input.onLog, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
   return {
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),
     run: async (host: string, index: number, cases: readonly string[], signal?: AbortSignal): Promise<TrialE2eCase[]> => {

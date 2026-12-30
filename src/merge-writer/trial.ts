@@ -109,7 +109,7 @@ export interface RunTrialInput {
   services?: typeof startCheckServices;
   reporter?: { args: readonly string[]; output: (out: string) => void };
   only?: string;
-  remote?: { hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; selectionTimeoutMs?: number; hostsFile?: string };
+  remote?: { candidateRepository?: string; hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; selectionTimeoutMs?: number; hostsFile?: string };
   trialHost?: string;
   slotsDirectory?: string;
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;
@@ -327,7 +327,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           const laned = !remoteTrial && !lanes.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
           if (!hostable.length && !laned.length) return await finish(await here(runProofs));
           const [remote, local] = await Promise.all([
-            !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), caseDeadline: input.caseDeadline, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
+            !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ candidateRepository: input.remote?.candidateRepository,
+              root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), caseDeadline: input.caseDeadline, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
               .catch(error => { if (error instanceof HostGoneError) throw error; log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
             here(stay),
           ]);

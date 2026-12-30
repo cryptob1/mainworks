@@ -78,6 +78,36 @@ proofs, approved hosts, capacity and image warmth. Record both worker
 revisions, the slowest host time, total gate time and any fallback. Check
 that every required proof has fresh evidence before comparing timings.
 
+## Remote Git mirror reuse
+
+The Coordinator passes the configured absolute repository path through
+`MW_SCENARIO_REPOSITORY`. Preserve it in the trusted producer. Each approved
+worker keeps `v3-<SHA-256 of the path>.git` in the installation's shim home
+under `.mainworks/mirrors/`. Shared installations have separate forced
+`--home` directories. Keep each installation's SSH key and home separate,
+and give unrelated projects distinct canonical paths. Never recycle a path
+for another project or take the identity from candidate files or Git remotes.
+Without the identity the gate keeps the disposable path-based naming.
+
+The first transfer seeds the mirror. Later transfers exclude the advertised
+`refs/mainworks/last` only when the private checkout has that commit.
+A missing or unknown prior sends the requested commit's reachable history.
+Each run checks out its exact revision in a fresh directory, runs the proofs
+and cleans up its directory. Image reuse and case scheduling are independent.
+
+Deploy this change separately to the trusted candidate worker using the
+[worker guide](candidate-worker.md). Plan and apply the verified bundle
+between runs, update `worker_sha` and run preflight against the producer.
+An engine upgrade alone leaves the installed worker unchanged. No additional
+host privileges or shim commands are required.
+
+For a read-only inventory, an authorized operator can count bare directories
+and record sizes, owners and last refs in each installation's mirror directory.
+Compare two successive runs on the same host. Legacy `xxxxxxxx-repo.git`
+names alone prove neither ownership nor inactivity. Check active runs and
+other callers before any separately approved reclamation. Leave unknown
+mirrors and lock files untouched. The builder performs no host cleanup.
+
 ## Measuring candidate image reuse
 
 The Coordinator supplies `MW_SCENARIO_REPOSITORY` from its configured

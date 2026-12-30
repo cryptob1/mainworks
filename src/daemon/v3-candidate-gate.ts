@@ -52,12 +52,14 @@ function candidateHosts(value: string | undefined): string[] {
 }
 
 /** The trial's remote settings. Every host reading goes through `read`, which answers no name the operator did not approve. */
-function candidateRemote(hosts: readonly string[]): NonNullable<MergeTrialInput['remote']> {
+function candidateRemote(hosts: readonly string[], repository?: string): NonNullable<MergeTrialInput['remote']> {
   if (!hosts.length) return { hosts: [], read: async () => [] };
   const approved = new Set(hosts);
   const refused = (name: string): HostReading => ({ name, cores: 0, busy: 0, steal: 0, celsius: null, limit: Infinity, away: true, reason: 'not an approved candidate host' });
   return {
     hosts: [...hosts],
+    // Only the coordinator supplies this identity. The Git source remains the private worktree.
+    ...(repository === undefined ? {} : { candidateRepository: repository }),
     read: async (names, transport) => {
       const allowed = [...new Set(names.filter(name => approved.has(name)))];
       const readings = await readShardHosts(allowed, defaultChildRun, availableParallelism(), transport);
@@ -115,7 +117,7 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
       },
       changedFiles: [], boundOnly: true, proofs: cases, proofFiles: [], e2eProofs: cases,
       // Default: no host and a reader that answers none. Configured: the approved aliases and a reader that probes only them.
-      remote: candidateRemote(hosts), timeoutMs: gateLimitMs,
+      remote: candidateRemote(hosts, repository), timeoutMs: gateLimitMs,
       environment: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: scratch },
     };
     const result = await trial(input);
