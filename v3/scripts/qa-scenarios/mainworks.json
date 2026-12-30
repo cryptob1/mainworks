@@ -1,19 +1,22 @@
 {
   "about": "Example scenario map for interactive QA of the Mainworks dashboard. Adapt the start paths to your routes and add work links.",
   "version": 1,
-  "fixtures": ["mainworks-mixed"],
+  "fixtures": ["mainworks-mixed", "mainworks-queued", "mainworks-queued-single"],
   "scenarios": {
     "product-features": { "fixture": "mainworks-mixed", "path": "/product#features" },
     "work-journeys": { "fixture": "mainworks-mixed", "path": "/factory#work",
       "asserts": [{ "flow": "work-journeys", "suite": "v3/tests/factory.cjs", "assertion": "fleet-delay-loading-state" }] },
     "lead": { "fixture": "mainworks-mixed", "path": "/factory#lead" },
-    "guide": { "fixture": "mainworks-mixed", "path": "/help" }
+    "guide": { "fixture": "mainworks-mixed", "path": "/help" },
+    "delivery-queue": { "fixture": "mainworks-queued", "path": "/factory?stage=queued" },
+    "delivery-queue-single": { "fixture": "mainworks-queued-single", "path": "/factory?stage=queued" }
   },
   "features": [
     { "id": "product-features", "paths": ["v3/internal/dashboard/product.js", "v3/internal/dashboard/features.go"], "scenario": "product-features" },
     { "id": "work-journeys", "paths": ["v3/internal/dashboard/factory.html", "v3/internal/dashboard/dispatch.js", "v3/internal/dashboard/activity.go"], "scenario": "work-journeys" },
     { "id": "lead", "paths": ["v3/internal/dashboard/agents.js", "v3/internal/dashboard/agents.go"], "scenario": "lead" },
-    { "id": "guide", "paths": ["v3/internal/dashboard/help.js", "v3/internal/guide/"], "scenario": "guide" }
+    { "id": "guide", "paths": ["v3/internal/dashboard/help.js", "v3/internal/guide/"], "scenario": "guide" },
+    { "id": "delivery-queue", "paths": ["v3/internal/ledger/dispatch.go", "v3/internal/ledger/dispatch_test.go"], "scenario": "delivery-queue" }
   ],
   "work": {}
 }

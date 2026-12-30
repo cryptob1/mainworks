@@ -401,6 +401,13 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 	if err != nil {
 		return nil, err
 	}
+	var costly map[int64]bool
+	if gate := s.costGate(); gate != "" {
+		costly, err = ids(`SELECT id` + s.eligible() + ` AND body->>'stage'='queued' AND NOT (` + strings.TrimPrefix(gate, " AND ") + `)`)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// Only attribute a delay to the optional bound when the original gate
 	// would admit this item. Preserve lane, conflict and retest diagnostics.
 	var limited map[int64]bool
@@ -564,6 +571,8 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 			r.Reason = "assigned"
 		case ready[w.ID]:
 			r.Reason = "next"
+		case costly[w.ID]:
+			r.Reason, r.Blocker, r.BlockerStage = "costly-shared", w.CostBlocker, "verifying"
 		case limited[w.ID]:
 			r.Reason, r.Blocker, r.BlockerStage = "unreviewed", pending, pendingStage
 		case open[w.ID] && len(limited) > 0 && !inFlightBase[w.QueueBase] && turn == 0 && !w.NeedsTestedBase && w.RehearsalBase == "" && w.ResumedFrom == "" && w.Repairs == 0 && len(w.SourceChecks) == 0:

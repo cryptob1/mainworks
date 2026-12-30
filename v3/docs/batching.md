@@ -29,6 +29,34 @@ Review progress or a lost predecessor changes the next admission decision.
 Builders, later gates, manual steps and stricter recovery rules keep their
 existing behavior. Clean runs can lose overlap and defects can surface later.
 
+## Optional wait before a costly dependent test
+
+The pilot is off by default. Set `MW_COSTLY_TEST_PATH=expensive/checks`
+in the trusted Coordinator environment for one project and restart its
+workers and state readers. Choose a literal repository-relative file or
+directory. The example is illustrative. No project policy change is needed.
+Unset the variable and restart those processes to roll back immediately.
+Existing wait markers then have no effect.
+
+With multiple lanes, the Coordinator compares the actual integrated candidate
+with its speculative base in Git. Any matching change, including a deletion
+or either end of a rename, qualifies. An unreadable diff falls back to normal
+verification. The Coordinator follows exact queue links through intervening
+cheap changes to a shared candidate still verifying. It releases the costly
+assignment before publishing its candidate or starting the command. The
+submission keeps its queue age and place. `mw state` reports `costly-shared`
+and the verifying work ID. Completion or a changed chain releases the wait.
+The next assignment prepares a fresh candidate and runs every required gate.
+Waiting consumes no retry, defect, host slot or verification verdict.
+
+This can save discarded test minutes after a split. Clean submissions can
+finish later and defects can surface later. Compare delivery latency, time
+to first failure and discarded command minutes per Live item before retaining
+the setting. From `v3`, run `MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -v ./internal/runner -run TestCostlySharedComparison`
+on disposable PostgreSQL and Git. The ten-item trials expect nine launches
+on clean runs and 13 after a split with the pilot off, 11 with the first
+follower costly and 12 with the second costly.
+
 ## How the queue works
 
 - Entry is ordered. A queued item enters only while the pipeline has spare capacity and no earlier queued item (by priority, then age) is waiting. Solo work, dependencies, holds, attention and retry backoff gate entry exactly as before.

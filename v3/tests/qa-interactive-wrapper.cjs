@@ -9,7 +9,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const wrapper = path.join(__dirname, '../scripts/qa-interactive-wrapper.cjs')
-const { checkScenarios, selectScenario, loadScenarios, readEvidence, checkExpect } = require(wrapper)
+const { checkScenarios, selectScenario, loadScenarios, fixtureFor, readEvidence, checkExpect } = require(wrapper)
 const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mw-qa-wrapper-test-')))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -482,6 +482,58 @@ module.exports = (async () => {
     // A change across several features takes the first listed feature.
     assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/help.js\nv3/internal/dashboard/product.js' }), 'product-features')
     assert.throws(() => pick({ MW_ID: '9', MW_UX_PATHS: '' }), /Setup missing: no QA scenario/)
+    // The delivery-queue scenarios select the busy fixtures by explicit links only, and the
+    // fixtures pin the exact counts of the reproduced diagnostic: 4 validating and 59 waiting
+    // with four busy lanes, 1 and 62 with one. The lanes, not MW_TEST_SLOTS,
+    // produce the concurrent validations at this revision, so the fixtures record
+    // diagnostic.concurrent_lanes and never present the slot capacity as the lane count.
+    const queued = name => { const s = { ...mainworks.scenarios[name], name }
+      return { scenario: s, dir: fixtureFor(mainworks, s, path.join(examples, 'fixtures')) } }
+    for (const [name, file, chains] of [['delivery-queue', 'mainworks-queued', 4], ['delivery-queue-single', 'mainworks-queued-single', 1]]) {
+      const { scenario, dir } = queued(name)
+      assert.equal(scenario.fixture, file, name)
+      assert.equal(scenario.path, '/factory?stage=queued', name)
+      assert.equal(fs.existsSync(path.join(dir, 'fixture.json')), true, file + ' fixture is installed')
+      const fixture = JSON.parse(fs.readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
+      const valid = fixture.work.filter(w => w.stage === 'validation').length
+      assert.equal(fixture.work.length, 63, file + ' models the 63-change diagnostic')
+      assert.equal(new Set(fixture.work.map(w => w.title)).size, 63, file + ' changes are distinct')
+      assert.equal(fixture.work.filter(w => w.stage === 'queued').length, 63 - chains, file + ' waiting count')
+      assert.equal(valid, chains, file + ' validating count')
+      assert.equal(fixture.queue.length, 63 - chains, file + ' recorded queue reasons')
+      assert(fixture.queue.every(q => q.reason === 'lane' && q.blocker_stage === 'validation'),
+        file + ' records the lane hold the ledger reports in this state')
+      assert.equal(fixture.diagnostic.changes, 63, file + ' diagnostic change count')
+      assert.equal(fixture.diagnostic.concurrent_lanes, chains, file + ' concurrent lane count')
+      assert.equal(fixture.diagnostic.loop_workers, 8, file + ' loop worker count')
+      assert.equal(fixture.diagnostic.validating, chains, file + ' diagnostic validating count')
+      assert.equal(fixture.diagnostic.queued_waiting, 63 - chains, file + ' diagnostic waiting count')
+      assert.equal(typeof fixture.settings?.test_slots, 'number', file + ' records /api/settings as reported')
+      assert.equal(fixture.generator, 'scripts/qa-scenarios/generate-queued.sh', file + ' names its generator')
+      assert.match(fixture.revision, /^[0-9a-f]{40}$/, file + ' evidences the revision it was recorded on')
+      assert(fixture.work.every(w => w.updated_at && Number.isInteger(w.epoch)), file + ' records the full work snapshot')
+    }
+    // The committed queued examples are historical samples: a commit cannot contain its own
+    // hash, so the recorded revision is the revision the example was recorded on — valid
+    // provenance, never the revision under test. Here each fixture is checked through the
+    // same shared helper the browser check and the generator test use (shape, counts and
+    // the exact recording ID, expected = the fixture's own recorded revision), plus that the
+    // two committed examples share one recording revision. The exact candidate identity is
+    // asserted against FRESH output by tests/qa-scenarios-generate.cjs, which runs the
+    // generator on this checkout with MW_REVISION and rejects any other valid 40-hex SHA.
+    // For browser QA of an assigned candidate, generate fresh fixtures and render those.
+    const { assertFixture } = require('./qa-scenarios-queued.cjs')
+    const committedRevisions = ['mainworks-queued', 'mainworks-queued-single'].map((name, i) => {
+      const fixture = JSON.parse(fs.readFileSync(path.join(examples, 'fixtures', name, 'fixture.json'), 'utf8'))
+      const chains = i === 0 ? 4 : 1
+      assertFixture(fixture, chains, fixture.revision, name + ' (committed historical example)')
+      const text = fs.readFileSync(path.join(examples, 'fixtures', name, 'fixture.json'), 'utf8')
+      assert.doesNotMatch(text, /token|secret|passw|api[_-]?key|\bsk-|private key|bearer/i, name + ' no credentials')
+      for (const address of text.match(/[\w.+-]+@[\w.-]+/g) ?? []) assert.match(address, /\.invalid$/, name)
+      return fixture.revision
+    })
+    assert.equal(new Set(committedRevisions).size, 1,
+      'the committed queued examples share one recorded revision, got ' + committedRevisions.join(' vs '))
     const linked = checkScenarios({ ...JSON.parse(fs.readFileSync(exampleFile, 'utf8')), work: { 9: 'work-journeys' } })
     assert.deepEqual(selectScenario(linked, { MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/product.js' }),
       { name: 'work-journeys', fixture: 'mainworks-mixed', path: '/factory#work', source: 'work 9',
@@ -525,8 +577,11 @@ module.exports = (async () => {
       assert.deepEqual(read(body, env), { status: 'missing' }, name)
     }
     assert.deepEqual(readEvidence({ MW_ID: '7', MW_REVISION: 'abc123' }), { status: 'missing' }, 'no evidence')
-    // The example holds only synthetic records: mixed features, journey work links, a guide and a Lead.
-    for (const file of [exampleFile, sampleFile]) {
+    // The example holds only synthetic records: mixed features, journey work links, a guide and a Lead,
+    // plus the recorded busy delivery queues of the reproduction.
+    const queuedFiles = ['mainworks-queued', 'mainworks-queued-single']
+      .map(name => path.join(examples, 'fixtures', name, 'fixture.json'))
+    for (const file of [exampleFile, sampleFile, ...queuedFiles]) {
       const text = fs.readFileSync(file, 'utf8')
       // Report only the offending word, never the whole file, so a failure names its cause.
       const secret = text.match(/token|secret|passw|api[_-]?key|\bsk-|private key|bearer/i)

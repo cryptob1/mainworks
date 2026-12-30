@@ -1,0 +1,1161 @@
+{
+  "project": "qa-sample-shop",
+  "synthetic": true,
+  "lead": {
+    "synthetic": true,
+    "name": "Sample Lead",
+    "contact": "lead@qa-sample.invalid",
+    "note": "Plans one goal at a time."
+  },
+  "guide": {
+    "synthetic": true,
+    "title": "Sample project guide",
+    "text": "Keep each change small. Describe the visible result in the work criteria."
+  },
+  "features": [
+    {
+      "id": "invoices",
+      "area": "Product",
+      "title": "Invoices",
+      "journeys": [
+        "download-invoice"
+      ],
+      "tests": [
+        "tests/invoices.spec.ts"
+      ]
+    }
+  ],
+  "about": "Busy delivery queue for interactive QA of the Mainworks dashboard, recorded from a running Coordinator by scripts/qa-scenarios/generate-queued.sh on a disposable Git repository and PostgreSQL cluster: 63 distinct synthetic changes added with mw add and advanced with mw step, then an eight-worker mw loop filled 4 ordered lanes with QA stages held on a sentinel file, leaving 4 items validating while 59 waited on the lane. The work list and queue reasons are the recorded /api/state output. Nothing here comes from a real project.",
+  "diagnostic": {
+    "changes": 63,
+    "concurrent_lanes": 4,
+    "loop_workers": 8,
+    "validating": 4,
+    "queued_waiting": 59
+  },
+  "generator": "scripts/qa-scenarios/generate-queued.sh",
+  "revision": "5e8856381211cccca3eb5f9e06e67e97f2d2bb0e",
+  "settings": {
+    "release_strategy": "individual",
+    "max_batch_size": 1,
+    "assignment_seconds": 600,
+    "lease_seconds": 630,
+    "machines": false,
+    "test_lanes": 4,
+    "single_merge_writer": true,
+    "independent_review": false,
+    "lead_planner": false,
+    "lead_follow_up": false,
+    "lead_qa_investigation": false,
+    "interactive_qa": false,
+    "interactive_steps": 0,
+    "interactive_minutes": 0,
+    "test_slots": 2
+  },
+  "work": [
+    {
+      "id": 1,
+      "title": "Busy queue change 1: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "validation",
+      "owner": "Validator",
+      "epoch": 4,
+      "updated_at": "2026-12-30T11:47:42.753797Z",
+      "expires": "2026-12-30T11:58:12.753764Z"
+    },
+    {
+      "id": 2,
+      "title": "Busy queue change 2: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "validation",
+      "owner": "Validator",
+      "epoch": 4,
+      "updated_at": "2026-12-30T11:47:42.785435Z",
+      "expires": "2026-12-30T11:58:12.785409Z"
+    },
+    {
+      "id": 3,
+      "title": "Busy queue change 3: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "validation",
+      "owner": "Validator",
+      "epoch": 4,
+      "updated_at": "2026-12-30T11:47:42.821266Z",
+      "expires": "2026-12-30T11:58:12.821234Z"
+    },
+    {
+      "id": 4,
+      "title": "Busy queue change 4: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "validation",
+      "owner": "Validator",
+      "epoch": 4,
+      "updated_at": "2026-12-30T11:47:42.879607Z",
+      "expires": "2026-12-30T11:58:12.879582Z"
+    },
+    {
+      "id": 5,
+      "title": "Busy queue change 5: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:36.647693Z",
+      "expires": ""
+    },
+    {
+      "id": 6,
+      "title": "Busy queue change 6: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:36.751009Z",
+      "expires": ""
+    },
+    {
+      "id": 7,
+      "title": "Busy queue change 7: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:36.85459Z",
+      "expires": ""
+    },
+    {
+      "id": 8,
+      "title": "Busy queue change 8: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:36.956308Z",
+      "expires": ""
+    },
+    {
+      "id": 9,
+      "title": "Busy queue change 9: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.058508Z",
+      "expires": ""
+    },
+    {
+      "id": 10,
+      "title": "Busy queue change 10: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.162458Z",
+      "expires": ""
+    },
+    {
+      "id": 11,
+      "title": "Busy queue change 11: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.263114Z",
+      "expires": ""
+    },
+    {
+      "id": 12,
+      "title": "Busy queue change 12: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.366608Z",
+      "expires": ""
+    },
+    {
+      "id": 13,
+      "title": "Busy queue change 13: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.478024Z",
+      "expires": ""
+    },
+    {
+      "id": 14,
+      "title": "Busy queue change 14: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.583045Z",
+      "expires": ""
+    },
+    {
+      "id": 15,
+      "title": "Busy queue change 15: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.68935Z",
+      "expires": ""
+    },
+    {
+      "id": 16,
+      "title": "Busy queue change 16: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.796849Z",
+      "expires": ""
+    },
+    {
+      "id": 17,
+      "title": "Busy queue change 17: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.888834Z",
+      "expires": ""
+    },
+    {
+      "id": 18,
+      "title": "Busy queue change 18: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:37.991089Z",
+      "expires": ""
+    },
+    {
+      "id": 19,
+      "title": "Busy queue change 19: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.091776Z",
+      "expires": ""
+    },
+    {
+      "id": 20,
+      "title": "Busy queue change 20: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.191392Z",
+      "expires": ""
+    },
+    {
+      "id": 21,
+      "title": "Busy queue change 21: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.295956Z",
+      "expires": ""
+    },
+    {
+      "id": 22,
+      "title": "Busy queue change 22: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.38757Z",
+      "expires": ""
+    },
+    {
+      "id": 23,
+      "title": "Busy queue change 23: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.490083Z",
+      "expires": ""
+    },
+    {
+      "id": 24,
+      "title": "Busy queue change 24: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.591556Z",
+      "expires": ""
+    },
+    {
+      "id": 25,
+      "title": "Busy queue change 25: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.69145Z",
+      "expires": ""
+    },
+    {
+      "id": 26,
+      "title": "Busy queue change 26: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.790841Z",
+      "expires": ""
+    },
+    {
+      "id": 27,
+      "title": "Busy queue change 27: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.8932Z",
+      "expires": ""
+    },
+    {
+      "id": 28,
+      "title": "Busy queue change 28: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:38.994412Z",
+      "expires": ""
+    },
+    {
+      "id": 29,
+      "title": "Busy queue change 29: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.106356Z",
+      "expires": ""
+    },
+    {
+      "id": 30,
+      "title": "Busy queue change 30: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.212023Z",
+      "expires": ""
+    },
+    {
+      "id": 31,
+      "title": "Busy queue change 31: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.312025Z",
+      "expires": ""
+    },
+    {
+      "id": 32,
+      "title": "Busy queue change 32: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.409502Z",
+      "expires": ""
+    },
+    {
+      "id": 33,
+      "title": "Busy queue change 33: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.511535Z",
+      "expires": ""
+    },
+    {
+      "id": 34,
+      "title": "Busy queue change 34: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.616106Z",
+      "expires": ""
+    },
+    {
+      "id": 35,
+      "title": "Busy queue change 35: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.722444Z",
+      "expires": ""
+    },
+    {
+      "id": 36,
+      "title": "Busy queue change 36: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.831693Z",
+      "expires": ""
+    },
+    {
+      "id": 37,
+      "title": "Busy queue change 37: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:39.943457Z",
+      "expires": ""
+    },
+    {
+      "id": 38,
+      "title": "Busy queue change 38: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.043717Z",
+      "expires": ""
+    },
+    {
+      "id": 39,
+      "title": "Busy queue change 39: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.144455Z",
+      "expires": ""
+    },
+    {
+      "id": 40,
+      "title": "Busy queue change 40: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.238774Z",
+      "expires": ""
+    },
+    {
+      "id": 41,
+      "title": "Busy queue change 41: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.341381Z",
+      "expires": ""
+    },
+    {
+      "id": 42,
+      "title": "Busy queue change 42: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.450383Z",
+      "expires": ""
+    },
+    {
+      "id": 43,
+      "title": "Busy queue change 43: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.551546Z",
+      "expires": ""
+    },
+    {
+      "id": 44,
+      "title": "Busy queue change 44: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.641892Z",
+      "expires": ""
+    },
+    {
+      "id": 45,
+      "title": "Busy queue change 45: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.738534Z",
+      "expires": ""
+    },
+    {
+      "id": 46,
+      "title": "Busy queue change 46: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.843305Z",
+      "expires": ""
+    },
+    {
+      "id": 47,
+      "title": "Busy queue change 47: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:40.945843Z",
+      "expires": ""
+    },
+    {
+      "id": 48,
+      "title": "Busy queue change 48: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.047471Z",
+      "expires": ""
+    },
+    {
+      "id": 49,
+      "title": "Busy queue change 49: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.147568Z",
+      "expires": ""
+    },
+    {
+      "id": 50,
+      "title": "Busy queue change 50: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.24677Z",
+      "expires": ""
+    },
+    {
+      "id": 51,
+      "title": "Busy queue change 51: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.35523Z",
+      "expires": ""
+    },
+    {
+      "id": 52,
+      "title": "Busy queue change 52: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.462455Z",
+      "expires": ""
+    },
+    {
+      "id": 53,
+      "title": "Busy queue change 53: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.567719Z",
+      "expires": ""
+    },
+    {
+      "id": 54,
+      "title": "Busy queue change 54: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.673507Z",
+      "expires": ""
+    },
+    {
+      "id": 55,
+      "title": "Busy queue change 55: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.767402Z",
+      "expires": ""
+    },
+    {
+      "id": 56,
+      "title": "Busy queue change 56: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.867638Z",
+      "expires": ""
+    },
+    {
+      "id": 57,
+      "title": "Busy queue change 57: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:41.967519Z",
+      "expires": ""
+    },
+    {
+      "id": 58,
+      "title": "Busy queue change 58: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:42.06717Z",
+      "expires": ""
+    },
+    {
+      "id": 59,
+      "title": "Busy queue change 59: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:42.181131Z",
+      "expires": ""
+    },
+    {
+      "id": 60,
+      "title": "Busy queue change 60: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:42.290193Z",
+      "expires": ""
+    },
+    {
+      "id": 61,
+      "title": "Busy queue change 61: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:42.396901Z",
+      "expires": ""
+    },
+    {
+      "id": 62,
+      "title": "Busy queue change 62: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:42.495967Z",
+      "expires": ""
+    },
+    {
+      "id": 63,
+      "title": "Busy queue change 63: synthetic delivery check",
+      "criteria": "The synthetic change is visible on the sample page.",
+      "stage": "queued",
+      "owner": "",
+      "epoch": 1,
+      "updated_at": "2026-12-30T11:47:42.596024Z",
+      "expires": ""
+    }
+  ],
+  "queue": [
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 5,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 6,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 7,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 8,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 9,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 10,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 11,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 12,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 13,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 14,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 15,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 16,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 17,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 18,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 19,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 20,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 21,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 22,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 23,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 24,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 25,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 26,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 27,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 28,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 29,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 30,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 31,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 32,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 33,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 34,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 35,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 36,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 37,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 38,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 39,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 40,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 41,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 42,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 43,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 44,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 45,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 46,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 47,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 48,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 49,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 50,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 51,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 52,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 53,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 54,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 55,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 56,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 57,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 58,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 59,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 60,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 61,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 62,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    },
+    {
+      "test_lanes": 4,
+      "lanes_busy": 4,
+      "work_id": 63,
+      "reason": "lane",
+      "blocker": 4,
+      "blocker_stage": "validation"
+    }
+  ]
+}

@@ -249,7 +249,7 @@ func (s *Store) BatchCandidates(ctx context.Context, lead int64, builders []stri
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT body`+s.eligible()+batchable+conflictResolved("w")+unstableClear+` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$3::text::jsonb
+	rows, err := s.db.Query(ctx, `SELECT body`+s.eligible()+batchable+conflictResolved("w")+unstableClear+s.costGate()+` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$3::text::jsonb
  AND ($4::bigint=0 OR (`+queueOrder("w")+`) > (SELECT `+queueOrder("x")+` FROM mw3_work x WHERE x.project=w.project AND x.id=$4))
  ORDER BY `+queueOrder("w")+` LIMIT $5`, s.project, lead, string(history), afterID, size)
 	if err != nil {
@@ -298,7 +298,7 @@ func (s *Store) joinBatch(ctx context.Context, lead Assignment, ttl time.Duratio
 		// cap, so the member limit is applied after compatibility filtering:
 		// later compatible work passes an incompatible neighbor instead of
 		// waiting behind it. Every row is re-checked under the row lock.
-		query := `SELECT body` + s.eligible() + batchable + conflictResolved("w") + unstableClear + ` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$4::text::jsonb`
+		query := `SELECT body` + s.eligible() + batchable + conflictResolved("w") + unstableClear + s.costGate() + ` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$4::text::jsonb`
 		var rows pgx.Rows
 		var qerr error
 		if keys == nil {
@@ -333,6 +333,7 @@ func (s *Store) joinBatch(ctx context.Context, lead Assignment, ttl time.Duratio
 		for _, w := range found {
 			a := Assignment{Work: w, principal: rand.Text()}
 			a.Group, a.Owner, a.Stage = group, steps["queued"].actor, "verifying"
+			a.CostWait, a.CostBlocker = "", 0
 			a.Lane, a.QueueBase, a.QueueAfter = leader.Lane, leader.QueueBase, leader.QueueAfter
 			a.StalePredecessor = ""
 			a.Epoch++

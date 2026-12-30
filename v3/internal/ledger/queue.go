@@ -192,7 +192,7 @@ func (s *Store) automaticFilter() string {
 	if s.LimitUnreviewed && s.lanes > 3 {
 		filter += ` AND (w.body->>'stage'<>'queued' OR NOT EXISTS (` + unreviewedBlocker + `))`
 	}
-	return filter
+	return filter + s.costGate()
 }
 
 // Start at the exact tip bindQueue would select, including reviewed rows.

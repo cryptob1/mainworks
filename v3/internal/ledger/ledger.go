@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -115,6 +117,8 @@ type Work struct {
 	QueueAfter       int64  `json:"queue_after,omitempty"`
 	QueueBase        string `json:"queue_base,omitempty"`
 	StalePredecessor string `json:"stale_predecessor,omitempty"`
+	CostWait         string `json:"cost_wait,omitempty"`
+	CostBlocker      int64  `json:"cost_blocker,omitempty"`
 	// QueuedSince marks when the current Builder submission joined the test
 	// queue. Predecessor losses, infrastructure retries, deferred and
 	// isolated retests keep it. Only a new Builder head resets it. Rows
@@ -289,6 +293,8 @@ type Store struct {
 	// LimitUnreviewed is a Coordinator scheduling option, set before dispatch.
 	// It is independent of the project's policy and persisted work.
 	LimitUnreviewed bool
+	// CostlyPath is a literal repository path selected by the Coordinator.
+	CostlyPath string
 }
 type Assignment struct {
 	previouslyWaiting                                                        bool
@@ -493,6 +499,10 @@ func Open(ctx context.Context, url, project string) (*Store, error) {
 	if url == "" || project == "" {
 		return nil, errors.New("a dedicated V3 database and project are required")
 	}
+	prefix := strings.TrimSuffix(os.Getenv("MW_COSTLY_TEST_PATH"), "/")
+	if prefix != "" && (prefix == "." || !filepath.IsLocal(prefix) || filepath.Clean(prefix) != prefix) {
+		return nil, errors.New("MW_COSTLY_TEST_PATH must be a repository-relative file or directory")
+	}
 	db, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, err
@@ -510,7 +520,7 @@ func Open(ctx context.Context, url, project string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, project: project, Prepared: make(chan struct{}, 1)}, nil
+	return &Store{db: db, project: project, Prepared: make(chan struct{}, 1), CostlyPath: prefix}, nil
 }
 func (s *Store) Close() { s.db.Close() }
 
@@ -619,7 +629,7 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		manual := filter == ""
 		if s.lanes > 1 && manual && id != 0 {
 			// Manual steps must respect ordering, including the audited base.
-			filter = orderedGate(s.lanes) + laneWriter
+			filter = orderedGate(s.lanes) + laneWriter + s.costGate()
 		}
 		err := tx.QueryRow(ctx, `SELECT body`+s.eligible()+filter+` AND id=$2 FOR UPDATE OF w SKIP LOCKED`, s.project, id).Scan(&a.Work)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -635,6 +645,7 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		if !ok {
 			return ErrBusy
 		}
+		a.CostWait, a.CostBlocker = "", 0
 		if s.lanes > 1 && a.Stage == "queued" {
 			if err = s.bindQueue(ctx, tx, &a); err != nil {
 				return err
@@ -1481,6 +1492,9 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			tag = fmt.Sprintf(`"summary-12-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
 			if s.LimitUnreviewed {
 				tag = strings.TrimSuffix(tag, `"`) + `-limited"`
+			}
+			if s.CostlyPath != "" {
+				tag = strings.TrimSuffix(tag, `"`) + fmt.Sprintf(`-cost-%x"`, sha256.Sum256([]byte(s.CostlyPath)))
 			}
 			if known == tag {
 				return nil

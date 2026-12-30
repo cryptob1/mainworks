@@ -678,6 +678,9 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	if err == nil {
 		err = p.executeAssigned(job, &a, &r, slot, s)
 	}
+	if errors.Is(err, errCostWait) {
+		return ledger.Result{}, ledger.ErrBusy
+	}
 	if err != nil {
 		r.Detail += "\n" + err.Error()
 		if a.Stage == "released" && r.Outcome == "failed" && p.Rollback != "" {
@@ -791,7 +794,7 @@ func neutralizeOOMClaims(s string) string {
 func (p Project) executeReserved(ctx context.Context, a ledger.Assignment, r *ledger.Result, slot *reservation) error {
 	return p.executeAssigned(ctx, &a, r, slot, nil)
 }
-func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignment, r *ledger.Result, slot *reservation, s *ledger.Store) (result error) {
+func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignment, r *ledger.Result, slot *reservation, s *ledger.Store, members ...ledger.Assignment) (result error) {
 	a := *assignment
 	// Captured output never carries the typed OOM line: every claim in the
 	// detail is quoted on the way out, and only a verified OOM minted below
@@ -924,6 +927,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			return err
 		}
 		if s != nil && s.Lanes() > 1 && a.Group == "" {
+			if err := p.holdCostly(ctx, s, []ledger.Assignment{a}, r.Base, r.Candidate); err != nil {
+				return err
+			}
 			if a.Stage == "verifying" && p.progressAdapter(a, historical) {
 				if err := s.TestAdmission(ctx, a, false); err != nil && !errors.Is(err, ledger.ErrStale) {
 					return err
@@ -1209,6 +1215,14 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		}
 		if flows, err = p.planFlows(ctx, r.Base, revision, home); err != nil {
 			return err
+		}
+		if s != nil && s.CostlyPath != "" && a.QueueBase != "" && s.Lanes() > 1 {
+			if len(members) == 0 {
+				members = []ledger.Assignment{*assignment}
+			}
+			if err := s.CheckVerification(ctx, members, r.Base, revision); err != nil {
+				return err
+			}
 		}
 	}
 	if legacyFresh {

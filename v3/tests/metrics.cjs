@@ -181,4 +181,13 @@ const readGoals=()=>Object.fromEntries([...document.querySelectorAll('#improveme
     await require('./qa-holds.cjs')
   }
   await require('../internal/runner/testdata/launch-factory.cjs')
+  // qa-scenarios-queued.cjs guards its standalone path with require.main, so the gate calls
+  // its exported main() instead of a require that would be a no-op. The generator
+  // (tests/qa-scenarios-generate.cjs) is NOT required here: it exports nothing and starts
+  // main() at load, so a require would neither wait on it nor sequence it — and would start
+  // a second asynchronous copy of a suite that must run exactly once per gate, interleaving
+  // its process-level signal handlers into this process. It runs standalone with its
+  // documented command and env:
+  //   MW_REVISION=<40-hex> node v3/tests/qa-scenarios-generate.cjs
+  await require('./qa-scenarios-queued.cjs').main()
 })()

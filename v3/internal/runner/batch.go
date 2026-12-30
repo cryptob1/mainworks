@@ -310,6 +310,12 @@ func (p Project) verifyGroup(ctx context.Context, s *ledger.Store, limit time.Du
 			stopWatch = monitorAssignment(job, s, p, all[0], cancel, nil)
 		}
 		if s.Lanes() > 1 {
+			if err := p.holdCostly(job, s, all, shared.Base, shared.Candidate); err != nil {
+				if errors.Is(err, errCostWait) {
+					return ledger.Result{}, ledger.ErrBusy
+				}
+				return shared, err
+			}
 			// Fence speculative successors for the shared candidate across the
 			// whole wait, including the interval before the lead adapter's
 			// first progress sample. Every kept member carries the shared
@@ -344,7 +350,7 @@ func (p Project) verifyGroup(ctx context.Context, s *ledger.Store, limit time.Du
 		}
 		combined := all[0]
 		combined.Group = strings.Join(ids, ",")
-		err = p.executeAssigned(job, &combined, &shared, nil, s)
+		err = p.executeAssigned(job, &combined, &shared, nil, s, all...)
 	}
 	if err != nil {
 		shared.Detail += "\n" + neutralizeOOMClaims(err.Error())
