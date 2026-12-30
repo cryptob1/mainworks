@@ -160,6 +160,7 @@ func run(args []string) error {
 	s.RepairLive = p.RepairLive
 	s.PostMerge = p.PostMerge != ""
 	s.SetLanes(p.LaneLimit())
+	s.LimitUnreviewed = os.Getenv("MW_LIMIT_UNREVIEWED") == "1"
 	switch args[0] {
 	case "resume-item":
 		if len(args) != 4 || len(p.MigrationChecks) == 0 {

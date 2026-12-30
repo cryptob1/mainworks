@@ -401,6 +401,23 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 	if err != nil {
 		return nil, err
 	}
+	// Only attribute a delay to the optional bound when the original gate
+	// would admit this item. Preserve lane, conflict and retest diagnostics.
+	var limited map[int64]bool
+	var pending int64
+	var pendingStage string
+	if s.LimitUnreviewed && s.lanes > 3 && len(ready) == 0 {
+		err = tx.QueryRow(ctx, unreviewedBlocker, s.project).Scan(&pending, &pendingStage)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if pending != 0 {
+			filter := automaticBase + orderedGate(s.lanes) + suspectClear + unstableClear + laneWriter
+			if limited, err = ids(`SELECT id` + s.eligible() + filter + ` AND body->>'stage'='queued'`); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var blocker int64
 	var blockerStage string
 	busy := 1
@@ -547,6 +564,10 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 			r.Reason = "assigned"
 		case ready[w.ID]:
 			r.Reason = "next"
+		case limited[w.ID]:
+			r.Reason, r.Blocker, r.BlockerStage = "unreviewed", pending, pendingStage
+		case open[w.ID] && len(limited) > 0 && !inFlightBase[w.QueueBase] && turn == 0 && !w.NeedsTestedBase && w.RehearsalBase == "" && w.ResumedFrom == "" && w.Repairs == 0 && len(w.SourceChecks) == 0:
+			r.Reason = "order"
 		case s.lanes > 1 && open[w.ID] && unstable != 0:
 			// An individual predecessor is retrying a failed gate.
 			// No queued item builds on it until it passes. See unstableClear

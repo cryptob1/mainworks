@@ -280,6 +280,9 @@ type Store struct {
 	// lanes is the ordered merge queue capacity. The default of one keeps
 	// the single-lane behavior. SetLanes configures it after Open.
 	lanes int
+	// LimitUnreviewed is a Coordinator scheduling option, set before dispatch.
+	// It is independent of the project's policy and persisted work.
+	LimitUnreviewed bool
 }
 type Assignment struct {
 	previouslyWaiting                                                        bool
@@ -1459,6 +1462,9 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 				return err
 			}
 			tag = fmt.Sprintf(`"summary-12-%t-%t-%s-%s-%s-%x"`, compact, s.ShareQA, s.project, s.policy, stamp, sha256.Sum256([]byte(strings.Join(public, "\x00"))))
+			if s.LimitUnreviewed {
+				tag = strings.TrimSuffix(tag, `"`) + `-limited"`
+			}
 			if known == tag {
 				return nil
 			}

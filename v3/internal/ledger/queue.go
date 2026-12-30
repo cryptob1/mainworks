@@ -188,8 +188,38 @@ func (s *Store) automaticFilter() string {
 	if s.lanes <= 1 {
 		return automatic
 	}
-	return automaticBase + orderedGate(s.lanes) + suspectClear + unstableClear + laneWriter
+	filter := automaticBase + orderedGate(s.lanes) + suspectClear + unstableClear + laneWriter
+	if s.LimitUnreviewed && s.lanes > 3 {
+		filter += ` AND (w.body->>'stage'<>'queued' OR NOT EXISTS (` + unreviewedBlocker + `))`
+	}
+	return filter
 }
+
+// Start at the exact tip bindQueue would select, including reviewed rows.
+// Follow just two recorded edges. A missing or changed parent, or a group
+// that has cleared review, breaks the consecutive run. Keep every member
+// addressable by ID even when the member named by queue_after has passed
+// review before its siblings. The oldest pending group explains the wait.
+const unreviewedBlocker = `WITH active AS MATERIALIZED (
+ SELECT r.id, r.body->>'candidate' AS candidate,
+        coalesce((r.body->>'lane')::bigint,0) AS lane,
+        (r.body->>'queue_after')::bigint AS parent, r.body->>'queue_base' AS base,
+        r.body->>'stage' AS stage,
+        min(r.id) FILTER (WHERE r.body->>'stage' IN ('verifying','review')) OVER (
+          PARTITION BY coalesce(nullif(r.body->>'group',''),r.id::text),
+                       r.body->>'candidate',r.body->>'lane') AS pending
+ FROM mw3_work r WHERE r.project=$1` + inFlight + `
+ AND coalesce(r.body->>'candidate','')<>''
+), tip AS (
+ SELECT * FROM active ORDER BY lane DESC,id DESC LIMIT 1
+)
+SELECT blocker.id,blocker.stage FROM tip
+ JOIN active middle ON middle.id=tip.parent AND middle.candidate=tip.base
+   AND middle.lane<tip.lane
+ JOIN active oldest ON oldest.id=middle.parent AND oldest.candidate=middle.base
+   AND oldest.lane<middle.lane
+ JOIN active blocker ON blocker.id=oldest.pending
+ WHERE tip.pending IS NOT NULL AND middle.pending IS NOT NULL`
 
 // suspectClear holds automatic entry of a queued item while a suspect, a
 // member isolated from a failed shared test, is still verifying: the entrant

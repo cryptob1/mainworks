@@ -12,6 +12,23 @@ If a check fails while the change directly underneath it is still in testing, Ma
 
 Omitting `TestLanes` keeps the existing policy key on upgrade. Explicit changes are policy changes. For a capacity-only change, pause dispatch, wait for current assignments to finish, then run `mw extend-testlanes NEW_PROJECT.json` and switch to the new file before resuming. The command never unpauses, accepts a file that changes nothing but `TestLanes`, and refuses to lower the count while items still wait for or run speculative tests; once nothing is pending, the same command with the lower count rolls the raise back and both keys land in `mw3_policy_history`. Both `loop` and `drain` start ten workers by default, or one per lane if you configure more than ten lanes. A drain exits once all its workers are idle. An explicit `mw loop -workers 1` still runs one assignment at a time. Test machines and eligible review accounts also limit concurrency.
 
+## Optional limit behind unreviewed candidates
+
+The limit is off by default. To try it, set `MW_LIMIT_UNREVIEWED=1` in the
+trusted Coordinator environment for every `mw loop` and `mw drain`. Use the
+same environment for `mw state`, `mw serve` and `mw operator` so their queue
+diagnostics agree. Restart long-running processes. Unset the variable and
+restart them to reverse the change. No schema or policy update is needed.
+
+With four or more lanes, a lead and two followers can verify together.
+The fourth waits if its three nearest exact predecessors are still testing
+or awaiting review. A shared candidate counts once until every active member
+clears review. A retained reviewer wait counts. `mw state` reports
+`unreviewed` and identifies a pending member of the oldest of those three.
+Review progress or a lost predecessor changes the next admission decision.
+Builders, later gates, manual steps and stricter recovery rules keep their
+existing behavior. Clean runs can lose overlap and defects can surface later.
+
 ## How the queue works
 
 - Entry is ordered. A queued item enters only while the pipeline has spare capacity and no earlier queued item (by priority, then age) is waiting. Solo work, dependencies, holds, attention and retry backoff gate entry exactly as before.
@@ -179,6 +196,16 @@ If a change conflicts only with an earlier unmerged candidate, Mainworks waits f
 `go test ./internal/gitops ./internal/ledger ./internal/runner` exercises combined success with one shared test and one deployment, failure isolation, stopping an overlapping review whose sibling failed (TestSiblingFailureStopsParallelReview), the individual default, stale-base safety, crash recovery, deploy fencing, concurrent group verdicts, group rollback with repair and recheck, separate Builder histories, batching in migrated installations, and environment groups: classification of renames, deletions, mixed, unlisted and cross-group paths (TestBatchGroupClassification), an interleaved four-item queue split between two environments with exact membership, no starvation and a setup failure confined to its group (TestBatchGroupsSplitTheQueue, TestBatchGroupSetupFailureStaysConfined), interleaved compatible jobs with multiple lanes (TestBatchGroupsMultipleLanes), the settings and policy binding (TestBatchGroupsSettings), and the ledger filter with stale heads, unclassified leads, incompatible neighbors and a long incompatible run past the member window (TestJoinBatchCompatibleKeys, TestJoinBatchCompatibleSkipsPastNeighbor, TestJoinBatchCompatiblePastLongRun). Without MW_TEST_DATABASE_URL the ledger and runner batching tests start a private PostgreSQL cluster from a local installation (initdb and pg_ctl on PATH, under /usr/lib/postgresql/*/bin, or in MW_TEST_POSTGRES_BIN). Set MW_REQUIRE_DATABASE_TESTS=1 so a missing database fails the run instead of skipping.
 
 ## Measure queue throughput
+
+From `v3`, run `MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -v ./internal/ledger -run Unreviewed`
+with disposable PostgreSQL. The paired trials use scripted verdicts and log
+started candidate checks, invalidated follower checks, finished Live items
+and elapsed time. Shared checks count once. These timings measure ledger work.
+For a production trial compare equivalent periods with similar workloads and
+capacity. Track verified Live items per hour, median and p95 creation-to-Live
+latency, queue and review delays, time to first failure, and discarded test
+minutes per Live item. Reverse the trial if reduced waste fails to justify
+slower delivery or later feedback.
 
 Run the following on the same disposable database with two distinct `mw` builds.
 
