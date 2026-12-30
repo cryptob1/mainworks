@@ -73,8 +73,31 @@ func dropsDescendants(from string, r Result, w Work) bool {
 const requiresMain = `(coalesce(body->>'rehearsal_base','')<>'' OR coalesce(body->>'resumed_from','')<>''
  OR coalesce((body->>'repairs')::int,0)>0 OR coalesce(jsonb_array_length(body->'source_checks'),0)>0)`
 
+// queueRank is the fairness key of queued work at one operator priority:
+// reviewed retests first, then the longest waiting current submission,
+// then ID. A row without queued_since predates the key and ranks oldest.
+// queueAge and the ahead comparison in queueReasons mirror it.
+func queueRank(alias string) string {
+	return `(coalesce((` + alias + `.body->>'priority')::int,0), NOT coalesce((` + alias + `.body->>'retest_first')::boolean,false), coalesce((` + alias + `.body->>'queued_since')::timestamptz,'-infinity'), ` + alias + `.id)`
+}
+
+// queueAge returns the queue age key of w. The zero time ranks a legacy
+// row without it first, exactly as '-infinity' does in queueRank.
+func queueAge(w Work) time.Time {
+	if w.QueuedSince == nil {
+		return time.Time{}
+	}
+	return *w.QueuedSince
+}
+
+// queueOrder is queueRank as a column list for ORDER BY and row comparisons.
+func queueOrder(alias string) string {
+	r := queueRank(alias)
+	return r[1 : len(r)-1]
+}
+
 // queuedReady matches a queued item that could enter the pipeline now. It is
-// the fairness test for priority, reviewed retests, then ID.
+// the fairness test for priority, reviewed retests, queue age, then ID.
 const queuedReady = ` AND e.body->>'stage'='queued'
  AND coalesce(e.body->>'attention','')=''
  AND (e.expires IS NULL OR e.expires<=clock_timestamp())
@@ -109,7 +132,7 @@ func conflictResolved(alias string) string {
 // in-flight member has already proven its candidate commit on the expected
 // predecessor. That candidate becomes the entrant's speculative base.
 // An eligible isolated NeedsTestedBase retest keeps its fair turn: a queued
-// item ranked behind it by priority, reviewed retests, then ID may not
+// item ranked behind it by priority, reviewed retests, queue age, then ID may not
 // enter while the retest waits, so ordinary later work cannot rebuild the
 // discarded speculative chain again and again. Ready submissions are not
 // gated: a Builder claim starts no speculative chain.
@@ -146,8 +169,7 @@ func orderedGate(lanes int) string {
      WHERE r.project=w.project` + inFlight + `)
    AND NOT EXISTS (SELECT FROM mw3_work e WHERE e.project=w.project AND e.id<>w.id` + queuedReady + `
      AND (e.body->>'needs_tested_base'='true' OR (` + strings.TrimPrefix(conflictResolved("e"), " AND") + `))
-     AND ((coalesce((e.body->>'priority')::int,0), NOT coalesce((e.body->>'retest_first')::boolean,false), e.id)
-        < (coalesce((w.body->>'priority')::int,0), NOT coalesce((w.body->>'retest_first')::boolean,false), w.id)))
+     AND (` + queueRank("e") + ` < ` + queueRank("w") + `))
    AND (NOT EXISTS (SELECT FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id` + inFlight + `)
      OR (NOT ` + strings.ReplaceAll(requiresMain, "body", "w.body") + `
        AND NOT EXISTS (SELECT FROM mw3_work r WHERE r.project=w.project AND r.id<>w.id` + inFlight + `

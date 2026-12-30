@@ -231,12 +231,16 @@ func matchKey(keys map[int64]BatchKey, lead Work, w Work) bool {
 	return ok && k.Head == w.Head && k.Group == lk.Group
 }
 
-// BatchCandidates lists one priority-ordered page of queued items that could
-// still join a shared candidate, with the same Builder history as the lead,
-// without touching any lease. The cursor is the (priority, id) of the last
-// item of the previous page; a zero id starts from the front. The caller
-// pages through until it has enough compatible members, so an incompatible
-// neighbor never consumes a member slot.
+// BatchCandidates lists one page of queued items that could still join a
+// shared candidate, with the same Builder history as the lead, without
+// touching any lease, in queue order: priority, reviewed retests, queue age,
+// then ID (queueRank). The cursor is the id of the last item scanned on the
+// previous page, compatible or not; the page resumes after that row's stored
+// rank, so a fresh low-ID resubmission never skips older work. A zero id
+// starts from the front. afterPriority is kept for callers and ignored: the
+// rank read from the cursor row includes it. The caller pages through until
+// it has enough compatible members, so an incompatible neighbor never
+// consumes a member slot.
 func (s *Store) BatchCandidates(ctx context.Context, lead int64, builders []string, afterPriority any, afterID, size int64) ([]Work, error) {
 	if size < 1 {
 		return nil, nil
@@ -246,8 +250,8 @@ func (s *Store) BatchCandidates(ctx context.Context, lead int64, builders []stri
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, `SELECT body`+s.eligible()+batchable+conflictResolved("w")+unstableClear+` AND id<>$2 AND coalesce(body->'builders','[]'::jsonb)=$3::text::jsonb
- AND ($4::int IS NULL OR (body->>'priority')::int>$4 OR ((body->>'priority')::int=$4 AND id>$5))
- ORDER BY (body->>'priority')::int,id LIMIT $6`, s.project, lead, string(history), afterPriority, afterID, size)
+ AND ($4::bigint=0 OR (`+queueOrder("w")+`) > (SELECT `+queueOrder("x")+` FROM mw3_work x WHERE x.project=w.project AND x.id=$4))
+ ORDER BY `+queueOrder("w")+` LIMIT $5`, s.project, lead, string(history), afterID, size)
 	if err != nil {
 		return nil, err
 	}
@@ -298,9 +302,9 @@ func (s *Store) joinBatch(ctx context.Context, lead Assignment, ttl time.Duratio
 		var rows pgx.Rows
 		var qerr error
 		if keys == nil {
-			rows, qerr = tx.Query(ctx, query+` ORDER BY (body->>'priority')::int,id LIMIT $3 FOR UPDATE OF w SKIP LOCKED`, s.project, lead.ID, limit-1, string(builders))
+			rows, qerr = tx.Query(ctx, query+` ORDER BY `+queueOrder("w")+` LIMIT $3 FOR UPDATE OF w SKIP LOCKED`, s.project, lead.ID, limit-1, string(builders))
 		} else {
-			rows, qerr = tx.Query(ctx, query+` AND id=any($3::bigint[]) ORDER BY (body->>'priority')::int,id FOR UPDATE OF w SKIP LOCKED`, s.project, lead.ID, classified, string(builders))
+			rows, qerr = tx.Query(ctx, query+` AND id=any($3::bigint[]) ORDER BY `+queueOrder("w")+` FOR UPDATE OF w SKIP LOCKED`, s.project, lead.ID, classified, string(builders))
 		}
 		if qerr != nil {
 			return qerr

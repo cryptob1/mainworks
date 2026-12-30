@@ -109,6 +109,12 @@ type Work struct {
 	QueueAfter       int64  `json:"queue_after,omitempty"`
 	QueueBase        string `json:"queue_base,omitempty"`
 	StalePredecessor string `json:"stale_predecessor,omitempty"`
+	// QueuedSince marks when the current Builder submission joined the test
+	// queue. Predecessor losses, infrastructure retries, deferred and
+	// isolated retests keep it. Only a new Builder head resets it. Rows
+	// without it rank as oldest so an older ledger drains in ID order.
+	// See docs/queue-fairness.md.
+	QueuedSince *time.Time `json:"queued_since,omitempty"`
 
 	Needs      []int64         `json:"needs,omitempty"`
 	Proofs     []string        `json:"proofs,omitempty"`
@@ -1082,6 +1088,12 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			if w.Stage == "building" {
 				if r.Head == "" || r.Base == "" {
 					return errors.New("missing submission")
+				}
+				// A new Builder head joins the queue at the back. Returning the
+				// same head keeps its place. See docs/queue-fairness.md.
+				if w.QueuedSince == nil || w.Head != r.Head {
+					since := w.Updated
+					w.QueuedSince = &since
 				}
 				w.RetestFirst = false
 				w.Head, w.Base, w.Candidate = r.Head, r.Base, ""

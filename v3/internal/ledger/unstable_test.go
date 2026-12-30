@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -96,6 +97,31 @@ func unstableRequeues(t *testing.T, s *Store, ids []int64) int {
 	return n
 }
 
+// unstableStore is laneStore with the unstable lead at operator priority 0
+// and its followers at priority 1. Each scenario rebuilds the lead after a
+// failure, and a fresh Builder submission joins the back of its priority
+// (docs/queue-fairness.md), so equal priority would let the older followers
+// enter first and never exercise the unstable lead. Every transition, claim
+// and assertion is unchanged; queue_fairness_test.go covers equal priority.
+func unstableStore(t *testing.T, lanes int, n int) (*Store, []int64, func(error)) {
+	t.Helper()
+	s, _, must := laneStore(t, lanes, 0)
+	var ids []int64
+	for i := 0; i < n; i++ {
+		priority := 1
+		if i == 0 {
+			priority = 0
+		}
+		w, err := s.CreateBrief(t.Context(), Brief{Title: fmt.Sprint("lane item ", i), Criteria: "independent", Priority: priority})
+		must(err)
+		a, err := s.Claim(t.Context(), w.ID, time.Minute)
+		must(err)
+		must(s.Finish(t.Context(), a, Result{Outcome: "passed", Base: "m1", Head: sha(t, fmt.Sprint("h", i))}))
+		ids = append(ids, w.ID)
+	}
+	return s, ids, must
+}
+
 func TestDivergedVerificationRequiresCurrentBlocker(t *testing.T) {
 	for _, mode := range []string{"clean", "alone", "delayed", "rehearsal", "replacement"} {
 		t.Run(mode, func(t *testing.T) {
@@ -103,7 +129,7 @@ func TestDivergedVerificationRequiresCurrentBlocker(t *testing.T) {
 			if mode == "alone" {
 				n = 1
 			}
-			s, ids, must := laneStore(t, 3, n)
+			s, ids, must := unstableStore(t, 3, n)
 			ctx := t.Context()
 			id := ids[0]
 			if mode != "clean" {
@@ -155,7 +181,7 @@ func TestDivergedVerificationRequiresCurrentBlocker(t *testing.T) {
 }
 
 func TestUnstablePredecessorRepeatedReviewFailure(t *testing.T) {
-	s, ids, must := laneStore(t, 3, 3)
+	s, ids, must := unstableStore(t, 3, 3)
 	ctx := t.Context()
 	a, b, c := ids[0], ids[1], ids[2]
 	candA := passVerify(t, s, a, "m1")
@@ -220,7 +246,7 @@ func TestUnstablePredecessorRepeatedReviewFailure(t *testing.T) {
 }
 
 func TestUnstablePredecessorRepeatedValidationFailure(t *testing.T) {
-	s, ids, must := laneStore(t, 2, 2)
+	s, ids, must := unstableStore(t, 2, 2)
 	ctx := t.Context()
 	a, b := ids[0], ids[1]
 	candA := passVerify(t, s, a, "m1")
@@ -263,7 +289,7 @@ func TestUnstablePredecessorRepeatedValidationFailure(t *testing.T) {
 }
 
 func TestUnstablePredecessorValidationThenReviewPreservesGate(t *testing.T) {
-	s, ids, must := laneStore(t, 2, 2)
+	s, ids, must := unstableStore(t, 2, 2)
 	ctx := t.Context()
 	a, b := ids[0], ids[1]
 	candA := passVerify(t, s, a, "m1")
@@ -310,7 +336,7 @@ func TestUnstablePredecessorValidationThenReviewPreservesGate(t *testing.T) {
 }
 
 func TestUnstablePredecessorBatchAdmission(t *testing.T) {
-	s, ids, must := laneStore(t, 3, 3)
+	s, ids, must := unstableStore(t, 3, 3)
 	ctx := t.Context()
 	a, b, c := ids[0], ids[1], ids[2]
 	candA := passVerify(t, s, a, "m1")
@@ -379,7 +405,7 @@ func TestUnstablePredecessorBatchAdmission(t *testing.T) {
 }
 
 func TestCleanParallelTrainUnbounded(t *testing.T) {
-	s, ids, must := laneStore(t, 3, 3)
+	s, ids, must := unstableStore(t, 3, 3)
 	ctx := t.Context()
 	a, b, c := ids[0], ids[1], ids[2]
 	// A test failure on main is not an unstable gate: it never reached review.
@@ -427,7 +453,7 @@ func TestCleanParallelTrainUnbounded(t *testing.T) {
 }
 
 func TestUnstableVerificationWithDiscardedFollowers(t *testing.T) {
-	s, ids, must := laneStore(t, 3, 3)
+	s, ids, must := unstableStore(t, 3, 3)
 	ctx := t.Context()
 	a, b, c := ids[0], ids[1], ids[2]
 	va, err := s.ClaimAutomatic(ctx, a, time.Minute)

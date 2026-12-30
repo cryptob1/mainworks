@@ -60,7 +60,7 @@ func repeatRepair(t *testing.T, s *Store, id int64, held []int64) string {
 }
 
 func TestRepeatVerificationFailureThenReviewRejectionLosesNoFollower(t *testing.T) {
-	s, ids, must := laneStore(t, 3, 3)
+	s, ids, must := unstableStore(t, 3, 3)
 	ctx := t.Context()
 	a, b, c := ids[0], ids[1], ids[2]
 	repeatRepair(t, s, a, []int64{b, c})
@@ -86,7 +86,7 @@ func TestRepeatVerificationFailureThenReviewRejectionLosesNoFollower(t *testing.
 }
 
 func TestRepeatVerificationFailureReleasesOnReviewPass(t *testing.T) {
-	s, ids, must := laneStore(t, 3, 3)
+	s, ids, must := unstableStore(t, 3, 3)
 	ctx := t.Context()
 	a, b, c := ids[0], ids[1], ids[2]
 	cand := repeatRepair(t, s, a, []int64{b, c})
@@ -112,7 +112,7 @@ func TestRepeatVerificationFailureReleasesOnReviewPass(t *testing.T) {
 }
 
 func TestRepeatVerificationFailureHoldSurvivesSavedHeadRetest(t *testing.T) {
-	s, ids, must := laneStore(t, 3, 3)
+	s, ids, must := unstableStore(t, 3, 3)
 	ctx := t.Context()
 	a, b, c := ids[0], ids[1], ids[2]
 	repeatRepair(t, s, a, []int64{b, c})
@@ -136,7 +136,7 @@ func TestRepeatVerificationFailureHoldSurvivesSavedHeadRetest(t *testing.T) {
 }
 
 func TestRepeatVerificationFailureKeepsValidationHold(t *testing.T) {
-	s, ids, _ := laneStore(t, 2, 2)
+	s, ids, _ := unstableStore(t, 2, 2)
 	a, b := ids[0], ids[1]
 	passVerify(t, s, a, "m1")
 	reviewWaitPass(t, s, a, "review")
@@ -153,7 +153,7 @@ func TestRepeatVerificationFailureKeepsValidationHold(t *testing.T) {
 }
 
 func TestSingleVerificationFailureKeepsCleanThroughput(t *testing.T) {
-	s, ids, must := laneStore(t, 3, 3)
+	s, ids, must := unstableStore(t, 3, 3)
 	ctx := t.Context()
 	a, b := ids[0], ids[1]
 	repeatFailVerify(t, s, a, "single")

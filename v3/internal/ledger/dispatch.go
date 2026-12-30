@@ -259,7 +259,13 @@ func (s *Store) Next(ctx context.Context, skip ...int64) (int64, error) {
  (body->>'priority')::int,
  (body->>'stage' IN ('approved','merged','released')) DESC,
  (body->>'stage' IN ('ready','building','rework')),
- coalesce((body->>'lane')::bigint,0),id LIMIT 1`, s.project, skip).Scan(&id)
+ coalesce((body->>'lane')::bigint,0),
+ -- Same fairness key as orderedGate: reviewed retests, then queue age.
+ -- Only queued rows carry an age; other stages rank as oldest (never NULL,
+ -- which would sort last) so in-flight work is not pushed behind entrants.
+ (body->>'stage'='queued' AND coalesce((body->>'retest_first')::boolean,false)) DESC,
+ CASE WHEN body->>'stage'='queued' THEN coalesce((body->>'queued_since')::timestamptz,'-infinity'::timestamptz) ELSE '-infinity'::timestamptz END,
+ id LIMIT 1`, s.project, skip).Scan(&id)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
@@ -466,6 +472,9 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 		}
 		if a.RetestFirst != b.RetestFirst {
 			return a.RetestFirst
+		}
+		if qa, qb := queueAge(a), queueAge(b); !qa.Equal(qb) {
+			return qa.Before(qb)
 		}
 		return a.ID < b.ID
 	}

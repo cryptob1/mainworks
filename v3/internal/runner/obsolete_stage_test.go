@@ -137,7 +137,11 @@ func fastLease(t *testing.T) {
 
 func TestScanReleasesDivergedVerifyingRepair(t *testing.T) {
 	fastLease(t)
-	p, s, dir, ids := batchProject(t, "individual", "repair", "waiting", "last")
+	// The followers submit after the repaired submission below. A fresh
+	// Builder submission joins the back of its priority
+	// (docs/queue-fairness.md), so followers built first would enter ahead
+	// of the repair and this scenario would never exercise its held gate.
+	p, s, dir, ids := batchProject(t, "individual", "repair")
 	s.SetLanes(3)
 	ctx := t.Context()
 	id := ids[0]
@@ -158,6 +162,14 @@ func TestScanReleasesDivergedVerifyingRepair(t *testing.T) {
 	reject.Review = "echo rejected; exit 1"
 	driveObsoleteStage(t, reject, s, id, "rework")
 	driveObsoleteStage(t, p, s, id, "queued")
+	for _, title := range []string{"waiting", "last"} {
+		w, err := s.Create(ctx, title, "Adds its own file", 1, 1)
+		must(err)
+		if r, err := p.Step(ctx, s, w.ID); err != nil || r.Outcome != "passed" {
+			t.Fatalf("build follower %s: %v %+v", title, err, r)
+		}
+		ids = append(ids, w.ID)
+	}
 	saved := preview(id)
 	started, pids := filepath.Join(dir, "started"), filepath.Join(dir, "pids")
 	slow := p
