@@ -61,7 +61,9 @@ for (;;) {
   if (clock.stop || clock.now >= until) break;
   const login = person ? held : read();
   if (login) {
-    if (!person && login.refreshToken) await post('/report', { event: 'refresh-token' });
+    // Every read reports whether the copy it saw held a refresh token, so the token server records the virtual time
+    // of each read's state — including the first access-only read after the person's session takes the home over.
+    if (!person) await post('/report', { event: 'refresh-token', held: Boolean(login.refreshToken), at: clock.now });
     if (login.refreshToken && login.expiresAt - clock.now < (person ? 20 : 25) * 60000) {
       const answer = await post('/refresh', { refreshToken: login.refreshToken });
       if (answer.status === 200) { write(answer.body); if (person) held = answer.body; }
@@ -79,8 +81,8 @@ await post('/bye');
 async function startTokenServer(initial: { accessToken: string; refreshToken: string; expiresAt: number }) {
   let now = start, stop = false, version = 1, current = initial.refreshToken;
   const expires = new Map([[initial.accessToken, initial.expiresAt]]), live = new Set<string>(), seen = new Map<string, number>();
-  const sessions = new Map<string, { apiOk: number; apiFailed: string[]; invalidGrant: number; refreshes: number; refreshToken: boolean; refreshTokenAt: number | null }>();
-  const of = (name: string) => sessions.get(name) ?? sessions.set(name, { apiOk: 0, apiFailed: [], invalidGrant: 0, refreshes: 0, refreshToken: false, refreshTokenAt: null }).get(name)!;
+  const sessions = new Map<string, { apiOk: number; apiFailed: string[]; invalidGrant: number; refreshes: number; refreshToken: boolean; refreshTokenAt: number | null; refreshTokenFreeAt: number | null; reads: { held: boolean; at: number }[] }>();
+  const of = (name: string) => sessions.get(name) ?? sessions.set(name, { apiOk: 0, apiFailed: [], invalidGrant: 0, refreshes: 0, refreshToken: false, refreshTokenAt: null, refreshTokenFreeAt: null, reads: [] }).get(name)!;
   const srv = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -89,8 +91,19 @@ async function startTokenServer(initial: { accessToken: string; refreshToken: st
     if (req.url === '/clock') { live.add(body.name); return send(200, { now, stop }); }
     if (req.url === '/seen') { seen.set(body.name, body.now); return send(200, {}); }
     if (req.url === '/bye') { live.delete(body.name); return send(200, {}); }
-    // When a session last read a copy holding a refresh token, on the clock the day runs on.
-    if (req.url === '/report') { session.refreshToken = true; session.refreshTokenAt = now; return send(200, {}); }
+    // Each read records the state it saw on the clock it acted at, so the times are the virtual times of the reads.
+    if (req.url === '/report') {
+      // The read carries its own clock, so a report arriving after the clock moved on still counts at the tick it read.
+      const held = body.held === true, at = typeof body.at === 'number' ? body.at : now;
+      // Latched: once any read saw a refresh token the session counts as having held one, so a later access-only read
+      // never hides a transient loan of the refresh token.
+      if (held) session.refreshToken = true;
+      // Every change of state is kept in order, so a copy that holds a refresh token again after an access-only read shows.
+      if (session.reads.at(-1)?.held !== held) session.reads.push({ held, at });
+      if (held) session.refreshTokenAt = at;
+      else if (session.refreshTokenFreeAt === null) session.refreshTokenFreeAt = at;
+      return send(200, {});
+    }
     if (req.url === '/api') {
       const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '', expiresAt = expires.get(token);
       if (expiresAt !== undefined && expiresAt > body.at) { session.apiOk++; return send(200, {}); }
@@ -192,6 +205,8 @@ test(`${proof} — over a simulated day of builders borrowing the account the pe
       assert.equal(code, 0, `${name} ended cleanly: ${output.get(name)?.slice(-1500)}`);
       assert.ok(run && run.apiOk > 0, `${name} used the account: ${output.get(name)?.slice(-1500)}`);
       assert.equal(run.refreshToken, false, `no copy lent to ${name} contains a refresh token`);
+      assert.equal(run.refreshTokenAt, null, `no read by ${name} saw a refresh token: ${JSON.stringify(run.reads)}`);
+      assert.ok(run.reads.every(read => !read.held), `every copy ${name} read was access-only: ${JSON.stringify(run.reads)}`);
       assert.equal(run.refreshes + run.invalidGrant, 0, `${name} never refreshed the account`);
       assert.deepEqual(run.apiFailed, [], `${name} kept a valid access token`);
     }
@@ -264,15 +279,25 @@ test(`${proof} — a builder holding the refresh lease gives it up once the pers
     // The person's own Claude Code starts reading ~/.claude while the builder holds the lease.
     const person = launch('person', { TAG: 'person', SESSION_NAME: 'person', TOKEN_SERVER_URL: tokens.url });
     await until(() => loginHome.activeLease(ACCOUNT) === null, 'the builder to give up the lease', () => output.get('builder')!);
+    const releasedAt = tokens.now();
+    // GY-5296: the clock stays on the tick the lease ended until the builder has read its access-only copy, so the
+    // release is judged on that tick and never on a read that raced the next one.
+    await until(() => run('builder').refreshTokenFreeAt !== null, 'the builder to read an access-only copy once it gave up the lease', () => output.get('builder')!);
+    assert.equal(run('builder').refreshTokenFreeAt, releasedAt, `the builder read an access-only copy on the tick it gave up the lease: ${JSON.stringify(run('builder'))}`);
     // Every session has acted once with the person's session reading the home.
     await tokens.advance(2 * minute);
-    const sharedSince = tokens.now();
     while (tokens.now() < start + 4 * hour) { await tokens.advance(2 * minute); await sleep(40); }
     assert.equal(run('person').invalidGrant, 0, `the person's session never receives invalid_grant: ${JSON.stringify(run('person'))}`);
     assert.ok(run('person').refreshes >= 3, `the person's session refreshed each hour: ${run('person').refreshes}`);
     assert.deepEqual(run('person').apiFailed, [], 'the person\'s session stays signed in');
     assert.equal(run('builder').refreshes, 0, 'the builder holding the lease never refreshed the account once the person\'s session read the home');
-    assert.ok(run('builder').refreshTokenAt! < sharedSince, 'the builder\'s copy has held no refresh token since the person\'s session started');
+    // While the person's session still runs, the builder's reads in order: after its first access-only read none
+    // holds a refresh token again, whatever tick it lands on, and no session has taken the refresh lease back.
+    assert.ok(run('person').apiOk > 0, 'the person\'s session used the login while reading the home');
+    const reads = [...run('builder').reads], freed = reads.findIndex(read => !read.held);
+    assert.ok(freed >= 0, `the builder read an access-only copy once the person's session read the home: ${JSON.stringify(reads)}`);
+    assert.deepEqual(reads.slice(freed).filter(read => read.held), [], `the builder's copy held no refresh token again once it read the access-only copy: ${JSON.stringify(reads)}`);
+    assert.equal(loginHome.activeLease(ACCOUNT), null, 'no session took the refresh lease back while the person\'s session read the home');
     assert.deepEqual(run('builder').apiFailed, [], 'the builder kept a valid access token');
     assert.equal((await home()).refreshToken, tokens.current(), 'the login home holds the newest login, written by the person\'s session');
     // The person's own session ends: the builder borrows through the lease again and keeps the login fresh itself.
