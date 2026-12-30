@@ -147,7 +147,7 @@ esac
 		{"candidate receipt replayed on live", "released", strings.Replace(receipt, `"$MW_ENVIRONMENT"`, "candidate", 1), "required revision and environment", "retry"},
 		{"missing served revision", "released", receipt + "\nrm \"$MW_OBSERVED_REVISION\"", "did not observe deployed revision", "retry"},
 		{"invalid served revision", "released", receipt + "\necho stale > \"$MW_OBSERVED_REVISION\"", "did not observe deployed revision", "retry"},
-		{"wrong served revision", "released", receipt + "\necho 1111111111111111111111111111111111111111 > \"$MW_OBSERVED_REVISION\"", "did not observe deployed revision", "failed"},
+		{"wrong served revision", "released", receipt + "\necho 1111111111111111111111111111111111111111 > \"$MW_OBSERVED_REVISION\"", "observed served revision 1111111111111111111111111111111111111111 instead of the deployed", "failed"},
 		{"scenario assertion failure", "released", "exit 1", "producer: exit status 1", "failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -90,6 +90,10 @@ func (p Project) protectedEvidence(ctx context.Context, a ledger.Assignment, r *
 		if err != nil || strings.TrimSpace(string(observed)) != a.Candidate {
 			if err == nil && observedSHA.MatchString(strings.TrimSpace(string(observed))) {
 				r.Outcome = "failed"
+				// A valid observed revision that differs from the deployed one
+				// is drift, not a setup fault: the deployment moved around
+				// the run, so a failed receipt is classified as drift.
+				return nil, producerDrift{fmt.Errorf("protected scenario producer observed served revision %s instead of the deployed %s", strings.TrimSpace(string(observed)), a.Candidate)}
 			}
 			return nil, fmt.Errorf("protected scenario producer did not observe deployed revision %s", a.Candidate)
 		}
@@ -98,6 +102,15 @@ func (p Project) protectedEvidence(ctx context.Context, a ledger.Assignment, r *
 }
 
 var observedSHA = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// producerDrift marks a protected producer run whose own served-revision
+// observation read a valid, different revision: the deployment moved around
+// the run, so the failed receipt must be classified as drift, never as a
+// setup fault.
+type producerDrift struct{ err error }
+
+func (e producerDrift) Error() string { return e.err.Error() }
+func (e producerDrift) Unwrap() error { return e.err }
 
 func readEvidence(path string) (*ledger.Evidence, error) {
 	var evidence *ledger.Evidence

@@ -355,7 +355,10 @@ func instFinish(t *testing.T, cli leadCLI, f instFixture, id int64, goal string)
 	if guide := lmGit(t, f.repo, "show", head+":GUIDE.md"); guide != "# Guide\n\n"+goal {
 		t.Fatalf("published guide %q", guide)
 	}
-	want := []string{"builder", "testrunner", "reviewer rejected", "builder", "testrunner", "reviewer approved", "validator", "deployer", "live"}
+	// The release check and the post-acceptance served confirmation each
+	// run the declared Live adapter once, so a delivered release logs two
+	// live role records.
+	want := []string{"builder", "testrunner", "reviewer rejected", "builder", "testrunner", "reviewer approved", "validator", "deployer", "live", "live"}
 	if got := lmLines(t, filepath.Join(f.log, "roles"))[counts["roles"]:]; !slices.Equal(got, want) {
 		t.Fatalf("roles %v, want %v", got, want)
 	}

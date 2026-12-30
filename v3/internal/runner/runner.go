@@ -1645,13 +1645,70 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		r.Detail += "\nObserved active revision " + revision
 	}
 	if needsEvidence {
-		if p.ScenarioProducer != "" {
+		switch {
+		case p.ScenarioProducer != "" && a.Stage == "released":
+			// The declared staging acceptance suite runs once per exact
+			// deployed release and is reconciled across batch members and
+			// repeated requests through the ledger receipt. confirmServed is
+			// the trusted post-suite observation: it re-runs the declared
+			// Live adapter and re-reads the served revision after the cases
+			// exit, so a revision that moved during the suite never records
+			// Live, and a reused receipt is returned only against a fresh
+			// confirmation. The Live adapter is operator configuration, never
+			// a repository script, and this second run replaces no stage.
+			// Each observation writes into its own fresh empty destination.
+			// The adapter's earlier release check populates the shared
+			// observation path, so reusing it here would let a later check
+			// that exits without reporting pass on the stale receipt.
+			servedReceipt := filepath.Join(home, "served-revision-confirm")
+			confirmServed := func() (string, error) {
+				if err := os.Remove(servedReceipt); err != nil && !os.IsNotExist(err) {
+					return "", confirmNoVerdict{err}
+				}
+				check := exec.CommandContext(ctx, "/bin/sh", "-ec", p.Live)
+				check.Dir = dir
+				// Mirror the released Live adapter invocation exactly: the
+				// adapter runs without MW_ENVIRONMENT or MW_EVIDENCE here, just
+				// as it does in the release check it augments.
+				env := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home,
+					"MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria, "MW_BASE=" + r.Base,
+					"MW_REVISION=" + revision, fmt.Sprintf("MW_ID=%d", a.ID),
+					"MW_OBSERVED_REVISION=" + servedReceipt, "MW_LEDGER_LIVE=" + a.LastLive}
+				if a.Account != "" {
+					env = append(env, "MW_ACCOUNT="+a.Account)
+				}
+				env = append(env, proofEnv...)
+				check.Env = env
+				var served logBuffer
+				check.Stdout, check.Stderr = &served, &served
+				if err := job.Run(check); err != nil {
+					// An interrupted, failing or unavailable adapter reports no
+					// verdict; only a genuinely observed other revision is drift.
+					return "", confirmNoVerdict{fmt.Errorf("the post-acceptance served check reported no verdict: %w", err)}
+				}
+				observed, err := job.ReadRegular(servedReceipt, 128)
+				if err != nil || !observedSHA.MatchString(strings.TrimSpace(string(observed))) {
+					return "", confirmNoVerdict{fmt.Errorf("the post-acceptance served check produced no valid receipt for revision %s; no verdict", revision)}
+				}
+				if strings.TrimSpace(string(observed)) != revision {
+					return "", confirmDrift{fmt.Errorf("the post-acceptance served check did not confirm revision %s; the deployment moved during the suite", revision)}
+				}
+				r.Detail += "\nRe-observed served revision " + revision + " after the acceptance suite"
+				return strings.TrimSpace(string(observed)), nil
+			}
+			r.Evidence, err = p.stagingAcceptance(ctx, s, a, r, confirmServed)
+		case p.ScenarioProducer != "":
 			r.Evidence, err = p.protectedEvidence(ctx, a, r)
-		} else {
+		default:
 			r.Evidence, err = readEvidence(evidencePath)
 		}
 		if err != nil {
 			return err
+		}
+		if a.Stage == "released" && a.Deployment != "" {
+			// The trusted coordinator binds its own receipt to the exact
+			// deployed release. Producers and gates never write this field.
+			r.Evidence.Deployment = a.Deployment
 		}
 		if err = a.CheckEvidence(r.Evidence); err != nil {
 			return err

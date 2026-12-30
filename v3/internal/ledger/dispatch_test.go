@@ -267,7 +267,9 @@ func TestLiveRepairKeepsDependenciesAndProofs(t *testing.T) {
 				if a.Stage == "released" {
 					env = "live"
 				}
-				r.Evidence = &Evidence{Revision: "revision", Environment: env, Passed: map[string]string{"download": "ok"}}
+				// The trusted Coordinator binds released evidence to the exact
+				// deployed release; see the staging acceptance contract.
+				r.Evidence = &Evidence{Revision: "revision", Environment: env, Deployment: a.Deployment, Passed: map[string]string{"download": "ok"}}
 			}
 			if attempt == 0 && i == 6 {
 				if err = s.Finish(ctx, a, Result{Outcome: "retry", Detail: "probe busy"}); err != nil {

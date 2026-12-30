@@ -133,8 +133,14 @@ type Work struct {
 	// See docs/queue-fairness.md.
 	QueuedSince *time.Time `json:"queued_since,omitempty"`
 
-	Needs      []int64         `json:"needs,omitempty"`
-	Proofs     []string        `json:"proofs,omitempty"`
+	Needs  []int64  `json:"needs,omitempty"`
+	Proofs []string `json:"proofs,omitempty"`
+	// Deployment identifies the exact staging release attempt that installed
+	// Candidate. The Coordinator mints it once when the item advances from
+	// merged to released, and every member of a combined release shares it.
+	// Acceptance evidence and receipts bind to it, so a redeployed revision
+	// can never reuse a receipt from an earlier deployment.
+	Deployment string          `json:"deployment,omitempty"`
 	Expires    *time.Time      `json:"expires,omitempty"`
 	Legacy     json.RawMessage `json:"legacy,omitempty"`
 	Goal       string          `json:"goal,omitempty"`
@@ -358,6 +364,87 @@ type Evidence struct {
 	Revision    string            `json:"revision"`
 	Environment string            `json:"environment"`
 	Passed      map[string]string `json:"passed"`
+	// Deployment names the deployed staging release the evidence was bound
+	// to. The trusted Coordinator writes it from the assignment, never a
+	// producer or gate. Empty on candidate (validation) evidence and on
+	// rows recorded before this binding existed.
+	Deployment string `json:"deployment,omitempty"`
+}
+
+// skippedObservation reports producer values that explicitly mean the proof
+// did not actually execute or reach a verdict. Such a value never counts as
+// an observation: it is missing evidence.
+//
+// Producer skip/no-verdict contract: a protected scenario producer reports
+// a genuine observation for every case it really ran, as a short non-verdict
+// value (for example an HTTP status or "present"). When a case did not run
+// or reached no verdict, the producer must report an explicit marker —
+// "skipped", "NOT RUN", "SKIPPED: fixture unavailable", "blocked: missing
+// test business", "no-verdict" or "inconclusive". No-run and no-verdict
+// phrases ("not run", "no verdict", "did not run" ...) and the unambiguous
+// marker words "skipped", "skipping", "notrun" and "inconclusive" are
+// matched on word boundaries anywhere in the reason, so trailing and
+// embedded markers ("case skipped: fixture unavailable", "result
+// inconclusive") also mean missing evidence. The marker word "blocked" is
+// ambiguous — a genuine concrete denial like "access blocked with HTTP
+// 403" contains it — so it counts only as a leading marker ("blocked:
+// missing test business") or as the whole value ("BLOCKED"). Bare common
+// denial words such as "not" or "unknown" alone never classify, and
+// word-boundary matching keeps "cannot run" from matching "not run", so
+// genuine denials like "required case not found", "403 not shared",
+// "access blocked with HTTP 403" or "guest cannot run admin export" count
+// as evidence. Migrating producers that relied on such bare words should
+// switch to the explicit markers above.
+func skippedObservation(v string) bool {
+	norm := strings.ToLower(strings.TrimSpace(v))
+	if norm == "" {
+		return false // blank values are missing evidence, handled separately
+	}
+	fields := strings.FieldsFunc(norm, func(r rune) bool {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return false
+		}
+		return true
+	})
+	// Explicit no-run / no-verdict phrases ("not run", "no verdict",
+	// "no-verdict" ...) matched on word boundaries: consecutive fields, so
+	// a substring inside a word ("cannot run") never matches.
+	phrase := func(words ...string) bool {
+		for i := 0; i+len(words) <= len(fields); i++ {
+			match := true
+			for j, w := range words {
+				if fields[i+j] != w {
+					match = false
+					break
+				}
+			}
+			if match {
+				return true
+			}
+		}
+		return false
+	}
+	if phrase("not", "run") || phrase("not", "executed") || phrase("not", "applicable") || phrase("no", "verdict") || phrase("did", "not", "run") {
+		return true
+	}
+	if len(fields) == 0 {
+		return false
+	}
+	// Unambiguous marker words anywhere in the reason (word boundaries via
+	// fields, so an embedded word counts and a substring never does).
+	for _, f := range fields {
+		switch f {
+		case "skipped", "skipping", "notrun", "inconclusive":
+			return true
+		}
+	}
+	// The ambiguous marker "blocked" only as a leading marker or the whole
+	// value; embedded occurrences are genuine denials.
+	switch {
+	case fields[0] == "blocked", len(fields) == 1 && fields[0] == "blocked":
+		return true
+	}
+	return false
 }
 
 // SuiteProof is the receipt of one suite inside one journey on one
@@ -414,7 +501,15 @@ func (w Work) CheckEvidence(e *Evidence) error {
 	if e == nil || e.Revision != w.Candidate || e.Environment != environment {
 		return errors.New("missing evidence for the required revision and environment")
 	}
+	// Declared staging evidence binds to the exact deployed release. Rows
+	// that advanced before this field existed keep their recorded evidence.
+	if w.Stage == "released" && w.Deployment != "" && e.Deployment != w.Deployment {
+		return errors.New("staging evidence belongs to another deployment of " + w.Candidate)
+	}
 	for _, name := range w.Proofs {
+		if skippedObservation(e.Passed[name]) {
+			return fmt.Errorf("proof %q was skipped or reached no verdict, so it is not evidence", name)
+		}
 		if strings.TrimSpace(e.Passed[name]) == "" {
 			return fmt.Errorf("missing observation for %q", name)
 		}
@@ -486,6 +581,7 @@ const schema = `
 CREATE TABLE IF NOT EXISTS mw3_projects(repo text PRIMARY KEY, project text UNIQUE NOT NULL, policy text NOT NULL);
 CREATE TABLE IF NOT EXISTS mw3_policy_history(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, project text NOT NULL, repo text NOT NULL, old_policy text NOT NULL, new_policy text NOT NULL, note text NOT NULL, actor text DEFAULT session_user, at timestamptz DEFAULT clock_timestamp());
 CREATE TABLE IF NOT EXISTS mw3_suite_fence(project text PRIMARY KEY, event_id bigint NOT NULL);
+CREATE TABLE IF NOT EXISTS mw3_staging_acceptance(project text NOT NULL, target text NOT NULL, deployment text NOT NULL, revision text NOT NULL, state text NOT NULL CHECK (state IN ('running','passed','failed')), owner text NOT NULL DEFAULT '', attempts int NOT NULL DEFAULT 0, evidence jsonb, detail text NOT NULL DEFAULT '', observed_pre text NOT NULL DEFAULT '', observed_post text NOT NULL DEFAULT '', updated timestamptz NOT NULL DEFAULT clock_timestamp(), expires timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(project,target,deployment,revision));
 CREATE TABLE IF NOT EXISTS mw3_changes(project text PRIMARY KEY, stamp text NOT NULL);
 CREATE TABLE IF NOT EXISTS mw3_control(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,project text NOT NULL,paused boolean NOT NULL,at timestamptz DEFAULT clock_timestamp(),actor text DEFAULT 'Lead');
 CREATE TABLE IF NOT EXISTS mw3_goals(project text, goal text, plan jsonb NOT NULL, ids bigint[] DEFAULT '{}', PRIMARY KEY(project,goal));
@@ -1171,6 +1267,14 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			}
 			if from == "released" {
 				w.FailedRelease = ""
+			}
+			if from == "merged" && len(w.Proofs) > 0 {
+				// Mint one deployment identity for this exact installed staging
+				// release. Members of a combined release copy it in advanceGroup,
+				// and a repair or redeploy of the same revision mints a fresh one,
+				// so no acceptance receipt can cross deployments. Undeclared work
+				// (no proofs) never mints a binding.
+				w.Deployment = rand.Text()
 			}
 			w.Stage = step.next
 			w.Reason = ""

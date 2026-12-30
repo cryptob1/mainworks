@@ -418,7 +418,16 @@ func (s *Store) advanceGroup(ctx context.Context, tx pgx.Tx, w Work, from, actor
 		return err
 	}
 	r.Detail = fmt.Sprintf("Shared step with work %d\n%s", w.ID, r.Detail)
-	return s.moveGroup(ctx, tx, w, members, func(m *Work) { m.Stage, m.Reason, m.Retries = steps[from].next, "", 0; m.PublishOrder = w.PublishOrder }, actor, "passed", r.Detail, &r)
+	return s.moveGroup(ctx, tx, w, members, func(m *Work) {
+		m.Stage, m.Reason, m.Retries = steps[from].next, "", 0
+		m.PublishOrder = w.PublishOrder
+		// Every member of a combined release shares the deployment identity
+		// minted for this installed revision, so each member's live check
+		// binds to the same acceptance receipt key without its own execution.
+		if from == "merged" {
+			m.Deployment = w.Deployment
+		}
+	}, actor, "passed", r.Detail, &r)
 }
 
 // dissolve requeues the other unmerged members, ending their leases and
@@ -500,6 +509,9 @@ func (s *Store) recheck(ctx context.Context, tx pgx.Tx, w Work) error {
 	detail := fmt.Sprintf("Work %d repaired the rolled-back release. Recheck live on %s", w.ID, w.Candidate)
 	return s.moveGroup(ctx, tx, w, members, func(m *Work) {
 		m.Candidate, m.Base, m.Recheck, m.Reason = w.Candidate, w.Base, false, detail
+		// The repair installed a new deployment; stale receipts from the rolled
+		// back release can never satisfy a recheck.
+		m.Deployment = w.Deployment
 	}, "Coordinator", "recheck", detail, nil)
 }
 

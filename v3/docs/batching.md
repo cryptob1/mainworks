@@ -190,7 +190,7 @@ These are scripted checks. Real throughput depends on available test hosts, revi
 
 # Combined releases
 
-By default each work item gets its own Test Runner job, publication and deployment. A project can opt in to sharing those steps across compatible items. Each item still gets its own review, validation, required proofs and live check, all bound to the exact combined revision.
+By default each work item gets its own Test Runner job, publication and deployment. A project can opt in to sharing those steps across compatible items. Each item still gets its own review, validation, required proofs and live check, all bound to the exact combined revision. The declared staging acceptance suite (RequiredProofs with a ScenarioProducer) executes once per exact deployed staging revision, not once per member: members share the release's deployment identity and reconcile through the private receipt. See [the staging acceptance contract](operations.md#staging-acceptance-on-the-deployed-release).
 
 ## Settings
 
