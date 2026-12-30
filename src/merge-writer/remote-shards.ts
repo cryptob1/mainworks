@@ -477,7 +477,8 @@ export async function computeLaneHosts(input: { run: ChildRun; cores: number; ho
   } finally { if (!input.transport) await transport.close(); }
 }
 
-type TrialHostInput = Parameters<typeof catalogHosts>[0] & { proofs: readonly string[]; hosts: readonly string[] };
+/** `onTiming` and `now` measure the coordinator's own remote E2E phases under fixed labels; a diagnostic never changes a result. */
+type TrialHostInput = Parameters<typeof catalogHosts>[0] & { proofs: readonly string[]; hosts: readonly string[]; onTiming?: (step: string, durationMs: number) => void; now?: () => number };
 
 /** Read only committed declarations. The worker's Git root can be a worktree without a checkout. */
 async function trialCaseGroups(input: TrialHostInput, count: number): Promise<string[][]> {
@@ -523,19 +524,45 @@ async function trialCaseGroups(input: TrialHostInput, count: number): Promise<st
 
 /** Balance hostable cases across ready hosts, preferring more free cores on ties. Host faults return in `here`. */
 export async function trialE2eOnHosts(input: TrialHostInput, open = catalogHosts) {
-  const here: string[] = [], faults: string[] = [], cases: TrialE2eCase[] = [], remote = await open({ ...input, screenshots: true });
+  const now = input.now ?? Date.now, startedAt = now(), started = new Set<string>(), prepared = new Map<string, number>();
+  const note = (step: string, durationMs: number) => { try { input.onTiming?.(step, Math.max(0, durationMs)); } catch { /* a diagnostic never changes a result */ } };
+  // A lane's first finished host step is its preparation (`prepare-run`, after the bench check and the image); the run is the next one.
+  const withHostStep: HostStep = async <T>(host: string, body: () => Promise<T>): Promise<T> => {
+    started.add(host);
+    const result = await (input.withHostStep ? input.withHostStep(host, body) : body());
+    if (!prepared.has(host)) prepared.set(host, now());
+    return result;
+  };
+  const here: string[] = [], faults: string[] = [], cases: TrialE2eCase[] = [], remote = await open({ ...input, withHostStep, screenshots: true });
   try {
     const ready = [...remote.hosts].sort((a, b) => realFreeCores(b) - realFreeCores(a));
-    if (!ready.length) return { cases, here: [...input.proofs], faults };
+    if (!ready.length) { note('tests: e2e remote groups', now() - startedAt); return { cases, here: [...input.proofs], faults }; }
     const groups = await trialCaseGroups(input, ready.length);
-    await Promise.all(ready.map(async ({ name: host }, index) => {
-      const group = groups[index]!, ran = !group.length ? null : await remote.run(host, index + 1, group).catch((error: unknown) => { if (error instanceof HostGoneError) throw error; here.push(...group); faults.push(`${group.join(', ')} on ${host}: ${error instanceof Error ? error.message : String(error)}`); return null; });
-      for (const proof of ran ? group : []) {
-        const entry = ran!.find(result => result.proof === proof);
-        if (!entry || entry.hostFailure) { here.push(proof); faults.push(`${proof} on ${host}: ${entry?.failingStep ?? 'no result came back'}`); }
-        else cases.push({ ...entry, host });
-      }
-    }));
+    note('tests: e2e remote groups', now() - startedAt);
+    const dispatchedAt = now();
+    try {
+      await Promise.all(ready.map(async ({ name: host }, index) => {
+        const group = groups[index]!;
+        if (!group.length) return;
+        // Lanes are named by their dispatch ordinal only, never by host.
+        const lane = `tests: e2e remote lane ${index + 1}`, laneAt = now();
+        const phases = (failed: boolean) => {
+          const end = now(), mark = prepared.get(host);
+          if (mark === undefined) note(failed ? `${lane} ${started.has(host) ? 'preparation failed' : 'failed'}` : lane, end - laneAt);
+          else { note(`${lane} preparation`, mark - laneAt); note(`${lane} execution${failed ? ' failed' : ''}`, end - mark); }
+        };
+        const ran = await remote.run(host, index + 1, group).catch((error: unknown) => { phases(true); if (error instanceof HostGoneError) throw error; here.push(...group); faults.push(`${group.join(', ')} on ${host}: ${error instanceof Error ? error.message : String(error)}`); return null; });
+        if (!ran) return;
+        phases(false);
+        let missing = 0;
+        for (const proof of group) {
+          const entry = ran.find(result => result.proof === proof);
+          if (!entry || entry.hostFailure) { missing++; here.push(proof); faults.push(`${proof} on ${host}: ${entry?.failingStep ?? 'no result came back'}`); }
+          else cases.push({ ...entry, host });
+        }
+        if (missing) note(`${lane} missing ${missing}`, 0);
+      }));
+    } finally { note('tests: e2e remote wall', now() - dispatchedAt); }
     return { cases, here, faults };
-  } finally { await remote.close().catch(() => {}); }
+  } finally { const closeAt = now(); await remote.close().catch(() => {}); note('tests: e2e remote cleanup', now() - closeAt); }
 }

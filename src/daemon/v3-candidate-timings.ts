@@ -61,7 +61,7 @@ const sanitizeWait = (step: string) => {
   return 'waiting (detail withheld)';
 };
 
-type Category = 'setup' | 'image' | 'selection' | 'build' | 'shard' | 'e2e-lane' | 'tests' | 'queue' | 'placement' | 'other';
+type Category = 'setup' | 'image' | 'selection' | 'build' | 'shard' | 'e2e-remote' | 'e2e-lane' | 'tests' | 'queue' | 'placement' | 'other';
 /** The trial's fixed step vocabulary, most specific first. `placement` names hosts, so it stays counted, never named. */
 const categoryOf = (step: string): Category =>
   /^waiting for/.test(step) ? 'queue'
@@ -72,6 +72,7 @@ const categoryOf = (step: string): Category =>
     : /^selection/.test(step) ? 'selection'
     : /^build/.test(step) ? 'build'
     : /^tests: shard \d+( |$)/.test(step) ? 'shard'
+    : /^tests: e2e remote(?: |$)/.test(step) ? 'e2e-remote'
     : /^tests: e2e/.test(step) ? 'e2e-lane'
     : /^tests:/.test(step) ? 'tests'
     : 'other';
@@ -109,7 +110,11 @@ function timedE2e(e2eCases: readonly { durationMs?: number; host?: string }[] | 
   const sum = (entries: typeof timed) => seconds(entries.reduce((total, entry) => total + entry.durationMs, 0));
   const slowest = (entries: typeof timed) => seconds(entries.reduce((max, entry) => Math.max(max, entry.durationMs), 0));
   const side = (entries: typeof timed) => entries.length ? `${entries.length}, sum ${sum(entries)}, slowest ${slowest(entries)}` : unknown;
-  return `${count}, sum ${sum(timed)}, slowest ${slowest(timed)}`
+  // The slowest case is named only by its one-based ordinal in the ordered required proof list the gate supplies, never by a returned label.
+  let top = -1;
+  e2eCases.forEach((entry, index) => { const ms = entry?.durationMs; if (valid(ms) && (top < 0 || ms > (e2eCases[top]!.durationMs as number))) top = index; });
+  const slowestCase = e2eCases[top]!;
+  return `${count}, sum ${sum(timed)}, slowest case #${top + 1} ${seconds(slowestCase.durationMs)}${slowestCase.host ? ' (remote case)' : ''}`
     + (remote.length ? ` (remote ${remote.length}, sum ${sum(remote)})` : '')
     + `; local ${side(local)}; remote ${side(remote)}`;
 }
@@ -120,6 +125,42 @@ function queueLines(steps: GateTimingStep[]): string[] {
   const waits = steps.filter(step => categoryOf(step.step) === 'queue');
   const local = waits.filter(step => !queueIsRemote(step.step)), remote = waits.filter(step => queueIsRemote(step.step));
   return [`timings: queue/wait local: ${namedSteps(local)}`, `timings: queue/wait remote: ${namedSteps(remote)}`];
+}
+
+/** The coordinator's own remote E2E labels (src/merge-writer/remote-shards.ts trialE2eOnHosts and trial.ts): fixed words and lane ordinals only. */
+const remoteE2eStep = /^tests: e2e remote (?:(selection|groups|wall|cleanup)|lane ([1-9]\d{0,3})(?: (preparation|execution)( failed)?| (failed)| missing ([1-9]\d{0,5}))?)$/;
+type RemoteLane = { preparation?: number; execution?: number; span?: number; preparationFailed: number; executionFailed: number; failed: number; missing: number };
+/** One line for remote E2E: selection and group preparation, the lanes' parallel wall time apart from their sum, each phase's sum and slowest lane, failed and unobserved phases, missing records, the unknown remote wait and cleanup. Null when nothing was measured. */
+function remoteE2eLine(steps: readonly GateTimingStep[]): string | null {
+  const stages = new Map<string, number>(), lanes = new Map<number, RemoteLane>();
+  for (const { step, durationMs } of steps) {
+    const match = typeof step === 'string' && valid(durationMs) ? remoteE2eStep.exec(step) : null;
+    if (!match) continue;
+    if (match[1]) { stages.set(match[1], (stages.get(match[1]) ?? 0) + durationMs); continue; }
+    const ordinal = Number(match[2]), lane = lanes.get(ordinal) ?? { preparationFailed: 0, executionFailed: 0, failed: 0, missing: 0 };
+    lanes.set(ordinal, lane);
+    if (match[3] === 'preparation') { lane.preparation = (lane.preparation ?? 0) + durationMs; if (match[4]) lane.preparationFailed++; }
+    else if (match[3] === 'execution') { lane.execution = (lane.execution ?? 0) + durationMs; if (match[4]) lane.executionFailed++; }
+    else if (match[6]) lane.missing += Number(match[6]);
+    else { lane.span = (lane.span ?? 0) + durationMs; if (match[5]) lane.failed++; }
+  }
+  if (!stages.size && !lanes.size) return null;
+  const entries = [...lanes].sort((a, b) => a[0] - b[0]);
+  const totals = entries.flatMap(([, lane]) => lane.preparation === undefined && lane.execution === undefined && lane.span === undefined ? [] : [(lane.preparation ?? 0) + (lane.execution ?? 0) + (lane.span ?? 0)]);
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const phase = (key: 'preparation' | 'execution') => {
+    const timed = entries.filter(([, lane]) => lane[key] !== undefined);
+    if (!timed.length) return `${key} ${unknown}`;
+    const slowest = timed.reduce((a, b) => (b[1][key] as number) > (a[1][key] as number) ? b : a);
+    const failed = timed.reduce((sum, [, lane]) => sum + (key === 'preparation' ? lane.preparationFailed : lane.executionFailed), 0);
+    return `${key} sum ${seconds(timed.reduce((sum, [, lane]) => sum + (lane[key] as number), 0))}, slowest lane ${slowest[0]} ${seconds(slowest[1][key])}${failed ? `, ${failed} failed` : ''}`;
+  };
+  const unphased = entries.filter(([, lane]) => lane.span !== undefined), failed = unphased.reduce((sum, [, lane]) => sum + lane.failed, 0);
+  const missing = entries.reduce((sum, [, lane]) => sum + lane.missing, 0);
+  return `timings: remote e2e selection ${seconds(stages.get('selection'))}, groups ${seconds(stages.get('groups'))}; ${plural(totals.length, 'lane')} wall ${seconds(stages.get('wall'))}`
+    + ` over lane sum ${totals.length ? seconds(totals.reduce((sum, ms) => sum + ms, 0)) : unknown} (lanes overlap; the sum is not elapsed time); ${phase('preparation')}; ${phase('execution')}`
+    + (unphased.length ? `; phases unknown on ${plural(unphased.length, 'lane')}${failed ? `, ${failed} failed` : ''}` : '')
+    + `; missing or failed records ${missing}; remote wait ${unknown}; cleanup ${seconds(stages.get('cleanup'))}`;
 }
 
 /**
@@ -138,9 +179,11 @@ export function timingReport(timings: GateTimings): string[] {
   const separator = total === subtotal ? ' = ' : ', ';
   lines.push(`timings: total ${seconds(total)}${separator}setup ${seconds(timings.setupMs)}`
     + ` + wall ${seconds(timings.wallMs)} + cleanup ${seconds(timings.cleanupMs)}, trial ${seconds(timings.trialMs)}`);
-  const measured = timings.steps.filter(step => typeof step.step === 'string' && valid(step.durationMs) && step.durationMs > 0);
+  const steps = timings.steps.filter(step => typeof step.step === 'string' && valid(step.durationMs));
+  const measured = steps.filter(step => step.durationMs > 0), remote = remoteE2eLine(steps);
   if (!measured.length) {
     lines.push(`timings: no step measurements; ${timedE2e(timings.e2eCases)}`);
+    if (remote) lines.push(remote);
     return lines;
   }
   const byCategory = (category: Category) => measured.filter(step => categoryOf(step.step) === category);
@@ -149,15 +192,21 @@ export function timingReport(timings: GateTimings): string[] {
   lines.push(`timings: shards local ${shardLine(measured, false)}; remote ${shardLine(measured, true)}`);
   lines.push(...queueLines(measured));
   lines.push(`timings: e2e lane ${namedSteps(byCategory('e2e-lane'))}; ${timedE2e(timings.e2eCases)}`);
+  lines.push(remote ?? `timings: remote e2e none measured; remote wait ${unknown}`);
   const tests = [...byCategory('tests'), ...byCategory('other')];
   if (tests.length) lines.push(`timings: other steps ${tests.length}, longest ${seconds(tests.reduce((max, step) => Math.max(max, step.durationMs), 0))}`);
   const placement = byCategory('placement');
   if (placement.length) lines.push(`timings: placement steps ${placement.length} (host detail withheld)`);
-  const slowest = measured.reduce((a, b) => b.durationMs > a.durationMs ? b : a);
-  const kind = categoryOf(slowest.step);
-  const slowestLabel = kind === 'placement' ? 'placement (host detail withheld)' : kind === 'queue' ? sanitizeWait(dropHost(slowest.step)) : sanitize(dropHost(slowest.step));
-  lines.push(`timings: longest step ${slowestLabel} ${seconds(slowest.durationMs)}${isRemote(slowest.step) ? ' (remote)' : ''}`);
-  const sum = measured.reduce((total, step) => total + step.durationMs, 0);
+  // Remote E2E measurements lie inside the e2e lane's own step, so they stay out of the longest step and the step sum.
+  const execution = measured.filter(step => categoryOf(step.step) !== 'e2e-remote');
+  if (!execution.length) lines.push(`timings: longest step ${unknown}`);
+  else {
+    const slowest = execution.reduce((a, b) => b.durationMs > a.durationMs ? b : a);
+    const kind = categoryOf(slowest.step);
+    const slowestLabel = kind === 'placement' ? 'placement (host detail withheld)' : kind === 'queue' ? sanitizeWait(dropHost(slowest.step)) : sanitize(dropHost(slowest.step));
+    lines.push(`timings: longest step ${slowestLabel} ${seconds(slowest.durationMs)}${isRemote(slowest.step) ? ' (remote)' : ''}`);
+  }
+  const sum = execution.reduce((total, step) => total + step.durationMs, 0);
   lines.push(`timings: step times sum ${seconds(sum)} over wall ${seconds(timings.wallMs)} (steps may overlap; their sum is not elapsed time)`);
   return lines;
 }

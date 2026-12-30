@@ -334,6 +334,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']), cpuBefore = cpu.sample();
       // GY-5144: reserve shardReportMs on long gate e2e lanes so cases stop and report inside the trial deadline instead of getting killed with no verdict.
       const e2eBudgetMs = () => Math.max(1_000, remaining() - (input.key === gateTrialKey && input.timeoutMs >= 3 * shardReportMs ? shardReportMs : 0));
+      // #6113: the coordinator's own measurements around remote E2E selection, group preparation, lanes and cleanup. A diagnostic never changes a result.
+      const remoteTiming = (step: string, durationMs: number) => { try { input.onTiming?.(step, Math.max(0, durationMs)); } catch { /* diagnostics only */ } };
       // GY-5753: a case whose reached files, lockfile and runtime are unchanged since a run that passed it is not run again.
       // The reproduce-on-base probe runs another commit's cases and tests over the base, so it neither reads nor records.
       const allProofs = input.e2eProofs!, cacheOn = !!input.caches && input.key !== gateTrialKey && !input.e2eFrom && !input.rerun && !!dependencies;
@@ -376,6 +378,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         } finally { await (session ? session.close() : ownTransport ? transport.close() : Promise.resolve()).catch(() => {}); }
       };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
+        const selectionAt = now();
         const named = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
         // GY-5449, GY-5749: a local lane (no build machine named) sends every case with no local-only reason, smoke and browser cases too, to the ready compute hosts whatever this machine's load; it stays here only when none is ready.
         const lanes = !overlay.length && !remoteTrial && (!named.length || runProofs.includes(smokeProof)) ? await computeLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
@@ -394,8 +397,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           // A lane sent to compute hosts takes smoke like any other case; with none ready smoke runs here over its step lanes (GY-4951).
           const laned = !remoteTrial && !lanes.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
           if (!hostable.length && !laned.length) return await finish(await here(runProofs));
+          if (hostable.length) remoteTiming('tests: e2e remote selection', now() - selectionAt);
           const [remote, local] = await Promise.all([
-            !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ candidateRepository: input.remote?.candidateRepository,
+            !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ candidateRepository: input.remote?.candidateRepository, onTiming: remoteTiming, now,
               root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: casesKeepGoing(input), caseDeadline: input.caseDeadline, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
               .catch(error => { if (error instanceof HostGoneError) throw error; log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
             here(stay),

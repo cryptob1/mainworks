@@ -157,7 +157,8 @@ measurements:
     timings: shards local 2 shards sum 211s, slowest tests: shard 1 115s; remote 1 shard sum 400s, slowest tests: shard 3 on remote 400s (remote)
     timings: queue/wait local: waiting for a trial container: slots busy 130s (2×)
     timings: queue/wait remote: waiting for a free build machine: merge trials go first 25s
-    timings: e2e lane tests: e2e 180s; e2e cases 4 of 5 timed, sum 180s, slowest 60s (remote 1, sum 45s)
+    timings: e2e lane tests: e2e 180s; e2e cases 4 of 5 timed, sum 180s, slowest case #1 60s (remote 1, sum 45s)
+    timings: remote e2e selection 1.2s, groups 0.4s; 2 lanes wall 170s over lane sum 330s (lanes overlap; the sum is not elapsed time); preparation sum 95s, slowest lane 2 80s; execution sum 235s, slowest lane 1 150s; missing or failed records 0; remote wait unknown; cleanup 2s
     timings: longest step tests: shard 3 on remote 400s (remote)
     timings: step times sum 1095s over wall 651s (steps may overlap; their sum is not elapsed time)
 
@@ -202,11 +203,35 @@ measurements:
   compare workers. Missing, deferred and unexecuted cases remain untimed.
   A missing queue measurement says `unknown`. Subtracting the step sum
   from elapsed time cannot establish how long the gate waited.
+- The e2e count names the slowest case only by its one-based position
+  in the ordered required E2E proof list, as `slowest case #3`, never
+  by a label a worker returned. `(remote case)` marks one that ran on
+  another worker.
+- `remote e2e` is measured on the coordinator around the real remote
+  dispatch. `selection` covers reading hosts, heavy-job slots and the
+  hostable split. `groups` covers opening the hosts and placing cases.
+  Each lane's `preparation` runs from dispatch to the end of its
+  `prepare-run` step, including the bench check and image and commit
+  transfer. Its `execution` covers the run and the record fetch.
+  `cleanup` closes the remote session. Lanes are numbered by dispatch
+  order and never named. `wall` is parallel elapsed time. `lane sum`
+  adds overlapping lanes and is not elapsed time. Failed phases are
+  counted apart. A lane whose phases were not observed counts under
+  `phases unknown`. `missing or failed records` counts cases that came
+  back with no record or a host failure and run on this machine. The
+  coordinator cannot see a worker's own queue, so `remote wait` always
+  says `unknown`. These measurements stay out of the step sum and the
+  longest step. `none measured` means no case went to a worker.
 
 Run `node --disable-sigusr1 --import tsx --test tests/v3-candidate-timings.test.ts`
 from the repository root for the disposable offline fixture. Its clock
 assigns 500 ms to shard 1 and 100 ms to shard 2 on one lane. The report
 identifies shard 1 and shows 600 ms for the enclosing tests step.
+
+The same file drives two overlapping lanes through the real remote
+session and dispatch with a fixture transport. One lane prepares slowly
+and one executes slowly; one record is missing. A second run fails one
+lane's preparation and the other's execution, and both runs clean up.
 
 The report never changes a verdict and is written even when the trial
 threw. Keep it in the private producer log beside the case diagnostics;

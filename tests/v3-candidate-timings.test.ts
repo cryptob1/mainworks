@@ -6,6 +6,9 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { trialAttemptLog, type TrialAttempt } from '../src/merge-writer/trial-attempt-log.js';
 import { runTrialAttempt, trialWaitReporter } from '../src/merge-writer/trial.js';
 import { gateTimingCollector, timingReport } from '../src/daemon/v3-candidate-timings.js';
+import { remoteShardSession, trialE2eOnHosts, type HostReading, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
+import type { TrialE2eCase } from '../src/merge-writer/e2e-trial.js';
+import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitIdentity, mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
@@ -31,7 +34,8 @@ test('unit:tests/v3-candidate-timings \u2014 a deliberately slow remote shard is
   assert.match(text, /shards local 2 shards sum 211s, slowest tests: shard 1 115s; remote 1 shard sum 400s, slowest tests: shard 3 on remote 400s \(remote\)/);
   assert.match(text, /queue\/wait local: waiting for a trial container: slots busy 130s \(2\u00d7\)/);
   assert.match(text, /queue\/wait remote: waiting for a free build machine: merge trials go first 25s/);
-  assert.match(text, /e2e lane tests: e2e 180s; e2e cases 4 of 5 timed, sum 180s, slowest 60s \(remote 1, sum 45s\)/);
+  assert.match(text, /e2e lane tests: e2e 180s; e2e cases 4 of 5 timed, sum 180s, slowest case #1 60s \(remote 1, sum 45s\)/);
+  assert.match(text, /timings: remote e2e none measured; remote wait unknown/);
   assert.match(text, /local 3, sum 135s, slowest 60s; remote 1, sum 45s, slowest 45s/);
   assert.match(text, /longest step tests: shard 3 on remote 400s \(remote\)/);
   assert.match(text, /step times sum 1095s over wall 651s \(steps may overlap/);
@@ -313,4 +317,87 @@ test('unit:tests/v3-candidate-timings \u2014 a disposable trial fixture makes a 
   const longest = report.find(line => line.startsWith('timings: longest step'))!;
   assert.match(longest, /^timings: longest step tests 0\.6s$/);
   assert.ok(!report.join('\n').includes(' on '), 'no host or path detail in the report');
+});
+
+test('integration:v3-candidate-timings \u2014 two overlapping remote E2E lanes on the real dispatch path keep slow preparation apart from slow execution, with missing and failed records and cleanup', { timeout: 60_000 }, async t => {
+  // Offline: the real remote session and dispatch over a fixture transport and child runner; a synthetic clock and hold points order the lanes.
+  patchEnv({ HOME: await temporaryDirectory('remote-e2e-home'), MAINWORKS_CLUSTER_HOME: await temporaryDirectory('remote-e2e-cluster') }, t);
+  const image = 'mainworks-warm:123456789abc-none', root = await temporaryDirectory('remote-e2e-root');
+  // A helper without run-shard:3 returns its records through fetch-records.
+  const verbs = ['probe:2', 'prepare-run:2', 'receive-image:2', 'run-shard:2', 'run-e2e:1', 'fetch-records:1', 'clean:1'];
+  const readings: HostReading[] = ['west', 'east'].map(name => ({ name, cores: name === 'west' ? 16 : 8, busy: 0, steal: 0, celsius: null, limit: 90, away: false, verbs }));
+  const transport: ShardSshSession = { async session(target, use) { return use([`mw@${target}`]); }, async close() {} };
+  const held = new Map<string, () => void>(), cleaned: string[] = [];
+  let tick = 0, gated = true, failing: Record<string, 'prepare' | 'run'> = {};
+  const record = (id: string) => `${JSON.stringify({ proof: `e2e:${id}`, case: id, executed: 1, failed: 0, durationMs: 5 })}\n`;
+  const records: Record<string, string> = { west: record('alpha'), east: record('beta') };
+  const hold = (key: string) => gated ? new Promise<void>(resolve => held.set(key, resolve)) : Promise.resolve();
+  const release = (key: string) => { const resume = held.get(key); assert.ok(resume, key); held.delete(key); resume(); };
+  const until = async (ready: () => boolean, what: string) => { const stop = Date.now() + 20_000; while (!ready()) { assert.ok(Date.now() < stop, what); await new Promise(resolve => setTimeout(resolve, 1)); } };
+  const run: ChildRun = async (command, args) => {
+    const script = String(args.at(-1) ?? '');
+    if (command === 'ssh') {
+      const host = String(args[0]).replace(/^mw@/, '');
+      if (script.startsWith('prepare-run ')) { await hold(`${host} prepare`); if (failing[host] === 'prepare') throw Object.assign(new Error('refused'), { status: 1 }); return `run run-${host}\n`; }
+      if (script.startsWith('fetch-records ')) return records[host] ?? '';
+      if (script.startsWith('clean ')) { cleaned.push(host); return ''; }
+    }
+    const host = command === 'sh' && script.includes('run-e2e run-') ? /mw@(east|west)/.exec(script)?.[1] : undefined;
+    if (host) { await hold(`${host} run`); if (failing[host] === 'run') throw Object.assign(new Error('closed'), { status: 255, stdout: '', stderr: '' }); return 'ok\n'; }
+    throw new Error(`the fixture runs no ${command}`);
+  };
+  const timing = gateTimingCollector();
+  const open: NonNullable<Parameters<typeof trialE2eOnHosts>[1]> = async input => {
+    const session = remoteShardSession({ withHostStep: input.withHostStep, root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, transport, hosts: readings, warm: async () => image, silenceMs: 0 });
+    return {
+      hosts: readings,
+      run: async (host: string, index: number, cases: readonly string[]): Promise<TrialE2eCase[]> => {
+        const ended = await session.run(host, index, cases.map(proof => `e2e/cases/${proof.slice(4)}.json`), (list, out) => ['fixture', list, out], 4, 'run-e2e');
+        return ended.records.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as TrialE2eCase);
+      },
+      close: () => session.close(),
+    };
+  };
+  const proofs = ['e2e:alpha', 'e2e:beta', 'e2e:gamma'];
+  const dispatch = () => trialE2eOnHosts({ root, commit: 'a'.repeat(40), proofs, run, deadline: Date.now() + 60_000, hosts: ['west', 'east'], onTiming: timing.onTiming, now: () => tick }, open);
+  // Lane 1 prepares in 100 ms and runs 800 ms; lane 2 prepares in 400 ms and runs 100 ms, ending while lane 1 still runs.
+  const first = dispatch();
+  await until(() => held.has('west prepare') && held.has('east prepare'), 'both lanes prepare');
+  tick = 100; release('west prepare');
+  await until(() => held.has('west run'), 'lane 1 runs');
+  tick = 400; release('east prepare');
+  await until(() => held.has('east run'), 'lane 2 runs');
+  tick = 500; release('east run');
+  await until(() => timing.steps.some(entry => entry.step === 'tests: e2e remote lane 2 execution'), 'lane 2 ends');
+  assert.ok(held.has('west run'), 'the lanes overlap');
+  tick = 900; release('west run');
+  const placed = await first;
+  assert.deepEqual(placed.cases.map(entry => entry.proof).sort(), ['e2e:alpha', 'e2e:beta']);
+  assert.deepEqual(placed.here, ['e2e:gamma']);
+  assert.equal(placed.faults.length, 1);
+  assert.deepEqual(timing.steps, [
+    { step: 'tests: e2e remote groups', durationMs: 0 },
+    { step: 'tests: e2e remote lane 2 preparation', durationMs: 400 },
+    { step: 'tests: e2e remote lane 2 execution', durationMs: 100 },
+    { step: 'tests: e2e remote lane 1 preparation', durationMs: 100 },
+    { step: 'tests: e2e remote lane 1 execution', durationMs: 800 },
+    { step: 'tests: e2e remote lane 1 missing 1', durationMs: 0 },
+    { step: 'tests: e2e remote wall', durationMs: 900 },
+    { step: 'tests: e2e remote cleanup', durationMs: 0 },
+  ]);
+  assert.deepEqual(cleaned.sort(), ['east', 'west']);
+  const text = timingReport({ steps: timing.steps, wallMs: 1_000 }).join('\n');
+  assert.ok(text.includes('timings: remote e2e selection unknown, groups 0s; 2 lanes wall 0.9s over lane sum 1.4s (lanes overlap; the sum is not elapsed time); preparation sum 0.5s, slowest lane 2 0.4s; execution sum 0.9s, slowest lane 1 0.8s; missing or failed records 1; remote wait unknown; cleanup 0s'), text);
+  assert.match(text, /timings: longest step unknown/);
+  // Whole words only: `slowest` contains `west`, which is the report's own wording, not a host.
+  assert.doesNotMatch(text, /\b(?:east|west|alpha|beta|gamma)\b|mw@|run-/);
+  // Failed preparation on one lane and failed execution on the other are counted apart; the prepared lane is still cleaned up.
+  timing.steps.length = 0; cleaned.length = 0; gated = false; tick = 0; failing = { east: 'prepare', west: 'run' };
+  const faulted = await dispatch();
+  assert.deepEqual(faulted.cases, []);
+  assert.deepEqual([...faulted.here].sort(), proofs);
+  assert.equal(faulted.faults.length, 2);
+  assert.deepEqual(timing.steps.map(entry => entry.step).sort(), ['tests: e2e remote cleanup', 'tests: e2e remote groups', 'tests: e2e remote lane 1 execution failed', 'tests: e2e remote lane 1 preparation', 'tests: e2e remote lane 2 preparation failed', 'tests: e2e remote wall']);
+  assert.deepEqual(cleaned, ['west']);
+  assert.match(timingReport({ steps: timing.steps }).join('\n'), /preparation sum 0s, slowest lane 1 0s, 1 failed; execution sum 0s, slowest lane 1 0s, 1 failed; missing or failed records 0; remote wait unknown/);
 });

@@ -247,7 +247,8 @@ test('unit:tests/v3-candidate-gate.test.ts — report where the wait went on suc
   assert.match(text, /timings: shards local 1 shard sum 115s, slowest tests: shard 1 115s; remote 1 shard sum 400s, slowest tests: shard 2 on remote 400s \(remote\)/);
   assert.match(text, /timings: queue\/wait local: waiting for a trial container: slots busy 90s/);
   assert.match(text, /timings: queue\/wait remote: unknown/);
-  assert.match(text, /timings: e2e lane unknown; e2e cases 1 of 5 timed, sum 60s, slowest 60s/);
+  assert.match(text, /timings: e2e lane unknown; e2e cases 1 of 5 timed, sum 60s, slowest case #1 60s/);
+  assert.match(text, /timings: remote e2e none measured; remote wait unknown/);
   assert.match(text, /timings: longest step tests: shard 2 on remote 400s \(remote\)/);
   assert.ok(!text.includes('gpu-box'), 'no host alias reaches the diagnostic');
 });
