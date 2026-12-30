@@ -281,7 +281,8 @@ def read_bundle(args, stage):
 
 
 def install(ix, args, apply):
-    ix.lock()
+    # A plan changes nothing, so it may share the read lock with a running preflight; apply still needs the exclusive lock.
+    ix.lock(shared=not apply)
     state = ix.state()
     if state.get("pending"):
         refuse("an activation was interrupted. Run recover first")

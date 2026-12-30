@@ -25,7 +25,9 @@ Create one private directory owned by the producer's user, for example
 - `current`, a relative symlink to the active release,
 - `state.json`, the active and previous worker records, any interrupted
   switch and a short history,
-- `lock`, which serializes changes and refuses them during a preflight.
+- `lock`, which serializes changes: a plan and a preflight share the read
+  lock and run together, while apply, rollback and recover need the
+  exclusive lock and are refused while either of them holds it.
 
 The content digest covers every path, file type, executable bit, link
 target and byte of the tree, including `node_modules`.
@@ -67,7 +69,10 @@ the manifest digest and archive hash, that the bundle holds nothing else,
 that every archive member is a regular file, directory or link that stays
 inside the tree, that the tree holds the gate, its diagnostics and
 `package.json`, and that `REVISION` names `$rev`. It prints the change and
-leaves the installation unchanged.
+leaves the installation unchanged. A plan changes nothing, so it takes
+only the shared read lock: it runs alongside a concurrent preflight, and
+a concurrent apply or rollback waits for neither — it is refused while
+any reader holds the lock.
 
 Repeat with `apply` to install. The tool unpacks into a staging directory,
 moves it to `releases/$rev/`, records the switch as pending, points
@@ -82,8 +87,8 @@ On any failure the tool points `current` back at the old worker, verifies
 it the same way and exits 1. The rejected release stays under `releases/`
 for inspection. Applying the active revision again changes nothing.
 
-Apply between candidate runs. A running preflight holds a shared lock, so
-an apply that starts during it is refused. A run that has already entered
+Apply between candidate runs. A running plan or preflight holds a shared
+lock, so an apply that starts during it is refused. A run that has already entered
 `current/tree` keeps its worker until it ends.
 
 ## 3. Migrate the producer from a fixed directory
@@ -164,7 +169,9 @@ worker that was active before it.
 From `v3/`, run the disposable check. It uses a temporary root, a fake
 `node` and generated bundles. It covers install, update, tampered bundles
 and archives, a failed activation with restoration, stale and mismatched
-workers and producer scripts, rollback and recovery.
+workers and producer scripts, rollback and recovery, and the lock rules:
+a plan runs alongside a preflight under the shared lock, both are refused
+against an exclusive writer, and a shared reader still blocks apply.
 
 ```sh
 python3 tests/mw-candidate-worker.py

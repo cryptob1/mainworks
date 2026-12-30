@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import fcntl
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ import tempfile
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "mw-candidate-worker"
 OLD, NEW, NEWER = "a" * 40, "b" * 40, "c" * 40
+FRESH = "d" * 40
 NODE = r"""#!/bin/sh
 [ "$#" -eq 4 ] && [ "$1" = --disable-sigusr1 ] && [ "$2" = --import ] && [ "$3" = tsx ] && [ "$4" = scripts/v3-candidate-gate.ts ] || exit 9
 [ -f node_modules/tsx/package.json ] || exit 8
@@ -121,6 +123,33 @@ def refused(source, digest, revision=NEW):
     return result.stderr
 
 
+def locking():
+    """Deterministic lock regression: a plan shares the read lock with preflight, mutations stay exclusive."""
+    fd = os.open(INSTALL / "lock", os.O_RDWR)
+    try:
+        # While a preflight holds the shared lock, a plan must proceed and still change nothing.
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        source, digest = bundle(FRESH)
+        assert "Nothing changed" in expect(run("plan", source, digest, FRESH), 0).stdout
+        expect(preflight(NEW), 0)
+        assert active() == f"releases/{NEW}"
+        # The shared reader still blocks apply, leaving the installation intact.
+        before = (INSTALL / "state.json").read_bytes()
+        assert "holds the lock" in expect(run("apply", source, digest, FRESH), 1).stderr
+        assert active() == f"releases/{NEW}" and (INSTALL / "state.json").read_bytes() == before
+        assert not (INSTALL / "releases" / FRESH).exists() and not list(INSTALL.glob("stage-*"))
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        # An exclusive writer excludes both a plan and a preflight.
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert "holds the lock" in expect(run("plan", source, digest, FRESH), 1).stderr
+        assert "holds the lock" in expect(preflight(NEW), 1).stderr
+        assert active() == f"releases/{NEW}" and not list(INSTALL.glob("stage-*"))
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    expect(preflight(NEW), 0)
+
+
 def checks():
     source, digest = bundle(OLD)
     result = expect(run("plan", source, digest, OLD), 0)
@@ -193,6 +222,8 @@ def checks():
     current.unlink()
     current.symlink_to(f"releases/{NEW}")
     expect(preflight(NEW), 0)
+
+    locking()
 
     old_gate = INSTALL / "releases" / OLD / "tree" / "scripts" / "v3-candidate-gate.ts"
     old_text = old_gate.read_text()
