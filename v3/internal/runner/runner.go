@@ -573,6 +573,9 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 				fmt.Fprintln(os.Stderr, "Account refresh failed, using unexpired observations only")
 			}
 		}
+		// Reservation reads the registry and, for mapped logins, the shared
+		// authority. Both can be network I/O, so this runs between ledger
+		// reads and the claim transaction, never inside a ledger transaction.
 		w.Account, slot, w.Waiting, e = p.reserve(w)
 		if e != nil {
 			return ledger.Result{}, e

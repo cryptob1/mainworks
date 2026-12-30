@@ -1,12 +1,16 @@
 package runner
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,6 +28,18 @@ type Account struct {
 	State      string    `json:"state"`
 	Slots      int       `json:"slots"`
 	ValidUntil time.Time `json:"valid_until"`
+
+	// Optional operator mapping for one real provider login that two hosts
+	// reach under different aliases through separate registries. The value
+	// is an absolute path to one common lock directory on a filesystem every
+	// sharing host mounts with coherent locking; the local mount path may
+	// differ per host. Aliases whose records name the same directory share
+	// that login's session ceiling: each record carries the full ceiling in
+	// Slots and the authority counts busy claims from every host against it.
+	// It is never a credential, a copied ledger or a second spend limit;
+	// each alias keeps its own local budget checks. Empty keeps the
+	// per-host lock directory.
+	Shared string `json:"shared,omitempty"`
 
 	// Trusted operator metadata per registry role ("worker" or "reviewer").
 	// One account can build with one model and review with another.
@@ -183,6 +199,14 @@ func (p Project) reserve(w ledger.Work) (string, *reservation, string, error) {
 			continue
 		}
 		slot, err := p.reserveCurrent(name, a)
+		var refuse *SharedRefusal
+		if errors.As(err, &refuse) {
+			// The mapped alias is refused, not this work item: keep trying
+			// the remaining candidates so unrelated logins stay unaffected,
+			// and leave an uncharged wait when nothing else qualifies.
+			wait = refuse.Msg
+			continue
+		}
 		if err != nil {
 			return "", nil, "", err
 		}
@@ -444,9 +468,92 @@ func (p Project) RoleProblems(off map[string]bool) []string {
 	return problems
 }
 
+// SharedRefusal reports that an operator-mapped shared authority cannot be
+// used right now. Dispatch must skip this alias without a charged attempt
+// and may still reserve on unrelated aliases in the same pool. It never
+// falls back to local slots, so an unreachable authority cannot allow extra
+// work for the login it guards.
+type SharedRefusal struct{ Msg string }
+
+func (e *SharedRefusal) Error() string { return e.Msg }
+
+// sharedIdentityFile stores the capacity identity of one authority
+// directory. Its content, not the local mount path, names the lock files,
+// so hosts that mount the same export at different paths contend on one
+// pool. Mainworks creates the file on first use; operators never edit it.
+const sharedIdentityFile = "mw-shared-identity"
+
+// sharedAuthority validates the operator-mapped lock directory for one
+// login and returns the directory plus its capacity key. The directory
+// must already exist; an unreachable or unusable authority refuses the
+// reservation instead of falling back to local slots.
+func sharedAuthority(path string) (string, string, error) {
+	if !filepath.IsAbs(path) {
+		return "", "", &SharedRefusal{fmt.Sprintf("shared authority %q must be an absolute path", path)}
+	}
+	dir := filepath.Clean(path)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", "", &SharedRefusal{fmt.Sprintf("shared authority %q unreachable: %v", dir, err)}
+	}
+	if !info.IsDir() {
+		return "", "", &SharedRefusal{fmt.Sprintf("shared authority %q is not a directory", dir)}
+	}
+	key, err := sharedIdentity(dir)
+	if err != nil {
+		return "", "", &SharedRefusal{fmt.Sprintf("shared authority %q unusable: %v", dir, err)}
+	}
+	return dir, "shared-" + key, nil
+}
+
+// sharedIdentity reads the capacity identity of one authority directory,
+// creating a random one on first use. The lock serializes creation so two
+// hosts reaching the same directory at once agree on one identity.
+func sharedIdentity(dir string) (string, error) {
+	f, err := os.OpenFile(filepath.Join(dir, sharedIdentityFile), os.O_RDWR|os.O_CREATE, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return "", err
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	data, err := io.ReadAll(io.LimitReader(f, 256))
+	if err != nil {
+		return "", err
+	}
+	key := strings.TrimSpace(string(data))
+	if key == "" {
+		buf := make([]byte, 16)
+		if _, err = rand.Read(buf); err != nil {
+			return "", err
+		}
+		key = hex.EncodeToString(buf)
+		if err = f.Truncate(0); err != nil {
+			return "", err
+		}
+		if _, err = f.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		if _, err = f.WriteString(key); err != nil {
+			return "", err
+		}
+	}
+	return key, nil
+}
+
 // Treat an atomic registry replacement as a new admission decision.
 func (p Project) reserveCurrent(name string, snapshot Account) (*os.File, error) {
-	slot, err := reserveSlot(filepath.Dir(p.Registry), name, snapshot.Slots)
+	dir, key := filepath.Dir(p.Registry), name
+	if snapshot.Shared != "" {
+		authority, shared, err := sharedAuthority(snapshot.Shared)
+		if err != nil {
+			return nil, err
+		}
+		dir, key = authority, shared
+	}
+	slot, err := reserveSlot(dir, key, snapshot.Slots)
 	if err != nil || slot == nil {
 		return slot, err
 	}
@@ -461,7 +568,8 @@ func (p Project) stillEligible(name string, snapshot Account) bool {
 	latest, err := p.Accounts()
 	a := latest[name]
 	return err == nil && a.available() && a.Host == snapshot.Host && a.Slots >= snapshot.Slots &&
-		a.MaxCents == snapshot.MaxCents && a.DailyCents == snapshot.DailyCents && slices.Equal(a.Roles, snapshot.Roles)
+		a.MaxCents == snapshot.MaxCents && a.DailyCents == snapshot.DailyCents && slices.Equal(a.Roles, snapshot.Roles) &&
+		a.Shared == snapshot.Shared
 }
 
 func (a Account) available() bool {
