@@ -285,6 +285,73 @@ Known mappings from a read-only audit, to be confirmed by each operator:
 
 OHuck is handled by its own operator and is outside this rollout.
 
+### Diagnose inconclusive deploy CLI exits
+
+When a trusted deploy CLI (such as `railway up --ci`) exits nonzero, keep the
+existing deploy command and #6070 decision path: a nonzero transport or CLI
+exit remains inconclusive (exit 75), revision and health must still be verified
+before success, and existing retry budgets and rollback rules stay unchanged.
+Use `scripts/deploy-cli-diagnose` to privately record why the CLI exited
+instead of discarding stderr or exposing raw provider output.
+
+On nonzero exit or timeout, `scripts/deploy-cli-diagnose` appends one bounded
+ASCII JSONL record (mode `0600`, refusing symlinks) with fixed keys: `ts`,
+`target`, `revision`, `exit`, `elapsed_ms`, `reason` (a closed allowlist
+such as `auth_required`, `rate_limited`, `timeout`, `dns_error`, `tls_error`,
+`network_error`, `upstream_unavailable`, `deploy_in_progress`, `upload_failed`,
+`build_failed`, `target_not_found`, `cli_usage`, or `unknown`), and `observed`
+(`unavailable`, `passed`, `failed`, or `inconclusive`). Stderr reading is
+capped at 16 KiB while draining excess bytes, and raw stderr, stdout, argv,
+environment, tokens, account names and customer content are never written to
+output, storage or public reports.
+
+Adopt it outside the candidate checkout after verifying its digest from the
+reviewed release (no extra provider calls, deployments or credentials):
+
+1. Verify and install `scripts/deploy-cli-diagnose` beside the operator's
+   trusted release adapters (for example `/srv/mainworks/bin/deploy-cli-diagnose`).
+2. Wrap the existing deploy command in `run` mode, or call `record` mode after
+   the existing command fails and (optionally) after reading observed state.
+   `run` mode defaults to `--timeout 0` (no wrapper cap) so it does not
+   silently shorten the existing deployment timeout budget; pass
+   `--timeout <seconds>` (up to 3600) only when you want an explicit wrapper
+   deadline. `record` mode is a logger (it exits `0` when written and `1` on
+   log-write refusal) and classifies bounded stderr from stdin without
+   requiring raw stderr storage on disk, so wrap it with `|| true` under
+   `set -e` and explicitly `exit 75`:
+
+   ```sh
+   # Wrapper mode: runs the existing deploy command without shortening its
+   # timeout budget (--timeout defaults to 0), records on nonzero exit, and
+   # exits 75 (inconclusive) without exposing raw stderr.
+   /srv/mainworks/bin/deploy-cli-diagnose run \
+     --out /srv/mainworks/private/deploy-diag.jsonl \
+     --target ohuck-staging \
+     --revision "$MW_REVISION" \
+     -- /usr/local/bin/railway up --ci
+
+   # Record mode: keep the existing deploy invocation, classify bounded stderr
+   # from stdin (no raw stderr file required), optionally record the
+   # observed-state exit (0, 1 or 75), ignore logger errors under `set -e`,
+   # and explicitly exit 75 (inconclusive) on either logging outcome.
+   /srv/mainworks/bin/deploy-cli-diagnose record \
+     --out /srv/mainworks/private/deploy-diag.jsonl \
+     --target ohuck-staging \
+     --revision "$MW_REVISION" \
+     --exit "$deploy_rc" \
+     --elapsed-ms "$elapsed_ms" \
+     --observed "${observe_rc:-unavailable}" \
+     || true
+   exit 75
+   ```
+
+3. Run the offline verification suite from `v3/` before rollout:
+
+   ```sh
+   python3 tests/deploy-cli-diagnose.py
+   python3 tests/release-observe.py
+   ```
+
 Promotion of an exact staging-Live revision to production is a separate,
 Coordinator-owned step. See [Promote a staging-Live revision to production](promotion.md).
 

@@ -1,0 +1,432 @@
+#!/usr/bin/python3
+"""Private bounded diagnostics for inconclusive deploy CLI exits.
+
+Reusable helper for trusted release adapters (for example Railway deploys).
+Keeps the existing deploy command and #6070 decision path: a nonzero CLI exit
+or timeout remains inconclusive (exit 75). On nonzero exit, privately appends
+one bounded ASCII JSONL record containing only trusted/sanitized fields:
+ts, target, revision, exit, elapsed_ms, reason (closed allowlist or unknown),
+and observed (closed allowlist: unavailable, passed, failed, inconclusive).
+
+Raw stderr, stdout, argv, environment, tokens, account names and customer
+content are never written to output, storage or public reports. Stderr reading
+and log output are strictly bounded even on floods or multiline errors.
+"""
+import argparse
+import datetime
+import errno
+import json
+import math
+import os
+import re
+import selectors
+import stat
+import subprocess
+import sys
+import time
+
+MAX_STDERR_BYTES = 16384
+MAX_TARGET_LEN = 64
+MAX_RECORD_BYTES = 512
+DRAIN_CHUNK_BYTES = 4096
+DEFAULT_TIMEOUT_SECONDS = 0.0
+MAX_TIMEOUT_SECONDS = 3600.0
+INCONCLUSIVE_EXIT = 75
+
+REVISION_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$")
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+WS_RE = re.compile(r"[\x00-\x1f\x7f\s]+")
+
+REASON_RULES = (
+    ("auth_required", re.compile(
+        r"\b(?:unauthorized|unauthenticated|forbidden|invalid token|expired token|"
+        r"token expired|authentication failed|auth failed|not logged in|login required|"
+        r"missing railway token|invalid railway token|http 401|http 403|status[: ]+401|status[: ]+403)\b"
+    )),
+    ("rate_limited", re.compile(
+        r"\b(?:rate limit(?:ed)?|too many requests|http 429|status[: ]+429|retry after)\b"
+    )),
+    ("timeout", re.compile(
+        r"\b(?:timed out|timeout|deadline exceeded|etimedout|http 408|status[: ]+408|http 504|status[: ]+504)\b"
+    )),
+    ("dns_error", re.compile(
+        r"\b(?:enotfound|eai_again|getaddrinfo|no such host|could not resolve host|"
+        r"name or service not known|dns lookup failed)\b"
+    )),
+    ("tls_error", re.compile(
+        r"\b(?:x509|tls handshake|ssl handshake|certificate verify failed|"
+        r"unable to verify|self signed certificate|cert has expired|tls error|ssl error)\b"
+    )),
+    ("network_error", re.compile(
+        r"\b(?:econnrefused|econnreset|epipe|connection refused|connection reset|"
+        r"broken pipe|unexpected eof|socket hang up|network error|connection closed|"
+        r"connection aborted|host unreachable|network is unreachable)\b"
+    )),
+    ("upstream_unavailable", re.compile(
+        r"\b(?:bad gateway|service unavailable|internal server error|"
+        r"temporarily unavailable|upstream error|http 500|http 502|http 503|"
+        r"status[: ]+500|status[: ]+502|status[: ]+503)\b"
+    )),
+    ("deploy_in_progress", re.compile(
+        r"\b(?:deployment already in progress|deploy already in progress|"
+        r"already deploying|concurrent deploy|http 409|status[: ]+409)\b"
+    )),
+    ("upload_failed", re.compile(
+        r"\b(?:upload failed|failed to upload|payload too large|"
+        r"request entity too large|http 413|status[: ]+413)\b"
+    )),
+    ("build_failed", re.compile(
+        r"\b(?:build failed|failed to build|dockerfile|image build failed)\b"
+    )),
+    ("target_not_found", re.compile(
+        r"\b(?:project not found|service not found|environment not found|"
+        r"no linked project|no linked service|not linked to a project)\b"
+    )),
+    ("cli_usage", re.compile(
+        r"\b(?:unknown flag|unknown option|unexpected argument|invalid argument|"
+        r"unrecognized option|flag provided but not defined)\b"
+    )),
+)
+REASONS = frozenset(name for name, _ in REASON_RULES) | {"unknown"}
+OBSERVED_STATES = frozenset(("unavailable", "passed", "failed", "inconclusive"))
+OBSERVED_EXIT_MAP = {0: "passed", 1: "failed", 75: "inconclusive"}
+
+
+def sanitize_target(value):
+    if isinstance(value, str) and len(value) <= MAX_TARGET_LEN and TARGET_RE.fullmatch(value):
+        return value
+    return "unknown"
+
+
+def sanitize_revision(value):
+    if isinstance(value, str) and REVISION_RE.fullmatch(value):
+        return value
+    return "unknown"
+
+
+def sanitize_exit_code(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 1
+    return max(-255, min(255, value))
+
+
+def sanitize_elapsed_ms(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return max(0, min(86400000, int(value)))
+
+
+def sanitize_observed(value):
+    if value is None or value == "":
+        return "unavailable"
+    if isinstance(value, int) and not isinstance(value, bool):
+        return OBSERVED_EXIT_MAP.get(value, "unavailable")
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in OBSERVED_STATES:
+            return text
+        if text in ("0", "1", "75"):
+            return OBSERVED_EXIT_MAP[int(text)]
+    return "unavailable"
+
+
+def classify_stderr(raw):
+    if not raw:
+        return "unknown"
+    if isinstance(raw, (bytes, bytearray)):
+        text = bytes(raw[:MAX_STDERR_BYTES]).decode("utf-8", errors="replace")
+    elif isinstance(raw, str):
+        text = raw[:MAX_STDERR_BYTES]
+    else:
+        return "unknown"
+    text = ANSI_RE.sub(" ", text)
+    text = WS_RE.sub(" ", text).strip().lower()
+    if not text:
+        return "unknown"
+    for name, pattern in REASON_RULES:
+        if pattern.search(text):
+            return name
+    return "unknown"
+
+
+def build_record(target, revision, exit_code, elapsed_ms, reason, observed="unavailable", ts=None):
+    if ts is None:
+        ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    record = {
+        "ts": ts,
+        "target": sanitize_target(target),
+        "revision": sanitize_revision(revision),
+        "exit": sanitize_exit_code(exit_code),
+        "elapsed_ms": sanitize_elapsed_ms(elapsed_ms),
+        "reason": reason if reason in REASONS else "unknown",
+        "observed": sanitize_observed(observed),
+    }
+    line = json.dumps(record, separators=(",", ":"), ensure_ascii=True)
+    if len(line.encode("ascii")) > MAX_RECORD_BYTES:
+        raise ValueError("diagnostic record exceeds byte bound")
+    return record, line
+
+
+def format_summary(record):
+    return (
+        f"deploy-cli-diagnose: inconclusive target={record['target']} "
+        f"revision={record['revision']} exit={record['exit']} "
+        f"elapsed_ms={record['elapsed_ms']} reason={record['reason']} "
+        f"observed={record['observed']}"
+    )
+
+
+def append_record(path, line):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EINVAL, "diagnostic log must be a regular file")
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        payload = (line + "\n").encode("ascii")
+        written = 0
+        while written < len(payload):
+            n = os.write(fd, payload[written:])
+            if n <= 0:
+                raise OSError(errno.EIO, "short write")
+            written += n
+    finally:
+        os.close(fd)
+
+
+def read_bounded_stderr(stderr_file):
+    if stderr_file:
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(stderr_file, flags)
+        except OSError:
+            return b""
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                return b""
+            chunks = bytearray()
+            while len(chunks) < MAX_STDERR_BYTES:
+                part = os.read(fd, MAX_STDERR_BYTES - len(chunks))
+                if not part:
+                    break
+                chunks.extend(part)
+            return bytes(chunks)
+        except OSError:
+            return b""
+        finally:
+            os.close(fd)
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return b""
+        return sys.stdin.buffer.read(MAX_STDERR_BYTES)
+    except OSError:
+        return b""
+
+
+def run_deploy_command(argv, target, revision, out_path="", timeout=DEFAULT_TIMEOUT_SECONDS, observed="unavailable"):
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or math.isnan(timeout)
+        or math.isinf(timeout)
+        or timeout <= 0
+    ):
+        timeout = 0.0
+    elif timeout > MAX_TIMEOUT_SECONDS:
+        timeout = MAX_TIMEOUT_SECONDS
+    started = time.monotonic()
+    deadline = (started + timeout) if timeout > 0 else None
+    captured = bytearray()
+    timed_out = False
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        exit_code = 127
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        return _emit_inconclusive(target, revision, exit_code, elapsed_ms, "unknown", observed, out_path)
+    except PermissionError:
+        exit_code = 126
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        return _emit_inconclusive(target, revision, exit_code, elapsed_ms, "unknown", observed, out_path)
+    except OSError:
+        exit_code = 1
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        return _emit_inconclusive(target, revision, exit_code, elapsed_ms, "unknown", observed, out_path)
+
+    fd = proc.stderr.fileno()
+    os.set_blocking(fd, False)
+    sel = selectors.DefaultSelector()
+    sel.register(fd, selectors.EVENT_READ)
+    try:
+        while True:
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    timed_out = True
+                    break
+                wait_for = min(0.2, left)
+            else:
+                wait_for = 0.2
+            events = sel.select(timeout=wait_for)
+            if not events:
+                if proc.poll() is not None:
+                    while True:
+                        try:
+                            chunk = os.read(fd, DRAIN_CHUNK_BYTES)
+                        except BlockingIOError:
+                            break
+                        if not chunk:
+                            break
+                        if len(captured) < MAX_STDERR_BYTES:
+                            need = MAX_STDERR_BYTES - len(captured)
+                            captured.extend(chunk[:need])
+                    break
+                continue
+            try:
+                chunk = os.read(fd, DRAIN_CHUNK_BYTES)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                break
+            if len(captured) < MAX_STDERR_BYTES:
+                need = MAX_STDERR_BYTES - len(captured)
+                captured.extend(chunk[:need])
+    finally:
+        sel.close()
+        try:
+            proc.stderr.close()
+        except OSError:
+            pass
+
+    if timed_out:
+        _kill_and_reap(proc)
+        exit_code = 124
+    elif deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            timed_out = True
+            _kill_and_reap(proc)
+            exit_code = 124
+        else:
+            try:
+                exit_code = proc.wait(timeout=left)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                _kill_and_reap(proc)
+                exit_code = 124
+    else:
+        exit_code = proc.wait()
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    if not timed_out and exit_code == 0:
+        return 0
+    reason = "timeout" if timed_out else classify_stderr(bytes(captured))
+    return _emit_inconclusive(target, revision, exit_code, elapsed_ms, reason, observed, out_path)
+
+
+def _kill_and_reap(proc):
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _emit_inconclusive(target, revision, exit_code, elapsed_ms, reason, observed, out_path):
+    record, line = build_record(target, revision, exit_code, elapsed_ms, reason, observed)
+    if out_path:
+        try:
+            append_record(out_path, line)
+        except OSError:
+            print("deploy-cli-diagnose: unable to write private diagnostic log", file=sys.stderr)
+    print(format_summary(record), file=sys.stderr)
+    return INCONCLUSIVE_EXIT
+
+
+class SafeArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        print("deploy-cli-diagnose: invalid arguments", file=sys.stderr)
+        raise SystemExit(INCONCLUSIVE_EXIT)
+
+
+def build_parser():
+    parser = SafeArgumentParser(prog="deploy-cli-diagnose", add_help=True)
+    sub = parser.add_subparsers(dest="mode")
+
+    rec = sub.add_parser("record", help="classify bounded stderr and record a private JSONL entry")
+    rec.add_argument("--out", default=os.environ.get("MW_DEPLOY_DIAG_LOG", ""))
+    rec.add_argument("--target", default="unknown")
+    rec.add_argument("--revision", default=os.environ.get("MW_REVISION", ""))
+    rec.add_argument("--exit", dest="exit_code", type=int, required=True)
+    rec.add_argument("--elapsed-ms", dest="elapsed_ms", type=int, default=0)
+    rec.add_argument("--observed", default="unavailable")
+    rec.add_argument("--stderr-file", default="")
+
+    run = sub.add_parser("run", help="run a deploy command with bounded stderr diagnostics")
+    run.add_argument("--out", default=os.environ.get("MW_DEPLOY_DIAG_LOG", ""))
+    run.add_argument("--target", default="unknown")
+    run.add_argument("--revision", default=os.environ.get("MW_REVISION", ""))
+    run.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help="optional timeout in seconds (0 disables wrapper cap to preserve existing deploy budget)",
+    )
+    run.add_argument("--observed", default="unavailable")
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.mode == "record":
+        if args.exit_code == 0:
+            return 0
+        raw = read_bounded_stderr(args.stderr_file)
+        reason = classify_stderr(raw)
+        record, line = build_record(
+            args.target, args.revision, args.exit_code, args.elapsed_ms, reason, args.observed
+        )
+        if args.out:
+            try:
+                append_record(args.out, line)
+            except OSError:
+                print("deploy-cli-diagnose: unable to write private diagnostic log", file=sys.stderr)
+                return 1
+        print(format_summary(record), file=sys.stderr)
+        return 0
+    if args.mode == "run":
+        cmd = list(args.command)
+        if cmd and cmd[0] == "--":
+            cmd = cmd[1:]
+        if not cmd:
+            print("deploy-cli-diagnose: invalid arguments", file=sys.stderr)
+            return INCONCLUSIVE_EXIT
+        return run_deploy_command(
+            cmd, args.target, args.revision, out_path=args.out, timeout=args.timeout, observed=args.observed
+        )
+    print("deploy-cli-diagnose: invalid arguments", file=sys.stderr)
+    return INCONCLUSIVE_EXIT
+
+
+if __name__ == "__main__":
+    sys.exit(main())
