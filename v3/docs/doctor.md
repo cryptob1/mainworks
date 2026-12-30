@@ -182,6 +182,18 @@ brief through a `feedback` or `repair` answer.
 3. Verify the fix and use the authorized retry or QA recheck path. Closing
    an incident with `mw doctor resolve INCIDENT` grants no retry or approval.
 
+New Builder feedback briefs attribute the failed check from trusted ledger
+failure provenance bound to the current submission (stage, actor and
+submission head), never from `FailedGate` merge-queue ordering state, private
+prose or model text. Only a verified `Code Reviewer` rejection at the `review`
+stage for the current submission includes the review rejection attribution and
+the literal original acceptance criteria (never private review output).
+Non-review failures — such as a second `Test Runner` failure that sets
+`FailedGate` to `review` to hold followers — attribute the actual failed check
+without copying the source item's acceptance criteria or inventing an extra
+implementation mandate. When provenance is absent or stale for the current
+submission, the brief uses ordinary diagnostic feedback alone.
+
 Queue stalls must be seen on every pass: a pause of more than five minutes
 between sightings, a restart or a stall that cleared and came back restarts
 the ten-minute confirmation window.

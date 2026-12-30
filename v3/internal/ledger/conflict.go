@@ -94,6 +94,7 @@ func (s *Store) ConflictObserved(ctx context.Context, seen Work, base string, pa
 		w.Conflicts++
 		w.QueueBase, w.QueueAfter, w.Lane, w.StalePredecessor, w.Waiting = "", 0, 0, "", ""
 		w.RetryAt = nil
+		w.LastFailure = nil
 		w.Stage, w.Candidate, w.Owner = "rework", "", ""
 		w.Reason = ConflictReason(base, w.Head, paths)
 		w.Epoch++

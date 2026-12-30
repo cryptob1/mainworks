@@ -449,19 +449,158 @@ func TestDoctorFeedbackRejectedSubmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.Head, w.FailedGate, w.Reason = "rejected-head", "review", "private-review-output"
+	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "passed", Base: "b1", Head: "rejected-head"})
+	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "passed", Base: "b1", Candidate: "tested-cand"})
+	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "failed", Detail: "private-review-output"})
+	w = doctorPreviewW(t, ctx, s, w.ID)
+	if w.FailedGate != "review" {
+		t.Fatalf("test precondition: review rejection must set FailedGate=review, got %q", w.FailedGate)
+	}
+	fp, ok := w.SubmissionFailure()
+	if !ok || fp.Stage != "review" || fp.Actor != "Code Reviewer" || fp.Head != "rejected-head" {
+		t.Fatalf("expected review failure provenance bound to submission, got %+v ok=%v", fp, ok)
+	}
+	st, err := s.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	v := doctor.Verdict{Code: "review", Diagnosis: "Missed criterion", RegressionCheck: "Run SSH test"}
-	_, id, err := doctorFeedbackApply(ctx, s, ledger.State{}, w, v, "incident", "review")
+	_, id, err := doctorFeedbackApply(ctx, s, st, w, v, "incident", "review")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := doctorPreviewW(t, ctx, s, id).Criteria
-	for _, want := range []string{w.Title, w.Head, w.Criteria, v.RegressionCheck} {
+	for _, want := range []string{"Review rejected submission rejected-head for Check SSH permissions.", w.Title, w.Head, w.Criteria, v.RegressionCheck} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in %q", want, got)
 		}
 	}
-	if strings.Contains(got, w.Reason) {
+	if strings.Contains(got, "private-review-output") {
 		t.Fatal("copied private report")
 	}
+	after := doctorPreviewW(t, ctx, s, w.ID)
+	if after.Epoch != w.Epoch || after.Criteria != w.Criteria || after.FailedGate != "review" {
+		t.Fatalf("source work mutated by feedback brief: %+v", after)
+	}
+}
+
+// #6066 / #6281: after two Test Runner failures, ledger.go intentionally sets
+// FailedGate to "review" to hold followers. Feedback briefs must attribute the
+// actual Test Runner failure bound to the submission rather than fabricating a
+// review rejection or copying the source item's implementation criteria.
+func TestDoctorFeedbackSecondVerificationFailureNotReviewRejection(t *testing.T) {
+	ctx, s, _, _ := doctorSetup(t)
+	sourceCriteria := "Implement pnpm workspace lockfile check\nPreserve existing scripts"
+	w, err := s.Create(ctx, "Add workspace lockfile check", sourceCriteria, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "passed", Base: "b1", Head: "h1"})
+	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "failed", Detail: "Test Runner · build-1 · 1.2s\n--- FAIL: TestBrowserAssertion\nexpected modal visible"})
+	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "passed", Base: "b1", Head: "h2"})
+	doctorStep(t, ctx, s, w.ID, ledger.Result{Outcome: "failed", Detail: "Test Runner · build-1 · 1.3s\n--- FAIL: TestBrowserAssertion\nCode Reviewer mention in private log"})
+	w = doctorPreviewW(t, ctx, s, w.ID)
+	if w.Failures != 2 || w.FailedGate != "review" {
+		t.Fatalf("test precondition: second verification failure must keep FailedGate=review barrier, got failures=%d gate=%q", w.Failures, w.FailedGate)
+	}
+	fp, ok := w.SubmissionFailure()
+	if !ok || fp.Stage != "verifying" || fp.Actor != "Test Runner" || fp.Head != "h2" {
+		t.Fatalf("expected verifying failure provenance bound to h2, got %+v ok=%v", fp, ok)
+	}
+	st, err := s.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even if model text labels the verdict "review", trusted provenance rules.
+	v := doctor.Verdict{Code: "review", Diagnosis: "Browser assertion failed in test", SuggestedFix: "Wait for modal before clicking", RegressionCheck: "Run browser assertion test"}
+	_, id, err := doctorFeedbackApply(ctx, s, st, w, v, "incident-6066", "verifying")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doctorPreviewW(t, ctx, s, id).Criteria
+	for _, want := range []string{"Failed check: Test Runner (verifying) on submission h2.", v.Diagnosis, v.SuggestedFix, v.RegressionCheck} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	for _, forbid := range []string{"Review rejected submission", "Original acceptance criteria", sourceCriteria, "Code Reviewer mention in private log"} {
+		if strings.Contains(got, forbid) {
+			t.Fatalf("unexpected %q in %q", forbid, got)
+		}
+	}
+	after := doctorPreviewW(t, ctx, s, w.ID)
+	if after.Epoch != w.Epoch || after.FailedGate != "review" || after.Criteria != sourceCriteria || after.Failures != 2 {
+		t.Fatalf("source work or barrier changed: %+v", after)
+	}
+	dash, _, err := s.Dashboard(ctx, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dw := range dash.Work {
+		if dw.ID == w.ID && dw.LastFailure != nil {
+			t.Fatalf("shared dashboard leaked private failure provenance: %+v", dw.LastFailure)
+		}
+	}
+}
+
+// Absent or stale provenance never invents a review rejection or an extra
+// implementation mandate, even when FailedGate is "review", private prose
+// mentions review, or an earlier submission was genuinely rejected.
+func TestDoctorFeedbackStaleAndAbsentProvenance(t *testing.T) {
+	ctx, s, _, _ := doctorSetup(t)
+	assertPlainFeedback := func(t *testing.T, w ledger.Work, sourceCriteria string) {
+		t.Helper()
+		v := doctor.Verdict{Code: "review", Diagnosis: "Diagnostic finding", SuggestedFix: "Adjust failing check", RegressionCheck: "Rerun check"}
+		_, id, err := doctorFeedbackApply(ctx, s, ledger.State{}, w, v, "incident-stale", "review")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := doctorPreviewW(t, ctx, s, id).Criteria
+		for _, want := range []string{v.Diagnosis, v.SuggestedFix, v.RegressionCheck} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in %q", want, got)
+			}
+		}
+		for _, forbid := range []string{"Review rejected submission", "Original acceptance criteria", sourceCriteria, "Failed check:"} {
+			if strings.Contains(got, forbid) {
+				t.Fatalf("unexpected %q in %q", forbid, got)
+			}
+		}
+	}
+	wAbsent, err := s.Create(ctx, "Absent provenance item", "Requirement absent", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wAbsent.Head, wAbsent.FailedGate, wAbsent.Reason = "h1", "review", "Code Reviewer rejected"
+	assertPlainFeedback(t, wAbsent, "Requirement absent")
+
+	wStale, err := s.Create(ctx, "Stale provenance item", "Requirement stale", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wStale.Head, wStale.FailedGate = "h2", "review"
+	wStale.LastFailure = &ledger.FailureProvenance{Stage: "review", Actor: "Code Reviewer", Head: "h1"}
+	assertPlainFeedback(t, wStale, "Requirement stale")
+
+	// Real DB lifecycle: review rejection on h1 followed by new submission h2
+	// that conflicts clears provenance while preserving the FailedGate barrier.
+	wSuperseded, err := s.Create(ctx, "Superseded review item", "Requirement superseded", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doctorStep(t, ctx, s, wSuperseded.ID, ledger.Result{Outcome: "passed", Base: "b1", Head: "h1"})
+	doctorStep(t, ctx, s, wSuperseded.ID, ledger.Result{Outcome: "passed", Base: "b1", Candidate: "c1"})
+	doctorStep(t, ctx, s, wSuperseded.ID, ledger.Result{Outcome: "failed", Detail: "private review rejection"})
+	doctorStep(t, ctx, s, wSuperseded.ID, ledger.Result{Outcome: "passed", Base: "b1", Head: "h2"})
+	if err := s.ConflictObserved(ctx, doctorPreviewW(t, ctx, s, wSuperseded.ID), "b2", []string{"a.go"}); err != nil {
+		t.Fatal(err)
+	}
+	wSuperseded = doctorPreviewW(t, ctx, s, wSuperseded.ID)
+	if wSuperseded.FailedGate != "review" {
+		t.Fatalf("expected FailedGate=review barrier to stay intact, got %q", wSuperseded.FailedGate)
+	}
+	if fp, ok := wSuperseded.SubmissionFailure(); ok {
+		t.Fatalf("expected cleared provenance after new submission conflict, got %+v", fp)
+	}
+	assertPlainFeedback(t, wSuperseded, "Requirement superseded")
 }

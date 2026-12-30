@@ -1016,14 +1016,21 @@ func doctorFeedbackApply(ctx context.Context, s *ledger.Store, st ledger.State, 
 		f := doctorFeedback(w, v)
 		brief := ledger.Brief{Title: f.RepairTitle, Feature: w.Feature,
 			Criteria: fmt.Sprintf("Doctor incident %s (%s) for work %d. %s", incident, f.Code, w.ID, f.RepairCriteria)}
-		// A feedback worker starts from a fresh checkout. A diagnosis alone
-		// can omit the exact assertion that the rejected change missed.
-		if w.FailedGate == "review" {
-			brief.Criteria += fmt.Sprintf("\nReview rejected submission %s for %s. Fix the original failure and keep the checks enabled.", w.Head, w.Title)
-			// Preserve literal paths and multiline inputs. Never pass a partial
-			// requirement or copy private review output into another brief.
-			if w.Criteria != "" && len(w.Criteria) <= doctor.MaxCriteria {
-				brief.Criteria += "\nOriginal acceptance criteria\n" + w.Criteria
+		// Attribute the actual failed check from trusted ledger provenance
+		// bound to this submission, never from FailedGate ordering state,
+		// private prose or model text.
+		if fp, ok := w.SubmissionFailure(); ok {
+			if fp.Stage == "review" && fp.Actor == "Code Reviewer" {
+				// A feedback worker starts from a fresh checkout. A diagnosis alone
+				// can omit the exact assertion that the rejected change missed.
+				brief.Criteria += fmt.Sprintf("\nReview rejected submission %s for %s. Fix the original failure and keep the checks enabled.", w.Head, w.Title)
+				// Preserve literal paths and multiline inputs. Never pass a partial
+				// requirement or copy private review output into another brief.
+				if w.Criteria != "" && len(w.Criteria) <= doctor.MaxCriteria {
+					brief.Criteria += "\nOriginal acceptance criteria\n" + w.Criteria
+				}
+			} else {
+				brief.Criteria += fmt.Sprintf("\nFailed check: %s (%s) on submission %s.", fp.Actor, fp.Stage, w.Head)
 			}
 		}
 		created, perr := s.Plan(ctx, goal, []ledger.Brief{brief})

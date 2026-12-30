@@ -44,6 +44,7 @@ type Work struct {
 	Isolated         bool     `json:"isolated,omitempty"`
 	Suspect          string   `json:"suspect,omitempty"`
 	FailedGate       string   `json:"failed_gate,omitempty"`
+	LastFailure      *FailureProvenance `json:"last_failure,omitempty"`
 	NoBatchCredit    bool     `json:"no_batch_credit,omitempty"`
 	Group            string   `json:"group,omitempty"`
 	LeadReviewed     bool     `json:"lead_reviewed,omitempty"`
@@ -147,6 +148,35 @@ type Work struct {
 	Epoch         int64      `json:"epoch"`
 	Updated       time.Time  `json:"updated_at"`
 	Reason        string     `json:"reason"`
+}
+
+// FailureProvenance records the trusted ledger stage and actor of the latest
+// actual check failure, bound to the submission head that failed. Unlike
+// FailedGate (merge-queue ordering state), it is written only by Finish from
+// the active assignment and cleared when a check passes, conflicts, or a new
+// submission is accepted.
+type FailureProvenance struct {
+	Stage string `json:"stage,omitempty"`
+	Actor string `json:"actor,omitempty"`
+	Head  string `json:"head,omitempty"`
+}
+
+// SubmissionFailure returns the trusted failure provenance bound to w.Head,
+// or false when provenance is absent, incomplete or stale for the current
+// submission. Ordering state such as FailedGate never implies a failure.
+func (w Work) SubmissionFailure() (FailureProvenance, bool) {
+	if w.Head == "" || w.LastFailure == nil {
+		return FailureProvenance{}, false
+	}
+	fp := *w.LastFailure
+	if fp.Head != w.Head || fp.Stage == "" || fp.Actor == "" {
+		return FailureProvenance{}, false
+	}
+	step, ok := steps[fp.Stage]
+	if !ok || step.active != fp.Stage || (fp.Actor != step.actor && !(fp.Stage == "merged" && fp.Actor == "Test Runner")) {
+		return FailureProvenance{}, false
+	}
+	return fp, true
 }
 
 type QARecord struct {
@@ -1035,13 +1065,13 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			if !checking || actor != "Test Runner" {
 				return errors.New("unexpected post-merge check")
 			}
-			w.CheckedRevision, w.Reason = w.Candidate, ""
+			w.CheckedRevision, w.Reason, w.LastFailure = w.Candidate, "", nil
 			if w.Group != "" {
 				members, e := s.groupAt(ctx, tx, w, "merged")
 				if e != nil {
 					return e
 				}
-				if err = s.moveGroup(ctx, tx, w, members, func(m *Work) { m.CheckedRevision = w.Candidate }, actor, action, r.Detail, &r); err != nil {
+				if err = s.moveGroup(ctx, tx, w, members, func(m *Work) { m.CheckedRevision = w.Candidate; m.LastFailure = nil }, actor, action, r.Detail, &r); err != nil {
 					return err
 				}
 			}
@@ -1082,6 +1112,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			}
 			w.Stage = step.next
 			w.Reason = ""
+			w.LastFailure = nil
 		case "deferred":
 			if w.Stage != "verifying" || w.Group != "" || w.Candidate != "" || w.QueueBase == "" {
 				return errors.New("unexpected speculative conflict")
@@ -1093,6 +1124,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.QueueBase, w.QueueAfter = "", 0
 			}
 			w.Stage, w.Lane = "queued", 0
+			w.LastFailure = nil
 		case "execution-timeout":
 			if from != "verifying" || r.Candidate == "" || r.Base == "" || r.Head != w.Head ||
 				w.Candidate != "" && (r.Candidate != w.Candidate || r.Base != w.Base) ||
@@ -1134,7 +1166,12 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				} else if n > 0 {
 					w.Stage, w.Isolated = "queued", true
 					w.Failures--
+					w.LastFailure = nil
 					w.Reason = "The shared candidate failed a check. Requeued for an individual run.\n" + r.Detail
+				} else if w.Head != "" {
+					w.LastFailure = &FailureProvenance{Stage: from, Actor: actor, Head: w.Head}
+				} else {
+					w.LastFailure = nil
 				}
 				// Hold only through the furthest failed gate. A test failure
 				// earns this hold only if it discarded another item's work,
@@ -1176,6 +1213,11 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.Group = ""
 				w.Stage = "rework"
 				w.Reason = "Post-merge checks failed before deployment for " + w.Candidate + ". Repair on current main.\n" + r.Detail
+				if w.Head != "" {
+					w.LastFailure = &FailureProvenance{Stage: from, Actor: actor, Head: w.Head}
+				} else {
+					w.LastFailure = nil
+				}
 			case "released":
 				// A failed live check never earns a delivery, for the item or
 				// its shared attempt, even when a later check passes.
@@ -1202,6 +1244,11 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 					w.Group = ""
 					w.Reason = "Live check failed for " + w.Candidate + ". Repair on current main.\n" + r.Detail
 				}
+				if w.Head != "" {
+					w.LastFailure = &FailureProvenance{Stage: from, Actor: actor, Head: w.Head}
+				} else {
+					w.LastFailure = nil
+				}
 			default:
 				return errors.New("invalid failure transition")
 			}
@@ -1225,6 +1272,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			if _, err = s.dissolve(ctx, tx, w, false, "Main moved before the shared candidate merged. Requeued for a fresh candidate."); err != nil {
 				return err
 			}
+			w.LastFailure = nil
 			w.Group = ""
 		case "attention":
 			// Interactive QA could not decide. Hold the item for a person.
@@ -1232,6 +1280,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				return errors.New("unexpected attention")
 			}
 			w.Attention = r.Attention
+			w.LastFailure = nil
 			// A shared candidate cannot merge while one member is held. Requeue
 			// the others, and run this item alone once a person resolves it.
 			if w.Group != "" {
@@ -1256,6 +1305,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.Suspect = w.Group
 			}
 			w.Stage, w.Candidate, w.Group, w.Isolated = "queued", "", "", true
+			w.LastFailure = nil
 		case "conflict":
 			// Trusted typed evidence from gitops at candidate creation, before
 			// the Test Runner ran. Never a parsed test verdict. Return the
@@ -1275,6 +1325,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.Stage, w.Group = "rework", ""
 				w.Reason = r.Detail
 				w.QueueBase, w.QueueAfter, w.Lane, w.StalePredecessor = "", 0, 0, ""
+				w.LastFailure = nil
 				break
 			}
 			if w.Stage != "verifying" {
@@ -1288,6 +1339,7 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			w.Stage, w.Candidate, w.Group = "rework", "", ""
 			w.Reason = "Main conflicts with the submission. Requeued for Builder conflict resolution on the new base.\n" + r.Detail
 			w.QueueBase, w.QueueAfter, w.Lane, w.StalePredecessor = "", 0, 0, ""
+			w.LastFailure = nil
 		default:
 			return errors.New("unknown outcome")
 		}
@@ -1404,7 +1456,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		}
 		rows, err := tx.Query(ctx, `SELECT CASE
  WHEN $3 AND body->>'stage'='live' THEN jsonb_build_object('id',id,'goal',body->>'goal','stage','live','title',body->>'title','feature',body->'feature','updated_at',body->'updated_at')
- WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'launches'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
+ WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'launches'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated'-'last_failure' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
 		if err != nil {
 			return err
 		}
