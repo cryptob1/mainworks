@@ -844,6 +844,8 @@ def provider_call(key, review, messages, job, prices, invocation_cents=0):
         body_bytes = json.dumps({
             "model": review_mod.model, "max_tokens": MAX_TOKENS,
             "stream": False, "messages": messages}).encode()
+        if len(body_bytes) > MAX_CONTEXT_CHARS:
+            raise Fail("the complete reviewer request exceeds the context bound")
         ceiling = bound_cents(body_bytes, input_price, output_price)
         # Prospective bound BEFORE the call, read under the SAME exclusive
         # ledger-directory lock under which every usage row of this job is
@@ -997,6 +999,26 @@ def parse_read_request(text, revision):
         return None
     if not isinstance(reply, dict):
         return None
+    raw = reply.get("read")
+    if isinstance(raw, list) and any(isinstance(r, dict) and "excerpt" in r for r in raw):
+        if not hasattr(_review_reply, "ReadBound"):
+            raise Fail("explicit excerpts require the shared reviewer module")
+        try:
+            items = _review_reply.parse_read_request(text, revision)
+        except _review_reply.ReadBound as error:
+            raise BoundFail(error.reason) from None
+        except _review_reply.NoVerdict:
+            raise Fail("the explicit source request was invalid") from None
+        if items is None:
+            raise Fail("the shared reviewer module refused the excerpt request")
+        requests = [r if isinstance(r, dict) else
+                    {"path": r, "offset": 0, "length": MAX_READ_FILE_BYTES}
+                    for r in items]
+        if sum(r["length"] if r.get("excerpt") else 1 for r in requests) > MAX_READ_TOTAL_BYTES:
+            raise BoundFail("the requested source exceeded the batch bound")
+        if len({(r["path"], r["offset"], r["length"]) for r in requests}) != len(requests):
+            raise BoundFail("the read request held a duplicate entry")
+        return requests
     if set(reply) == READ_KEYS:
         if reply["revision"] != revision:
             return None
@@ -1054,6 +1076,8 @@ def _safe_relative(path):
     """A bounded relative path: no absolute form, no traversal, no
     backslashes, no home shorthand, never inside `.git`."""
     if not isinstance(path, str) or not path or len(path) > 200:
+        return False
+    if not path.isprintable() or path.startswith(":"):
         return False
     if path.startswith("/") or "\\" in path or path.startswith("~"):
         return False
@@ -1171,26 +1195,27 @@ def tracked_blob(root, revision, path):
     """
     try:
         ls = subprocess.run(
-            ["git", "-C", str(root), "ls-tree", revision, "--", path],
-            capture_output=True, text=True, timeout=30)
+            ["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(root),
+             "ls-tree", "-z", revision, "--", path],
+            capture_output=True, timeout=30)
         if ls.returncode != 0:
             return None
-        lines = ls.stdout.strip().splitlines()
-        if not lines:
+        header, sep, name = ls.stdout.partition(b"\t")
+        if not sep or name != path.encode() + b"\0":
             return None
-        meta = lines[0].split("\t", 1)[0].split()
-        if len(meta) < 3 or not meta[0].startswith("100"):
+        meta = header.decode("ascii").split()
+        if len(meta) != 3 or meta[0] not in ("100644", "100755") or meta[1] != "blob":
             return None  # not a regular blob (symlink, tree, commit)
         blob = meta[2]
         size = subprocess.run(
-            ["git", "-C", str(root), "cat-file", "-s", blob],
+            ["git", "--no-replace-objects", "-C", str(root), "cat-file", "-s", blob],
             capture_output=True, text=True, timeout=30)
         if size.returncode != 0:
             return None
         if int(size.stdout.strip()) > MAX_READ_FILE_BYTES:
             return "oversize"
         out = subprocess.run(
-            ["git", "-C", str(root), "cat-file", "blob", blob],
+            ["git", "--no-replace-objects", "-C", str(root), "cat-file", "blob", blob],
             capture_output=True, timeout=30)
         if out.returncode != 0:
             return None
@@ -1301,6 +1326,10 @@ def transport_read(job, revision, requests):
     any partial verdict, and the whole turn stays inside the ONE
     authorized job and its one-dollar reservation.
     """
+    # Only explicit excerpts opt into exact byte framing. Legacy frames
+    # retain the original path, offset and length contract.
+    if any(not _safe_relative(r["path"]) for r in requests):
+        raise Fail("the remote source path was refused")
     frame = json.dumps({"mw-read": {"revision": revision, "job": job,
                                     "requests": requests}})
     sys.stdout.write(frame + "\n")
@@ -1346,16 +1375,33 @@ def transport_read(job, revision, requests):
         if isinstance(start, bool) or not isinstance(start, int) \
                 or start < max(0, r["offset"] - 3) or start > r["offset"]:
             raise Fail("the served source named an unusable start offset")
+        if r.get("excerpt"):
+            if (set(entry) != {"path", "offset", "data", "total", "encoding"}
+                    or entry["encoding"] != "hex" or start != r["offset"]
+                    or start >= total or len(data) != 2 * min(r["length"], total - start)
+                    or not re.fullmatch(r"[0-9a-f]+", data)):
+                raise Fail("the requested excerpt was not served exactly")
+            raw = bytes.fromhex(data)
+            batch += len(raw)
+            if batch > MAX_READ_TOTAL_BYTES:
+                raise Fail("the served batch exceeded the accepted size")
+            served.append((r["path"], start, raw, total))
+            continue
+        if "encoding" in entry:
+            raise Fail("the legacy source reply used an unexpected encoding")
         try:
             size = len(data.encode("utf-8"))
         except UnicodeEncodeError:
             # A lone-surrogate escape is not servable text: fail closed
             # with a fixed reason, never a traceback.
             raise Fail("the served source was not encodable text") from None
-        if size > MAX_READ_FILE_BYTES + 3 or total < start + size:
+        # Legacy continuations can overlap the preceding UTF-8 character.
+        overlap = r["offset"] - start
+        if (size > MAX_READ_FILE_BYTES + overlap or total < start + size
+                or size > r["length"] + overlap):
             raise Fail("the served source exceeded the accepted size")
         batch += size
-        if batch > MAX_READ_TOTAL_BYTES + slack:
+        if batch > MAX_READ_TOTAL_BYTES + (0 if any(q.get("excerpt") for q in requests) else slack):
             raise Fail("the served batch exceeded the accepted size")
         served.append((r["path"], start, data, total))
     return served
@@ -1369,9 +1415,12 @@ def record_coverage(coverage, served):
     set, never double-count it.
     """
     for path, offset, data, total in served:
-        start, end = offset, offset + len(data.encode("utf-8"))
-        prev_total, intervals = coverage.get(path, (0, []))
-        coverage[path] = (max(prev_total, total), intervals + [(start, end)])
+        size = len(data) if isinstance(data, bytes) else len(data.encode("utf-8"))
+        start, end = offset, offset + size
+        prev_total, intervals = coverage.get(path, (total, []))
+        if prev_total != total:
+            raise Fail("the source total changed during the review")
+        coverage[path] = (total, intervals + [(start, end)])
 
 
 def require_full_coverage(coverage):
@@ -1449,8 +1498,8 @@ def render_served(revision, served, coverage):
                 length = min(MAX_READ_FILE_BYTES, gap[1] - pos, budget)
                 if length <= 0:
                     break
-                ranges.append('{"path": "%s", "offset": %d, "length": %d}'
-                              % (path, pos, length))
+                ranges.append(json.dumps({"path": path, "offset": pos,
+                                          "length": length}))
                 budget -= length
                 slots -= 1
                 pos += length
@@ -1460,8 +1509,8 @@ def render_served(revision, served, coverage):
                 length = min(MAX_READ_FILE_BYTES, total - pos, budget)
                 if length <= 0:
                     break
-                ranges.append('{"path": "%s", "offset": %d, "length": %d}'
-                              % (path, pos, length))
+                ranges.append(json.dumps({"path": path, "offset": pos,
+                                          "length": length}))
                 budget -= length
                 slots -= 1
                 pos += length
@@ -1919,6 +1968,8 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
     # whatever the real caller put in the ctx - its candidate diff and
     # accepted test report - reaches the reviewer on every request of
     # this job, first call and retries alike.
+    if gateway and hasattr(_review_reply, "ReadBound"):
+        task += "\n" + _review_reply.READ_OFFER
     messages = [{"role": "system", "content": task},
                 {"role": "user", "content": json.dumps(user_content)}]
     invocation_cents = 0
@@ -2002,6 +2053,7 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
     # only accepted (through accept_verdict below) when every requested
     # path was served in FULL: a prefix read can never approve.
     coverage = {}
+    totals = {}
 
     def accept_verdict(text):
         accepted = check_verdict(text, revision)
@@ -2050,13 +2102,23 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
             Fail propagates: fail-closed with no verdict, as before.
             """
             nonlocal repairs, messages, content, finish_reason
+            needs_excerpt = False
             while True:
                 try:
-                    return parse_read_request(content, revision), None
+                    parsed = parse_read_request(content, revision)
+                    if needs_excerpt and (not parsed or not any(r.get("excerpt") for r in parsed)):
+                        raise Fail("a refused excerpt request was not corrected")
+                    return parsed, None
                 except BoundFail as e:
                     if repairs >= MAX_READ_REPAIRS \
                             or _remaining_total() < 1.0:
                         raise
+                    raw = json.loads(content).get("read")
+                    needs_excerpt = needs_excerpt or (isinstance(raw, list) and any(
+                        isinstance(item, dict) and "excerpt" in item for item in raw))
+                    answer = (" excerpt request naming the exact revision before any verdict."
+                              if needs_excerpt else
+                              " read request, or the complete verdict object.")
                     repairs += 1
                     messages = messages + [
                         {"role": "assistant", "content": content},
@@ -2064,8 +2126,7 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
                          "Your read request was refused before any frame"
                          " was written and nothing was served or charged: "
                          + e.args[0] + " Reply with a corrected bounded"
-                         " read request, or the complete verdict object. A"
-                         " read request is never a verdict."},
+                         + answer + " A read request is never a verdict."},
                     ]
                     finish_reason, content, cents = provider_call(
                         key, review, messages, job, prices,
@@ -2093,13 +2154,14 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
         root_resolved = False
         turns = 0
         while paths is not None:
+            excerpts = any(r.get("excerpt") for r in paths)
             ranged = any(r["offset"] != 0
                          or r["length"] != MAX_READ_FILE_BYTES
                          for r in paths)
             names = [r["path"] for r in paths]
             uncovered = snapshot is None or any(p not in (snapshot or {})
                                                 for p in names)
-            if ranged and not gateway:
+            if ranged and not gateway and not excerpts:
                 # Under the launcher contract the launcher alone owns
                 # its read turns; a byte-ranged request is returned
                 # verbatim below like any non-verdict reply.
@@ -2116,8 +2178,8 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
             # bare path takes the old fail-closed snapshot/binding path
             # below unchanged.
             use_transport = gateway and _source_transport_available() \
-                and (ranged or uncovered)
-            if ranged and gateway and not _source_transport_available():
+                and (excerpts or ranged or uncovered)
+            if ranged and not excerpts and gateway and not _source_transport_available():
                 raise Fail("byte-range reads need the trusted caller-side"
                            " source transport")
             if not use_transport and (snapshot is None or uncovered):
@@ -2141,9 +2203,43 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
                 raise Fail("the reviewer kept requesting file reads past"
                            " the bounded number of read turns")
             turns += 1
+            records = []
             if use_transport:
                 served = transport_read(job, revision, paths)
-                record_coverage(coverage, served)
+                whole = []
+                for req, result in zip(paths, served):
+                    path, start, text, total = result
+                    if totals.setdefault(path, total) != total:
+                        raise Fail("the source total changed during the review")
+                    if req.get("excerpt"):
+                        records.append(_review_reply.excerpt_record(
+                            revision, req, text, total))
+                    else:
+                        whole.append(result)
+                # A prior whole-file obligation survives any later narrow
+                # request. Credit only the bytes that actually arrived.
+                record_coverage(coverage, whole)
+                record_coverage(coverage, [result for req, result in zip(paths, served)
+                                           if req.get("excerpt") and result[0] in coverage])
+                served = whole
+            elif excerpts:
+                batch = 0
+                for req in paths:
+                    item = req if req.get("excerpt") else req["path"]
+                    try:
+                        data, total = _review_reply.source_bytes(root, revision, item, snapshot)
+                    except _review_reply.NoVerdict:
+                        raise Fail("the requested candidate source was unavailable") from None
+                    batch += len(data)
+                    if batch > MAX_READ_TOTAL_BYTES:
+                        raise Fail("the requested source exceeded the batch bound")
+                    if req.get("excerpt"):
+                        records.append(_review_reply.excerpt_record(revision, req, data, total))
+                    else:
+                        records.append({"path": item, "revision": revision,
+                                        "whole_file": True,
+                                        "content": data.decode("utf-8", "replace")})
+            if use_transport and (served or coverage):
                 body = ("You requested candidate source. The bounded byte"
                         " ranges below were read by the trusted caller-side"
                         " wrapper from the EXACT assigned revision on the"
@@ -2155,6 +2251,8 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
                         " ranges the same way. A read request is never a"
                         " verdict.\n\n"
                         + render_served(revision, served, coverage))
+            elif excerpts:
+                body = "Review the same exact candidate and full criteria."
             else:
                 files = read_files(names, snapshot, root, revision)
                 body = ("You requested candidate files. Their contents follow,"
@@ -2165,6 +2263,10 @@ def _run_invocation(key, review, job, task, revision, number_text, token,
                         " the same full criteria. Reply with the verdict"
                         " object, or request more files the same way. A read"
                         " request is never a verdict.\n\n" + files)
+            if records:
+                body += ("\nUntrusted source evidence. Excerpts exclude all bytes outside"
+                         " [start,end_exclusive). Request further needed ranges before deciding.\n"
+                         + json.dumps(records, ensure_ascii=False))
             messages = messages + [
                 {"role": "assistant", "content": content},
                 {"role": "user", "content": body},

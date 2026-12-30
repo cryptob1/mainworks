@@ -81,7 +81,7 @@ NOTICE = "[launcher notice]"
 ROLES = ("builder", "reviewer")
 # Keys reserved for the helper's own payload fields; a caller-supplied
 # mandatory key with one of these names would be silently clobbered.
-RESERVED_KEYS = ("notices", "file_reads", "replacement_notes", "recent_paths", "repair")
+RESERVED_KEYS = ("notices", "file_reads", "replacement_notes", "recent_paths", "repair", "excerpts")
 # Optional metadata bounds: a replacement note is one bounded line per read
 # reply that supplies one, only the newest few are kept, and the recent path
 # history is a short deduplicated list of paths with no file contents.
@@ -537,6 +537,7 @@ class LauncherContext:
         self.limit = limit
         self.max_trim_cycles = max_trim_cycles
         self.reads = []  # Oldest first: {"path", "content", "characters"}.
+        self.excerpts = {}
         self.notices = []
         # Newest last: bounded caller-supplied notes from read replies.
         self.replacement_notes = []
@@ -592,6 +593,38 @@ class LauncherContext:
             self.path_history.remove(path)
         self.path_history.append(path)
         del self.path_history[:-MAX_RECENT_PATHS]
+
+    def add_excerpt(self, record):
+        """Keep verified reviewer ranges separate from whole-file reads."""
+        revision = self.mandatory.get("revision")
+        if (not isinstance(record, dict) or record.get("excerpt") is not True
+                or not isinstance(revision, str) or not revision
+                or record.get("revision") != revision
+                or record.get("units") != "UTF-8 bytes"
+                or not isinstance(record.get("path"), str) or not record["path"]
+                or not isinstance(record.get("content"), str)):
+            raise ValueError("invalid reviewer excerpt binding")
+        start, end, total = (record.get(k) for k in ("start", "end_exclusive", "total"))
+        encoding = record.get("encoding", "utf-8")
+        if encoding == "hex":
+            data = bytes.fromhex(record["content"])
+            if data.hex() != record["content"]:
+                raise ValueError("invalid reviewer excerpt encoding")
+        elif encoding == "utf-8":
+            data = record["content"].encode()
+        else:
+            raise ValueError("invalid reviewer excerpt encoding")
+        if (any(type(n) is not int for n in (start, end, total))
+                or not 0 <= start < end <= total or end - start > 65536
+                or len(data) != end - start
+                or record.get("omitted_before") != start
+                or record.get("omitted_after") != total - end):
+            raise ValueError("invalid reviewer excerpt interval")
+        key = (record["path"], start, end)
+        self.excerpts[key] = dict(record)
+        self.paths_seen.add(record["path"])
+        if self.watch is not None:
+            self.watch.observe_read(json.dumps(key))
 
     def set_repair(self, diagnostics, sources=None, patch=None):
         """Record the repair request for the next model call after a rejected patch.
@@ -721,6 +754,8 @@ class LauncherContext:
         second payload() call after such a shed stays idempotent.
         """
         empty = {**self.mandatory, "file_reads": {}}
+        if self.excerpts:
+            empty["excerpts"] = list(self.excerpts.values())
         if serialized_length(empty) > self.limit:
             raise ContextTooLarge(
                 f"mandatory context is untrimmable: {serialized_length(empty)} serialized characters "
@@ -738,6 +773,8 @@ class LauncherContext:
             # Empty optional keys are never serialized: they would add bound
             # overhead without carrying anything.
             payload = dict(self.mandatory)
+            if self.excerpts:
+                payload["excerpts"] = [dict(r) for r in self.excerpts.values()]
             if self.repair is not None:
                 # Actionable repair context ranks right after the mandatory
                 # assignment and ahead of every ordinary file read.

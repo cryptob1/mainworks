@@ -88,6 +88,7 @@ imports it. See docs/operations.md, "Deploy the shared reviewer launcher".
 import fcntl
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -144,6 +145,10 @@ class NoVerdict(Exception):
     def __init__(self, reason):
         super().__init__(reason)
         self.reason = reason
+
+
+class ReadBound(NoVerdict):
+    """A serving bound that the gateway can ask the reviewer to correct."""
 
 
 class Malformed(Exception):
@@ -203,12 +208,29 @@ MAX_TRUNCATION_RETRIES = 2
 MAX_READ_TURNS = 4
 MAX_READ_PATHS = 8
 READ_KEYS = {"revision", "read"}
+MAX_READ_FILE_BYTES = 65536
+MAX_READ_TOTAL_BYTES = 262144
+MAX_CONTEXT_CHARS = 550000
+EXCERPT_KEYS = {"path", "offset", "length", "excerpt"}
+EXCERPT_OFFER = (
+    ' For an explicit excerpt use {"revision":"<exact revision>",'
+    '"read":[{"path":"src/example.py","offset":0,"length":4096,'
+    '"excerpt":true}]}. Offsets are zero-based UTF-8 bytes, ends exclusive.'
+    ' Length is 1 to 65536 bytes, up to 262144 bytes per turn.'
+    ' Only EOF may shorten an excerpt. A split UTF-8 character causes the'
+    ' exact bytes to be shown as hex. Request a wider interval for text.'
+    ' Request more ranges'
+    ' of the same or other files, including readers, writers and related'
+    ' flows outside the diff, as needed. Excerpts omit all other bytes.'
+    ' Never decide until all needed evidence has been read.'
+)
 
 READ_OFFER = (
     "Before your final verdict you may request candidate files by replying"
     " with exactly one JSON object {\"revision\": \"<the reviewed"
     " revision>\", \"read\": [\"relative/path\", ...]}: at most "
     + str(MAX_READ_PATHS) + " relative paths, no directories, no traversal."
+    + EXCERPT_OFFER +
     " A read request is not a verdict and approves nothing; the trusted"
     " launcher reads those files from the candidate checkout and continues"
     " this same review.\n\n"
@@ -237,16 +259,43 @@ def parse_read_request(text, revision):
         reply = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(reply, dict) or set(reply) != READ_KEYS:
+    if not isinstance(reply, dict) or "read" not in reply:
         return None
-    if reply["revision"] != revision:
-        return None
+    if set(reply) != READ_KEYS or reply.get("revision") != revision:
+        if (isinstance(reply.get("read"), list) and reply["read"]
+                and all(isinstance(p, str) for p in reply["read"])):
+            return None  # Preserve the legacy whole-file format repair.
+        raise NoVerdict("The read request did not name the exact candidate revision")
     paths = reply["read"]
-    if not isinstance(paths, list) or not (1 <= len(paths) <= MAX_READ_PATHS):
-        return None
-    for path in paths:
-        if not _safe_relative(path):
-            return None
+    if not isinstance(paths, list) or not paths:
+        raise NoVerdict("The read request was malformed")
+    for item in paths:
+        if not _safe_relative(item.get("path") if isinstance(item, dict) else item):
+            raise NoVerdict("The requested source path was unsafe")
+    if len(paths) > MAX_READ_PATHS:
+        raise ReadBound("The read request exceeded the entry bound")
+    seen = set()
+    requested = 0
+    for item in paths:
+        if isinstance(item, str):
+            path = item
+            key = (path, None, None)
+        elif isinstance(item, dict) and set(item) == EXCERPT_KEYS:
+            path, offset, length = item["path"], item["offset"], item["length"]
+            if (item["excerpt"] is not True or type(offset) is not int
+                    or type(length) is not int):
+                raise NoVerdict("The requested excerpt was malformed")
+            if offset < 0 or not 1 <= length <= MAX_READ_FILE_BYTES:
+                raise ReadBound("The requested excerpt bounds were invalid")
+            requested += length
+            key = (path, offset, length)
+        else:
+            raise NoVerdict("The requested source entry was malformed")
+        if key in seen:
+            raise ReadBound("The requested source entry was duplicated")
+        seen.add(key)
+    if requested > MAX_READ_TOTAL_BYTES:
+        raise ReadBound("The requested excerpts exceeded the batch bound")
     return paths
 
 
@@ -254,6 +303,8 @@ def _safe_relative(path):
     """A bounded relative path: no absolute form, no traversal, no
     backslashes, no home shorthand, never inside `.git`."""
     if not isinstance(path, str) or not path or len(path) > 200:
+        return False
+    if not path.isprintable() or path.startswith(":"):
         return False
     if path.startswith("/") or "\\" in path or path.startswith("~"):
         return False
@@ -263,6 +314,99 @@ def _safe_relative(path):
     if any(part.lower() == ".git" for part in parts):
         return False
     return True
+
+
+def full_revisions(root, *revisions):
+    """Require full IDs in the repository's storage format, never prefixes."""
+    if not revisions or any(not isinstance(value, str) or not re.fullmatch(
+            r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value) for value in revisions):
+        return False
+    if root is None:
+        # Snapshot-only gateway jobs retain their existing SHA-1 contract.
+        return all(len(value) == 40 for value in revisions)
+    try:
+        fmt = subprocess.run(
+            ["git", "--no-replace-objects", "-C", str(root), "rev-parse",
+             "--show-object-format"], capture_output=True, check=True,
+            timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    width = {b"sha1": 40, b"sha256": 64}.get(fmt)
+    return all(len(value) == width for value in revisions)
+
+
+def source_bytes(root, revision, item, snapshot=None):
+    """Return (bytes, total) for a whole file or an exact explicit interval."""
+    excerpt = isinstance(item, dict)
+    path = item["path"] if excerpt else item
+    offset = item["offset"] if excerpt else 0
+    length = item["length"] if excerpt else MAX_READ_FILE_BYTES
+    if not _safe_relative(path) or not full_revisions(root, revision):
+        raise NoVerdict("The candidate source binding was invalid")
+    try:
+        if snapshot is not None and path in snapshot:
+            blob = snapshot[path].encode("utf-8")
+            total = len(blob)
+            data = blob[offset:offset + length]
+        else:
+            if root is None:
+                raise NoVerdict("No verified source was available")
+            git = ["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(root)]
+            listing = subprocess.run(git + ["ls-tree", "-z", "-l", revision, "--", path],
+                                     capture_output=True, check=True, timeout=30).stdout
+            meta, sep, name = listing.partition(b"\t")
+            if not sep or name != path.encode() + b"\0":
+                raise NoVerdict("The requested path was not tracked exactly")
+            mode, kind, oid, size = meta.split()
+            if mode not in (b"100644", b"100755") or kind != b"blob":
+                raise NoVerdict("The requested path was not a regular blob")
+            total = int(size)
+            if offset > total or (excerpt and offset == total) or (not excerpt and total > length):
+                raise NoVerdict("The requested source did not fit its bounds")
+            # Drain Git incrementally. Retain only the requested bytes, even
+            # when the requested interval is near the end of a large blob.
+            data = bytearray()
+            position = 0
+            with subprocess.Popen(git + ["cat-file", "blob", oid.decode("ascii")],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+                try:
+                    while True:
+                        chunk = proc.stdout.read(65536)
+                        if not chunk:
+                            break
+                        low = max(0, offset - position)
+                        high = min(len(chunk), offset + length - position)
+                        if low < high:
+                            data.extend(chunk[low:high])
+                        position += len(chunk)
+                    if proc.wait(timeout=30) or position != total:
+                        raise NoVerdict("The committed blob was unavailable")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+            data = bytes(data)
+        if (not excerpt and total > length) or (excerpt and offset >= total):
+            raise NoVerdict("The requested source did not fit its bounds")
+        if len(data) != min(length, total - offset):
+            raise NoVerdict("The requested source was incomplete")
+        return data, total
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise NoVerdict("The requested committed source could not be served exactly") from None
+
+
+def excerpt_record(revision, item, data, total):
+    """Self-describing untrusted evidence, including both omitted regions."""
+    start = item["offset"]
+    end = start + len(data)
+    try:
+        content = data.decode("utf-8")
+        encoding = "utf-8"
+    except UnicodeDecodeError:
+        content, encoding = data.hex(), "hex"
+    return {"excerpt": True, "revision": revision, "path": item["path"],
+            "units": "UTF-8 bytes", "start": start, "end_exclusive": end,
+            "total": total, "omitted_before": start, "omitted_after": total - end,
+            "encoding": encoding, "content": content}
 
 
 TRUNCATION_HEADER = (
@@ -777,6 +921,8 @@ def review(ask, revision, task, *, budget=None, deadline=None, log=None,
     """
     report = log or (lambda line: None)
     budget = budget or Budget()
+    evidence = []
+    evicted = []
 
     def priced_ask(prompt, *, seconds):
         """One request, fail-closed on cost, before and after the call.
@@ -792,6 +938,8 @@ def review(ask, revision, task, *, budget=None, deadline=None, log=None,
         never an assumed zero; unknown usage on a reply that would count
         stops the launch.
         """
+        if len(json.dumps(prompt)) > MAX_CONTEXT_CHARS:
+            raise NoVerdict("The mandatory review and requested evidence exceed the context bound")
         if budget.exhausted():
             raise NoVerdict(
                 "The reviewer account allowance could not cover one more"
@@ -824,14 +972,36 @@ def review(ask, revision, task, *, budget=None, deadline=None, log=None,
             raise NoVerdict("The review ran out of time before " + what) from None
         return seconds
 
-    def prompt_for(header):
-        return (
-            header
+    def prompt_for(instruction):
+        briefing = (
+            header + (READ_OFFER if read_files is not None else "")
+            + instruction
             + "Reply with exactly one JSON object, nothing else, matching this schema:\n"
             + schema_text(structured)
             + "\nThe object's revision field must be exactly " + revision + ".\n\n"
             + task
         )
+        if not evidence:
+            return briefing
+        # Only previously delivered whole-file batches are replaceable.
+        # Never trim the current request, an excerpt, or the briefing.
+        while True:
+            notice = ("Earlier whole-file reads omitted from this request: "
+                      + json.dumps(evicted) + ". Request any needed ranges again.\n"
+                      if evicted else "")
+            prompt = (briefing + "\n" + READ_HEADER + notice
+                      + "\n".join(body for _, body in evidence))
+            fits = getattr(ask, "fits_context", None)
+            if (len(json.dumps(prompt)) <= MAX_CONTEXT_CHARS
+                    and (fits is None or fits(prompt))):
+                return prompt
+            for index, (paths, _) in enumerate(evidence[:-1]):
+                if all(isinstance(path, str) for path in paths):
+                    evicted.extend(paths)
+                    evidence.pop(index)
+                    break
+            else:
+                raise NoVerdict("The mandatory review and requested evidence exceed the context bound")
 
     if structured:
         header = (
@@ -851,8 +1021,7 @@ def review(ask, revision, task, *, budget=None, deadline=None, log=None,
             " revision against the criteria. Approve only if it is correct and"
             " complete. State every remaining defect in the reason.\n\n"
         )
-    prompt = prompt_for(
-        header + (READ_OFFER if read_files is not None else ""))
+    prompt = prompt_for("")
 
     def settled_reply(prompt, *, seconds):
         """One priced request, then bounded recovery from truncation.
@@ -908,8 +1077,9 @@ def review(ask, revision, task, *, budget=None, deadline=None, log=None,
                     "The reviewer requested a candidate file that the trusted"
                     " launcher could not provide from the candidate checkout."
                     " No verdict was recorded and nothing was approved.")
+            evidence.append((paths, files))
             reply, finish = settled_reply(
-                prompt_for(READ_HEADER + files), seconds=seconds)
+                prompt_for(""), seconds=time_ok("a read continuation"))
     try:
         return check_reply(reply, revision, finish, structured=structured)
     except Malformed as first:

@@ -132,6 +132,10 @@ Framing over the one channel:
           starts at the beginning of that sequence (an overlap of at
           most three bytes; the adapter merges the overlap into its
           coverage ledger).
+          An explicit excerpt:true entry instead returns encoding=hex
+          and the exact requested bytes in data, including split UTF-8
+          sequences. Its offset never moves and only EOF shortens it.
+          The same retained text blob and byte limits apply.
 
 Source binding, fail-closed:
 
@@ -221,7 +225,6 @@ READY_GRACE = 3.0
 # strictly inside A's whatever the launch latency was.
 LAUNCH_LATENCY_ALLOWANCE = 1.5
 PROJECTS = ("mainworks", "opensdr", "ohuck")
-PATH_RE = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}\Z")
 REVISION_RE = re.compile(r"[0-9a-f]{40}")
 JOB_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}\Z")
 # Only these variables travel from the wrapper's environment to the
@@ -327,11 +330,11 @@ class LineReader:
 
 def safe_path(path):
     """The adapter's path rules, re-checked here (defense in depth)."""
-    if not isinstance(path, str) or not PATH_RE.match(path):
+    if not isinstance(path, str) or not path or len(path) > 200:
         return False
-    if path.endswith("/"):
+    if not path.isprintable() or path.startswith((":", "/", "~")) or "\\" in path:
         return False
-    return not any(p in ("..", ".") or p == ".git" for p in path.split("/"))
+    return not any(p in ("", "..", ".") or p.lower() == ".git" for p in path.split("/"))
 
 
 def git(checkout, *args):
@@ -340,6 +343,8 @@ def git(checkout, *args):
     # this wrapper spawns for source serving.
     env = {k: v for k, v in os.environ.items()
            if k != "REVIEW_GATEWAY_KEY"}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_LITERAL_PATHSPECS"] = "1"
     return subprocess.run(["git", "-C", checkout] + list(args),
                           capture_output=True, timeout=60, env=env)
 
@@ -380,7 +385,14 @@ def retained_blob(checkout, revision, path):
         return None
     if kind.stdout.decode("ascii", "replace").strip() != "blob":
         refuse("the requested path is not a file at the assigned revision")
-    shown = git(checkout, "show", revision + ":" + path)
+    listing = git(checkout, "ls-tree", "-z", revision, "--", path)
+    meta, sep, name = listing.stdout.partition(b"\t")
+    fields = meta.split()
+    if (listing.returncode or not sep or name != path.encode() + b"\0"
+            or len(fields) != 3 or fields[0] not in (b"100644", b"100755")
+            or fields[1] != b"blob"):
+        refuse("the requested path is not a regular tracked file")
+    shown = git(checkout, "cat-file", "blob", fields[2].decode("ascii"))
     if shown.returncode != 0:
         return None
     try:
@@ -403,9 +415,12 @@ def validate_requests(requests):
         refuse("the read frame asked for a rejected number of paths")
     seen = set()
     for r in requests:
-        if not isinstance(r, dict) or set(r) - {"path", "offset", "length"} \
+        if not isinstance(r, dict) or set(r) - {"path", "offset", "length", "excerpt"} \
                 or not safe_path(r.get("path")):
             refuse("the read frame held a refused path")
+        if "excerpt" in r and (r["excerpt"] is not True
+                               or not {"offset", "length"} <= set(r)):
+            refuse("the read frame held an invalid excerpt")
         offset = r.get("offset", 0)
         length = r.get("length", MAX_FILE_BYTES)
         for v, low, high in ((offset, 0, None), (length, 1, MAX_FILE_BYTES)):
@@ -494,7 +509,8 @@ def serve_frame(frame, revision, job, checkout, stdin):
         if blob is None:
             refuse("the requested path is not tracked at the assigned "
                    "revision")
-        if r["offset"] > len(blob):
+        if (r["offset"] > len(blob)
+                or (r.get("excerpt") and r["offset"] == len(blob))):
             refuse("the requested range starts past the end of the file")
         blobs.append(blob)
         avail = max(0, len(blob) - r["offset"])
@@ -512,7 +528,7 @@ def serve_frame(frame, revision, job, checkout, stdin):
     # here is always at least one byte and every entry is answered.
     n = len(requests)
     canon = [i for i in range(n) if requests[i]["offset"] == 0
-             and requests[i]["length"] == MAX_FILE_BYTES]
+             and requests[i]["length"] == MAX_FILE_BYTES and not requests[i].get("excerpt")]
     expl = [i for i in range(n) if i not in canon]
     explicit_bytes = sum(natural[i] for i in expl)
     if explicit_bytes > MAX_BATCH_BYTES:
@@ -539,6 +555,13 @@ def serve_frame(frame, revision, job, checkout, stdin):
             # fail-closed defense in depth.
             refuse("the read frame asked for more entries than one turn "
                    "of served bytes can answer")
+        if r.get("excerpt"):
+            start = r["offset"]
+            raw = blobs[i][start:start + shares[i]]
+            files.append({"path": r["path"], "offset": start,
+                          "encoding": "hex", "data": raw.hex(),
+                          "total": len(blobs[i])})
+            continue
         text, start = decode_chunk(blobs[i], r["offset"], shares[i])
         files.append({"path": r["path"], "offset": start, "data": text,
                       "total": len(blobs[i])})

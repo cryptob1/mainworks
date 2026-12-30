@@ -2121,6 +2121,126 @@ try:
 finally:
     provider.stop()
 
+def excerpt(path, offset, length):
+    return {"path": path, "offset": offset, "length": length, "excerpt": True}
+
+
+def range_review(remote, invalid=None):
+    import shlex
+    tmp = Path(tempfile.mkdtemp(prefix="mw-range-review-"))
+    home, ledger = deploy(tmp)
+    tree = fresh_tree()
+    for name in ("reader", "writer", "flow"):
+        (tree / name).write_bytes(name.encode() + b"x" * 190000 + b"TAIL")
+    (tree / "legacy +@é").write_text("LEGACY-PATH")
+    (tree / "unicode").write_text("A€B")
+    (tree / "binary").write_bytes(b"legacy\xffend")
+    os.symlink("reader", tree / "link")
+    base = commit_tree(tree, "related flows")
+    (tree / "one").write_text("change\n" * 69)
+    head = commit_tree(tree, "small diff")
+    diff = subprocess.check_output(["git", "-C", str(tree), "diff", "--binary",
+                                    base, head, "--"], text=True)
+    first = [excerpt("reader", 0, 6), excerpt("writer", 0, 6)]
+    second = [excerpt("flow", 0, 4), excerpt("reader", 190006, 32)]
+    verdict = legverdict(head) if remote else sverdict(head)
+    replies = [sread(head, first), sread(head, second), verdict]
+    if invalid == "repair":
+        mixed = [excerpt("unicode", 2, 2), excerpt("unicode", 0, 2)]
+        if not remote:
+            mixed.append("binary")
+        replies = [sread(head, [excerpt("unicode", 0, 65537)]),
+                   sread(head, mixed), sread(head, ["legacy +@é"]), verdict]
+    elif invalid == "exhaust":
+        replies = [sread(head, [excerpt("reader", 0, 0)])] * 3 + [verdict]
+    elif invalid == "stale":
+        replies = [sread(base, first), verdict]
+    elif invalid is not None:
+        replies = [sread(head, [invalid]), verdict]
+    provider = FakeProvider([response(r) for r in replies])
+    try:
+        if remote:
+            subprocess.run(["git", "-C", str(tree), "update-ref",
+                            "refs/mw/candidates/" + head, head], check=True)
+            (tree / "reader").write_text("DIRTY-CHECKOUT")
+            env = gateway_env(tmp, home, ledger, provider)
+            command = shlex.join(["env", "REVIEW_MOCK_MODEL=" + MODEL,
+                                  "REVIEW_MOCK_HOST=" + provider.host,
+                                  "REVIEW_GATEWAY_LEDGER=" + str(ledger),
+                                  sys.executable, "-I", str(home / "entry.py"), "mainworks"])
+            install_key_file(tmp)
+            env.update(MW_REVIEW_REVISION=head, MW_REVIEW_CHECKOUT=str(tree),
+                       MW_REVIEW_JOB="mainworks-review-7-" + head)
+            payload = json.loads(gateway_payload(diff, "TEST-EVIDENCE", revision=head))
+            payload[1].update(previous_review="PRIOR-REJECTION", findings=["PRIOR-FINDING"])
+            done = subprocess.run([sys.executable, str(SCRIPTS / "review-source"), command],
+                                  input=json.dumps(payload) + "\n", cwd=gateway_like_dir(tmp),
+                                  env=env, capture_output=True, text=True, timeout=60)
+        else:
+            (tmp / "test").write_text("TEST-EVIDENCE")
+            (tmp / "prior").write_text("PRIOR-REJECTION PRIOR-FINDING")
+            env = launcher_env(tmp, home, ledger, "mainworks", revision=head,
+                               extra={"REVIEW_MOCK_HOST": provider.host, "MW_BASE": base,
+                                      "MW_TEST_REPORT": str(tmp / "test"),
+                                      "MW_PREVIOUS_REVIEW": str(tmp / "prior")})
+            done = subprocess.run([sys.executable, str(LAUNCHER)], cwd=tree,
+                                  env=env, capture_output=True, text=True, timeout=60)
+        if invalid == "repair":
+            assert done.returncode == 0 and len(provider.requests) == 4, done
+            messages = provider.requests[-1]["messages"]
+            assert "corrected bounded" in messages[3]["content"]
+            records = json.loads(messages[5]["content"].splitlines()[-1])
+            assert [r["content"] for r in records[:2]] == ["82ac", "41e2"]
+            assert [(r["start"], r["end_exclusive"]) for r in records[:2]] == [(2, 4), (0, 2)]
+            assert all(r["encoding"] == "hex" and r["total"] == 5 for r in records[:2])
+            if not remote:
+                assert records[2]["content"] == "legacy�end"
+            assert "LEGACY-PATH" in messages[-1]["content"]
+            assert len(jsonl(ledger / "reserved.jsonl")) == 1
+            return
+        if invalid is not None:
+            expected = 3 if invalid == "exhaust" else 1
+            if isinstance(invalid, dict) and invalid["length"] in (0, 65537):
+                expected = 2
+            assert done.returncode != 0 and len(provider.requests) == expected, done
+            assert not (ledger / "settled.jsonl").exists()
+            if remote:
+                assert not done.stdout
+            return
+        assert done.returncode == 0 and len(provider.requests) == 3, done
+        assert len(jsonl(ledger / "reserved.jsonl")) == 1
+        for req in provider.requests:
+            assert len(json.dumps(req)) <= 550000
+            messages = req["messages"]
+            briefing = json.loads(messages[1]["content"]) if remote else messages[0]["content"]
+            assert (briefing["diff"] == diff if remote else diff in briefing)
+            assert all(s in str(briefing) for s in (head, "TEST-EVIDENCE", "PRIOR-REJECTION", "PRIOR-FINDING"))
+            assert "excerpt" in messages[0]["content"] and "The board lists entries" in messages[0]["content"]
+            assert "DIRTY-CHECKOUT" not in str(req) and "x" * 1000 not in str(req)
+        evidence = [json.loads(m["content"].splitlines()[-1])
+                    for m in provider.requests[-1]["messages"][3::2]]
+        records = evidence[0] + evidence[1]
+        for record, item in zip(records, first + second):
+            assert record["excerpt"] is True and record["revision"] == head
+            assert record["path"] == item["path"] and record["units"] == "UTF-8 bytes"
+            assert record["start"] == record["omitted_before"] == item["offset"]
+            assert record["total"] == 190004 + len(item["path"])
+            assert record["end_exclusive"] == min(record["total"], item["offset"] + item["length"])
+            assert record["omitted_after"] == record["total"] - record["end_exclusive"]
+        assert [r["content"] for r in records] == ["reader", "writer", "flow", "TAIL"]
+    finally:
+        provider.stop()
+
+
+for remote in (False, True):
+    range_review(remote)
+    range_review(remote, "repair")
+    range_review(remote, "exhaust")
+    for bad in ("stale", excerpt("link", 0, 2), excerpt("../reader", 0, 2),
+                excerpt("reader", 0, 0), excerpt("reader", 0, 65537),
+                excerpt("reader", 999999, 2), excerpt("reader", True, 1)):
+        range_review(remote, bad)
+
 print("All review bridge tests passed")
 
 # TAP line the repository runner (tests/run-suites.py) counts as an executed case;

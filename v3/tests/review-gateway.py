@@ -1558,12 +1558,41 @@ def scenario_entry_guidance_bounds():
             gw.close()
         case.close()
         case = EntryCase()
-        # (b) four 165000-byte files: the turn-one guidance exhausts its
-        # byte budget after two files and must stay silent on the rest
-        # (a3 gets no suggested entries at all, never an empty request);
-        # the dynamic follower still completes every file inside the
-        # 4-turn bound.
+        # (b) The original four whole files require 660000 bytes. Even
+        # compliant batches cannot make that fit the serialized context.
+        # Refuse before sending a fourth request with clipped evidence.
         files4 = {"v3/a%d.txt" % i: "z" * 165000 for i in range(4)}
+        checkout, head, _ = make_checkout(
+            Path(outer.name) / "checkout", files4)
+        gw = Gateway([
+            ("stop", ranges_request([("v3/a%d.txt" % i, 0, 65536)
+                                     for i in range(4)])),
+            follow_guidance,
+            follow_guidance,
+            final_verdict(head),
+        ])
+        try:
+            done = wrapper_run(
+                case, case.adapter_command(gw),
+                [TASK, {**payload(revision=head)[1], "files": {}}, "17"],
+                {"MW_REVIEW_REVISION": head,
+                 "MW_REVIEW_JOB": job_of("opensdr", "17", head),
+                 "MW_REVIEW_CHECKOUT": str(checkout),
+                 "REVIEW_GATEWAY_HOST": gw.url}, timeout=90)
+            check("guidance-overflow: no verdict or oversized request",
+                  done.returncode == 1 and done.stdout == "" and
+                  "context bound" in done.stderr and len(gw.requests) == 3,
+                  repr((done.returncode, done.stderr, len(gw.requests))))
+            check("guidance-overflow: all paid requests stayed bounded",
+                  all(len(json.dumps(req)) <= 550000 for req in gw.requests)
+                  and len(case.usage_rows()) == 3 and len(case.reserved()) == 1)
+        finally:
+            gw.close()
+        case.close()
+        case = EntryCase()
+        # (c) 532000 source bytes fit with framing, but the 269856 bytes
+        # remaining after the first turn still require two continuations.
+        files4 = {"v3/a%d.txt" % i: "z" * 133000 for i in range(4)}
         checkout, head, _ = make_checkout(
             Path(outer.name) / "checkout", files4)
         ctx = {**payload(revision=head)[1], "files": {}}

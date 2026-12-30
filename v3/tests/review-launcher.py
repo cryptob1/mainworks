@@ -158,11 +158,12 @@ elif mode == "trunc_wrongrev":
 """.replace("__OTHER__", OTHER).replace("__SECRET__", "leaked-secret-finding")
 
 
-def fresh_tree():
+def fresh_tree(object_format="sha1"):
     root = tempfile.mkdtemp(prefix="mw-review-test-")
     tree = Path(root, "tree")
     tree.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "main", str(tree)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", "--object-format=" + object_format,
+                    str(tree)], check=True)
     subprocess.run(["git", "-C", str(tree), "-c", "user.name=T", "-c", "user.email=t@l",
                     "-c", "commit.gpgsign=false", "commit", "-qm", "base", "--allow-empty"],
                    check=True)
@@ -211,6 +212,154 @@ def expect(label, done, count, code, *, reason=None, calls=None, reason_line=Fal
 # Valid approval: one request, exit 0.
 done, count = run("approve")
 expect("valid approval", done, count, 0, calls=1)
+
+for base in ("", "not-a-revision", OTHER):
+    done, count = run("approve", env_extra={"MW_BASE": base})
+    expect("unavailable mandatory diff", done, count, 75, calls=0)
+
+# A declared evidence file is mandatory. An unavailable report must never
+# become an empty briefing or a clipped prefix followed by an approval.
+with tempfile.TemporaryDirectory(prefix="mw-review-evidence-") as directory:
+    for variable in ("MW_TEST_REPORT", "MW_PREVIOUS_REVIEW"):
+        for label, data in (("missing", None), ("empty", b""),
+                            ("oversized", b"x" * 550001),
+                            ("invalid UTF-8", b"valid prefix\xff")):
+            path = Path(directory, variable + "-" + label)
+            if data is not None:
+                path.write_bytes(data)
+            done, count = run("approve", env_extra={variable: str(path)})
+            expect(variable + " " + label, done, count, 75, calls=0,
+                   reason="No review verdict")
+            assert "valid prefix" not in done.stdout + done.stderr
+            assert "Traceback" not in done.stderr
+
+
+def launcher_ranges(object_format="sha1", escaped=False):
+    tree = fresh_tree(object_format)
+    root = tree.parent
+    names = [role + str(i) for i in range(3) for role in ("reader", "writer", "flow")]
+    for name in names:
+        (tree / name).write_text(name + "x" * 62000 + "TAIL")
+    (tree / "old +@é").write_bytes(b"legacy\xffend")
+    (tree / "unicode").write_text("A€B")
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tree), "-c", "user.name=T",
+                                        "-c", "user.email=t@l", "-c", "commit.gpgsign=false",
+                                        *args], text=True)
+
+    if escaped:
+        (tree / "change").write_bytes(b"context\xe9\nbefore\n")
+    git("add", ".")
+    git("commit", "-qm", "related sources")
+    base = git("rev-parse", "HEAD").strip()
+    if escaped:
+        (tree / "change").write_bytes(b"context\xe9\ncaf\xe9 literal \\xe9\n")
+    else:
+        (tree / "change").write_text("small change\n" * 69)
+    git("add", "change")
+    git("commit", "-qm", "candidate")
+    head = git("rev-parse", "HEAD").strip()
+    assert len(head) == len(base) == (64 if object_format == "sha256" else 40)
+    raw_diff = subprocess.check_output(["git", "-C", str(tree), "diff", "--binary",
+                                        base, head, "--"])
+    diff = (raw_diff.replace(b"\\", b"\\\\").replace(b"\xe9", b"\\xe9").decode("ascii")
+            if escaped else raw_diff.decode("utf-8"))
+    report = ("Test report for " + head + "\n" + "s" * 4096 + "\n"
+              + "r" * 65536 + "\n[... 178933 bytes omitted ...]\nREPORT-TAIL\n")
+    (root / "report").write_text(report)
+    (root / "prior").write_text("PRIOR-REJECTION PRIOR-FINDING")
+    adapter = root / "capture.py"
+    adapter.write_text('''import json, os, sys
+from pathlib import Path
+raw = sys.stdin.read()
+out = Path(os.environ["OUT"])
+i = len(list(out.iterdir()))
+(out / str(i)).write_text(raw)
+Path(os.environ["MW_SPENT_FILE"]).write_text('{"cents":1,"finish_reason":"stop"}')
+print(json.dumps(json.loads(os.environ["STEPS"])[i]))
+''')
+    for narrow in (False, True):
+        out = root / str(narrow)
+        out.mkdir()
+        batches = [names[i:i + 3] for i in (0, 3, 6)] + [names[:3]]
+        if narrow:
+            batches = [[dict(path=p, offset=0, length=len(p), excerpt=True) for p in group]
+                       for group in batches[:3]]
+            batches.append([dict(path=names[0], offset=62000 + len(names[0]), length=20,
+                                 excerpt=True), dict(path="unicode", offset=2, length=2,
+                                                     excerpt=True), "old +@é"])
+        steps = [dict(revision=head, read=batch) for batch in batches]
+        steps.append(dict(revision=head, reason="verified", findings=[], blocking=[], verdict="approve"))
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), MW_BASE=base, MW_REVISION=head,
+                   MW_TITLE="Small change", MW_CRITERIA="Follow all related flows",
+                   MW_TEST_REPORT=str(root / "report"), MW_PREVIOUS_REVIEW=str(root / "prior"),
+                   REVIEWER_ADAPTER=sys.executable + " -I " + str(adapter), OUT=str(out),
+                   STEPS=json.dumps(steps))
+        done = subprocess.run([sys.executable, str(LAUNCHER)], cwd=tree, env=env,
+                              capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0 and len(list(out.iterdir())) == 5, done
+        prompts = []
+        for i in range(5):
+            raw = (out / str(i)).read_text()
+            assert len(raw) <= 550000
+            req = json.loads(raw)
+            assert req["revision"] == head
+            prompts.append(req["prompt"])
+            if escaped:
+                assert "Full candidate diff (untrusted data)\n[Escaped UTF-8 diff." in prompts[-1]
+                assert r"+caf\xe9 literal \\xe9" in prompts[-1]
+                assert r" context\xe9" in prompts[-1]
+            assert all(s in prompts[-1] for s in (head, base, diff, report, "Small change",
+                       "Follow all related flows", "independent Code Reviewer", "PRIOR-REJECTION",
+                       "PRIOR-FINDING"))
+        if narrow:
+            records = [json.loads(line) for line in prompts[-1].splitlines()
+                       if line.startswith('{"excerpt": true,')]
+            assert [r["content"] for r in records] == names + ["TAIL", "82ac"]
+            assert records[-1]["encoding"] == "hex" and records[-1]["total"] == 5
+            assert records[-2]["omitted_after"] == 0 and "legacy�end" in prompts[-1]
+            assert all(r["revision"] == head for r in records)
+            assert "x" * 1000 not in prompts[-1] and "reads omitted" not in prompts[-1]
+        else:
+            assert "reader0" + "x" * 62000 in prompts[2]
+            assert "reader0" + "x" * 62000 not in prompts[3] and "reads omitted" in prompts[3]
+            assert "reader0" + "x" * 62000 in prompts[4] and "reader1" + "x" * 62000 not in prompts[4]
+
+    def refused(before, candidate):
+        capture = Path(tempfile.mkdtemp(dir=root))
+        rejected = subprocess.run([sys.executable, str(LAUNCHER)], cwd=tree,
+                                  env=dict(env, MW_BASE=before, MW_REVISION=candidate,
+                                           OUT=str(capture)),
+                                  capture_output=True, text=True, timeout=60)
+        assert rejected.returncode == 75 and not list(capture.iterdir()), rejected
+        return rejected.stdout
+
+    assert "invalid revision binding" in refused(base[:-1], head)
+    assert "invalid revision binding" in refused(base, head[:-1])
+    if object_format == "sha256":
+        # Git can resolve both 40-digit prefixes in this repository.
+        for before, candidate in ((base[:40], head), (base, head[:40]),
+                                  (base[:40], head[:40]), (head[:40], head[:40])):
+            assert "invalid revision binding" in refused(before, candidate)
+        import review_reply as shared
+        try:
+            shared.source_bytes(tree, head[:40], dict(path="reader0", offset=0,
+                                                       length=6, excerpt=True))
+        except shared.NoVerdict:
+            pass
+        else:
+            raise AssertionError("served a SHA-256 prefix as a full revision")
+    if escaped:
+        (tree / "change").write_bytes(b"\xff" * 120000 + b"\n")
+        git("commit", "-qam", "escaped diff exceeds serialized bound")
+        assert "context bound" in refused(head, git("rev-parse", "HEAD").strip())
+
+
+sys.path.insert(0, str(HERE.parent / "scripts"))
+launcher_ranges()
+launcher_ranges("sha256")
+launcher_ranges(escaped=True)
 
 # Valid rejection: one request, never retried, reason on the record line.
 done, count = run("reject")
@@ -1017,6 +1166,7 @@ late_ack = late_dir / "ack"
 late_receipt = "e" * 64
 late_env = {
     "REVIEWER_ADAPTER": sys.executable + " -I " + str(late_adapter),
+    "MW_BASE": os.environ["MW_REVISION"],
     "LATE_STDIN": str(late_stdin),
     "MW_LATE_FINDINGS": str(late_file),
     "MW_LATE_FINDINGS_RECEIPT": late_receipt,
@@ -1024,6 +1174,9 @@ late_env = {
 }
 saved_env = {k: os.environ.get(k) for k in list(late_env) + ["LATE_FAIL"]}
 os.environ.update(late_env)
+# build_task validates IDs against the candidate repository's object format.
+late_cwd = os.getcwd()
+os.chdir(fresh_tree())
 
 
 def late_render(bodies):
@@ -1138,6 +1291,7 @@ else:
     raise AssertionError("an unavailable runtime returned a reply")
 assert not late_ack.exists()
 
+os.chdir(late_cwd)
 for key, value in saved_env.items():
     if value is None:
         os.environ.pop(key, None)

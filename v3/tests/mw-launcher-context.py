@@ -19,6 +19,53 @@ LIMIT = helper["LIMIT"]
 GATES = {"path": True, "isolation": True, "review": True, "cost": True, "proof": True}
 
 
+def reviewer_flow(narrow):
+    revision = "a1" * 20
+    mandatory = {"revision": revision, "task": "independent reviewer",
+                 "criteria": "check readers and writers", "prior_rejection": "prior",
+                 "findings": ["retain this finding"], "test_report": "accepted evidence",
+                 "diff": "diff --git a/one b/one\n" + "+change\n" * 69}
+    context = LauncherContext(mandatory)
+    sources = {name: name + "x" * 189980 + "TAIL" for name in ("reader", "writer", "flow")}
+    outbound = []
+
+    def model(payload):
+        sent = json.dumps(payload)
+        assert len(sent) <= LIMIT
+        actual = json.loads(sent)
+        outbound.append(actual)
+        assert all(actual[k] == v for k, v in mandatory.items())
+        if narrow and len(actual.get("excerpts", [])) == 4:
+            assert not actual["file_reads"]
+            assert [r["content"] for r in actual["excerpts"]] == ["reader", "writer", "flow", "TAIL"]
+            return {"done": True, "approved": True, "revision": revision}
+        if len(outbound) == 11:
+            return {"done": True, "approved": False, "revision": revision}
+        path = list(sources)[(len(outbound) - 1) % 3]
+        source = sources[path]
+        if narrow:
+            start = len(source) - 4 if len(outbound) == 4 else 0
+            end = len(source) if start else len(path)
+            context.add_excerpt({"revision": revision, "path": path, "excerpt": True,
+                                 "units": "UTF-8 bytes", "start": start, "end_exclusive": end,
+                                 "total": len(source), "omitted_before": start,
+                                 "omitted_after": len(source) - end, "content": source[start:end]})
+        else:
+            context.add_read(path, source)
+        return {}
+
+    result = LaunchSession(context, model, "reviewer", GATES).run()
+    if narrow:
+        assert result["approved"] and result["calls"] == 5 and context.evictions == 0
+    else:
+        assert not result["approved"] and context.evictions == 8
+        assert all(len(p["file_reads"]) <= 2 for p in outbound)
+
+
+reviewer_flow(False)
+reviewer_flow(True)
+
+
 def context_with_three_reads(extra_task_characters=0):
     """Three individually permitted 190000-character reads plus a revision."""
     mandatory = {"task": "x" * (1 + extra_task_characters), "revision": "r"}
