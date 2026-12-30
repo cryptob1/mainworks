@@ -338,3 +338,120 @@ func (s *Store) RetireObsoleteFeedback(ctx context.Context, r ObsoleteFeedback, 
 		return s.save(ctx, tx, w, "Operator", "retired-obsolete", detail, "", nil)
 	})
 }
+
+// Retiring an accidental help request. Older engines planned mw goal -h as
+// an exact goal, so the Lead turned a help flag into work that only asks
+// for a clarification nobody requested. A paused operator archives that one
+// item. The goal record, every event and the earlier reason stay as
+// history. Nothing is deleted, merged, approved or credited, nothing closes
+// automatically and no goal is ever inferred from a title or criteria.
+
+// AccidentalHelp names exactly what the operator verified.
+type AccidentalHelp struct {
+	Work  int64  // the work item planned from the flag
+	Epoch int64  // its current epoch
+	Flag  string // the exact recorded goal, -h or --help
+	Note  string // the operator's explanation
+}
+
+// HelpFlag reports whether s is exactly a standalone help flag.
+func HelpFlag(s string) bool { return s == "-h" || s == "--help" }
+
+// RetireAccidentalHelp archives one work item planned from an exact help
+// flag in one transaction under the dispatch lock, or changes nothing. The
+// project stays paused.
+func (s *Store) RetireAccidentalHelp(ctx context.Context, r AccidentalHelp) error {
+	note := strings.TrimSpace(r.Note)
+	switch {
+	case r.Work <= 0 || r.Epoch < 0:
+		return errors.New("name the work item and its current epoch; nothing changed")
+	case !HelpFlag(r.Flag):
+		return errors.New("name the exact recorded goal, -h or --help; nothing changed")
+	case note == "" || len(note) > 2000 || strings.ContainsRune(note, 0):
+		return errors.New("explain the retirement in a short note; nothing changed")
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := s.lockDispatch(ctx, tx); err != nil {
+			return err
+		}
+		if err := s.checkPolicy(ctx, tx); err != nil {
+			return err
+		}
+		var paused, busy bool
+		if err := tx.QueryRow(ctx, pausedSQL, s.project).Scan(&paused); err != nil {
+			return err
+		}
+		if !paused {
+			return errors.New("pause the project first (mw pause) and wait until mw state shows nothing assigned; nothing changed")
+		}
+		if err := tx.QueryRow(ctx, retireBusySQL, s.project, r.Work).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return fmt.Errorf("an assignment is active or another item depends on work %d: wait until mw state shows nothing assigned; nothing changed", r.Work)
+		}
+		var w Work
+		var principal string
+		err := tx.QueryRow(ctx, "SELECT body,coalesce(principal,'') FROM mw3_work WHERE project=$1 AND id=$2 FOR UPDATE", s.project, r.Work).Scan(&w, &principal)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: work %d is missing; nothing changed", ErrStale, r.Work)
+		}
+		if err != nil {
+			return err
+		}
+		var submitted bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mw3_events WHERE work_id=$1 AND actor='Builder' AND action IN ('passed','conflict'))`, w.ID).Scan(&submitted); err != nil {
+			return err
+		}
+		switch {
+		case w.Epoch != r.Epoch:
+			return fmt.Errorf("%w: work %d is at epoch %d, not epoch %d; nothing changed", ErrStale, w.ID, w.Epoch, r.Epoch)
+		case w.Owner != "" || principal != "":
+			return fmt.Errorf("work %d has an owner; only unowned work can be retired; nothing changed", w.ID)
+		case (w.Stage != "rework" && w.Stage != "ready") || !w.Parked():
+			return fmt.Errorf("work %d is at %s and not auto-parked before a submission; nothing changed", w.ID, w.Stage)
+		case w.Head != "" || w.Candidate != "" || submitted:
+			return fmt.Errorf("work %d has a recorded submission; real work resolves on its own path; nothing changed", w.ID)
+		case w.Attention != "" || w.HoldAt != nil || w.Waiting != "":
+			return fmt.Errorf("work %d carries a hold or a wait; resolve it first; nothing changed", w.ID)
+		case w.HoldRepair != 0 || w.LeadPlan != nil:
+			return fmt.Errorf("work %d has a pending repair; let it finish or resolve it on its own path; nothing changed", w.ID)
+		case w.Group != "" || w.After != 0 || w.QueueAfter != 0 || len(w.Legacy) > 0 || w.Recheck || w.FailedRelease != "" || w.PublishOrder != 0 || w.RehearsalBase != "":
+			return fmt.Errorf("work %d belongs to a group, a rollback, a recheck or a publication; nothing changed", w.ID)
+		case w.Goal != "" && w.Goal != r.Flag:
+			return fmt.Errorf("work %d records the goal %q, not %q; nothing changed", w.ID, w.Goal, r.Flag)
+		}
+		var goals []string
+		if err = tx.QueryRow(ctx, `SELECT coalesce(array_agg(goal ORDER BY goal),'{}') FROM mw3_goals WHERE project=$1 AND $2::bigint=ANY(ids)`, s.project, w.ID).Scan(&goals); err != nil {
+			return err
+		}
+		if len(goals) != 1 || goals[0] != r.Flag {
+			return fmt.Errorf("work %d is not recorded under exactly one goal %q; a title or criteria is never evidence; nothing changed", w.ID, r.Flag)
+		}
+		var ids []int64
+		if err = tx.QueryRow(ctx, "SELECT coalesce(ids,'{}') FROM mw3_goals WHERE project=$1 AND goal=$2", s.project, r.Flag).Scan(&ids); err != nil {
+			return err
+		}
+		if len(ids) != 1 || ids[0] != w.ID {
+			return fmt.Errorf("the goal %q lists other work, not only work %d; nothing changed", r.Flag, w.ID)
+		}
+		prior := w.Reason
+		w.Epoch++
+		w.Stage = "archived"
+		detail := fmt.Sprintf("Accidental help request retired by the operator. The exact goal %q is a command-line help flag, not an owner request, so no clarification is owed. Nothing was submitted, merged, approved or credited; the goal record and history stay.\n%s", r.Flag, note)
+		w.Reason = detail
+		if prior != "" {
+			w.Reason += "\nPrevious reason: " + prior
+		}
+		if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&w.Updated); err != nil {
+			return err
+		}
+		return s.save(ctx, tx, w, "Operator", "retired-accidental-help", detail, "", nil)
+	})
+}
+
+// retireBusySQL reports an active assignment anywhere in the project or an
+// unfinished item that depends on, queues behind or repairs the given work.
+const retireBusySQL = `SELECT EXISTS(SELECT FROM mw3_work WHERE project=$1 AND
+ (principal IS NOT NULL OR expires IS NOT NULL OR (body->>'stage' NOT IN ('live','archived') AND
+ (body->'needs' @> jsonb_build_array($2::bigint) OR $2::bigint IN ((body->>'after')::bigint,(body->>'hold_repair')::bigint,(body->>'queue_after')::bigint)))))`

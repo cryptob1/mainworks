@@ -32,6 +32,23 @@ func readBriefs(input io.Reader) ([]ledger.Brief, error) {
 	return steps, nil
 }
 
+// goalUsage is the help for mw goal. Standalone -h or --help prints it
+// before any project file, database or planner is opened.
+const goalUsage = `Usage: mw goal DESCRIPTION
+
+Hand one explicit goal to the configured Lead planner, which plans it into
+work through the usual gates. Repeating an existing goal returns its work
+IDs without calling the planner. Quote a description that has spaces.
+-h or --help alone prints this help and opens no project, database or
+planner.
+`
+
+// goalHelp reports an exact standalone help request for mw goal. Any other
+// argument, including a description that mentions -h, is a goal.
+func goalHelp(args []string) bool {
+	return len(args) == 2 && args[0] == "goal" && ledger.HelpFlag(args[1])
+}
+
 // The planner sees a read-only snapshot. Only the Coordinator can create
 // work, with the owner's unchanged goal included in each brief.
 func planGoal(ctx context.Context, s *ledger.Store, p runner.Project, goal string) error {
@@ -53,6 +70,11 @@ func planGoalIDs(ctx context.Context, s *ledger.Store, p runner.Project, goal st
 		return nil, false, err
 	} else if len(ids) > 0 {
 		return ids, true, nil
+	}
+	// A standalone help flag is usage, never an owner's goal. mw goal
+	// answers it before planning; this refuses it on every other path.
+	if ledger.HelpFlag(goal) {
+		return nil, false, errors.New("a standalone help flag is not a goal; describe the outcome instead (see mw goal -h)")
 	}
 	out, _, err := launchPlanner(ctx, p, "", strings.NewReader(goal))
 	if err != nil {

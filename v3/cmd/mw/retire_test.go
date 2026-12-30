@@ -45,3 +45,25 @@ func TestRetireCandidateArgs(t *testing.T) {
 		}
 	}
 }
+
+// The help retirement takes the exact recorded flag and nothing else.
+func TestRetireHelpArgs(t *testing.T) {
+	for _, flag := range []string{"-h", "--help"} {
+		h, err := retireHelpArgs([]string{"57", "6", flag, "typed by accident"})
+		if err != nil || h.Work != 57 || h.Epoch != 6 || h.Flag != flag || h.Note != "typed by accident" {
+			t.Fatal(h, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"57", "6", "-h"},
+		{"57", "6", "-h", "note", "extra"},
+		{"x", "6", "-h", "note"},
+		{"57", "six", "-h", "note"},
+		{"57", "6", "-help", "note"},
+		{"57", "6", "Customers can download invoices", "note"},
+	} {
+		if _, err := retireHelpArgs(args); err == nil {
+			t.Fatal("accepted", args)
+		}
+	}
+}

@@ -140,6 +140,28 @@ set -a; . /srv/example/coordinator.env; set +a
 
 Before running the command, confirm independently with the production observe adapter that the environment still serves `PRIOR_LIVE`. A refusal names the condition that failed and leaves the ledger unchanged: fix that condition, refresh the IDs with `mw attention` and `mw state`, then run it again. Install the repaired engine through the normal [upgrade](upgrade.md) once it is live. `TestRecoverDeployFoldsWaitingMerges`, `TestRecoverDeploySharedBatchTip` and `TestRecoverDeployRefusesWithoutChange` rehearse this on disposable PostgreSQL and Git: several waiting merges, a repair tip merged in a shared batch, the combined check, deployment and Live checks, drift, an unknown outcome, an active assignment, holds, partial groups, broken ancestry, a failed Git read rolled back without change and a failed Live check rolled back through the repair path.
 
+## Retire an accidental help request
+
+`mw goal -h` and `mw goal --help` now print usage before any project file, database or model is touched. An older engine planned that exact flag as a goal: the Lead produced one work item that asks for a clarification no owner requested, and it parks in rework without a submission after three attempts. `mw retire-help` is the supported, paused remedy for that one item. It archives it only. It never deletes anything, never merges, approves or credits work, never infers a goal from a title or criteria and never runs by itself.
+
+It records the retirement in one transaction under the dispatch lock, or changes nothing. It refuses unless all of these hold:
+
+- The project is paused, no work item has an owner, a lease or an interrupted assignment, and no unfinished item depends on the item, waits behind it in the queue or links it as a hold repair.
+- The item has exactly the given ID and epoch, is unowned and auto-parked in `ready` or `rework`, has no head, candidate or recorded Builder submission, and carries no attention hold, investigation, account wait, hold repair or Lead repair plan. It belongs to no group, rollback, recheck or publication.
+- The one ledger goal that lists it is exactly the given flag, `-h` or `--help`, with nothing else in the text, and that goal lists only this item. A title, criteria or a goal that merely mentions the flag never counts.
+
+On success the item moves to `archived` at the next epoch with its title, criteria, counters and every event unchanged, plus one `retired-accidental-help` Operator event with the note. The earlier reason stays in the archived reason and the goal record still lists the item. Other work is untouched and the project stays paused.
+
+```sh
+mw pause
+mw state                         # wait until nothing is assigned; find the item whose goal is exactly -h
+mw attention                     # the parked item: ID and epoch
+mw retire-help WORK_ID EPOCH -h 'Typed mw goal -h by accident; no owner asked for this'
+mw resume
+```
+
+Confirm in `mw state` that the item's goal is exactly the flag before running the command. A refusal names the failed condition and leaves the ledger unchanged. With an installed engine that predates this command, build the CLI from main as in the bootstrap above. `TestRetireAccidentalHelp`, `TestRetireAccidentalHelpRefusesWithoutChange`, `TestRetireHelpArgs` and `TestGoalHelpBeforeConfiguration` rehearse this on disposable PostgreSQL and offline: the observed `-h` item, a repeated retirement, pause and drain, stale epochs, owned, unparked, submitted, held, repaired, dependent and published items, real work, titles, longer, second and shared goals, and help answered without configuration while every other description still reaches configuration.
+
 ## Retire obsolete Doctor feedback held in candidate QA
 
 When a repair follows a rejected review, the new Builder receives the original title and rejected submission ID alongside the diagnosis. The brief includes the original acceptance criteria verbatim when they fit in 1,200 bytes. For longer criteria, consult the linked source item. The private review transcript stays with the original work. Every repair still passes the normal checks and independent review.

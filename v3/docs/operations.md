@@ -14,6 +14,8 @@ The Owner supplies priorities, accounts and budget. The Lead can run as a separa
 mw goal 'Customers can download just their own invoices'
 ```
 
+`mw goal -h` and `mw goal --help` print usage and exit before reading the project file, opening the ledger or starting the planner. Only that exact standalone argument counts: any other description, including one that mentions `-h`, is planned as before and a repeated goal still returns its existing work. If an older engine planned the flag as a goal, retire that one item with `mw retire-help`, see [Retire an accidental help request](recovery.md#retire-an-accidental-help-request).
+
 For an operator-written plan use this form.
 
 ```sh

@@ -479,3 +479,155 @@ func TestRetireHeldCandidateConcurrent(t *testing.T) {
 		t.Fatal("the winning retirement changed nothing")
 	}
 }
+
+// helpFixture is a paused project with the observed accidental help
+// request: work planned from the exact goal -h, auto-parked in rework after
+// three attempts without a submission, beside real live work, in a
+// disposable PostgreSQL ledger.
+type helpFixture struct {
+	*retireFixture
+	work, realWork int64
+	h              AccidentalHelp
+}
+
+func newHelpFixture(t *testing.T, url string) *helpFixture {
+	t.Helper()
+	ctx := t.Context()
+	s, err := Open(ctx, url, rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	f := &helpFixture{retireFixture: &retireFixture{deployFixture: &deployFixture{t: t, s: s}}}
+	f.work = f.put(Work{Stage: "rework", Epoch: 6, Retries: 3, Goal: "-h", Reason: "Builder stopped without a submission: the brief needs a clarification"})
+	// The title reads like a request; only the recorded goal counts.
+	f.change(f.work, func(w *Work) {
+		w.Title, w.Criteria = "Ask the owner which change is meant", "Goal: -h\nAsk the owner which change is meant"
+	})
+	f.sql("INSERT INTO mw3_goals(project,goal,plan,ids) VALUES($1,'-h','[]',ARRAY[$2::bigint])", s.project, f.work)
+	for epoch := int64(1); epoch < 6; epoch += 2 {
+		f.record(f.work, epoch, "Coordinator", "assigned", "building", "")
+		f.record(f.work, epoch+1, "Builder", "retry", "rework", "")
+	}
+	f.realWork = f.put(Work{Stage: "live", Epoch: 9, Goal: "Customers can download invoices", Head: "real-head", Candidate: "real-candidate"})
+	f.sql("INSERT INTO mw3_goals(project,goal,plan,ids) VALUES($1,'Customers can download invoices','[]',ARRAY[$2::bigint])", s.project, f.realWork)
+	if err = s.Pause(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	f.h = AccidentalHelp{Work: f.work, Epoch: 6, Flag: "-h", Note: "The operator typed mw goal -h; no owner asked for this work"}
+	return f
+}
+
+func (f *helpFixture) retireHelp(h AccidentalHelp) error {
+	return f.s.RetireAccidentalHelp(f.t.Context(), h)
+}
+
+func (f *helpFixture) goalIDs(goal string) []int64 {
+	f.t.Helper()
+	var ids []int64
+	if err := f.s.db.QueryRow(f.t.Context(), "SELECT ids FROM mw3_goals WHERE project=$1 AND goal=$2", f.s.project, goal).Scan(&ids); err != nil {
+		f.t.Fatal(err)
+	}
+	return ids
+}
+
+// The observed case: the accidental -h item is archived with its goal
+// record, reason and history kept, no credit and real work untouched.
+func TestRetireAccidentalHelp(t *testing.T) {
+	f := newHelpFixture(t, pgtest.URL(t))
+	before, realBefore, history := f.get(f.work), f.get(f.realWork), f.events(f.work)
+	if err := f.retireHelp(f.h); err != nil {
+		t.Fatal(err)
+	}
+	w := f.get(f.work)
+	if w.Stage != "archived" || w.Epoch != before.Epoch+1 || w.Head != "" || w.Candidate != "" || w.Retries != before.Retries || w.Failures != before.Failures || w.Owner != "" {
+		t.Fatalf("the help item was not archived as evidence: %+v", w)
+	}
+	if !strings.Contains(w.Reason, before.Reason) || !strings.Contains(w.Reason, f.h.Note) || w.Title != before.Title || w.Criteria != before.Criteria {
+		t.Fatalf("the archived item lost its reason or brief: %+v", w)
+	}
+	events := f.events(f.work)
+	if len(events) != len(history)+1 || events[len(events)-1] != "Operator retired-accidental-help" || strings.Join(events[:len(history)], ",") != strings.Join(history, ",") {
+		t.Fatalf("expected the kept history and one operator event: %v then %v", history, events)
+	}
+	if ids := f.goalIDs("-h"); len(ids) != 1 || ids[0] != f.work {
+		t.Fatal("the goal record changed", ids)
+	}
+	if after := f.get(f.realWork); after.Stage != realBefore.Stage || after.Epoch != realBefore.Epoch || after.Head != realBefore.Head {
+		t.Fatalf("real work changed: %+v", after)
+	}
+	if paused, err := f.s.Paused(t.Context()); err != nil || !paused {
+		t.Fatal("the project resumed by itself", paused, err)
+	}
+	if err := f.retireHelp(f.h); !errors.Is(err, ErrStale) {
+		t.Fatal("a retired item was retired twice", err)
+	}
+}
+
+// Every missing proof, stale input, active assignment, protected state and
+// real work refuses before any change.
+func TestRetireAccidentalHelpRefusesWithoutChange(t *testing.T) {
+	url := pgtest.URL(t)
+	for _, c := range []struct {
+		name, want string
+		change     func(*helpFixture, *AccidentalHelp)
+	}{
+		{"running", "pause the project", func(f *helpFixture, _ *AccidentalHelp) {
+			if err := f.s.Pause(f.t.Context(), false); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+		{"stale epoch", "superseded", func(_ *helpFixture, h *AccidentalHelp) { h.Epoch-- }},
+		{"other flag", "goal", func(_ *helpFixture, h *AccidentalHelp) { h.Flag = "--help" }},
+		{"not a flag", "-h or --help", func(_ *helpFixture, h *AccidentalHelp) { h.Flag = "-help" }},
+		{"no note", "note", func(_ *helpFixture, h *AccidentalHelp) { h.Note = " " }},
+		{"real work", "not auto-parked", func(f *helpFixture, h *AccidentalHelp) { h.Work, h.Epoch = f.realWork, 9 }},
+		{"parked real work", "goal", func(f *helpFixture, h *AccidentalHelp) {
+			h.Work, h.Epoch = f.put(Work{Stage: "rework", Epoch: 2, Retries: 3, Goal: "Customers can download invoices"}), 2
+			f.sql("UPDATE mw3_goals SET ids=ids||$3::bigint WHERE project=$1 AND goal=$2", f.s.project, "Customers can download invoices", h.Work)
+		}},
+		{"title only", "exactly one goal", func(f *helpFixture, h *AccidentalHelp) {
+			h.Work, h.Epoch = f.put(Work{Stage: "rework", Epoch: 2, Retries: 3}), 2
+			f.change(h.Work, func(w *Work) { w.Title, w.Criteria = "-h", "Goal: -h\nAsk the owner" })
+		}},
+		{"goal with more text", "exactly one goal", func(f *helpFixture, _ *AccidentalHelp) {
+			f.sql("UPDATE mw3_goals SET goal='-h extra' WHERE project=$1 AND goal='-h'", f.s.project)
+		}},
+		{"second goal", "exactly one goal", func(f *helpFixture, _ *AccidentalHelp) {
+			f.sql("INSERT INTO mw3_goals(project,goal,plan,ids) VALUES($1,'--help','[]',ARRAY[$2::bigint])", f.s.project, f.work)
+		}},
+		{"shared goal", "only work", func(f *helpFixture, _ *AccidentalHelp) {
+			f.sql("UPDATE mw3_goals SET ids=ids||$2::bigint WHERE project=$1 AND goal='-h'", f.s.project, f.put(Work{Stage: "archived"}))
+		}},
+		{"active assignment", "assignment", func(f *helpFixture, _ *AccidentalHelp) {
+			f.sql("UPDATE mw3_work SET expires=clock_timestamp()+interval '1 minute' WHERE id=$1", f.put(Work{Stage: "building", Head: "other"}))
+		}},
+		{"dependent", "depends", func(f *helpFixture, _ *AccidentalHelp) { f.put(Work{Stage: "ready", After: f.work}) }},
+		{"owned", "unowned", func(f *helpFixture, _ *AccidentalHelp) { f.change(f.work, func(w *Work) { w.Owner = "Builder" }) }},
+		{"not parked", "not auto-parked", func(f *helpFixture, _ *AccidentalHelp) { f.change(f.work, func(w *Work) { w.Retries = 1 }) }},
+		{"submission", "submission", func(f *helpFixture, _ *AccidentalHelp) { f.change(f.work, func(w *Work) { w.Head = "submitted-head" }) }},
+		{"recorded submission", "submission", func(f *helpFixture, _ *AccidentalHelp) { f.record(f.work, 7, "Builder", "passed", "queued", "") }},
+		{"hold", "hold", func(f *helpFixture, _ *AccidentalHelp) {
+			f.change(f.work, func(w *Work) { w.Attention = "Interactive QA could not decide" })
+		}},
+		{"repair", "repair", func(f *helpFixture, _ *AccidentalHelp) {
+			repair := f.put(Work{Stage: "ready"})
+			f.change(f.work, func(w *Work) { w.HoldRepair = repair })
+		}},
+		{"publication", "publication", func(f *helpFixture, _ *AccidentalHelp) { f.change(f.work, func(w *Work) { w.PublishOrder = 2 }) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newHelpFixture(t, url)
+			h := f.h
+			c.change(f, &h)
+			before := f.snapshot()
+			err := f.retireHelp(h)
+			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "nothing changed") {
+				t.Fatalf("expected a refusal naming %q: %v", c.want, err)
+			}
+			if after := f.snapshot(); after != before {
+				t.Fatalf("a refused retirement changed the ledger:\n%s\n%s", before, after)
+			}
+		})
+	}
+}

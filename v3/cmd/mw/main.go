@@ -85,6 +85,13 @@ func run(args []string) error {
 		return archive(args[1:])
 	case "version":
 		return writeVersion(os.Stdout, args[1:])
+	case "goal":
+		// Standalone help is usage, answered before any project file,
+		// database or planner is touched. Anything else plans below.
+		if goalHelp(args) {
+			_, err := fmt.Fprint(os.Stdout, goalUsage)
+			return err
+		}
 	case "qa-setup":
 		// Read-only readiness report. No database, wrapper or model is started.
 		if len(args) != 1 {
@@ -252,6 +259,18 @@ func run(args []string) error {
 			return err
 		}
 		fmt.Printf("Work %d is archived as covered by live work %d. Its history, evidence and failure counts stay recorded; nothing was delivered, retried or passed. Run mw resume when ready.\n", r.Work, r.Replacement)
+		return nil
+	case "retire-help":
+		// Paused operator retirement of one work item an older engine planned
+		// from an exact standalone help flag. See docs/recovery.md.
+		h, err := retireHelpArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		if err = s.RetireAccidentalHelp(ctx, h); err != nil {
+			return err
+		}
+		fmt.Printf("Work %d is archived as an accidental %s help request. Its goal record and history stay; nothing was credited. Run mw resume when ready.\n", h.Work, h.Flag)
 		return nil
 	case "recover-deploy":
 		// Paused operator recovery of a deployment refused before a later
