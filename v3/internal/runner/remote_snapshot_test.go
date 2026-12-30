@@ -326,10 +326,25 @@ func TestRemoteSnapshotClockSkewAndCgroupFailClosed(t *testing.T) {
 	if q.valid() {
 		t.Fatal("expected deadline beyond skew tolerance to be rejected")
 	}
+	// Pin the default parent so an operator-exported
+	// MW_SNAPSHOT_CGROUP_PARENT cannot redirect this refusal case onto a real
+	// delegated parent. Use a context-bound command, as production does, so
+	// the refusal cannot be satisfied by exec rejecting a Cancel installed on
+	// a plain exec.Command. Then prove the refusal happened before launch.
+	t.Setenv("MW_SNAPSHOT_CGROUP_PARENT", "")
+	os.Unsetenv("MW_SNAPSHOT_CGROUP_PARENT")
 	if _, err := job.CgroupRelative("/sys/fs/cgroup/mw-snapshot"); err != nil {
-		cmd := exec.Command("/bin/sh", "-c", "exit 0")
-		if code, runErr := runSnapshotTree(cmd); code != -1 || runErr == nil {
+		ran := filepath.Join(t.TempDir(), "ran")
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", `touch "$1"`, "refusal", ran)
+		code, runErr := runSnapshotTree(cmd)
+		if code != -1 || runErr == nil {
 			t.Fatalf("expected fail-closed cgroup refusal, got code=%d err=%v", code, runErr)
+		}
+		if strings.Contains(runErr.Error(), "CommandContext") {
+			t.Fatalf("refusal is a false positive from exec Cancel misuse, not cgroup refusal: %v", runErr)
+		}
+		if _, statErr := os.Stat(ran); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("refused check must not run: statErr=%v", statErr)
 		}
 	}
 }
@@ -388,21 +403,64 @@ func TestSnapshotOOMHelper(t *testing.T) {
 	os.Exit(0)
 }
 
+// realPlacementCommands returns fresh context-bound commands for the real
+// cgroup rehearsal. job.RunInLeaf installs cmd.Cancel, which exec refuses on
+// a command not created with CommandContext, so plain exec.Command would
+// fail before the check ever runs. Production snapshot_worker.go builds its
+// command with exec.CommandContext as well.
+func realPlacementCommands(ctx context.Context) (pass, fail, oom *exec.Cmd) {
+	pass = exec.CommandContext(ctx, "/bin/sh", "-c", "exit 0")
+	fail = exec.CommandContext(ctx, "/bin/sh", "-c", "exit 1")
+	oom = exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSnapshotOOMHelper$")
+	oom.Env = append(os.Environ(), "MW_SNAPSHOT_OOM_HELPER=1")
+	return pass, fail, oom
+}
+
+// Offline guard: the rehearsal commands must accept the Cancel hook that
+// job.RunInLeaf installs and still report their real exit status.
+func TestRealPlacementCommandsAcceptCancel(t *testing.T) {
+	pass, fail, oom := realPlacementCommands(t.Context())
+	for _, cmd := range []*exec.Cmd{pass, fail, oom} {
+		cmd.Cancel = func() error { return cmd.Process.Kill() }
+	}
+	if err := pass.Run(); err != nil {
+		t.Fatalf("pass command with Cancel: %v", err)
+	}
+	err := fail.Run()
+	var ex *exec.ExitError
+	if !errors.As(err, &ex) || ex.ExitCode() != 1 {
+		t.Fatalf("fail command with Cancel must exit 1, got %v", err)
+	}
+	if err := oom.Run(); err != nil {
+		t.Fatalf("unbounded OOM helper with Cancel: %v", err)
+	}
+}
+
+// TestRealSnapshotCgroupPlacement is the real-kernel rehearsal. A skip is
+// never kernel proof. For adoption the operator runs this exact compiled
+// test binary (-test.run=^TestRealSnapshotCgroupPlacement$ -test.v) from a
+// sibling driver leaf under a disposable delegated child cgroup offering
+// cpu, memory and pids, with MW_SNAPSHOT_CGROUP_PARENT set to that child and
+// MW_SNAPSHOT_REQUIRE_KERNEL=1 so a missing parent fails instead of skipping.
 func TestRealSnapshotCgroupPlacement(t *testing.T) {
 	parent := os.Getenv("MW_SNAPSHOT_CGROUP_PARENT")
 	if parent == "" {
+		if os.Getenv("MW_SNAPSHOT_REQUIRE_KERNEL") == "1" {
+			t.Fatal("MW_SNAPSHOT_REQUIRE_KERNEL=1 but MW_SNAPSHOT_CGROUP_PARENT is unset: no kernel proof")
+		}
 		t.Skip("set MW_SNAPSHOT_CGROUP_PARENT from a sibling leaf under a delegated cgroup v2 subtree for real-kernel rehearsal")
 	}
-	code, err := runSnapshotTreeIn(exec.Command("/bin/sh", "-c", "exit 0"), parent, 32<<20)
+	pass, _, _ := realPlacementCommands(t.Context())
+	code, err := runSnapshotTreeIn(pass, parent, 32<<20)
 	if err != nil || code != 0 {
 		t.Fatalf("pass check failed: code=%d err=%v", code, err)
 	}
-	code, err = runSnapshotTreeIn(exec.Command("/bin/sh", "-c", "exit 1"), parent, 32<<20)
+	_, fail, _ := realPlacementCommands(t.Context())
+	code, err = runSnapshotTreeIn(fail, parent, 32<<20)
 	if err != nil || code != 1 {
 		t.Fatalf("fail check failed: code=%d err=%v", code, err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestSnapshotOOMHelper$")
-	cmd.Env = append(os.Environ(), "MW_SNAPSHOT_OOM_HELPER=1")
+	_, _, cmd := realPlacementCommands(t.Context())
 	code, err = runSnapshotTreeIn(cmd, parent, 2<<20)
 	if code != -1 || err == nil || !strings.Contains(err.Error(), "oom_kill=") {
 		t.Fatalf("OOM check must report verified oom_kill: code=%d err=%v", code, err)
