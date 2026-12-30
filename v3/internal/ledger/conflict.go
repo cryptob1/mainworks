@@ -95,6 +95,9 @@ func (s *Store) ConflictObserved(ctx context.Context, seen Work, base string, pa
 		w.QueueBase, w.QueueAfter, w.Lane, w.StalePredecessor, w.Waiting = "", 0, 0, "", ""
 		w.RetryAt = nil
 		w.LastFailure = nil
+		// A fresh conflict on this submission is now the primary finding.
+		// It ends any preserved rejection, as a conflict through Finish does.
+		w.Rejection = nil
 		w.Stage, w.Candidate, w.Owner = "rework", "", ""
 		w.Reason = ConflictReason(base, w.Head, paths)
 		w.Epoch++

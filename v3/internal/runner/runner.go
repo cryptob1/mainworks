@@ -1041,6 +1041,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	reason := headTail(a.Reason, reasonLimit)
 	if a.Stage == "building" {
 		reason = repairReason(a, c, resumed)
+		// The latest actionable rejection of this unchanged submission takes
+		// the place of the original finding inside repairReason. See rejection.go.
+		if deliversRejection(a, c) {
+			r.Detail += fmt.Sprintf("\nDelivered the %s rejection from assignment %d with the retry diagnostics", rejectionGate[a.Rejection.Stage], a.Rejection.Epoch)
+		}
 	}
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria, "MW_BASE=" + r.Base, "MW_REVISION=" + revision, "MW_REASON=" + reason, fmt.Sprintf("MW_ID=%d", a.ID)}
 	// Criteria can be machine input (including a literal filename). Keep the
@@ -1766,7 +1771,7 @@ func leadPlanReason(plan *ledger.LeadPlan, reason string) string {
 // the ledger's latest completed preflight for this same repair can augment
 // it. Allocate space after the current Lead plan, before cutting either log.
 func repairReason(a ledger.Assignment, c checkpoint, resumed bool) string {
-	original := builderReason(c.Reason)
+	original := originalFinding(a, c)
 	prefix := ""
 	if a.LeadPlan != nil {
 		prefix = leadPlanReason(a.LeadPlan, "")
@@ -1793,12 +1798,17 @@ func repairReason(a ledger.Assignment, c checkpoint, resumed bool) string {
 // builderReason puts a structured summary of the latest failure ahead of the
 // head and tail excerpt, within reasonLimit bytes in total.
 func builderReason(reason string) string {
+	return builderReasonWithin(reason, reasonLimit)
+}
+
+// builderReasonWithin is builderReason within limit bytes.
+func builderReasonWithin(reason string, limit int) string {
 	if strings.TrimSpace(reason) == "" {
-		return headTail(reason, reasonLimit)
+		return headTail(reason, limit)
 	}
-	excerpt := feedbackExcerpt(reason, reasonLimit)
-	summary := diagnose.Summary(excerpt, reasonLimit/4)
-	return summary + diagnosticsMarker + feedbackExcerpt(reason, reasonLimit-len(summary)-len(diagnosticsMarker))
+	excerpt := feedbackExcerpt(reason, limit)
+	summary := diagnose.Summary(excerpt, limit/4)
+	return summary + diagnosticsMarker + feedbackExcerpt(reason, limit-len(summary)-len(diagnosticsMarker))
 }
 
 // runeEnd backs n off to the start of the rune containing byte n.

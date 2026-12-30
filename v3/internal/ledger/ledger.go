@@ -82,6 +82,12 @@ type Work struct {
 	// Builder receives it beside the original failure. It stays private.
 	LeadPlan *LeadPlan `json:"lead_plan,omitempty"`
 
+	// Rejection points at the latest actionable test, review or validation
+	// rejection of the current submission head. The next Builder receives it
+	// beside the current retry diagnostics while only infrastructure retries
+	// followed. Private, never shown in shared views. See rejection.go.
+	Rejection *Rejection `json:"rejection,omitempty"`
+
 	// Reopening after an accepted plan. LeadInterventions counts the Lead
 	// decisions, LeadSeen keeps stable failure signatures already decided
 	// and LeadEscalated ends automatic reopening. All stay private.
@@ -292,6 +298,9 @@ type Assignment struct {
 	LastLive       string
 	TestReport     string
 	PreviousReview string
+	// PriorRejection is the recorded detail of Work.Rejection, loaded only
+	// for a Builder claim on the same head. Never stored in the body.
+	PriorRejection string `json:"-"`
 	SubmissionBase string // Base of the accepted Builder head, before any integration attempts.
 	// Preflight is private feedback from a completed Builder assignment.
 	// It is never part of the work body or a shared status projection.
@@ -738,6 +747,11 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			}
 			if a.Preflight != nil && a.Preflight.Previous != a.Head {
 				a.Preflight = nil
+			}
+		}
+		if step.active == "building" {
+			if err = s.loadRejection(ctx, tx, &a); err != nil {
+				return err
 			}
 		}
 		if a.Stage == "merged" || a.Stage == "released" {
@@ -1372,6 +1386,9 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				return err
 			}
 		}
+		// Keep the latest actionable rejection across infrastructure retries
+		// on the same head. See rejection.go.
+		w.noteRejection(from, action, a.Head)
 		// Builder failover memory from the trusted assignment, never from
 		// provider output. An infrastructure retry moves the alias to the end
 		// of RetryBuilders. A release before launch changes nothing. Any
@@ -1474,7 +1491,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		}
 		rows, err := tx.Query(ctx, `SELECT CASE
  WHEN $3 AND body->>'stage'='live' THEN jsonb_build_object('id',id,'goal',body->>'goal','stage','live','title',body->>'title','feature',body->'feature','updated_at',body->'updated_at')
- WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'launches'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated'-'last_failure' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
+ WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'rejection'-'launches'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated'-'last_failure' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
 		if err != nil {
 			return err
 		}
