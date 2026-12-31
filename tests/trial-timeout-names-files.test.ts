@@ -30,8 +30,17 @@ child.on('close', code => process.exit(code ?? 1));
 `);
   execFileSync('git', ['add', '.'], { cwd: fixture.root });
   execFileSync('git', ['commit', '-qm', 'one file never finishes'], { cwd: fixture.root });
+  // The host CPU must not decide this trial's outcome: on an overloaded VM the real /proc/stat
+  // can show >25% steal while the (intentionally hanging) tests step times out, which the gate
+  // reports as a CPU-overload fault instead of the normal timeout this regression pins. Feed a
+  // synthetic counter that always advances with 0% steal and 35% idle, so the fixture stays
+  // deterministic regardless of the machine it runs on.
+  let cpuTotal = 0, cpuAt = 0;
+  // trialCpuUsage derives usage from counter deltas, so idle must advance (35 per 100 ticks) to
+  // genuinely model 35% idle, not a constant that reads as 0% idle after the first interval.
+  const healthyCpu = () => { cpuTotal += 100; cpuAt += 1000; return { total: cpuTotal, steal: 0, idle: cpuTotal * 0.35, load: 0, at: cpuAt }; };
   const mergeSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: fixture.root, encoding: 'utf8' }).trim();
-  const error = await runTrial({ ...fixture, mergeSha, changedFiles: files, timeoutMs: 12_000, run: directTrialRunner(), retries: 0, cores: 1, remote: { hosts: [] } })
+  const error = await runTrial({ ...fixture, mergeSha, changedFiles: files, timeoutMs: 12_000, run: directTrialRunner(), retries: 0, cores: 1, cpu: healthyCpu, remote: { hosts: [] } })
     .then(value => value, failure => failure);
   assert.ok(error instanceof TrialTimeoutError && error.phase === 'tests', String(error));
   const host = hostname();

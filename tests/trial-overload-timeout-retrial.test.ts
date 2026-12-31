@@ -67,6 +67,10 @@ for (const steal of [0.7, 0]) test(`${proof} — eight cores with ${steal * 100}
   assert.equal(trialContainerCap(8, usableTrialCores(8, steal)), steal ? 2 : 6, 'the machine-wide cap scales too');
 });
 
+// Overload protection itself is pinned here, with synthetic counters. tests/trial-timeout-names-files.test.ts
+// feeds runTrial a healthy synthetic CPU reading (0% steal, 35% idle) so a busy VM cannot turn its ordinary
+// timeout into an overload fault; this case must stay green alongside it to show the overload branch is unchanged.
+// The edit to this file is a comment only, so the trial selection runs both files together.
 test(`${proof} — CPU attribution uses the timed-out step, and sizing forgets samples older than a minute`, () => {
   let at = 0, total = 0, stolen = 0, load = 0, idle = 0;
   const read = () => readTrialCpu(() => `cpu ${total - stolen - idle} 0 0 ${idle} 0 0 0 ${stolen}`, load, at);
