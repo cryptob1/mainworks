@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -184,6 +185,125 @@ func splitSummaryText(t *testing.T, f splitFixture) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// splitHelperRun runs one helper gate in the current directory with env.
+func splitHelperRun(t *testing.T, env []string) (int, string) {
+	t.Helper()
+	helper := splitHelper(t)
+	cmd := exec.Command(helper[0], helper[1:]...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, string(out)
+	case errors.As(err, &exit):
+		return exit.ExitCode(), string(out)
+	}
+	t.Fatal(err)
+	return -1, ""
+}
+
+func splitForget(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The nested V3 rehearsal (tests/v3-repository-migration.test.ts) runs go test
+// ./... inside an outer split shard. A real outer assignment for another
+// inventory makes an inner gate fail closed, which is why the rehearsal drops
+// it; without it the same inner gate runs its own full selection.
+func TestSplitOuterAssignmentNeverReachesAnInnerGate(t *testing.T) {
+	f := newSplitFixture(t, map[string]string{"tests/h.t": "ok\n"})
+	outer := make([]string, 2057)
+	for i := range outer {
+		outer[i] = fmt.Sprintf("tests/outer-%04d.test.ts", i)
+	}
+	data, err := json.Marshal(splitSpec{Nonce: strings.Repeat("ab", 16), Check: "test", Command: splitDigest("node --test"),
+		Shards: 2, Index: 1, Files: len(outer), Digest: splitFilesDigest(outer)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := parseSplit(string(data)); s == nil || err != nil {
+		t.Fatalf("the outer assignment must be a valid nonempty spec: %v", err)
+	}
+	inherited := append(splitDropEnv(os.Environ(), "MW_GATE_SPLIT"), "MW_GATE_SPLIT="+string(data))
+	code, out := splitHelperRun(t, inherited)
+	if code == 0 || !strings.Contains(out, "no longer resolves to the full named-file inventory") {
+		t.Fatalf("an inherited outer assignment must fail the inner gate closed: exit %d\n%s", code, out)
+	}
+	if ran := readSplitLog(t, f.files); len(ran) != 0 {
+		t.Fatalf("no inner test file may run under a foreign assignment: %v", ran)
+	}
+	splitForget(t, f.files, f.lint)
+
+	code, out = splitHelperRun(t, splitDropEnv(os.Environ(), "MW_GATE_SPLIT"))
+	if code != 0 || strings.Contains(out, "SPLIT") {
+		t.Fatalf("the inner gate without the outer assignment must run unsplit: exit %d\n%s", code, out)
+	}
+	ran := readSplitLog(t, f.files)
+	if len(ran) != len(splitNames)+1 {
+		t.Fatalf("the inner gate must run its own full inventory: %v", ran)
+	}
+	for file, n := range ran {
+		if n != 1 {
+			t.Fatalf("%s ran %d times: %v", file, n, ran)
+		}
+	}
+}
+
+// A shard worker that runs an independent nested gate, as the V3 rehearsal
+// does, keeps exactly one outer receipt and full outer coverage when the nested
+// gate drops MW_GATE_SPLIT. If the assignment leaked, the run fails closed.
+func TestSplitShardWithNestedGateKeepsReceiptIntegrity(t *testing.T) {
+	inner := newSplitFixture(t, map[string]string{"tests/h.t": "ok\n"})
+	outer := newSplitFixture(t, nil)
+	exe := splitHelper(t)[0]
+	for name, value := range map[string]string{
+		"INNER_DIR": inner.dir, "INNER_BASE": inner.base, "INNER_REVISION": inner.revision,
+		"INNER_LOG": inner.files, "INNER_LINT": inner.lint,
+	} {
+		t.Setenv(name, value)
+	}
+	script := func(launch string) string {
+		return `case "$MW_GATE_SPLIT" in *'"index":-1'*) exec "$0" '-test.run=^TestSplitHelperProcess$';; esac
+(cd "$INNER_DIR" && ` + launch + ` MW_BASE="$INNER_BASE" MW_REVISION="$INNER_REVISION" SPLIT_LOG="$INNER_LOG" SPLIT_LINT="$INNER_LINT" "$0" '-test.run=^TestSplitHelperProcess$') || exit $?
+exec "$0" '-test.run=^TestSplitHelperProcess$'`
+	}
+
+	var out bytes.Buffer
+	code := runSplit(context.Background(), splitArgs("sh run.sh", 3, nil, []string{"/bin/sh", "-c", script("env -u MW_GATE_SPLIT"), exe}), &out)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "SPLIT verified check=test files=7 shards=3 revision="+outer.revision) {
+		t.Fatalf("outer receipts must verify:\n%s", out.String())
+	}
+	splitEveryFileOnce(t, outer)
+	innerRan := readSplitLog(t, inner.files)
+	if len(innerRan) != len(splitNames)+1 {
+		t.Fatalf("each nested gate must run its own full inventory: %v", innerRan)
+	}
+	for file, n := range innerRan {
+		if n != 3 {
+			t.Fatalf("nested %s ran %d times, want once per shard: %v", file, n, innerRan)
+		}
+	}
+	if lint := readSplitLog(t, inner.lint); lint["lint"] != 3 {
+		t.Fatalf("each nested gate must run every check: %v", lint)
+	}
+
+	splitForget(t, outer.files, outer.lint, inner.files, inner.lint)
+	out.Reset()
+	code = runSplit(context.Background(), splitArgs("sh run.sh", 3, nil, []string{"/bin/sh", "-c", script("env"), exe}), &out)
+	if code == 0 || strings.Contains(out.String(), "SPLIT verified") || strings.Contains(splitSummaryText(t, outer), `"status":"passed"`) {
+		t.Fatalf("a leaked outer assignment must fail closed: exit %d\n%s", code, out.String())
+	}
 }
 
 func TestSplitFullSelectionAcrossWorkers(t *testing.T) {
