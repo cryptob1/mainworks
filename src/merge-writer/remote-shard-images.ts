@@ -1,7 +1,8 @@
 // Concern: GY-5382 — the warm test images a trial's shards start from: built and self-checked here, tagged by base image,
 // lockfile and commit, pruned to the newest of each family, and sent to every ready host (src/merge-writer/remote-shards.ts runs the shards).
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, readdir, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { lstat, readdir, readFile, readlink, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -173,27 +174,103 @@ export async function sendWarmCommitToHosts(input: { root: string; commit: strin
 }
 export const warmInUseDirectory = (home = homedir()) => join(home, '.mainworks', 'warm-in-use');
 
-// The installed producer is an archive. Its verified manifest binds the
-// harness and its dependencies even when the temporary checkout moves.
-export async function catalogRelease(source: string, local: LocalRun) {
-  const revision = await readFile(join(source, 'REVISION'), 'utf8').catch(() => '');
-  if (revision) {
-    const worker = JSON.parse(await readFile(join(source, '..', 'worker.json'), 'utf8'));
-    if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision.trim()) || worker.revision !== revision.trim() || !/^[a-f0-9]{64}$/.test(worker.digest) || !/^[a-f0-9]{64}$/.test(worker.manifest_sha256))
-      throw new Error('Installed catalog identity does not match the worker release');
-    return [worker.revision, worker.digest, worker.manifest_sha256].join(':');
-  }
-  return local('git', ['-C', source, 'rev-parse', 'HEAD']);
+/** GY-5382: one packaged harness input: its path in the catalog image, its kind and what makes its bytes (never its install path, owner or times). */
+type HarnessEntry = { path: string; absolute: string; kind: 'file' | 'dir' | 'link' | 'other'; executable: boolean; size: number; target: string };
+
+/** Runs `each` over `items` at most `width` at a time, so reading a large install never runs out of file descriptors. */
+async function inTurns<T, R>(items: readonly T[], each: (item: T) => Promise<R>, width = 32): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, async () => { while (next < items.length) { const index = next++; results[index] = await each(items[index]!); } }));
+  return results;
 }
 
-export async function catalogImage(input: { root: string; commit: string; baseTip?: string; image: string; run: ChildRun; deadline: number; version: 'v1' | 'v2' }): Promise<string> {
-  const local = localRunner(input.run, input.deadline), warm = await warmBase({ ...input, sha: input.commit }, input.version, Boolean(input.baseTip));
-  const source = fileURLToPath(new URL('../..', import.meta.url)), release = await catalogRelease(source, local);
+/** Walks one packaged input level by level, at most 32 entries at a time, so a deep module tree never multiplies the reads in flight. */
+async function walkHarness(root: string, rootPath: string, into: HarnessEntry[]): Promise<void> {
+  let level: [string, string][] = [[root, rootPath]];
+  while (level.length) {
+    const below: [string, string][] = [];
+    await inTurns(level, async ([absolute, path]) => {
+      const stats = await lstat(absolute), kind = stats.isSymbolicLink() ? 'link' : stats.isDirectory() ? 'dir' : stats.isFile() ? 'file' : 'other';
+      into.push({ path, absolute, kind, executable: kind === 'file' && (stats.mode & 0o111) !== 0, size: stats.size, target: kind === 'link' ? await readlink(absolute) : '' });
+      if (kind === 'dir') for (const name of await readdir(absolute)) below.push([join(absolute, name), `${path}/${name}`]);
+    });
+    level = below;
+  }
+}
+
+async function harnessInput(absolute: string, path: string, expect: 'file' | 'dir'): Promise<string> {
+  const real = await realpath(absolute).catch(() => null), stats = real === null ? null : await lstat(real).catch(() => null);
+  if (!real || !stats || (expect === 'dir' ? !stats.isDirectory() : !stats.isFile()))
+    throw new Error(`the installed harness has no ${path} ${expect === 'dir' ? 'directory' : 'file'} (${absolute}), so no catalog image was built from it`);
+  return real;
+}
+
+/** Every packaged file is read and hashed on every identity: no cached digest or file time stands in for its bytes. */
+async function fileDigest(entry: HarnessEntry): Promise<string> {
+  const content = await readFile(entry.absolute);
+  if (content.length !== entry.size) throw new Error(`the installed harness changed while it was read (${entry.path}), so no catalog image was built from it`);
+  return createHash('sha256').update(content).digest('hex');
+}
+
+const harnessIdentities = new Map<string, Promise<string>>();
+/** GY-5382: the identity of an installed harness without Git metadata, from exactly what the catalog image packages: the bytes, relative paths, link targets and executable bits of src, bin, scripts/e2e-shard.mjs, package.json and the whole module tree. A package list or version never stands in for installed bytes. Install path, owner and times never count. A missing input throws. */
+export function installedHarnessIdentity(source: string, modules: string): Promise<string> {
+  const key = `${source}\0${modules}`, running = harnessIdentities.get(key);
+  if (running) return running;
+  const reading = readHarnessIdentity(source, modules).finally(() => harnessIdentities.delete(key));
+  harnessIdentities.set(key, reading);
+  return reading;
+}
+
+async function readHarnessIdentity(source: string, modules: string): Promise<string> {
+  const entries: HarnessEntry[] = [];
+  for (const [path, expect] of [['src', 'dir'], ['bin', 'dir'], ['scripts/e2e-shard.mjs', 'file'], ['package.json', 'file']] as const) await walkHarness(await harnessInput(join(source, path), path, expect), path, entries);
+  const name = basename(modules), tree = await harnessInput(modules, name, 'dir');
+  await walkHarness(tree, name, entries);
+  entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const contents = await inTurns(entries, entry => entry.kind === 'file' ? fileDigest(entry) : Promise.resolve(entry.target));
+  const hash = createHash('sha256').update('mainworks-harness-v3\n');
+  entries.forEach((entry, index) => hash.update(`${entry.path}\0${entry.kind}\0${entry.executable ? 'x' : '-'}\0${contents[index]}\n`));
+  return hash.digest('hex');
+}
+
+/** GY-5382: the trusted installed harness's release identity, in this order. An archive install is named by its REVISION bound to
+ * its verified ../worker.json manifest; broken or mismatched release metadata throws and never falls back to another key. A checkout
+ * is named by its Git HEAD. An install with neither archive metadata nor .git is named by its packaged content. Never a random name. */
+export async function catalogRelease(source: string, local: LocalRun, modules: string = harnessModules): Promise<string> {
+  const revision = await readFile(join(source, 'REVISION'), 'utf8').then(text => text, (error: unknown) => {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (revision !== null) {
+    let worker: { revision?: unknown; digest?: unknown; manifest_sha256?: unknown } | null = null;
+    try { worker = JSON.parse(await readFile(join(source, '..', 'worker.json'), 'utf8')); } catch { worker = null; }
+    const trimmed = revision.trim();
+    if (!worker || typeof worker !== 'object' || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(trimmed) || worker.revision !== trimmed
+      || typeof worker.digest !== 'string' || !/^[a-f0-9]{64}$/.test(worker.digest) || typeof worker.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(worker.manifest_sha256))
+      throw new Error('Installed catalog identity does not match the worker release');
+    return [trimmed, worker.digest, worker.manifest_sha256].join(':');
+  }
+  if (existsSync(join(source, '.git'))) {
+    const commit = await local('git', ['-C', source, 'rev-parse', 'HEAD']).catch(() => null);
+    if (commit && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit)) return commit;
+  }
+  return `content:${await installedHarnessIdentity(source, modules)}`;
+}
+
+/** `harness` names the trusted installed harness (tests pass a scratch install); the candidate under trial never supplies it. */
+export async function catalogImage(input: { root: string; commit: string; baseTip?: string; image: string; run: ChildRun; deadline: number; version: 'v1' | 'v2'; harness?: { source: string; modules: string } }): Promise<string> {
+  const local = localRunner(input.run, input.deadline);
+  const source = input.harness?.source ?? fileURLToPath(new URL('../..', import.meta.url)), modules = input.harness?.modules ?? harnessModules;
+  // The release identity is read first, so a broken or missing input fails before any warm or catalog image is built or tagged.
+  const release = await catalogRelease(source, local, modules);
+  const warm = await warmBase({ root: input.root, sha: input.commit, baseTip: input.baseTip, image: input.image, run: input.run, deadline: input.deadline }, input.version, Boolean(input.baseTip));
   const key = createHash('sha256').update(`${await imageId(local, input.image)}\n${release}`).digest('hex'), { hash } = await lockfileHash(local, input.root, input.commit);
   const tag = warmImageTag(key, hash, input.version === 'v1' ? undefined : warmTagCommit(warm) ?? input.commit);
   return withHostLock(imageLock, async () => {
     if (await hasImage(local, tag)) return tag;
-    const tar = `tar -cf - -C ${shellQuote(source)} src bin scripts/e2e-shard.mjs package.json -C ${shellQuote(dirname(harnessModules))} ${shellQuote(basename(harnessModules))}`;
+    const tar = `tar -cf - -C ${shellQuote(source)} src bin scripts/e2e-shard.mjs package.json -C ${shellQuote(dirname(modules))} ${shellQuote(basename(modules))}`;
     await runBuildContainer(local, 'mainworks-catalog', warm, tar, `mkdir -p ${warmDirectory}/harness && tar -xf - -C ${warmDirectory}/harness && chmod -R a+rX ${warmDirectory}/harness`, name => commitWarmContainer(local, ['--change', `ENV MAINWORKS_WARM_DIR=${warmDirectory}`, name, tag]));
     await pruneWarmImageFamily(tag, local);
     return tag;

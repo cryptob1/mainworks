@@ -34,6 +34,24 @@ systemctl --user restart mainworks-master-OWNER-NAME.service
 
 A running session's scope names its CPUs (`systemctl --user show -p AllowedCPUs` on it), and each of its processes says where the kernel lets it run (`Cpus_allowed_list` in `/proc/PID/status`).
 
+### Catalog images on an install without Git
+
+A merge trial's catalog shards start from a catalog image: the warm test image plus this install's harness (`src`, `bin`, `scripts/e2e-shard.mjs`, `package.json` and its `node_modules`). A released archive install is named by its `REVISION` and the verified `../worker.json` beside it, and mismatched or unreadable release metadata stops the build instead of choosing another name. A checkout is named by its Git `HEAD`. An install with neither is named by the bytes, relative paths, link targets and executable bits of exactly those files, never by its path or file times. Identical installs reuse one image, any changed harness or dependency byte builds a new one, and a missing input builds nothing.
+
+To measure a cold and a warm start, use a quiet server where no trial runs, and never remove an image named under `~/.mainworks/warm-in-use`:
+
+1. List the catalog images: `docker images mainworks-warm --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}'`.
+2. Time the harness identity alone, from the install directory; each line reads and hashes every packaged file, so the second shows it with a warm page cache:
+
+   ```sh
+   node --import tsx --input-type=module -e "const { installedHarnessIdentity } = await import('./src/merge-writer/remote-shard-images.ts'); const { harnessModules } = await import('./src/merge-writer/trial-container.ts'); for (const run of ['cold', 'warm']) { const start = performance.now(); const id = await installedHarnessIdentity(process.cwd(), harnessModules); console.log(run, id.slice(0, 12), Math.round(performance.now() - start) + 'ms'); }"
+   ```
+
+3. Cold: run one merge trial whose selection includes a catalog case, and note the catalog image time in its log and the new `mainworks-warm:` tag from step 1's listing.
+4. Warm: run the same trial again, and on a second install of the same release; both reuse step 3's tag, with no `mainworks-catalog-` container in `docker ps -a` while they start.
+5. Change one harness file, or install another dependency version, in a scratch copy of the install and rerun step 3 there: a new tag is built, and older tags of its family are pruned to the newest.
+6. Record the cold, warm and identity times with the server's CPU and disk.
+
 ## Reaching the machine over Tailscale
 
 Install Tailscale on the server, sign in, rerun `mainworks up`: every install is served on the tailnet with `tailscale serve --bg --http=PORT`; nothing is public.
