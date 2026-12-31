@@ -13,6 +13,7 @@ import { queueWorkspace } from './helpers/architecture-rulings-fixture.js';
 import { listen } from './helpers/http-server.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { extractArchitecture } from '../src/architecture/extract.js';
+import { buildingOf } from '../src/architecture/overlays.js';
 import { startSeededPostgres } from '../src/e2e/realistic-seed.js';
 import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';
@@ -142,7 +143,13 @@ test('e2e:map-architecture-cached — over the realistic seed the overlays read 
     const document = await extractArchitecture({ repo: repo.root, revision: repo.head });
     await post('architecture/graphs', { repository: seedRepository, revision: repo.head, document }, coordinator);
     await servingFixture(repo.root)(repo.head);
-    const worker = document.components.find(component => component.name === 'worker')!;
+    const buildings = document.components.filter(component => component.kind !== 'external');
+    const workerId = buildingOf(buildings, 'apps/worker/src/poll.ts');
+    const apiId = buildingOf(buildings, 'apps/api/src/server.ts');
+    assert.ok(workerId, 'apps/worker/src/poll.ts resolves to a building');
+    assert.ok(apiId, 'apps/api/src/server.ts resolves to a building');
+    assert.notEqual(workerId, apiId, 'worker and api files resolve to distinct buildings');
+    const worker = buildings.find(component => component.id === workerId)!;
     const criteria = [{ id: 'AC-1', text: 'Proven', proofs: ['e2e:fixture'] }];
     const first = await lifecycle(engine, owner, { type: 'chore', title: 'Drain the outbox faster', criteria }, { claim: builder, workspace: { host } });
     const place = (paths: string[]) => post('architecture/overlays', { repository: seedRepository, host, overlays: [{ work: first.id, key: first.key, host, paths, components: paths.length ? [{ id: worker.id, name: worker.name }] : [] }] }, coordinator);
@@ -165,5 +172,60 @@ test('e2e:map-architecture-cached — over the realistic seed the overlays read 
     assert.ok((JSON.parse(claimed.body) as { items: { key: string }[] }).items.some(item => item.key === second.key), 'a newly claimed item shows on the next read');
     const again = await get('architecture/overlays', undefined, plane.url);
     assert.ok(again.ms < 100, `the overlays read after the change answers in ${again.ms.toFixed(0)} ms`);
+    assert.equal(again.body, claimed.body);
+
+    // A write to an already-done item (delivery.mergeSha and observation.files) must invalidate both the
+    // cached response and the cached fleet/documents even when served, main and open items do not move.
+    await writeFile(join(repo.root, 'apps/worker/src/drain.ts'), "export const drain = () => 'done';\n");
+    git(repo.root, 'add', '.'); git(repo.root, 'commit', '-q', '-m', 'drain');
+    const unreleased = git(repo.root, 'rev-parse', 'HEAD');
+    const changedOf = (body: string, key: string) => (JSON.parse(body) as { changed: { key: string; buildings: string[] }[] }).changed.find(entry => entry.key === key)?.buildings;
+    const doneRow = (await store.pool.query("SELECT id, document->>'key' AS key FROM work_items WHERE document->>'stage' = 'done' ORDER BY number LIMIT 1")).rows[0] as { id: string; key: string };
+    const beforeDoneWrite = await get('architecture/overlays', undefined, plane.url);
+    assert.equal(beforeDoneWrite.status, 200);
+    assert.equal(changedOf(beforeDoneWrite.body, doneRow.key), undefined, 'the done item is not awaiting release before its mergeSha is recorded');
+    const warmBeforeDoneWrite = await get('architecture/overlays', undefined, plane.url);
+    assert.ok(warmBeforeDoneWrite.ms < 100, `the warm read before done-item write answers in ${warmBeforeDoneWrite.ms.toFixed(0)} ms`);
+    assert.equal(warmBeforeDoneWrite.body, beforeDoneWrite.body);
+
+    const updateDone = (files: string[]) => store!.pool.query(
+      `UPDATE work_items
+       SET document = jsonb_set(
+         jsonb_set(document, '{delivery}', (CASE WHEN jsonb_typeof(document->'delivery') = 'object' THEN document->'delivery' ELSE '{}'::jsonb END) || jsonb_build_object('mergeSha', $2::text), true),
+         '{observation}', (CASE WHEN jsonb_typeof(document->'observation') = 'object' THEN document->'observation' ELSE '{}'::jsonb END) || jsonb_build_object('files', $3::jsonb), true
+       )
+       WHERE id = $1`,
+      [doneRow.id, unreleased, JSON.stringify(files)],
+    );
+    await updateDone(['apps/worker/src/poll.ts']);
+    const afterDoneWrite = await get('architecture/overlays', undefined, plane.url);
+    assert.equal(afterDoneWrite.status, 200);
+    assert.deepEqual(changedOf(afterDoneWrite.body, doneRow.key), [workerId], 'recording delivery.mergeSha and observation.files on a done item invalidates the warm cache');
+    const warmAfterDoneWrite = await get('architecture/overlays', undefined, plane.url);
+    assert.ok(warmAfterDoneWrite.ms < 100, `the warm read after done-item write answers in ${warmAfterDoneWrite.ms.toFixed(0)} ms`);
+    assert.equal(warmAfterDoneWrite.body, afterDoneWrite.body);
+
+    await updateDone(['apps/api/src/server.ts']);
+    const afterDoneFilesWrite = await get('architecture/overlays', undefined, plane.url);
+    assert.equal(afterDoneFilesWrite.status, 200);
+    assert.deepEqual(changedOf(afterDoneFilesWrite.body, doneRow.key), [apiId], 'updating observation.files on an already-done item invalidates the cached fleet documents');
+
+    // Clock-driven expiry: warm the cache with a Builder at work, then advance the clock past inFlight
+    // liveness without writing to the database and assert the cached response updates.
+    await place(['apps/worker/src/poll.ts']);
+    const beforeExpiry = await get('architecture/overlays', undefined, plane.url);
+    assert.equal(beforeExpiry.status, 200);
+    assert.equal(figureAt(beforeExpiry.body, first.key), workerId, 'the Builder is back at the worker building before lease expiry');
+    const realNow = Date.now;
+    try {
+      const expiredNow = realNow() + 3_700_000;
+      Date.now = () => expiredNow;
+      const afterExpiry = await get('architecture/overlays', undefined, plane.url);
+      assert.equal(afterExpiry.status, 200);
+      assert.equal(figureAt(afterExpiry.body, first.key), undefined, 'the Builder leaves the building once the clock passes lease expiry');
+      assert.ok(!(JSON.parse(afterExpiry.body) as { items: { key: string }[] }).items.some(item => item.key === first.key), 'the expired Builder leaves items without any DB write');
+    } finally {
+      Date.now = realNow;
+    }
   } finally { await close?.(); await store?.close(); await postgres.stop(); restoreRoot(); setRepositoryPolicy(policy); }
 });

@@ -125,9 +125,9 @@ export async function startPlane(label: string, options: PlaneOptions = {}) {
 export async function openLivePlane(context: BrowserContext, label: string, options: PlaneOptions = {}) {
   const plane = await startPlane(label, options);
   const { url } = plane;
-  await context.route('**/*', async route => {
+  await context.route(target => target.pathname.startsWith('/api/') || target.pathname.startsWith('/reference/'), async route => {
     const { pathname, search } = new URL(route.request().url());
-    await route.fetch(pathname.startsWith('/api/') || pathname.startsWith('/reference/') ? { url: url + pathname + search } : {})
+    await route.fetch({ url: url + pathname + search })
       .then(response => route.fulfill({ response }), () => route.abort('connectionrefused')).catch(() => {});
   });
   const close = async () => { await context.unrouteAll(); await plane.close(); };
