@@ -422,6 +422,125 @@ test('a delayed post-create refresh cannot restore the signed-out session or lea
   await expect(workHeading(page)).toHaveCount(0);
 });
 
+ // GY-stale-link: holds every GET of a path until released, then serves the given response. A release
+ // waits until each released answer was delivered to the page and the page's own fetch handlers and
+ // React updates ran, so later assertions observe the settled UI after the late response landed —
+ // not just the moment before it did.
+ async function holdReads(page: Page, pattern: string, respond: (route: Route) => Promise<unknown>) {
+   const held: (() => void)[] = [];
+   let delivered = 0;
+   await page.route(pattern, async route => {
+     if (route.request().method() !== 'GET') return route.fallback();
+     await new Promise<void>(resolve => held.push(resolve));
+     await respond(route);
+     delivered++;
+   });
+   return {
+     release: async () => {
+       await expect.poll(() => held.length).toBeGreaterThan(0);
+       const releasing = held.length;
+       const before = delivered;
+       while (held.length) held.shift()!();
+       await expect.poll(() => delivered).toBe(before + releasing);
+       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+     },
+   };
+ }
+
+ // A hash-only navigation can land on the address without the page reacting to it under host load,
+ // so the same navigation is retried until the app actually starts the lookup the new address should
+ // start. The bounce re-issues the existing address first (a no-op when it already applied), so the
+ // scenario — which lookups are pending, and which answers are obsolete — stays intact.
+ async function navigateUntilLookup(page: Page, via: string, to: string, key: string) {
+   await expect(async () => {
+     await page.evaluate(([a, b]) => { location.hash = a; location.hash = b; }, [via, to]);
+     await page.waitForRequest(request => new URL(request.url()).pathname === `/api/work/${key}`, { timeout: 5_000 });
+   }).toPass({ timeout: 30_000 });
+ }
+
+ test('a late work lookup answers into the page the user moved to, and a direct item link still resolves', async ({ page }) => {
+  // GY-stale-link: an item closed with the address still #GY-1 is resolved by a /api/work/GY-1 read.
+  // Overview is opened with replaceState (no hashchange), so the late answer must not pull Work back
+  // open; a direct #GY-1 link whose address still matches must still open the item.
+  const closed = { ...work, id: 'fixture-closed', title: 'Closed first task' };
+  await installApiFixture(page, { token: null, work: [{ ...closed, key: 'GY-9' }] });
+  // The item is on the list under its own key, so a #GY-1 address is never resolved from the snapshot:
+  // both lookups read /api/work/GY-1, the read the reproduction holds.
+  const lateRead = await holdReads(page, '**/api/work/GY-1', route => route.fulfill({ json: closed }));
+  const lookup = page.waitForRequest(request => new URL(request.url()).pathname === '/api/work/GY-1');
+  await page.goto('/?sign-in#GY-1');
+  await login(page);
+  await lookup;
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview' }).click();
+  await expect(page).toHaveURL(/#overview$/);
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
+  // The late answer lands after the navigation: the address stays Overview, the item page never opens.
+  await lateRead.release();
+  await expect(page.locator('article.item-page')).toHaveCount(0);
+  await expect(page).toHaveURL(/#overview$/);
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  // Overview stays usable after the late answer: both destinations still open.
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Work' }).click();
+  await expect(workHeading(page)).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview' }).click();
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
+  // A direct link whose address still matches its lookup still opens the item.
+  await navigateUntilLookup(page, 'overview', 'GY-1', 'GY-1');
+  await lateRead.release();
+  await expect(itemPage(page)).toContainText('Closed first task');
+ });
+
+ test('a stale lookup answered while a newer item lookup is pending leaves the newer navigation alone', async ({ page }) => {
+  // GY-stale-link: navigating #GY-1 → #GY-2 starts a second lookup while the first is still held.
+  // The obsolete answer (here an error) must return without clearing the newer pending link, so
+  // releasing it and then GY-2 still opens GY-2's page and surfaces no obsolete alert.
+  const second = { ...work, id: 'fixture-second', key: 'GY-10', title: 'Second task' };
+  await installApiFixture(page, { token: null, work: [{ ...work, id: 'fixture-closed', key: 'GY-9' }, second] });
+  const obsoleteRead = await holdReads(page, '**/api/work/GY-1', route => route.fulfill({ status: 404, json: { error: 'Work item GY-1 not found' } }));
+  const newerRead = await holdReads(page, '**/api/work/GY-2', route => route.fulfill({ json: second }));
+  const firstLookup = page.waitForRequest(request => new URL(request.url()).pathname === '/api/work/GY-1');
+  await page.goto('/?sign-in#GY-1');
+  await login(page);
+  await firstLookup;
+  await navigateUntilLookup(page, 'GY-1', 'GY-2', 'GY-2');
+  await obsoleteRead.release();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('article.item-page')).toHaveCount(0);
+  await expect(page).toHaveURL(/#GY-2$/);
+  await newerRead.release();
+  await expect(itemPage(page)).toContainText('Second task');
+  // The item page keeps the resolved item's own address (GY-10) once it opens.
+  await expect(page).toHaveURL(/#GY-10$/);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+ });
+
+ test('a stale success answered while a newer item lookup is pending leaves the newer navigation alone', async ({ page }) => {
+  // GY-stale-link: the obsolete answer is a success here (the item was on the held response body),
+  // not an error: it must not select the old item or clear the newer pending link. Releasing it and
+  // then GY-2 still opens GY-2's page, and the stale item never appears.
+  const second = { ...work, id: 'fixture-second', key: 'GY-10', title: 'Second task' };
+  const stale = { ...work, id: 'fixture-stale', key: 'GY-11', title: 'Stale first task' };
+  await installApiFixture(page, { token: null, work: [{ ...work, id: 'fixture-closed', key: 'GY-9' }, second] });
+  const obsoleteSuccess = await holdReads(page, '**/api/work/GY-1', route => route.fulfill({ json: stale }));
+  const newerRead = await holdReads(page, '**/api/work/GY-2', route => route.fulfill({ json: second }));
+  const firstLookup = page.waitForRequest(request => new URL(request.url()).pathname === '/api/work/GY-1');
+  await page.goto('/?sign-in#GY-1');
+  await login(page);
+  await firstLookup;
+  await navigateUntilLookup(page, 'GY-1', 'GY-2', 'GY-2');
+  // The stale success lands after the newer navigation started: it selects nothing and stays obsolete.
+  await obsoleteSuccess.release();
+  await expect(page.locator('article.item-page')).toHaveCount(0);
+  await expect(page.getByText('Stale first task')).toHaveCount(0);
+  await expect(page).toHaveURL(/#GY-2$/);
+  // The newer pending link survives the stale answer: releasing it opens GY-2's own page.
+  await newerRead.release();
+  await expect(itemPage(page)).toContainText('Second task');
+  await expect(page).toHaveURL(/#GY-10$/);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+ });
+
  test('polling retains loaded history when an event refresh fails', async ({ page }) => {
   await page.clock.install();
   const state = await fixture(page); let eventReads = 0;

@@ -301,11 +301,24 @@ function App() {
   const [linked, setLinked] = useState(() => itemLink(location.hash));
   useEffect(() => { const follow = () => setLinked(itemLink(location.hash)); addEventListener('hashchange', follow); return () => removeEventListener('hashchange', follow); }, []);
   useEffect(() => {
+    // GY-stale-link: openView replaces the address with no hashchange, so the item link that started
+    // this read may no longer be the address. A late answer must never pull the page back to the
+    // item, or surface its error, once the user has navigated somewhere else.
+    if (linked && itemLink(location.hash) !== linked) { setLinked(null); return; }
     if (!linked || !opened) return;
     const found = work.find(w => w.key === linked);
     if (found) { setSelected(found.id); setLinked(null); return; }
     let active = true;
-    void api(`work/${encodeURIComponent(linked)}`).then(item => { if (active) { setSelected(item.id); setLinked(null); } }, error => { if (active) { setError(error.message); setLinked(null); } });
+    // GY-stale-link: an obsolete answer (a newer lookup started, or the view moved on) must leave the
+    // newer pending link alone, so a held callback returns without clearing anything when inactive.
+    const settle = (apply: () => void) => {
+      if (!active) return;
+      if (itemLink(location.hash) === linked) apply();
+      setLinked(null);
+    };
+    void api(`work/${encodeURIComponent(linked)}`).then(
+      item => settle(() => setSelected(item.id)),
+      error => settle(() => setError(error.message)));
     return () => { active = false; };
   }, [work, linked, opened, api]);
   const [historical, setHistorical] = useState<Work[]>([]);
