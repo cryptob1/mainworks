@@ -40,7 +40,11 @@ func extendPolicy(command string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if command == "extend-follow-up" {
+	if command == "repair-check-status" {
+		if !current.RepairsCheckStatus(next) {
+			return errors.New("only the reviewed snapshot-check status-handler transition may be applied")
+		}
+	} else if command == "extend-follow-up" {
 		if !current.AddsFollowUp(next) {
 			return errors.New("only a missing LeadFollowUp may be added")
 		}
@@ -56,8 +60,18 @@ func extendPolicy(command string, args []string) error {
 		return err
 	}
 	defer s.Close()
-	if err = s.ExtendPolicy(ctx, next.Repo, key, newKey, command); err != nil {
-		return err
+	var swapErr error
+	if command == "repair-check-status" {
+		swapErr = s.RepairCheckStatus(ctx, next.Repo, key, newKey)
+	} else {
+		swapErr = s.ExtendPolicy(ctx, next.Repo, key, newKey, command)
+	}
+	if swapErr != nil {
+		return swapErr
+	}
+	if command == "repair-check-status" {
+		fmt.Println("Snapshot-check status handler migrated. The project stays paused. Switch every process to the new project file before resuming.")
+		return nil
 	}
 	fmt.Println("Policy extended. Switch every process to the new project file before resuming.")
 	return nil

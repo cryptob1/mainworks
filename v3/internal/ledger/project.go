@@ -152,8 +152,27 @@ func (s *Store) ExtendPolicy(ctx context.Context, path, old, next, note string) 
 // verify afresh, but a candidate or outstanding release cannot cross the swap.
 func (s *Store) ExtendSuites(ctx context.Context, path, old, next string) error {
 	guard := func(ctx context.Context, tx pgx.Tx, project string) error {
-		var pending bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mw3_work
+		if err := drainedGuard(ctx, tx, project, "extending suites"); err != nil {
+			return err
+		}
+		// Keep history intact. Fence even a prior receipt for identical Git
+		// objects and suite IDs, independently of wall clocks and policy keys.
+		_, err := tx.Exec(ctx, `INSERT INTO mw3_suite_fence(project,event_id)
+ SELECT $1,coalesce(max(id),0) FROM mw3_events
+ ON CONFLICT(project) DO UPDATE SET event_id=greatest(mw3_suite_fence.event_id,excluded.event_id)`, project)
+		return err
+	}
+	return s.extendPolicy(ctx, path, old, next, "extend-suites", false, guard)
+}
+
+// drainedGuard refuses the swap while any work row is not fully drained:
+// anything outside the archived and live stages must be an idle
+// ready/building/rework/queued/held row with no candidate, outstanding
+// release, publication, repairs or recheck. Archived-only histories parked
+// through the migrate path never hold the drain.
+func drainedGuard(ctx context.Context, tx pgx.Tx, project, command string) error {
+	var pending bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mw3_work
  WHERE project=$1 AND coalesce(body->>'stage','') NOT IN ('archived','live') AND (
    coalesce(body->>'stage','') NOT IN ('ready','building','rework','queued','held')
    OR coalesce(body->>'candidate','')<>''
@@ -163,20 +182,26 @@ func (s *Store) ExtendSuites(ctx context.Context, path, old, next string) error 
    OR coalesce(body->>'publish_order','0')<>'0'
    OR coalesce(body->>'repairs','0')<>'0'
    OR coalesce(body->>'recheck','false')<>'false'))`, project).Scan(&pending)
-		if err != nil {
-			return err
-		}
-		if pending {
-			return errors.New("finish pending candidates, publication and release repairs before extending suites (mw state)")
-		}
-		// Keep history intact. Fence even a prior receipt for identical Git
-		// objects and suite IDs, independently of wall clocks and policy keys.
-		_, err = tx.Exec(ctx, `INSERT INTO mw3_suite_fence(project,event_id)
- SELECT $1,coalesce(max(id),0) FROM mw3_events
- ON CONFLICT(project) DO UPDATE SET event_id=greatest(mw3_suite_fence.event_id,excluded.event_id)`, project)
+	if err != nil {
 		return err
 	}
-	return s.extendPolicy(ctx, path, old, next, "extend-suites", false, guard)
+	if pending {
+		return fmt.Errorf("finish pending candidates, publication and release repairs before %s (mw state)", command)
+	}
+	return nil
+}
+
+// RepairCheckStatus installs the reviewed operator migration for the
+// exit-propagation defect (OpenSDR 279, event 6302): the caller proved with
+// runner.RepairsCheckStatus that only the status handler of the trusted
+// snapshot-check pipeline changed. It keeps the same paused, fully drained
+// transactional safeguards as ExtendSuites so unfinished work can never
+// cross the swap, and leaves ordinary Bind strict.
+func (s *Store) RepairCheckStatus(ctx context.Context, path, old, next string) error {
+	return s.extendPolicy(ctx, path, old, next, "repair-check-status", false,
+		func(ctx context.Context, tx pgx.Tx, project string) error {
+			return drainedGuard(ctx, tx, project, "repairing the check status handler")
+		})
 }
 
 // ExtendLanes moves a project to a policy that only changes TestLanes.

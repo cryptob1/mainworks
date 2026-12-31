@@ -2013,6 +2013,136 @@ func (p Project) snapshotCheck(ctx context.Context, a ledger.Assignment, r *ledg
 	return err
 }
 
+// checkStatusHandler is the only accepted replacement status handler for the
+// reviewed snapshot-check exit-propagation migration (OpenSDR 279, event
+// 6302). It captures PIPESTATUS immediately after the trusted three-stage
+// pipeline and checks the whole vector: only pack=0, worker=1, log=0 is a
+// genuine worker assertion and stays a failed check (exit 1). Every other
+// nonzero outcome — pack, log, worker 75, signal, transport faults and any
+// simultaneous combination — is infrastructure exit 75. A successful
+// pipeline falls through and every remaining check runs unchanged.
+const checkStatusHandler = `|| { codes=("${PIPESTATUS[@]}"); (( codes[0] == 0 && codes[2] == 0 && codes[1] == 1 )) && exit 1; exit 75; }`
+
+// reviewedPipeline is the exact trusted pipeline line of the reviewed
+// approved command (finding 137), without its status suffix.
+const reviewedPipeline = `tar -cf - . | "$root/full-check" "$MW_ID" "$base" "$MW_REVISION" |& tee "$log"`
+
+// trustedPipelineLine reports whether a single command line is the exact
+// reviewed trusted tar / full-check / tee producer pipeline. It is strict,
+// not a loose grep: after stripping one of the two reviewed status suffixes
+// the remaining body must equal the pinned reviewed pipeline byte for byte,
+// so the suffix || exit 1 itself (which carries two pipe characters) can
+// never make an unrelated two-stage or extra-stage line look trusted.
+func trustedPipelineLine(line string) bool {
+	body := strings.TrimSuffix(strings.TrimSuffix(line, checkStatusHandler), "|| exit 1")
+	// The reviewed line carries exactly one space before the suffix.
+	return body == reviewedPipeline || body == reviewedPipeline+" "
+}
+
+// swapStatusSuffix reports whether next is exactly old with the status
+// suffix of the one trusted pipeline line replaced. The legacy approved
+// command may carry `|| exit 1` on other lines; only the unique trusted
+// tar / tee line is touched, and every other byte stays identical.
+func swapStatusSuffix(old, next, from, to string) bool {
+	oldLines, nextLines := strings.Split(old, "\n"), strings.Split(next, "\n")
+	if len(oldLines) != len(nextLines) {
+		return false
+	}
+	hit := -1
+	for i, line := range oldLines {
+		if strings.HasSuffix(line, from) && trustedPipelineLine(line) {
+			if hit >= 0 {
+				return false
+			}
+			hit = i
+		}
+	}
+	if hit < 0 {
+		return false
+	}
+	oldLines[hit] = strings.TrimSuffix(oldLines[hit], from) + to
+	return strings.Join(oldLines, "\n") == next
+}
+
+// repairsCheckPipeline reports whether next is exactly old with the status
+// suffix of the single trusted tar / full-check / tee producer pipeline line
+// swapped between `|| exit 1` and checkStatusHandler. The forward direction
+// is the reviewed migration; the exact reverse direction is the documented
+// rollback. Any other difference — extra or missing lines, a second trusted
+// line, a missing tar, pipe or tee element, or a rewritten handler — refuses
+// the transition.
+func repairsCheckPipeline(old, next string) bool {
+	if old == "" || next == "" || old == next {
+		return false
+	}
+	return swapStatusSuffix(old, next, "|| exit 1", checkStatusHandler) ||
+		swapStatusSuffix(old, next, checkStatusHandler, "|| exit 1")
+}
+
+// wrappedBashPipefail is the exact known first physical line of the
+// installed OpenSDR approved command (finding 142): the outer /bin/sh
+// script execs /bin/bash -ec with the following lines as the quoted script,
+// so pipefail is active from this line exactly as with a standalone
+// directive. Only this exact line is accepted — no other shell, flags or
+// prefix.
+const wrappedBashPipefail = `exec /bin/bash -ec 'set -euo pipefail`
+
+// pipefailDirective reports whether pipefail is active at the trusted
+// pipeline. Each reviewed directive line is tracked in order, so a later
+// `set +o pipefail` before the trusted pipeline disables the policy again:
+// PIPESTATUS would silently be the next command's status and a worker exit
+// 75 or 1 with a healthy tee could fall through as success. Accepted
+// directives are exactly the standalone `set -euo pipefail` (the installed
+// OpenSDR form, finding 141), the legacy `set -o pipefail`, or the exact
+// wrapped first line `exec /bin/bash -ec 'set -euo pipefail` (finding 142).
+// A mention inside a comment, a directive embedded in a larger line, or any
+// directive only after the pipeline never satisfies the policy, because
+// PIPESTATUS is captured on the trusted line itself.
+func pipefailDirective(command string) bool {
+	active := false
+	for _, line := range strings.Split(command, "\n") {
+		if trustedPipelineLine(line) {
+			return active
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		switch trimmed {
+		case "set -euo pipefail", "set -o pipefail", wrappedBashPipefail:
+			active = true
+		case "set +o pipefail":
+			active = false
+		}
+	}
+	return false
+}
+
+// RepairsCheckStatus verifies the one reviewed operator migration for the
+// exit-propagation defect: both snapshot checks stay identical to each other
+// and change only the status handler of the trusted pipeline. Everything
+// else in the policy, thresholds, checks and environment included, must be
+// byte-identical. Ordinary loading and extend-checks stay strict.
+func (p Project) RepairsCheckStatus(next Project) bool {
+	if p.Preflight == "" || p.Preflight != p.PostMerge {
+		return false
+	}
+	if next.Preflight == "" || next.Preflight != next.PostMerge {
+		return false
+	}
+	// PIPESTATUS is only meaningful under pipefail; the reviewed command
+	// always sets it with a standalone directive before the trusted line.
+	if !pipefailDirective(p.Preflight) {
+		return false
+	}
+	if !repairsCheckPipeline(p.Preflight, next.Preflight) {
+		return false
+	}
+	q := p
+	q.Preflight, q.PostMerge = next.Preflight, next.PostMerge
+	return q.policyKey() == next.policyKey()
+}
+
 // AddsChecks verifies an additive upgrade without changing any existing gate.
 func (p Project) AddsChecks(next Project) bool {
 	if p.policyKey() == next.policyKey() {
