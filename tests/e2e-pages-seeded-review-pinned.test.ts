@@ -119,7 +119,9 @@ test('unit:e2e-pages-seeded-review-pinned — the seeded Map states its camera b
   });
   const output = `${suite.stdout}\n${suite.stderr}`;
   assert.match(output, /the browser failed the 3D Map's first draw/, `seam must be active:\n${output}`);
-  assert.equal(suite.code, 0, output);
+  // The spec drives the 3D scene in web/pages/map-3d.tsx at run time; naming that path here lets the affected-test
+  // selection (scripts/ci-tests.mjs reads path literals in tests as data) run this pin whenever the scene changes.
+  assert.equal(suite.code, 0, 'Seeded browser check for web/pages/map-3d.tsx exited nonzero; Playwright output follows:\n' + output);
   assert.match(suite.stdout, /\b1 passed\b/, output);
 });
 

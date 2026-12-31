@@ -36,6 +36,9 @@ THREE.ColorManagement.enabled = false;
 const PAD_TOP = 0.24;
 /** The most builder bots the scene draws at once. */
 const BOT_CAPACITY = 64;
+/** GY-5585: draws the browser may fail in a row before the scene reports itself unavailable, so the Map falls back to
+ * 2D and asks again later, as it does for a lost context. A failure is never retried without end. */
+const MAX_FAILED_DRAWS = 3;
 const ROAD_TOP = 0.46;
 const HALF_FOV = Math.tan(THREE.MathUtils.degToRad(16));
 /** The camera's home direction: from the south-west, high enough to read roofs and walls. */
@@ -513,7 +516,9 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     let room: Box = { left: 0, top: 0, width: Math.max(1, surface.clientWidth - latest.current.insetRight), height: Math.max(1, surface.clientHeight) };
     const homeDistance = () => {
       // The base fits the room's width and height: the same scale holds across the whole view.
-      return Math.max((bounds.maxZ - bounds.minZ) * direction.y * 1.3 * surface.clientHeight / room.height, (bounds.maxX - bounds.minX) * 1.22 / (room.width / surface.clientHeight)) / (2 * HALF_FOV);
+      // A view not laid out yet (no height) is measured as one pixel high, so the fit never divides by zero.
+      const viewHeight = Math.max(1, surface.clientHeight);
+      return Math.max((bounds.maxZ - bounds.minZ) * direction.y * 1.3 * viewHeight / room.height, (bounds.maxX - bounds.minX) * 1.22 / (room.width / viewHeight)) / (2 * HALF_FOV);
     };
     /** Once the camera is at a distance, nothing near it changes until it is told to. */
     let flight: { from: THREE.Vector3; fromTarget: THREE.Vector3; to: THREE.Vector3; toTarget: THREE.Vector3; started: number } | null = null;
@@ -559,11 +564,14 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     };
     const layout = () => {
       const width = surface.clientWidth, height = surface.clientHeight;
-      if (!width || !height || !layer.clientWidth) return;
-      const { selection: current, hovered: currentHover } = latest.current;
-      const near = camera.position.distanceTo(controls.target) < homeDistance() * 0.62;
+      // GY-5585: where the camera looks is stated whatever the page's size, before any frame is drawn and before the
+      // overlay has measured, so the page never waits on a drawn frame to know the camera.
+      // Whether it is near is judged only once the view has a height to fit the base to.
+      const near = height > 0 && camera.position.distanceTo(controls.target) < homeDistance() * 0.62;
       surface.dataset.near = near ? 'true' : 'false';
       surface.dataset.camera = `${controls.target.x.toFixed(1)},${controls.target.z.toFixed(1)}`;
+      if (!width || !height || !layer.clientWidth) return;
+      const { selection: current, hovered: currentHover } = latest.current;
       // The minimap's mark shows where the camera looks and how much it holds.
       const pointer = latest.current.cameraMark?.current;
       if (pointer) {
@@ -745,6 +753,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     // seconds where WebGL runs in software (a loaded machine, a browser without a GPU), and nothing on the page waits for it.
     camera.updateMatrixWorld();
     layout();
+    /** Draws failed in a row; a drawn frame resets it. */
+    let failedDraws = 0;
     const tick = () => {
       frame = requestAnimationFrame(tick);
       const now = performance.now();
@@ -763,7 +773,20 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         dirty = true;
       }
       const moved = controls.update();
-      if (dirty || moved) { dirty = false; renderer.render(scene, camera); layout(); }
+      if (dirty || moved) {
+        dirty = false;
+        // GY-5585: a draw the browser fails (its WebGL context dropping under load) is reported and drawn again next
+        // frame, at most MAX_FAILED_DRAWS times in a row; then the scene stops and reports itself unavailable, as a lost
+        // context does, so the Map shows 2D and asks for 3D again. The page's records stand regardless.
+        try { renderer.render(scene, camera); failedDraws = 0; }
+        catch (error) {
+          failedDraws++;
+          console.warn(`map: the 3D scene's draw failed (${failedDraws} of ${MAX_FAILED_DRAWS} in a row)`, error);
+          if (failedDraws >= MAX_FAILED_DRAWS) { cancelAnimationFrame(frame); onUnavailable?.(); return; }
+          dirty = true;
+        }
+        layout();
+      }
     };
     /** Whether anything may move from now on: the base's clock and its pulses stop where they are, a drag no longer glides on, and a flight jumps. */
     const setMotion = (on: boolean) => {
