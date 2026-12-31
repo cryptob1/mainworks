@@ -25,6 +25,17 @@ import (
 )
 
 func main() {
+	// Project-bound remote MigrationSandbox worker. The forced SSH command
+	// alone names the project binding, see docs/migration-checks.md.
+	if len(os.Args) == 4 && os.Args[1] == "snapshot-worker" && os.Args[2] == "sandbox" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		if err := runner.SandboxWorker(ctx, os.Args[3], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(75)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "snapshot-worker" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -36,8 +37,31 @@ func SnapshotWorker(ctx context.Context, in io.Reader, out io.Writer) error {
 	return h.serve(ctx, in, out)
 }
 
+// SandboxWorker is the project-bound forced SSH command of an approved
+// remote MigrationSandbox worker. The trusted forced command alone names the
+// project: its provisioned policy, commands and bundle and its own mirror.
+// Every binding on one machine shares the snapshot admission slot, floors,
+// cgroup and scratch volume, so the machine still runs one check at a time.
+func SandboxWorker(ctx context.Context, project string, in io.Reader, out io.Writer) error {
+	if !sandboxProjectName.MatchString(project) {
+		return errors.New("invalid sandbox project binding in the forced command")
+	}
+	h := snapshotHost{identity: localMachineID(), config: filepath.Join("/etc/mainworks/snapshot/sandbox", project),
+		repo: filepath.Join("/srv/mainworks/sandbox", project+".git"), scratch: "/var/tmp/mw-snapshot",
+		admit: admitSnapshot, run: runSnapshotTree}
+	return h.serveBound(ctx, in, out, project)
+}
+
 func (h snapshotHost) serve(parent context.Context, in io.Reader, out io.Writer) error {
-	reader := bufio.NewReaderSize(in, 4096)
+	return h.serveBound(parent, in, out, "")
+}
+
+// serveBound answers one request. An unbound host serves snapshot checks and
+// refuses every sandbox request. A project-bound host serves only sandbox
+// requests of its own project.
+func (h snapshotHost) serveBound(parent context.Context, in io.Reader, out io.Writer, project string) error {
+	// Large enough for one remote MigrationSandbox request frame.
+	reader := bufio.NewReaderSize(in, 64<<10)
 	frames := make(chan []byte, 1)
 	go func() {
 		line, err := reader.ReadSlice('\n')
@@ -46,16 +70,25 @@ func (h snapshotHost) serve(parent context.Context, in io.Reader, out io.Writer)
 		}
 		frames <- line
 	}()
-	var q snapshotRequest
+	var line []byte
 	select {
 	case <-parent.Done():
 		return parent.Err()
 	case <-time.After(10 * time.Second):
 		return errors.New("snapshot request timeout")
-	case line := <-frames:
-		if !snapshotDecode(line, &q) || !q.valid() || q.Worker != h.identity {
-			return errors.New("invalid snapshot request")
-		}
+	case line = <-frames:
+	}
+	// The same forced command and admission serve the opt-in remote
+	// MigrationSandbox sequence, selected only by the canonical frame kind.
+	if bytes.HasPrefix(line, sandboxPrefix) {
+		return h.serveSandbox(parent, line, reader, out, project)
+	}
+	if project != "" {
+		return errors.New("a project-bound sandbox worker accepts only its own sandbox requests")
+	}
+	var q snapshotRequest
+	if !snapshotDecode(line, &q) || !q.valid() || q.Worker != h.identity {
+		return errors.New("invalid snapshot request")
 	}
 	ctx, cancel := context.WithDeadline(parent, time.UnixMilli(q.Deadline))
 	defer cancel()

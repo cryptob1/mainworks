@@ -1252,6 +1252,22 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		if historical {
 			checkContext = "historical"
 		}
+		workers, err := sandboxWorkers()
+		if err != nil {
+			return err
+		}
+		if len(workers) > 0 {
+			// Opt-in placement on an approved remote worker: the same
+			// selected checks, pinned bundle and bubblewrap boundary run
+			// there. There is no host fallback and no local retry.
+			if err = p.remoteSandbox(ctx, a, r, names, checkContext, revision, workers); err != nil {
+				return err
+			}
+			if flows != nil && ctx.Err() == nil {
+				return flows.check(r)
+			}
+			return ctx.Err()
+		}
 		mount, err := p.MigrationSandbox.mount(home)
 		if err != nil {
 			return err
@@ -1264,13 +1280,8 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 				return errors.New("missing configured source check: " + name)
 			}
 
-			// A separate mount and network namespace for each source check.
-			// No host fallback. Exit 42 identifies a check failure inside the sandbox.
-			args := []string{"--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session",
-				"--ro-bind", "/usr/bin", "/usr/bin", "--symlink", "usr/bin", "/bin", "--ro-bind", "/usr/lib", "/usr/lib", "--ro-bind", "/usr/share", "/usr/share",
-				"--ro-bind", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev"}
-			args = append(args, mount...)
 			var scratch *disposable
+			scratchDir := ""
 			if profile.Scratch != "" {
 				// The runner owns the scratch lifetime lock outside /scratch,
 				// so the sandboxed check cannot touch its ownership proof.
@@ -1278,11 +1289,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 				if err != nil {
 					return err
 				}
-				args = append(args, "--bind", scratch.Dir, "/scratch")
+				scratchDir = scratch.Dir
 			}
-			args = append(args,
-				"--ro-bind", dir, "/work", "--remount-ro", "/", "--chdir", "/work", "--", "/bin/sh", "-c", `/bin/sh -ec "$1" || { code=$?; [ "$code" = 1 ] && exit 42; [ "$code" = 79 ] && exit 79; exit 75; }`, "check", command)
-			check := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
+			// A separate mount and network namespace for each source check.
+			// No host fallback. Exit 42 identifies a check failure inside the sandbox.
+			check := exec.CommandContext(ctx, "/usr/bin/bwrap", sandboxArgs(mount, scratchDir, dir, command)...)
 			check.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp/home", "MW_REVISION=" + revision, "MW_BASE=" + r.Base}
 			check.Env = append(check.Env, proofEnv...)
 			if i == len(names) {

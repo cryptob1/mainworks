@@ -61,6 +61,48 @@ The example covers type checking only. Preserve the original test suite, require
 
 Extract only `node_modules` and `lock.sha256`. The bundle also carries the approved `package-lock.json` for the trusted check below. Extracting it would overwrite the candidate's lockfile, and `sha256sum -c` would then always pass. Keeping the candidate's bytes keeps the digest gate meaningful.
 
+## Run the sandbox on an approved remote worker
+
+Projects such as OHuck and Cortex verify inside `MigrationSandbox`, so the preflight and post-merge snapshot worker (#6323) alone cannot move their checks. The Coordinator can place this same check sequence on an approved remote Linux worker such as `gopro`. Placement is opt-in and set only in the trusted Coordinator environment. Without `MW_SANDBOX_WORKERS` every check runs locally exactly as above.
+
+The remote path reuses the snapshot worker setup: `/etc/mainworks/snapshot-ssh.conf`, the `mw snapshot-worker` forced command in its project-bound `sandbox <project>` form, the repository ownership check, the one-at-a-time admission lock with the 32 GiB disk, I/O pressure and memory floors, the `/var/tmp/mw-snapshot` scratch volume, and the 8 GiB cgroup with kernel OOM evidence. Each project keeps its own trusted binding on the worker, so OHuck and Cortex can share one machine. The Coordinator still selects the checks: fresh work runs only the Test Runner, resumed work its recorded source checks in order (#6193), and historical or rehearsal work the sorted configured checks. The worker runs them in that order under the same bubblewrap boundary, with a fresh job directory and a fresh `/scratch` per check that it removes afterwards, and stops at the first failure. There is no host fallback and no local retry.
+
+Only identifiers cross the wire: the project name, the bound policy digest, each selected check name with the SHA-256 of its command, the bundle SHA256, the size and scratch settings, the work ID, epoch, exact revision and base, both machine IDs and a deadline. The worker only compares the project name with its own forced-command binding and never derives a path from it. No command, path, environment, account, database URL or SSH material travels. The worker runs its own provisioned copies after comparing every digest, and the candidate sandbox receives only `PATH`, `HOME=/tmp/home`, `MW_REVISION`, `MW_BASE`, any `MW_PROOFS` and, for the Test Runner only, `MW_CHECK_CONTEXT`.
+
+### Provision an approved worker
+
+1. Use a worker already approved to receive each project's repository, with bubblewrap at `/usr/bin/bwrap`. Record its `/etc/machine-id`. Choose one lowercase name per project, letters, digits and hyphens, at most 32 characters, for example `ohuck` and `cortex`.
+2. Give every project its own mirror at `/srv/mainworks/sandbox/<project>.git`, owned by the worker execution account and synchronized only from that project's repository like snapshot checks, including the `refs/mw/candidates/*` refs. Never share a mirror, objects or alternates between projects.
+3. As an administrator, create `/etc/mainworks/snapshot/sandbox/<project>/` for every project, owned by root and readable but not writable by the worker account. Write `policy` with that project's bound policy digest from the read-only query in this document, `test-runner` with its exact `TestRunner` bytes, `checks/NAME` with the exact bytes of every configured source check and, when the project pins a bundle, `dependencies` with that project's approved bundle. Copy from the reviewed project file, never from a candidate.
+4. Never put SSH keys, agents, database URLs, account files or other credentials in those directories, the bundles or the mirrors. The candidate sandbox cannot reach the worker account's environment either way.
+5. Generate a dedicated key per project on its Coordinator and add one line per project to the worker account's `authorized_keys`, for example `command="/usr/local/bin/mw snapshot-worker sandbox ohuck",restrict ssh-ed25519 AAAA... ohuck-sandbox`. That forced command alone binds the project, its policy, commands, bundle and mirror. A request naming another project, or a sandbox request on the plain `snapshot-worker` key, is refused before anything is read or launched, and a project-bound key accepts no preflight or post-merge request. All bindings on one machine share its admission lock, floors, cgroup and scratch volume, so the machine still runs one verification at a time. Adding a binding only adds files and a key line: the existing snapshot-worker key, local defaults and running workers stay untouched, and nothing restarts.
+6. On each Coordinator, add one alias per worker and project to `/etc/mainworks/snapshot-ssh.conf` named `mw-sandbox-<machine-id>-<project>` with the worker host, its execution account, `IdentitiesOnly yes`, that project's identity file and a pinned host key.
+
+### Outcomes
+
+| Receipt | Ledger result |
+|---|---|
+| Every requested check launched and passed | The Test Runner passed. `TestFlows` still fails closed without a trusted receipt, as locally. |
+| A check exited 1 (42 inside the boundary) | Failed, charged as a defect. |
+| Any other exit, a sandbox setup failure or a kernel OOM kill | Infrastructure retry with the worker diagnostics, never a defect. |
+| The worker stopped at its own deadline, set a margin before the assignment deadline | Retry without a verdict. |
+| Test Runner exit 79 | Slot hold. The nested route is not forwarded; keep such projects local until reviewed. |
+| Refusal before any launch: request for another project, policy or command digest mismatch, busy slot, admission floor, missing revision or history, bundle SHA256 mismatch | The next listed worker is tried. If none admits it, the first hold is an uncharged slot wait and later ones count as retries. Nothing ran. |
+| Interrupted channel, or a missing, malformed or mismatched receipt or inventory after dispatch | Inconclusive retry. The work keeps the marker `<repo>.mw-sandbox-<work ID>` and every later attempt refuses to dispatch until an operator reconciles it. |
+
+The receipt must echo the exact request, name the launched checks as a prefix of the requested order and carry a verdict of matching shape. A passing receipt must list every requested check.
+
+To reconcile a marker, read the request it holds, confirm on the worker console that no `mw-job-*` directory or sandbox process for that work remains, then remove the marker. Never remove it while the worker may still be running the check.
+
+### Roll out and roll back
+
+1. Pause dispatch and let assignments settle. Back up as in [upgrade](upgrade.md). Nothing in the project file or ledger changes.
+2. Provision the worker as above and compare each provisioned file's `sha256sum` with the reviewed project values.
+3. Rehearse offline from `v3/` with `go test ./internal/runner -run 'TestRemoteSandbox|TestSandboxWorker|TestSandboxBoundary'`. It runs fresh and resumed work through pass, assertion failure, infrastructure exit, OOM, a worker-attested deadline, a refusal moving to a second slot, all slots refusing, a tampered bundle, a lost channel, a mismatched receipt and a truncated inventory, and proves no duplicate dispatch and that credentials in the transport environment never reach a check. It also runs two projects on one worker through their own bindings, refuses swapped and cross-project requests and a held shared admission slot before launch, stops a running check at the worker's own deadline, and refuses a missing revision or a base outside the revision's history before launch.
+4. Set `MW_SANDBOX_WORKERS=<machine-id>[,<machine-id>]` in preference order and `MW_SANDBOX_PROJECT=<project>` in the trusted environment of that project's Coordinator processes only, and restart them. Resume and check the private report for `on approved worker` and the expected `Required check` lines.
+
+To roll back, pause, wait for assignments, reconcile any marker, unset `MW_SANDBOX_WORKERS` (a blank value also keeps local placement) and restart. The next verification runs locally. Leave the worker files for later use, or remove that project's key line, `sandbox/<project>` directory and mirror; other projects' bindings keep working. This change applies no live configuration.
+
 ## Migrate a dual-path Test Runner before adoption
 
 ### Existing binding with unfinished work
