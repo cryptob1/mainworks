@@ -6,6 +6,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { stopProcessesUnder } from '../session-processes.js';
 import { setting } from '../setting.js';
+import { notSecret } from '../model/registry-keys.js';
+import { compactCheckoutKey } from './checkout-name.js';
 
 /**
  * The managed worktree root: the one directory on this host under which Mainworks creates every
@@ -99,9 +101,43 @@ export async function verifyWorktreeRoot(path: string, options: { minFreeBytes: 
 // `trial` is the merge writer's detached checkout of a trial merge commit (GY-1524).
 export const checkoutKinds = ['proof', 'review', 'approval', 'trial'] as const;
 export type CheckoutKind = typeof checkoutKinds[number];
-const managedName = /^mainworks-(proof|review|approval|trial)-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{7}-[0-9a-f]{8}$/;
+const managedName = /^mainworks-(proof|review|approval|trial)-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{7}-[0-9a-f]{8}$|^mainworks-trial-[a-z0-9][a-z0-9-]{0,39}_[0-9a-f]{8}$|^mainworks-trial-[0-9a-f]{6}-[0-9a-f]{8}$/;
 export interface SessionCheckout { directory: string; worktree: string }
-export const sessionCheckoutName = (kind: CheckoutKind, key: string, sha: string, id: string) => `mainworks-${kind}-${key.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-${sha.slice(0, 7).toLowerCase()}-${id.replace(/-/g, '').slice(0, 8).toLowerCase()}`;
+/**
+ * The compact form of a trial checkout's key: six hash characters standing in for the key. A long
+ * key over the hex suffixes — the batch gate's `batch-gate` plus merge sha and session id (#6003) —
+ * makes the whole basename entropy-shaped like a random credential, so the registry's secret check
+ * refused every launch whose PATH or TMPDIR named the checkout, and each protected-scenario run
+ * hung on its setup. Exported so the master's local-job attribution (master/local-jobs.ts) can
+ * recognize a digest-form gate checkout as the batch gate by the same digest.
+ */
+export { compactCheckoutKey };
+/**
+ * A session directory's name: what it holds, the trial or item key, the head's short sha, and the
+ * owning session record's id. When the plain name would read as a credential, a trial drops the
+ * short sha — it carries no item identity — and keeps its readable key, joined to the session id
+ * by `_` so the name cannot parse as a legacy short-sha name; attribution survives because the
+ * key stays in the name. If even that reads as a credential (a hex-shaped key), the key folds
+ * into `compactCheckoutKey`'s six digest characters, recognized by the master's local-job
+ * attribution. Every name here matches `managedName`, so cleanup of legacy, short-key and
+ * compact directories is one rule. Proof, review and approval keep their plain names: their
+ * consumers (the trusted wrapper's managed checkout and local-job attribution) read the key.
+ * The protected V3 producer runs this module from its pinned candidate-worker release, which
+ * `preflight --expect` checks before each run: neither an engine upgrade nor a master restart
+ * changes the names it allocates. It picks this up only through a new verified release, plan and
+ * apply, and a refreshed `worker_sha` (v3/docs/candidate-worker.md). Directories named before
+ * then are still removed by the legacy half of `managedName`.
+ */
+/** The digest form is only a trial's fallback; see `sessionCheckoutName`. */
+export const sessionCheckoutName = (kind: CheckoutKind, key: string, sha: string, id: string) => {
+  const suffix = id.replace(/-/g, '').slice(0, 8).toLowerCase();
+  const name = `mainworks-${kind}-${key.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-${sha.slice(0, 7).toLowerCase()}-${suffix}`;
+  if (notSecret(name) || kind !== 'trial') return name;
+  const readable = key.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  const shortKey = `mainworks-${kind}-${readable}_${suffix}`;
+  if (readable && notSecret(shortKey)) return shortKey;
+  return `mainworks-${kind}-${compactCheckoutKey(kind, key)}-${suffix}`;
+};
 export function sessionCheckout(base: string, kind: CheckoutKind, key: string, sha: string, id: string): SessionCheckout {
   const directory = resolve(base, sessionCheckoutName(kind, key, sha, id));
   return { directory, worktree: resolve(directory, 'checkout') };

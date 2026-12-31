@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 
 import { rm, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { gateTrialKey } from '../merge-writer/trial-load.js';
+import { compactCheckoutKey } from '../install/checkout-name.js';
 
 type JobKind = 'builder session' | 'builder test run' | 'merge trial' | 'batch gate' | 'review' | 'other';
 export interface LocalJob { item: string | null; kind: JobKind; name?: string; cores: number }
@@ -33,12 +34,22 @@ function readProcesses(proc: string): Map<string, Process> {
 }
 
 /** A process's job: a builder worktree, or a review or trial checkout (a trial container mounts its checkout at the same path), else other by command. */
-function classify(cwd: string, command: string): Omit<LocalJob, 'cores'> {
+export function classify(cwd: string, command: string): Omit<LocalJob, 'cores'> {
   const builder = /\/worktrees\/([A-Z][A-Z0-9]*-\d+)-\d+(?:\/|$)/.exec(cwd);
   if (builder) return { item: builder[1]!, kind: testRun.test(command) ? 'builder test run' : 'builder session' };
   const checkout = /\/mainworks-(review|trial|proof|approval)-([a-z0-9-]+?)-[0-9a-f]{7}-[0-9a-f]{8}(?:\/|$)/.exec(cwd);
   if (checkout?.[2] === gateTrialKey) return { item: null, kind: 'batch gate' };
   if (checkout) return { item: checkout[2]!.toUpperCase(), kind: checkout[1] === 'review' ? 'review' : checkout[1] === 'trial' ? 'merge trial' : 'other' };
+  // A trial whose plain name would read as a credential (#6003) drops only the short sha and keeps
+  // its item key readable, joined to the session id by `_`: the gate keeps its kind, an item trial
+  // its attribution. The older digest form (a hex-shaped key with no readable form) is recognized
+  // by the same digest that named it; another digest-form trial stays a merge trial.
+  const shortKey = /\/mainworks-trial-([a-z0-9][a-z0-9-]{0,39})_[0-9a-f]{8}(?:\/|$)/.exec(cwd);
+  if (shortKey) return shortKey[1] === gateTrialKey ? { item: null, kind: 'batch gate' } : { item: shortKey[1]!.toUpperCase(), kind: 'merge trial' };
+  const compact = /\/mainworks-trial-([0-9a-f]{6})-[0-9a-f]{8}(?:\/|$)/.exec(cwd);
+  if (compact) return compact[1] === compactCheckoutKey('trial', gateTrialKey)
+    ? { item: null, kind: 'batch gate' }
+    : { item: null, kind: 'merge trial' };
   return { item: null, kind: 'other', name: basename(command.split(' ')[0] ?? '') || 'unknown' };
 }
 

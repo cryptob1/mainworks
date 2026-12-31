@@ -14,7 +14,7 @@ import { runnerDiagnosticTailLength, TrialCleanupError, TrialEnvironmentError, T
 import { trialCheckoutPrefix, reclaimTrialCheckouts, clearTrialCheckout } from '../src/merge-writer/trial-checkouts.js';
 import { listTestFiles } from '../scripts/ci-tests.mjs';
 import { until } from './helpers/until.js';
-import { checkoutKinds, sessionCheckoutName } from '../src/install/worktree-root.js';
+import { checkoutKinds, compactCheckoutKey, sessionCheckoutName } from '../src/install/worktree-root.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { processPidNamespace, processStartTicks, tempOwnerMarker, writeTempOwner } from '../src/tmp-reclaim.js';
@@ -221,8 +221,13 @@ test('integration:trial-run-build-and-tests — a trial checkout that cannot be 
   const repo = await fixture();
   const head = await repo.commitOnBase({ 'tests/a.test.ts': 'x\n' }, 'head');
   const stuck: RunTrialInput['remove'] = async () => { throw new Error('EBUSY: the checkout is in use'); };
+  // The directory names this trial: by its readable key, or (#6003) by the key's short form — the
+  // readable key joined to the session id by `_`, or the key's digest — when the plain name over
+  // this merge sha and session id would read as a credential.
+  const namesTrial = (directory: string) => [sessionCheckoutName('trial', 'GY-9', '', '').replace(/-+$/, '-'), `mainworks-trial-gy-9_`, `mainworks-trial-${compactCheckoutKey('trial', 'GY-9')}-`]
+    .some(prefix => directory.includes(`/${prefix}`));
   await assert.rejects(trialOf(repo, head, ['tests/a.test.ts'], { PATH: process.env.PATH! }, stuck, cpu), (error: unknown) =>
-    error instanceof TrialCleanupError && error.directory.includes(sessionCheckoutName('trial', 'GY-9', '', '').replace(/-+$/, '-')) && /EBUSY/.test(error.message) && /answered build pass, 0 failing/.test(error.message)
+    error instanceof TrialCleanupError && namesTrial(error.directory) && /EBUSY/.test(error.message) && /answered build pass, 0 failing/.test(error.message)
     && error.verdict?.build === 'pass' && error.verdict.tests.files === 1);
   const broken = await repo.commitOnBase({ 'break-build': '' }, 'breaks the build');
   await assert.rejects(trialOf(repo, broken, [], { PATH: process.env.PATH! }, stuck, cpu), (error: unknown) => error instanceof TrialCleanupError && error.verdict?.build === 'fail');

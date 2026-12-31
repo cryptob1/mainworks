@@ -90,7 +90,9 @@ async function cycle(workers: HeadlessWorkers, config: MasterConfig, state: Daem
 
 async function fixture(label: string, accounts: Account[]) {
   const workers = await headlessWorkers(label, 120, `quick-${label}`, false);
-  await workers.configure(accounts);
+  // A failed account configuration must not leave the workers' status refresh (and its DB) running:
+  // stop them before the error escapes, or the run hangs until its timeout.
+  try { await workers.configure(accounts); } catch (error) { await workers.stop(); throw error; }
   const config = await loadMasterConfig(workers.root), state = loopState(config);
   const health = async (item: Work, session: NonNullable<Work['sessions']>[number], clock = Date.now()) => {
     const effects = daemonEffects(workers.root, config, { snapshot: async () => ({ work: [item], now: new Date().toISOString() }), mutate: async () => { throw new Error('unexpected mutation'); } });

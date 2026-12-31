@@ -164,6 +164,32 @@ revision, or the preflight reports it as stale.
 `recover` finishes an interrupted switch by restoring and verifying the
 worker that was active before it.
 
+### Picking up the trial checkout naming fix (#6003)
+
+The protected producer runs the gate from the pinned worker under
+`current/tree`, checked by `preflight --expect "$worker_sha"` before each
+candidate run. Trial checkouts are named by that release's own copy of
+`src/install/worktree-root.ts`, so `mw-upgrade`, `mainworks upgrade` or a
+master restart alone does not change them. To pick up the fix:
+
+1. Package a release from a reviewed commit that contains it (section 1)
+   and record its revision and manifest digest.
+2. Run `plan`, then `apply` between candidate runs (section 2). The
+   activation self-check must pass.
+3. Set `worker_sha` in the producer to the new revision and check it with
+   `preflight --expect "$worker_sha" --producer ...` (section 3, step 3).
+   Until then preflight reports `stale:` and the producer exits 75.
+4. Verify on the next candidate run that its trial checkout is named
+   `mainworks-trial-<item-key>_<SESSION8>` — a readable item key with an
+   underscore before the eight-hex session id, e.g.
+   `mainworks-trial-batch-gate_13d0aa55` — not
+   `mainworks-trial-batch-gate-...`.
+
+Never edit an installed release under `releases/`. To back out, roll back
+(section 5) and restore `worker_sha`. Directories left under the legacy
+name are still recognized and removed by the same cleanup rule. This fix
+changes no live deployment.
+
 ## Test
 
 From `v3/`, run the disposable check. It uses a temporary root, a fake

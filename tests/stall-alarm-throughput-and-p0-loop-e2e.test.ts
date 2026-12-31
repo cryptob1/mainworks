@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loopEffects } from './helpers/loop-fixture.js';
 import { gitRepo } from './helpers/git-repo.js';
@@ -77,6 +77,20 @@ test('e2e:stall-alarm-throughput-and-p0-loop — running test install raises sta
     state.mergeWriter.lastMergeAt = new Date(now - 10 * 60_000).toISOString();
 
     const wakes: string[] = [];
+    // The cycle persists in the background (persistQuietly) as well as at its end. Concurrent
+    // truncating writes to one file can leave it half-written or let an older snapshot land last,
+    // and status then reads no cursor at all. Writes are serialized and atomic (temporary file and
+    // rename), and each cycle waits for every write it started before status is read.
+    let writes: Promise<void> = Promise.resolve();
+    const writeState = (next: DaemonState) => {
+      const text = JSON.stringify(next), file = daemonStatePath(config);
+      writes = writes.catch(() => {}).then(async () => {
+        const temporary = `${file}.${randomUUID()}.tmp`;
+        await writeFile(temporary, text);
+        await rename(temporary, file);
+      });
+      return writes;
+    };
     const runOneCycle = async (at: number) => {
       await runCycle(
         config,
@@ -87,7 +101,7 @@ test('e2e:stall-alarm-throughput-and-p0-loop — running test install raises sta
           herdr: () => ({ agents: [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }], available: true }),
           credentials: async () => Object.fromEntries(workers.map(w => [w.name, { available: false, reason: 'held by test' }])),
           persist: async (next: DaemonState) => {
-            await writeFile(daemonStatePath(config), JSON.stringify(next));
+            await writeState(next);
           },
           masterSession: {
             wake: async (_target: string, text: string) => { wakes.push(text); },
@@ -102,7 +116,7 @@ test('e2e:stall-alarm-throughput-and-p0-loop — running test install raises sta
         } as unknown as DaemonEffects),
         () => at,
       );
-      await writeFile(daemonStatePath(config), JSON.stringify(state));
+      await writeState(state);
     };
 
     const { root } = await gitRepo({ label: 'stall-alarm-e2e-status' });
