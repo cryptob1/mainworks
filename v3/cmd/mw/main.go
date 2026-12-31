@@ -189,6 +189,7 @@ func run(args []string) error {
 	limit := os.Getenv("MW_LIMIT_UNREVIEWED")
 	s.LimitUnreviewed = limit == "1" || limit == "gaps"
 	s.LimitThroughReviewed = limit == "gaps"
+	s.HoldSharedReview = os.Getenv("MW_HOLD_SHARED_REVIEW") == "1"
 	switch args[0] {
 	case "resume-item":
 		if len(args) != 4 || len(p.MigrationChecks) == 0 {

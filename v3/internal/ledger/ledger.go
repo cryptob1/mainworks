@@ -323,6 +323,9 @@ type Store struct {
 	// LimitThroughReviewed is the reversible pilot, MW_LIMIT_UNREVIEWED=gaps.
 	// With LimitUnreviewed it keeps counting through reviewed candidates.
 	LimitThroughReviewed bool
+	// HoldSharedReview records a review gate for the member whose shared
+	// review failed. The Coordinator opts in before dispatch.
+	HoldSharedReview bool
 }
 type Assignment struct {
 	previouslyWaiting                                                        bool
@@ -1344,7 +1347,9 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				// or if it is the second charged failure: then the repair
 				// holds followers through its next passed review, even when
 				// its test passes. A recorded validation hold stays.
-				if individual {
+				// The shared review trial changes only this member's ordering.
+				// Isolation still leaves every member uncharged.
+				if individual || (s.HoldSharedReview && from == "review") {
 					switch {
 					case from == "validation", from == "review" && w.FailedGate != "validation":
 						w.FailedGate = from

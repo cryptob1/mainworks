@@ -97,6 +97,28 @@ WHERE w.project=$1 AND e.action='failed' AND e.actor='Code Reviewer'
  AND e.at>now()-interval '14 days' ORDER BY e.at;
 ```
 
+## Optional hold after a shared review rejection
+
+This Mainworks-only trial is off by default. Set `MW_HOLD_SHARED_REVIEW=1`
+in the trusted environment of each Mainworks Coordinator that finishes
+reviews, including `mw loop` and `mw drain`, and restart long-running
+processes. To roll back, unset the variable and restart those processes.
+Both changes apply to future verdicts. Existing recorded gates clear normally.
+No schema or project policy change is needed.
+
+A shared review rejection still isolates every member without charging a
+failure. Only the member whose review failed gets a review gate. Siblings
+keep their normal queue eligibility. Once that member starts its individual
+verification, automatic tests that would build on it wait through review.
+A pass lets them use its candidate. A rejection sends it to rework and they
+use the surviving predecessor or main. A stalled reviewer still releases
+the lane. Stronger validation holds and all required checks remain in force.
+
+Of 31 flagged submissions, 28 failed review again individually. The second
+rejection of #6367 cost #6366 and #6368 downstream attempts. Waiting can
+save those attempts, but delays feedback when the isolated submission passes.
+The hold applies regardless of changed paths or `MW_COSTLY_TEST_PATH`.
+
 ## Optional wait before a costly dependent test
 
 The pilot is off by default. Set `MW_COSTLY_TEST_PATH=expensive/checks`
