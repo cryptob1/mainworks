@@ -231,6 +231,46 @@ Time tradeoff: every submission whose base fell behind main pays one extra main 
 
 Regression: `MW_REQUIRE_DATABASE_TESTS=1 go test ./internal/runner -run TestPreflightConflict` and `MW_REQUIRE_DATABASE_TESTS=1 go test ./internal/ledger -run TestBuilderConflictVerdict`. The runner test uses offline divergent Git histories, a disposable PostgreSQL ledger and a preflight that counts its invocations: unchanged main and clean drift run it, a real conflict does not and returns to rework, and the repair resolves the conflict in the preserved checkout, runs the full preflight and then the normal Test Runner gate. A Git fault falls back to the full preflight.
 
+## Split one full core selection across isolated workers
+
+On Mainworks #6057, event 32624, the Test Runner selected 2057 Node files. The single offline nested guest reached its 2400 s budget and exited 124, and the runner reported 75. There was no test verdict and every follower waited behind it. `mw-gate split` is an opt-in trusted parent that runs that one full selection across several independently admitted isolated workers. It is not the remote candidate E2E path of #6338. Without it nothing changes: the gate ignores an empty `MW_GATE_SPLIT`, and the default `TestRunner` commands, wrappers, selection and receipts are unchanged.
+
+### How it works
+
+- The parent runs in the candidate checkout outside any sandbox and executes no candidate code. It starts the configured worker, `scripts/mw-gate-isolated` or `scripts/mw-gate-nested` with the gate binary, once for a plan and then once per shard. Every worker is an ordinary wrapper run with its own `MW_TEST_SLOTS` admission, I/O check, sandbox, clean-checkout checks and scratch cleanup. The only addition is `MW_GATE_SPLIT`, a JSON assignment both wrappers forward as data.
+- **Plan.** The gate resolves the whole plan from `mainworks.json` on `MW_BASE`, including nested-worker routing, so exit 79 still arrives before any check runs. The named check is split only when it is selected, its exact base command matches the operator's `-command-sha256` and its resolved selection is the full committed inventory. The plan then runs every other check and reports `SPLIT plan` with the count and digest of the sorted inventory. Otherwise it runs the ordinary unsplit gate, reports `SPLIT none`, and its exit is the verdict.
+- **Inventory.** The parent computes the inventory itself with Git from the base pattern and the candidate tree, never from worker output, and requires the plan's count and digest to equal it. It cuts the sorted inventory into deterministic strided slices and proves they cover every file exactly once before any shard starts.
+- **Shards.** Each shard re-resolves the same plan and refuses unless the inventory still equals its assignment. It runs only the split check, with the same command and its slice as named arguments, so the bounded runner, its per-file deadlines and `MAINWORKS_GATE_FAIL_FAST` behave as before. `--files-from` is never used.
+- **Proof.** Each shard must print exactly one receipt naming the run's fresh nonce, the check, base, revision, index, shard count, slice size and slice digest. The parent compares it byte for byte with the slice it assigned and proves the union again. Only then does it print `SPLIT verified check=<check> files=<n> shards=<k> revision=<candidate>` and exit 0.
+
+### Outcomes
+
+- 0: the plan passed and every shard receipt matched, or the selection was not splittable and the unsplit plan run passed.
+- 1: the plan or any shard exited 1. That is a verdict. The remaining shards are stopped.
+- 79 and 76 from the plan pass through unchanged, because no check has been accepted yet.
+- 75 for everything else: a missing, repeated or stale receipt, another nonce, base or revision, a wrong count or digest, a lost or killed worker, a shard refused a slot after the plan succeeded (never 76 after accepted work), scratch cleanup failure, any other exit, the `-timeout` deadline or a signal to the parent. On Linux each worker runs in its own process group, is killed with it and dies with the parent; the parent owns each worker's enclosing `MW_GATE_SCRATCH_ROOT` directory and removes it after the worker exits.
+- No worker is ever retried and accepted shards are never repeated. After a 75 or 76 the Coordinator's normal retry starts again from the plan.
+- When `MW_REQUIRED_SUITES` or `MW_SUITE_RESULTS` is present the parent runs one unsplit worker with the unchanged environment under the same `-timeout` deadline; interruption still returns 75. `MW_TEST_SUMMARY` is withheld from split workers; the parent writes one aggregate `split-gate` entry.
+
+### Setup
+
+1. Rebuild from `v3/` with `go build -o bin/mw-gate ./cmd/mw-gate` and run `go test -count=1 ./cmd/mw-gate -run 'TestSplit'`. The tests use a temporary Git fixture and helper processes, with no wrapper, provider or network. They cover success, a failing file, an interrupted run, malformed and partial coverage, and default compatibility.
+2. Install the reviewed `scripts/mw-gate-isolated` or `scripts/mw-gate-nested` that forwards `MW_GATE_SPLIT`. An older wrapper drops the assignment; the plan then prints no receipt and the run ends with 75. It never passes.
+3. Hash the exact command of the check on the base, for example `printf %s '<command from mainworks.json>' | sha256sum`. A different command on a later base makes the gate run unsplit.
+4. After current work finishes, set the command, for example `/abs/bin/mw-gate split -check test -command-sha256 <hex> -shards 2 -timeout 35m -- /abs/v3/scripts/mw-gate-nested /abs/bin/mw-gate`. Keep `-timeout` below the Coordinator's job limit so the whole run has one deadline. Set `MW_TEST_SLOTS` to at least the shard count; a refused shard after the plan has run fails closed with 75. Changing the command changes the ledger identity. The same form works for `TestRunnerNested`.
+
+### Exact-candidate proof before use
+
+Do not configure the split until an operator has proved it on the intended host with an exact candidate. Use a clean standalone checkout of a base and candidate whose ordinary run selects the full suite, such as the #6057 pair. Run the configured command by hand with `MW_BASE` and `MW_REVISION` set. Require exit 0, `SPLIT verified` naming that candidate, and a file count equal to the unsplit `selected=` count. On a disposable copy with one deliberately failing test, require exit 1. Retain both logs privately. The Builder makes no live host edits.
+
+### Rollback
+
+Restore the previous `TestRunner` command after current work finishes and restart the mw loop if it caches the project. The rebuilt gate and wrappers stay compatible because an empty `MW_GATE_SPLIT` is ignored.
+
+### Limits
+
+Receipts come from the trusted gate process inside each sandbox, the same trust the wrappers already place in its exit status. Candidate tests run with the Test Runner's privileges there. Slices are strided deterministically across the sorted paths rather than duration-weighted. The split does not change selection, nested routing, baseline comparison or any other check.
+
 ## Evidence and limits
 
 An isolated trial copied the real V2 policy and `scripts/ci-tests.mjs` from the pinned commit. Changing a fixture under `web/` invoked the browser command and selected the importing test out of two files. A second change caused the fixture browser command to fail and the adapter returned 1. The fixture used small replacement test commands. The full Mainworks browser suite and release process remain unproven.

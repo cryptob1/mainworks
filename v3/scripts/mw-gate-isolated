@@ -55,6 +55,7 @@ fi
     --setenv MW_CANDIDATE_BASELINE "${MW_CANDIDATE_BASELINE-}" \
     --setenv MW_PROOFS "${MW_PROOFS-}" \
     --setenv MW_REUSED_SUITES "${MW_REUSED_SUITES-}" \
+    --setenv MW_GATE_SPLIT "${MW_GATE_SPLIT-}" \
     -- /bin/sh -c '
         /mw-gate
         case $? in 0) exit 0;; 1) exit 42;; 79) exit 79;; *) exit 75;; esac

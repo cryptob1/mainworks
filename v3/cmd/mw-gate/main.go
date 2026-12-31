@@ -46,6 +46,9 @@ type needsNested struct{ reason string }
 func (n *needsNested) Error() string { return n.reason }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "split" {
+		splitMain()
+	}
 	if err := runSuites(os.Getenv("MW_BASE"), os.Getenv("MW_REVISION"), os.Getenv("MW_PROOFS"),
 		os.Getenv("MW_REQUIRED_SUITES"), os.Getenv("MW_SUITE_RESULTS"), os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -361,6 +364,13 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 	if (suites != "" && json.Unmarshal([]byte(suites), &required) != nil) || (suites == "") != (results == "") {
 		return errors.New("MW_REQUIRED_SUITES must be a JSON array of suite IDs given with MW_SUITE_RESULTS")
 	}
+	split, err := parseSplit(os.Getenv("MW_GATE_SPLIT"))
+	if err != nil {
+		return err
+	}
+	if split != nil && results != "" {
+		return errors.New("MW_GATE_SPLIT cannot write MW_SUITE_RESULTS")
+	}
 	if err := clean(revision); err != nil {
 		return err
 	}
@@ -402,6 +412,12 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 	if reason := nestedReason(checks, files, nested); reason != "" && os.Getenv("MW_GATE_NESTED") != "1" {
 		fmt.Fprintf(os.Stderr, "Nested-worker test host required: %s\n", reason)
 		return &needsNested{reason}
+	}
+	receipt := ""
+	if split != nil {
+		if checks, files, receipt, err = splitApply(split, base, revision, checks, files); err != nil {
+			return err
+		}
 	}
 	var executed []suiteResult
 	for i, c := range checks {
@@ -456,6 +472,9 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 		if err = writeResults(results, revision, executed); err != nil {
 			return fmt.Errorf("MW_SUITE_RESULTS: %w", err)
 		}
+	}
+	if receipt != "" {
+		fmt.Fprintln(log, receipt)
 	}
 	fmt.Fprintf(log, "preMerge passed=%d\n", len(checks))
 	return nil

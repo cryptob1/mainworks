@@ -69,7 +69,23 @@ while test "$slot" -le "$slots"; do
 done
 test "$slot" -le "$slots" || { echo "Test Runner slot unavailable" >&2; exit 76; }
 
-scratch=$(mktemp -d "$runtime/mw-gate-nested.XXXXXXXX") || { echo "Nested worker test unavailable: cannot create scratch" >&2; exit 75; }
+scratch_root=$runtime
+if [ -n "${MW_GATE_SCRATCH_ROOT-}" ]; then
+    case "$MW_GATE_SCRATCH_ROOT" in
+        /*) ;;
+        *) echo "Nested worker test unavailable: MW_GATE_SCRATCH_ROOT must be an absolute path" >&2; exit 75;;
+    esac
+    if [ ! -d "$MW_GATE_SCRATCH_ROOT" ] || [ -L "$MW_GATE_SCRATCH_ROOT" ] || [ ! -w "$MW_GATE_SCRATCH_ROOT" ]; then
+        echo "Nested worker test unavailable: scratch root unavailable" >&2
+        exit 75
+    fi
+    scratch_real=$(cd "$MW_GATE_SCRATCH_ROOT" && pwd -P) || { echo "Nested worker test unavailable: scratch root unavailable" >&2; exit 75; }
+    case "$scratch_real" in
+        "$root"|"$root"/*) echo "Nested worker test unavailable: scratch root must be outside checkout" >&2; exit 75;;
+    esac
+    scratch_root=$scratch_real
+fi
+scratch=$(mktemp -d "$scratch_root/mw-gate-nested.XXXXXXXX") || { echo "Nested worker test unavailable: cannot create scratch" >&2; exit 75; }
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM PIPE
 mkdir -p "$scratch/mainworks" "$scratch/dist" "$scratch/pg" || { echo "Nested worker test unavailable: cannot provision scratch" >&2; exit 75; }
 
@@ -147,7 +163,8 @@ set -- "$@" \
     --setenv MW_BASELINE_RUNNER "${MW_BASELINE_RUNNER-}" \
     --setenv MW_CANDIDATE_BASELINE "${MW_CANDIDATE_BASELINE-}" \
     --setenv MW_PROOFS "${MW_PROOFS-}" \
-    --setenv MW_REUSED_SUITES "${MW_REUSED_SUITES-}"
+    --setenv MW_REUSED_SUITES "${MW_REUSED_SUITES-}" \
+    --setenv MW_GATE_SPLIT "${MW_GATE_SPLIT-}"
 
 # Before any check runs, a probe inside this exact boundary verifies: the
 # /mnt and /run mount points, a writable /var/tmp tmpfs, the account

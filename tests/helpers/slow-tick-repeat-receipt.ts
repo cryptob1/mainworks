@@ -164,7 +164,7 @@ async function extractExecutionSource(root: string, tree: string) {
     { cwd: root, env: offlineGit(), encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] });
   if (extract.status !== 0 || extract.error) throw new Error(`could not extract ${executionSourceSha}: ${extract.error?.message ?? extract.stderr}`);
 
-  // This revision uses EmbeddedPostgres directly and imports temp-dirs, Engine, Store and
+  // This historical revision starts its own PostgreSQL cluster and imports temp-dirs, Engine, Store and
   // the model. Check their extracted bytes and the wider transitive source and policy too.
   const files = git(root, ['ls-tree', '-rz', executionSourceTree, '--', 'src', 'tests/helpers', pinnedProofFile, 'package.json', 'mainworks.json', 'tsconfig.json']);
   if (files.status !== 0) throw new Error(`cannot inspect execution dependencies of ${executionSourceTree}`);
