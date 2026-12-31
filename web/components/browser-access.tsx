@@ -28,16 +28,25 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
   const [access, setAccess] = useState<BrowserAccessState>(emptyAccess);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [pendingToken, setPendingToken] = useState<boolean | null>(null);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const canEdit = status?.actor?.role === 'admin';
 
   useEffect(() => {
     let active = true;
+    setLoaded(false);
+    setPendingToken(null);
+    setError('');
     void api('browser-access').then(
       (body: unknown) => {
         if (!active) return;
-        setAccess(parseAccess(body) ?? emptyAccess);
+        const parsed = parseAccess(body);
+        if (!parsed) {
+          setError('Browser sign-in settings could not be read (unexpected response). Reload to try again.');
+          return;
+        }
+        setAccess(parsed);
         setLoaded(true);
       },
       (e: Error) => {
@@ -49,20 +58,22 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
   }, [api]);
 
   const update = (patch: Partial<Pick<BrowserAccessState, 'requireBrowserToken' | 'invitedTailnetUsers'>>) => {
-    const previous = access;
-    setAccess(current => ({ ...current, ...patch }));
+    if (patch.requireBrowserToken !== undefined) setPendingToken(patch.requireBrowserToken);
     setSaving(true);
     void api('browser-access', patch).then(
       (body: unknown) => {
         const next = parseAccess(body);
         if (next) setAccess(next);
         setError('');
+        setPendingToken(null);
+        setSaving(false);
       },
       (e: Error) => {
-        setAccess(previous);
         setError(e.message);
+        setPendingToken(null);
+        setSaving(false);
       },
-    ).finally(() => setSaving(false));
+    );
   };
 
   const addUser = (event: FormEvent<HTMLFormElement>) => {
@@ -85,18 +96,20 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
     <label className="browser-access-toggle">
       <input
         type="checkbox"
-        checked={access.requireBrowserToken}
+        checked={pendingToken ?? access.requireBrowserToken}
         disabled={!canEdit || saving || access.envLocked}
         onChange={event => update({ requireBrowserToken: event.target.checked })}
       />
       Require browser token
     </label>
     <p className="browser-access-note">
-      {access.requireBrowserToken
-        ? access.envLocked
-          ? 'On in server configuration. Every browser must sign in with a token.'
-          : 'Every browser must sign in with a token.'
-        : 'Off by default. Browsers on this machine and your tailnet open without a token.'}
+      {saving
+        ? 'Saving…'
+        : access.requireBrowserToken
+          ? access.envLocked
+            ? 'On in server configuration. Every browser must sign in with a token.'
+            : 'Every browser must sign in with a token.'
+          : 'Off by default. Browsers on this machine and your tailnet open without a token.'}
     </p>
     {!access.requireBrowserToken && <div className="browser-access-invited" data-invited-tailnet-users>
       <h3>Invited tailnet users</h3>

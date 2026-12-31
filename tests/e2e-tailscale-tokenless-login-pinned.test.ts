@@ -36,6 +36,17 @@ async function holdFirstRead(context: BrowserContext) {
   return { asked, release };
 }
 
+async function holdFirstWrite(context: BrowserContext) {
+  let release = () => {}, hasSent = () => {};
+  const held = new Promise<void>(done => { release = done; }), sent = new Promise<void>(done => { hasSent = done; });
+  let first = true;
+  await context.route('**/api/browser-access', async route => {
+    if (first && route.request().method() === 'POST') { first = false; hasSent(); await held; }
+    await route.continue();
+  });
+  return { sent, release };
+}
+
 const accessRow = (page: Page) => {
   const row = page.locator('details.settings-row[data-setting="access"]');
   return { row, toggle: row.getByLabel('Require browser token') };
@@ -66,7 +77,12 @@ test('unit:e2e-tailscale-tokenless-login-pinned — a "Require browser token" to
     assert.equal(await toggle.isChecked(), true, 'Require browser token stays on');
     await row.getByText('Every browser must sign in with a token.').waitFor({ state: 'visible', timeout: 10_000 });
     // The inverse action: the owner turns it off in the page, a real write the control plane keeps.
+    await signedIn.unroute('**/api/browser-access');
+    const write = await holdFirstWrite(signedIn); releases.push(write.release);
     await toggle.uncheck();
+    await write.sent;
+    assert.doesNotMatch(await row.innerText(), /Off by default/, 'does not claim the setting is off before the save answers');
+    write.release();
     await row.getByText('Off by default.').waitFor({ state: 'visible', timeout: 10_000 });
     const saved = await localRequest(url, '/api/browser-access', { headers: { Authorization: `Bearer ${adminToken}` } });
     assert.deepEqual([saved.status, saved.body.requireBrowserToken], [200, false]);

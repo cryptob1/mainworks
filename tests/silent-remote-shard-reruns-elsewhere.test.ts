@@ -182,14 +182,17 @@ for (const file of listed) {
 const at = name => process.argv[process.argv.indexOf(name) + 1];
 const where = process.cwd().match(/\\/hosts\\/([^/]+)\\/home\\//)?.[1] ?? 'here';
 const listed = readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean);
-for (let i = 0; i < 6; i++) {
-  console.log('progress ' + i);
+console.log('progress 0');
+for (let i = 1; i <= 6; i++) {
   await new Promise(done => setTimeout(done, 300));
+  console.log('progress ' + i);
 }
 for (const file of listed) {
   appendFileSync(${JSON.stringify(answers)}, JSON.stringify({ file, where }) + '\\n');
   appendFileSync(at('--durations'), JSON.stringify({ file, passed: true, durationMs: 1800 }) + '\\n');
 }
+// The shard's last output follows its answers, so only its exit and cleanup are silent, well inside the bound (tests/shard-silence-watcher.test.ts).
+console.log('done');
 `;
       const repository = await shardRepository('silent-shard-printing', [], {
         'scripts/tests.mjs': runner,
