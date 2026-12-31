@@ -79,11 +79,19 @@ test('unit:e2e-tailscale-tokenless-login-pinned — a "Require browser token" to
     // The inverse action: the owner turns it off in the page, a real write the control plane keeps.
     await signedIn.unroute('**/api/browser-access');
     const write = await holdFirstWrite(signedIn); releases.push(write.release);
+    const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/browser-access' && reply.request().method() === 'POST');
     await toggle.uncheck();
     await write.sent;
-    assert.doesNotMatch(await row.innerText(), /Off by default/, 'does not claim the setting is off before the save answers');
+    assert.equal(await toggle.isDisabled(), true);
+    assert.doesNotMatch(await row.innerText(), /Off by default|Anyone on your tailnet/, 'a pending write does not announce tokenless access');
+    const beforeSave = await localRequest(url, '/api/browser-access', { headers: { Authorization: `Bearer ${adminToken}` } });
+    assert.deepEqual([beforeSave.status, beforeSave.body.requireBrowserToken], [200, true]);
     write.release();
+    const turnedOff = await response;
+    assert.equal(turnedOff.request().postDataJSON().requireBrowserToken, false);
+    assert.deepEqual([turnedOff.status(), (await turnedOff.json()).requireBrowserToken], [200, false]);
     await row.getByText('Off by default.').waitFor({ state: 'visible', timeout: 10_000 });
+    assert.equal(await toggle.isChecked(), false, 'the confirmed setting is off');
     const saved = await localRequest(url, '/api/browser-access', { headers: { Authorization: `Bearer ${adminToken}` } });
     assert.deepEqual([saved.status, saved.body.requireBrowserToken], [200, false]);
     await signedIn.close();
@@ -97,6 +105,7 @@ test('unit:e2e-tailscale-tokenless-login-pinned — a "Require browser token" to
     const localAccess = accessRow(localPage);
     await off.asked;
     assert.equal(await localAccess.toggle.count(), 0, 'no toggle is shown before an off setting is read either');
+    assert.doesNotMatch(await localAccess.row.innerText(), /Off by default|Anyone on your tailnet|Every browser must sign in/);
     off.release();
     await localAccess.toggle.waitFor({ state: 'visible', timeout: 20_000 });
     assert.equal(await localAccess.toggle.isChecked(), false, 'Require browser token defaults to off');

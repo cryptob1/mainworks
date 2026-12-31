@@ -7,8 +7,6 @@ interface BrowserAccessState {
   invitedTailnetUsers: string[];
 }
 
-const emptyAccess: BrowserAccessState = { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: [] };
-
 function parseAccess(value: unknown): BrowserAccessState | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const body = value as Record<string, unknown>;
@@ -25,8 +23,7 @@ function parseAccess(value: unknown): BrowserAccessState | null {
  * and manage invited tailnet logins when tokenless sign-in is on.
  */
 export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>) {
-  const [access, setAccess] = useState<BrowserAccessState>(emptyAccess);
-  const [loaded, setLoaded] = useState(false);
+  const [access, setAccess] = useState<BrowserAccessState | null>(null);
   const [saving, setSaving] = useState(false);
   const [pendingToken, setPendingToken] = useState<boolean | null>(null);
   const [draft, setDraft] = useState('');
@@ -35,19 +32,15 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
 
   useEffect(() => {
     let active = true;
-    setLoaded(false);
     setPendingToken(null);
+    setAccess(null);
     setError('');
     void api('browser-access').then(
       (body: unknown) => {
         if (!active) return;
-        const parsed = parseAccess(body);
-        if (!parsed) {
-          setError('Browser sign-in settings could not be read (unexpected response). Reload to try again.');
-          return;
-        }
-        setAccess(parsed);
-        setLoaded(true);
+        const next = parseAccess(body);
+        if (next) setAccess(next);
+        else setError('Browser sign-in settings could not be read (invalid response). Reload to try again.');
       },
       (e: Error) => {
         if (!active) return;
@@ -58,28 +51,30 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
   }, [api]);
 
   const update = (patch: Partial<Pick<BrowserAccessState, 'requireBrowserToken' | 'invitedTailnetUsers'>>) => {
-    if (patch.requireBrowserToken !== undefined) setPendingToken(patch.requireBrowserToken);
+    if (!access || saving) return;
+    // Let the checkbox respond immediately, but only describe access the server has confirmed.
+    setPendingToken(patch.requireBrowserToken ?? null);
     setSaving(true);
+    setError('');
     void api('browser-access', patch).then(
       (body: unknown) => {
         const next = parseAccess(body);
         if (next) setAccess(next);
-        setError('');
-        setPendingToken(null);
-        setSaving(false);
+        else setError('Browser sign-in settings could not be confirmed. Reload to try again.');
       },
       (e: Error) => {
         setError(e.message);
-        setPendingToken(null);
-        setSaving(false);
       },
-    );
+    ).finally(() => {
+      setPendingToken(null);
+      setSaving(false);
+    });
   };
 
   const addUser = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const login = draft.trim().toLowerCase();
-    if (!login) return;
+    if (!access || !login || saving) return;
     if (access.invitedTailnetUsers.includes(login)) { setDraft(''); return; }
     setDraft('');
     update({ invitedTailnetUsers: [...access.invitedTailnetUsers, login] });
@@ -87,7 +82,7 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
 
   // GY-5743: the toggle, its note and the invited list show only a setting that was read, so a toggle a browser can see always
   // shows the saved setting. Until the read answers the panel shows no state; a read that fails shows its failure.
-  if (!loaded) return <section className="panel" aria-label="Browser sign-in" data-browser-access>
+  if (!access) return <section className="panel" aria-label="Browser sign-in" data-browser-access>
     <h2>Browser sign-in</h2>
     {error && <p role="alert" className="amber">{error}</p>}
   </section>;
