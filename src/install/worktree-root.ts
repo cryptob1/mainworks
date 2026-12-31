@@ -125,8 +125,8 @@ export { compactCheckoutKey };
  * The protected V3 producer runs this module from its pinned candidate-worker release, which
  * `preflight --expect` checks before each run: neither an engine upgrade nor a master restart
  * changes the names it allocates. It picks this up only through a new verified release, plan and
- * apply, and a refreshed `worker_sha` (v3/docs/candidate-worker.md). Directories named before
- * then are still removed by the legacy half of `managedName`.
+ * apply, and a refreshed `worker_sha`. Directories named before then are still removed by the
+ * legacy half of `managedName`.
  */
 /** The digest form is only a trial's fallback; see `sessionCheckoutName`. */
 export const sessionCheckoutName = (kind: CheckoutKind, key: string, sha: string, id: string) => {
