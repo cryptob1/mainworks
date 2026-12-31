@@ -124,6 +124,20 @@ The detail the [getting-started guide](setup.md) leaves out.
 - Verified deploys publish `@cryptob1/mainworks` with npm OIDC provenance plus both GHCR images via Actions — no host publish token.
 - `mainworks guide publishing` covers owner setup.
 
+## Retiring delivered branches
+
+- Each attempt leaves a local `mainworks/gy-N-E` branch; older installs pushed them too.
+- `mainworks branches` previews which are safe to delete; `--apply` deletes them.
+- `--remote NAME` does the same on that remote alone; local and remote are never retired together.
+- A branch goes only when its delivered item shipped its exact tip and current main contains it.
+- Kept, with the reason: worktrees, leases, open pull requests, protected, rollback, unknown, unmerged or moved branches.
+- Each delete names the old id it expects, so a branch moved meanwhile fails alone and is reported.
+- Old ids go first to `.git/mainworks-retired/*.json` and `refs/mw/retired/`; `git update-ref refs/heads/BRANCH OLD-ID` restores one.
+- Recovery refs are never overwritten; a recreated branch's new tip gets `refs/mw/retired/SCOPE/BRANCH-SHORTID`, else it stays.
+- Tags, `refs/mw/` and evidence refs are never touched; nothing is pushed but deletions, and V3 gets no branches.
+- The loop retires local branches hourly. In `master.json`, `run.branchRetirement: "off"` stops it.
+- `run.branchRetirementRemote: "origin"` also retires them on that remote.
+
 ## Architecture map
 
 - `mainworks architecture --repo DIR --rev REV --out FILE` writes one revision's architecture as JSON. It reads committed files only, never the worktree.

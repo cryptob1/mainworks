@@ -26,6 +26,7 @@ import { trialCommands } from './trial.js';
 import { architectureCommands } from './architecture.js';
 import { mapCommands } from './map.js';
 import { sreCommands } from './sre.js';
+import { branchCommands } from './branches.js';
 import { COMMAND_NAME, PRODUCT_NAME } from '../model/product.js';
 
 /**
@@ -35,7 +36,7 @@ import { COMMAND_NAME, PRODUCT_NAME } from '../model/product.js';
 export const commands: readonly CliCommand[] = [
   ...accountsCommands, ...installCommands, ...pathsCommands, ...dbCommands, ...masterCommands, ...workCommands, ...briefCommands, ...askCommands, ...admissionAuditCommands, ...policyCommands,
   ...deliveryCommands, ...scenarioCommands,
-  ...operatorAgentCommands, ...leaseCommands, ...workspaceCommands,
+  ...operatorAgentCommands, ...leaseCommands, ...workspaceCommands, ...branchCommands,
   ...reviewCommands, ...guideCommands, ...versionCommands, ...upgradeCommands, ...hostCommands, ...benchCommands, ...infraCommands, ...reproCommands, ...trialCommands, ...architectureCommands, ...mapCommands, ...sreCommands,
 ];
 

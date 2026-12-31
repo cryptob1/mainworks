@@ -78,6 +78,8 @@ import { installDirectory, readInstallRecord } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
 import { awaitSupervisorRestart, detectLoopSupervisorUnit, loopUnitDirectory, loopUnitOf, restartEndedBySupervisorStop } from '../install/loop-unit.js';
 import { writeHostDiagnostics } from './host-diagnostics.js';
+import { retireConfiguredBranches } from '../master/branch-retire.js';
+import { branchRetireRemote } from './cycle-merge-writer.js';
 
 /**
  * The release this process loaded (GY-4830): the checkout its code comes from, read when first asked and held for
@@ -113,7 +115,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
   const current = typeof source === 'function' ? source : () => source;
   const slackDirectory = () => installDirectory(installIdFor(current().repository));
   const run = deps.run ?? childRunner({ timeoutMs: 90_000 });
-  let leftoversSweptAt = 0, releasesSweptAt = 0, clusterSyncedAt = 0;
+  let leftoversSweptAt = 0, releasesSweptAt = 0, clusterSyncedAt = 0, branchesRetiredAt = 0;
   let hostsReading: Promise<void> | null = null, hostsLatest: HostReading[] | null = null;
   const loggedKeyRefusals = new Map<string, string>();
   const fetcher = deps.fetcher ?? fetch;
@@ -310,6 +312,14 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     stopOrphanTrials: () => stopOrphanTrialContainers(run, trialContainerMaxAgeMs(current().run)),
     // GY-5750: every pass takes back the trials folders' checkouts no trial holds (a readdir and a few stats).
     sweepTrialCheckouts: () => sweepTrialCheckouts(),
+    // Delivered factory task branches, hourly: this host's unless run.branchRetirement is off, and run.branchRetirementRemote's when set.
+    retireBranches: async () => {
+      const config = current();
+      if (config.run.branchRetirement === 'off' || Date.now() - branchesRetiredAt < 3_600_000) return null;
+      branchesRetiredAt = Date.now();
+      return retireConfiguredBranches({ root, run, baseBranch: config.baseBranch ?? 'main', remote: config.run.branchRetirementRemote ?? null,
+        remoteBranches: branchRetireRemote(root, run), lookup: key => fleetRequest(config as Parameters<typeof fleetRequest>[0], `work/${encodeURIComponent(key)}`) });
+    },
     // GY-3188: hourly, so the builder and Docker are not asked every cycle; the trials folders are swept every pass above.
     reclaimJobLeftovers: async () => { if (Date.now() - leftoversSweptAt < 3_600_000) return null; leftoversSweptAt = Date.now(); return reclaimJobLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' }, checkouts: [] }); },
     usage: master => collectUsage(root, current(), master),

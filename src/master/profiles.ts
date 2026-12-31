@@ -330,6 +330,9 @@ export const masterRunSchema = z.object({
   plannerDraftBuffer: z.number().int().min(1).max(100).optional(),
   // GY-5786: how long a Builder's `check trial` may spend from its start before it stops starting e2e cases. Each case left is deferred to the merge trial, which runs it for that head. `lead config builderCheckBudgetMinutes=N`; unset is the default.
   builderCheckBudgetMinutes: z.number().int().min(1).max(builderCheckBudgetLimitMinutes).default(defaultBuilderCheckBudgetMinutes),
+  // Delivered factory task branches: the loop retires local ones hourly unless `off`; `branchRetirementRemote` names a remote it retires them on too (docs/reference.md).
+  branchRetirement: z.literal('off').optional(),
+  branchRetirementRemote: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/).optional(),
   runtimes: narrowRoleRuntimeSchema.optional(),
   pi: piRuntimeSchema.optional(),
   mergeWriter: mergeWriterSettingsSchema.optional(),

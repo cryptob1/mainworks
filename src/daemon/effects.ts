@@ -113,6 +113,8 @@ export interface DaemonEffects {
    * items are reclaimed.
    */
   attemptWorktrees?: () => Promise<{ path: string; changedAt: number }[]>;
+  /** Retires delivered factory task branches (master/branch-retire.ts): this host's, and the configured remote's; null when it is not due. */
+  retireBranches?: () => Promise<import('../master/branch-retire.js').RetireReport[] | null>;
   /** The free space of each volume Mainworks writes (GY-3122). Absent, no headroom is kept. */
   diskVolumes?: () => Promise<import('./disk-headroom.js').Volume[]>;
   /** GY-3743: Mainworks's disk use by kind (Docker images by repository, build cache, worktrees, trial runs, CLI releases), read at most once an hour. */

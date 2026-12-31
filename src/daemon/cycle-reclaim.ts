@@ -128,6 +128,19 @@ export async function reclaimHostLeftovers(
       sink.push(await recordAction(cycle, `trial-checkouts:${cycleNumber}`, 'reclaim', null, 'done', `Removed ${swept.removed.length} trial checkout${swept.removed.length === 1 ? '' : 's'} under the trials folder that no running trial held (${Math.round(swept.bytes / 1e6)} MB): ${swept.removed.join(', ')}`, { cycle: cycleNumber }));
     });
   }
+  // Delivered factory task branches, retired beside the cycle at most hourly (master/branch-retire.ts).
+  if (effects.retireBranches) {
+    const cycleNumber = state.cycle;
+    cycle.launcher.submit('leftovers:branches', [], async sink => {
+      const reports = await effects.retireBranches!().catch(error => { cycle.log(`[mainworks-master] the branch retirement failed: ${message(error)}`); return null; });
+      if (!reports) return;
+      const retired = reports.flatMap(report => report.retired.map(outcome => `${report.remote ? `${report.remote}:` : ''}${outcome.branch}`));
+      const failed = reports.flatMap(report => report.failed.map(outcome => `${report.remote ? `${report.remote}:` : ''}${outcome.branch} (${outcome.reason})`));
+      if (failed.length) cycle.log(`[mainworks-master] branches left after a failed retirement: ${failed.join('; ')}`);
+      if (retired.length) sink.push(await recordAction(cycle, `branches:${cycleNumber}`, 'reclaim', null, 'done',
+        `Retired ${retired.length} delivered task branch${retired.length === 1 ? '' : 'es'}, their old ids kept in ${reports.flatMap(report => report.manifest ?? []).join(', ')}: ${retired.join(', ')}`.slice(0, 1000), { cycle: cycleNumber }));
+    });
+  }
   // GY-4128: hourly job-leftovers reclaim and CLI release sweep run beside the cycle, one at a time.
   let reclaimDone: Promise<void> | undefined;
   if (effects.reclaimJobLeftovers) {

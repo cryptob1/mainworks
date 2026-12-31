@@ -69,6 +69,16 @@ export interface MergeWriterReads extends MergePorts {
 export const trialImageKey = 'merge-writer:trial-image';
 export { mergeRecordKey } from '../merge-writer/executor.js';
 
+/**
+ * Branch retirement's remote calls (master/branch-retire.ts), kept here beside the merge writer's own: the heads one
+ * remote holds, read with ls-remote, and one branch deleted only at the old id it is expected to hold. Nothing is created.
+ */
+export const branchRetireRemote = (root: string, run: ChildRun, env?: NodeJS.ProcessEnv) => ({
+  heads: async (remote: string) => String(await run('git', ['-C', root, 'ls-remote', '--heads', remote], env ? { env } : undefined)),
+  remove: async (remote: string, ref: string, oldId: string): Promise<unknown> =>
+    run('git', ['-C', root, 'push', '--quiet', '--no-verify', `--force-with-lease=${ref}:${oldId}`, remote, `:${ref}`], env ? { env } : undefined),
+});
+
 type ActionCycle = Pick<Cycle, 'state' | 'now' | 'performed'>;
 export const nowIso = (cycle: Pick<Cycle, 'now'>) => new Date(cycle.now()).toISOString();
 const output = (error: unknown) => { const failed = error as { stdout?: unknown; stderr?: unknown; message?: string }; return `${typeof failed.stdout === 'string' ? failed.stdout : ''}${typeof failed.stderr === 'string' ? failed.stderr : ''}` || String(failed.message ?? error); };
