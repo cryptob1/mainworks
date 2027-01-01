@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { builderFixture } from './helpers/builder-fixture.js';
 import type { Engine } from '../src/engine.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';

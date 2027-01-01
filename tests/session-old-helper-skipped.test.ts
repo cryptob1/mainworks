@@ -17,7 +17,7 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import { emptyDaemonState, writeDaemonState } from '../src/daemon/state.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import type { Engine } from '../src/engine.js';
 import { supervise } from '../src/session-watch.js';
 

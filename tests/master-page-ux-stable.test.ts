@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import type { Engine } from '../src/engine.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { ensureDashboardBuilt, runTests } from './helpers/run-tests.js';
 import { boundedMasterUxWorkers, startMasterUxServers } from './helpers/master-ux-harness.js';
 

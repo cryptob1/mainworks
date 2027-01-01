@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { Engine } from '../src/engine.js';
 import { MERGE_PROTOCOL } from '../src/protocol-version.js';
 import type { Principal } from '../src/model.js';

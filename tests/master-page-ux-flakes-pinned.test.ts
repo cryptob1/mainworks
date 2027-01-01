@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Engine } from '../src/engine.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { ensureDashboardBuilt, runTests } from './helpers/run-tests.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { startMasterUxServers } from './helpers/master-ux-harness.js';

@@ -17,7 +17,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { cycleConfig } from './helpers/merge-writer-cycle.js';
 import { itemObservation } from './helpers/observation-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 
 const repository = 'owner/project';

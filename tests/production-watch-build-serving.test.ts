@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { DEPLOYMENT_GRACE_MS, ENDPOINT_FRESH_MS, productionProvider, ProductionWatch } from '../src/production-watch.js';
 import { buildIdentity } from '../src/protocol-version.js';
 import type { Engine } from '../src/engine.js';

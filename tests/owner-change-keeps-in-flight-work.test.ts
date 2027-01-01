@@ -15,7 +15,7 @@ import { mergeSubject, trialMerge } from '../src/merge-writer/trial.js';
 import { completePreflight } from '../src/cli/complete.js';
 import type { Work } from '../src/model.js';
 import { workFixture } from './helpers/work-fixture.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { recordedRuns } from './helpers/headless-runs.js';
 import { registryFixture } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

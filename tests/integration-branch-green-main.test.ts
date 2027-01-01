@@ -26,7 +26,7 @@ import { cycleConfig, mergeTrialRunFixture } from './helpers/merge-writer-cycle.
 import { itemObservation } from './helpers/observation-fixture.js';
 import { pointRepositoryRoot } from './helpers/repository-root.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { listen } from './helpers/http-server.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 

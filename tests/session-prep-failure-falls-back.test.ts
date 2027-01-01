@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import type { Engine } from '../src/engine.js';
 import { supervise } from '../src/session-watch.js';
 import { withEnv } from './helpers/env.js';

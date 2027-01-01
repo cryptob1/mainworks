@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Work } from '../src/model.js';
 import { NOW,auditBoard,auditDashboard } from './helpers/dashboard-fixture.js';
 import WorkDetails from '../web/pages/work-details.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import type { Store } from '../src/store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { keptScreenshot,runTrialE2eGroup,trialScreenshotBytesMax,trialScreenshotCasesMax } from '../src/merge-writer/e2e-trial.js';

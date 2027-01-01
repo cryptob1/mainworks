@@ -13,7 +13,7 @@ import type { Services } from '../src/server/routes.js';
 import type { Store } from '../src/store.js';
 import { loopEffects } from './helpers/loop-fixture.js';
 import { base, candidateOf, cycleConfig, iso, mergeWriterReadsFixture, sha } from './helpers/merge-writer-cycle.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 const start = Date.parse('2031-05-01T00:00:00Z');

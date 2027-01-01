@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { workFixture } from './helpers/work-fixture.js';
 import type { Store } from '../src/store.js';
 import { compactLedger, ledgerCompactedKind } from '../src/store/compaction.js';

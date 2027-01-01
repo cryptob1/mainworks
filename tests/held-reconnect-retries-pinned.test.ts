@@ -18,7 +18,7 @@ import { serveXterm } from '../browser-tests/xterm.js';
 import { saveMasterState } from '../browser-tests/master-state.js';
 import { apiOk } from './helpers/api.js';
 import { listen } from './helpers/http-server.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { ensureDashboardBuilt } from './helpers/run-tests.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { lifecycle } from './helpers/work-lifecycle.js';

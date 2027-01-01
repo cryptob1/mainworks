@@ -20,7 +20,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { cycleConfig, mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
 import { itemObservation } from './helpers/observation-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 
 // The per-head merge trial is gone: an approved head lands on main's tip in the cycle that finds it,

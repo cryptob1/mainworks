@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { Engine } from '../src/engine.js';
 import { applyDelivery, onboardingServe } from '../src/repository-setup.js';
 import * as onboarding from '../src/onboarding.js';

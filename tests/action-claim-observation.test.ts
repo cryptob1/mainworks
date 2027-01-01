@@ -2,7 +2,7 @@ import { claimFixture, settleFixture } from './helpers/action-fixtures.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { Store, save } from '../src/store.js';
 import { Engine } from '../src/engine.js';

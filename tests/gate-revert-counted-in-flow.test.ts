@@ -17,7 +17,7 @@ import { Store } from '../src/store.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { mergeDelivered } from './helpers/merge-ledger.js';
 import { itemObservation } from './helpers/observation-fixture.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { git } from './helpers/git-repo.js';
 import { gateWorld, passingTrial as passing } from './helpers/gate-world.js';
 import { lifecycle } from './helpers/work-lifecycle.js';

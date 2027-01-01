@@ -8,7 +8,7 @@ import { runCycle } from '../src/daemon/cycle.js';
 import { daemonStateSchema, emptyDaemonState } from '../src/daemon/state.js';
 import { failureHeld, repeatedFailureCause } from '../src/daemon/repeated-failure.js';
 import { coordinationSnapshot } from '../src/server/work-view.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { observationFixture } from './helpers/observation-fixture.js';
 import { allowDispatchE2ePolicy } from './helpers/dispatch-fixture.js';

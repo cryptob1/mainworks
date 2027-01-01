@@ -15,7 +15,7 @@ import { caretakerInboxDirectory } from '../src/master/caretaker.js';
 import { credentialMaskFor, masterCredentialMask, readOnlyMountWrapper } from '../src/master/confinement.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { listen } from './helpers/http-server.js';

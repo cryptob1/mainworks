@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile, readFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import type { Store } from '../src/store.js';
 import { AgentRegistry } from '../src/agent-registry.js';
 import { observeAccount, type FleetClient } from '../src/fleet.js';

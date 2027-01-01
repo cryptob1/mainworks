@@ -6,7 +6,7 @@ import { bootstrapGate, gateRecordPath, gateSummary, runDiagnostics, writeGateRe
 import { masterStatusReport } from '../src/cli/master-status.js';
 import type { MasterConfig } from '../src/master/profiles.js';
 import { measureOnboarding } from '../src/onboarding-scratch.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import type { Store } from '../src/store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 

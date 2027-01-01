@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { checkedSubmissions } from './helpers/builder-check.js';
 import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';

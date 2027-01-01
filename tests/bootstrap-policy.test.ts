@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';
 import { bootstrapObligations, deliveredProof, inheritedObligations, pathScopesOverlap, requiredProofs, type Observation, type Principal, type Work } from '../src/model.js';

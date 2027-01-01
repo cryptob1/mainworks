@@ -9,7 +9,7 @@ import { applyPreviewRecord, previewRecordBodySchema, type ItemPreview } from '.
 import type { ProjectDelivery } from '../src/project-applications.js';
 import type { Principal, Work } from '../src/model.js';
 import { processPidNamespace, processStartTicks, type TempOwner } from '../src/tmp-reclaim.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import type { Engine } from '../src/engine.js';
 import type { Store } from '../src/store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

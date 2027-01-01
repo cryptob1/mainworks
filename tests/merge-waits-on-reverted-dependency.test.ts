@@ -21,7 +21,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { cycleConfig, mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
 import { itemObservation } from './helpers/observation-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 
 // GY-5282: a submitted item whose dependency the batch gate reverted stays out of the merge queue

@@ -10,7 +10,7 @@ import { until } from './helpers/until.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { apiOk } from './helpers/api.js';
 import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';

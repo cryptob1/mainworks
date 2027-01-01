@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { listen } from './helpers/http-server.js';
 import { apiOk } from './helpers/api.js';
 import { gitRepo } from './helpers/git-repo.js';

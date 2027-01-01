@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { Store } from '../src/store.js';

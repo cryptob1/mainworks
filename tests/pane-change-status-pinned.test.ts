@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
 import type { Engine } from '../src/engine.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { ensureDashboardBuilt } from './helpers/run-tests.js';
 import { startMasterUxServers } from './helpers/master-ux-harness.js';
 import { serveXterm } from '../browser-tests/xterm.js';

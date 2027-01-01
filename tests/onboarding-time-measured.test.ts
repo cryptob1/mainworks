@@ -11,7 +11,7 @@ import { defaultChildRun } from '../src/child-runner.js';
 import { measureOnboarding } from '../src/onboarding-scratch.js';
 import { onboardingCase, runOnboardingTime, type OnboardingRun } from '../src/onboarding-time.js';
 import type { Store } from '../src/store.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 

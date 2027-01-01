@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { Engine } from '../src/engine.js';
 import { Store, boundedSnapshot } from '../src/store.js';
 import type { Principal } from '../src/model.js';

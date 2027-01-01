@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { startPostgres, withDatabase } from './helpers/postgres.js';
 import { createDatabaseOnCluster, delivered, insertInto, insertJsonChunks, instrumentLockHolds, open, sha, stamp, type HoldEntry } from './helpers/locked-read-bench.js';
 import { Store, save } from '../src/store.js';

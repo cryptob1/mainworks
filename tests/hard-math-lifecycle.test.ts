@@ -14,7 +14,7 @@ import { receiptSession } from '../benchmarks/hard-math/snapshot.js';
 import { emptyRegistry } from '../src/model/registry.js';
 import { overlappingWorkers, comparison, receiptSchema, validateReceipt, reviewedDeliveries } from '../benchmarks/hard-math/receipt-schema.js';
 import { api } from './helpers/api.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import type { Engine } from '../src/engine.js';
 
 let apiEngine: Engine;

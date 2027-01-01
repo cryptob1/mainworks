@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
-import { useTestStore } from './helpers/test-store.js';
+import { useTestStore } from './helpers/test-store-db.js';
 import { gitRunnerFor, observeHead } from '../src/merge-writer/local-observation.js';
 import { riskOf } from '../src/model-boundary/risk-class.js';
 import { evaluate } from '../src/model-boundary/gates.js';
