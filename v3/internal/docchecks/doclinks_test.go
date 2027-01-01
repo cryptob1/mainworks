@@ -178,3 +178,95 @@ func TestSlug(t *testing.T) {
 		t.Errorf("links %v", d.links)
 	}
 }
+
+// coreDocs are the documents every Builder and Code Reviewer reads, with
+// their line limits. AGENTS.md must name the other three.
+var coreDocs = []struct {
+	path string
+	max  int
+}{
+	{"AGENTS.md", 80},
+	{"docs/PRODUCT.md", 120},
+	{"docs/DESIGN.md", 120},
+	{"docs/SECURITY.md", 120},
+}
+
+// TestCoreDocs fails when a core document is missing or over its limit,
+// when AGENTS.md stops naming the other three, when a principles document
+// does not end with a short open questions section, when one of their
+// relative links is broken, or when CLAUDE.md is more than the import line.
+func TestCoreDocs(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	for _, c := range coreDocs {
+		path := filepath.Join(root, filepath.FromSlash(c.path))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("%s is missing: %v", c.path, err)
+			continue
+		}
+		body := string(data)
+		if n := len(strings.Split(strings.TrimRight(body, "\n"), "\n")); n > c.max {
+			t.Errorf("%s has %d lines, limit %d", c.path, n, c.max)
+		}
+		if c.path == "AGENTS.md" {
+			for _, other := range coreDocs[1:] {
+				if !strings.Contains(body, other.path) {
+					t.Errorf("AGENTS.md does not name %s", other.path)
+				}
+			}
+		} else if problem := openQuestions(body); problem != "" {
+			t.Errorf("%s %s", c.path, problem)
+		}
+		for _, link := range parse(body).links {
+			target, frag, _ := strings.Cut(link, "#")
+			if strings.Contains(target, ":") || strings.HasPrefix(target, "/") {
+				continue
+			}
+			file := path
+			if target != "" {
+				file = filepath.Join(filepath.Dir(path), target)
+			}
+			if _, err := os.Stat(file); err != nil {
+				t.Errorf("%s: unresolved link %q", c.path, link)
+				continue
+			}
+			if frag == "" || !strings.HasSuffix(file, ".md") {
+				continue
+			}
+			if text, err := os.ReadFile(file); err != nil || !parse(string(text)).anchors[frag] {
+				t.Errorf("%s: %q has no heading for #%s", c.path, link, frag)
+			}
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, "CLAUDE.md"))
+	if err != nil {
+		t.Errorf("CLAUDE.md is missing: %v", err)
+	} else if strings.TrimSpace(string(data)) != "@AGENTS.md" {
+		t.Errorf("CLAUDE.md must contain only @AGENTS.md, got %q", data)
+	}
+}
+
+// openQuestions says what is wrong when body does not end with an
+// "Open questions for the owner" heading followed by at most eight lines.
+func openQuestions(body string) string {
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	last := -1
+	for i, line := range lines {
+		if headingRe.MatchString(line) {
+			last = i
+		}
+	}
+	if last < 0 || headingRe.FindStringSubmatch(lines[last])[1] != "Open questions for the owner" {
+		return `does not end with an "Open questions for the owner" heading`
+	}
+	n := 0
+	for _, line := range lines[last+1:] {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	if n > 8 {
+		return "has " + strconv.Itoa(n) + " open question lines, limit 8"
+	}
+	return ""
+}

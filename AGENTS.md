@@ -2,6 +2,10 @@
 
 Keep it simple. Build the simplest thing that meets the criteria and gives users a good experience. Do not over-engineer: no defensive layers, extra gates, permission checks or tests for hypothetical cases. Prefer deleting code to adding it. Agents are capable: do not build process around corner cases.
 
+## Core documents
+
+Read [docs/PRODUCT.md](docs/PRODUCT.md) (product principles), [docs/DESIGN.md](docs/DESIGN.md) (UX and architectural standards) and [docs/SECURITY.md](docs/SECURITY.md) (threat model and boundaries) before changing behaviour, an interface or anything security relevant. When a review, a test or the owner corrects a mistake one of these documents should have prevented, fix that document in the same change. Keep this file within 80 lines and each of the other three within 120 by replacing and tightening text, never by appending; `TestCoreDocs` in `v3/internal/docchecks` enforces the limits. CLAUDE.md only imports this file.
+
 ## Choosing a testing queue
 
 No queue is fastest for every workload. Keep a hybrid by default. Cheap checks before merge catch defects while they affect one change. Heavy checks there delay feedback and waste work when an earlier change fails. Moving everything after merge lets broken main disrupt every Builder.
@@ -24,7 +28,7 @@ Autonomy is the default: agents act without asking. The human operator keeps exa
 
 Domain mutations must be transactional, append history, and enforce principal identity and lease epochs. Never add a client-controlled arbitrary lifecycle-state endpoint. Do not grant implementation workers trusted evidence-producer credentials. Never weaken a task's requirements to make its implementation pass.
 
-Run `npm run build` and `npm run test:affected -- <your bound proof test files>` for domain/API changes: it runs the tests your change affects plus those files; `npm test` is for whole-suite runs by hand. Tests use `withDatabase(label)` from `tests/helpers/postgres.ts`, a unique database on a shared temporary Postgres cluster; do not substitute production data. Tests create every temporary directory with `temporaryDirectory(label[, parent])` from `tests/helpers/temp-dirs.ts`. Keep README.md short and current: it is the only documentation page; procedures agents need live in CLI text (`mainworks guide`, `master guide`), and docs/ holds only the walkthrough media. Keep external I/O outside coordination transactions.
+Run `npm run build` and `npm run test:affected -- <your bound proof test files>` for domain/API changes: it runs the tests your change affects plus those files; `npm test` is for whole-suite runs by hand. Tests use `withDatabase(label)` from `tests/helpers/postgres.ts`, a unique database on a shared temporary Postgres cluster; do not substitute production data. Tests create every temporary directory with `temporaryDirectory(label[, parent])` from `tests/helpers/temp-dirs.ts`. Keep README.md short and current: it is the only user documentation page; procedures agents need live in CLI text (`mainworks guide`, `master guide`), and docs/ holds only the walkthrough media, docs/architecture.md and the core documents above. Keep external I/O outside coordination transactions.
 
 The CLI is `mainworks` and its settings are `MAINWORKS_*`.
 
