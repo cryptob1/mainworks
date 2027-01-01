@@ -88,8 +88,7 @@ var (
 		regexp.MustCompile(`(?m)^[ \t]*[✘×][ \t]+\d+[ \t]+(.+?)[ \t]*(?:\(\d[\d.]*m?s\))?[ \t]*$`),
 		regexp.MustCompile(`(?m)^[ \t]*\d+\)[ \t]+((?:\[[^\]]+\][ \t]+[›>][ \t]+|[A-Za-z0-9_./-]+\.` + extension + `:\d+(?::\d+)?[ \t]+[›>][ \t]+).+?)(?:[ \t]+─+)?[ \t\r]*$`),
 		regexp.MustCompile(`(?m)^[ \t]*● (.+?)[ \t]*$`),
-		// TAP numbers tests. The file runner prints "not ok - file" without a number.
-		regexp.MustCompile(`(?m)^[ \t]*not ok(?: \d+)? - (.+?)(?:[ \t]+#[ \t].*)?[ \t]*$`),
+		tapMark,
 		regexp.MustCompile(`(?m)^[ \t]*✖[ \t]+(.+?)[ \t]*(?:\(\d[\d.]*m?s\))?[ \t]*$`),
 	}
 	expectLine  = regexp.MustCompile(`(?im)^[ \t]*(?:expected|want)(?: \w+)?:[ \t]*(\S.*?)[ \t]*$`)
@@ -101,6 +100,44 @@ var (
 	// deeply equal).
 	expectedToEqual = regexp.MustCompile(`(?im)\bexpected[ \t]+(\S+)[ \t]+to[ \t]+(?:strictly[ \t]+|deeply[ \t]+)?(?:equal|be)[ \t]+(\S+)`)
 )
+
+// TAP numbers tests. The file runner prints "not ok - file" without a
+// number, and a bounded line can end before the file's extension.
+var (
+	tapMark = regexp.MustCompile(`(?m)^[ \t]*not ok(?: \d+)? - (.+?)(?:[ \t]+#[ \t].*)?[ \t]*$`)
+	// completeFile is a whole file label; clippedFile a path cut short.
+	completeFile = regexp.MustCompile(`^[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.` + extension + `$`)
+	clippedFile  = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+$`)
+)
+
+// completePath returns the complete failing file a clipped TAP label stands
+// for, or empty. A prefix alone never decides: exactly one complete failing
+// name may extend the label, the runner's own file outcome must report it
+// failed, and the failing evidence must locate it ("test at FILE:1:1").
+func completePath(label string, names, files map[string]bool, evidence string) string {
+	if completeFile.MatchString(label) || !clippedFile.MatchString(label) {
+		return ""
+	}
+	found := ""
+	for name := range names {
+		if name == label || !completeFile.MatchString(name) || !strings.HasPrefix(name, label) {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = name
+	}
+	if found == "" || !files[found] {
+		return ""
+	}
+	for _, loc := range location.FindAllString(evidence, -1) {
+		if strings.HasPrefix(loc, found+":") {
+			return found
+		}
+	}
+	return ""
+}
 
 // Parse extracts what the runner output shows about the latest failure.
 // An empty actor reads the role from the runner's detail header.
@@ -118,7 +155,9 @@ func Parse(actor, detail string) Failure {
 	latest := -1
 	latestFileOutcome := false
 	fileTimedOut := false
+	latestTAP, latestRaw := false, ""
 	names := map[string]bool{}
+	files := map[string]bool{}
 	for _, re := range failMarks {
 		for _, m := range re.FindAllStringSubmatchIndex(evidence, -1) {
 			name := strings.TrimSpace(evidence[m[2]:m[3]])
@@ -128,13 +167,26 @@ func Parse(actor, detail string) Failure {
 			if len(names) < 500 {
 				names[name] = true
 			}
+			if re == fileOutcome && len(files) < 500 {
+				files[name] = true
+			}
 			// A later generic failure must not inherit another file's timeout.
 			timedOut := re == fileOutcome && strings.HasPrefix(evidence[m[3]:], " timed out after ")
 			if timedOut || (!fileTimedOut && m[2] > latest) {
 				fileTimedOut = timedOut
 				latest, f.Test = m[2], clean(name)
 				latestFileOutcome = re == fileOutcome
+				latestTAP, latestRaw = re == tapMark, name
 			}
+		}
+	}
+	// A bounded TAP line can clip the file name the same failure reported
+	// in full. Keep the complete path so repeats share one identity.
+	if latestTAP && !fileTimedOut {
+		if full := completePath(latestRaw, names, files, evidence); full != "" {
+			delete(names, latestRaw)
+			f.Test = clean(full)
+			latestFileOutcome = true
 		}
 	}
 	f.Failed = leaves(names)

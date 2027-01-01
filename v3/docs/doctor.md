@@ -65,6 +65,13 @@ Same actor, stage and cause is one incident; infrastructure causes are scoped
 by host. Code Reviewer rejections discriminate by their redacted concrete
 finding (or stay distinct per item when none is present), and unrecognized
 failures without a failing test or location never merge across unrelated items.
+A bounded runner line can clip a TAP file label before its extension, as in
+`not ok - tests/e2e-tailscale-tokenless-login`. The diagnosis keeps the
+complete failing path only when exactly one complete failing name extends
+the label, the runner's own `mainworks: first failure` outcome reports it
+and the failing evidence locates it (`test at FILE:1:1`). A prefix alone,
+ambiguous or merely similar files, a later different failure and a file
+timeout keep their own identity, so one repeat is one incident and one repair.
 Private history lives in `MW_DOCTOR_DIR` (default `PROJECT.doctor`).
 Loops on other hosts read a ledger event `doctor di-<hash>` with epoch, linked
 repair, verified repair state and wait-until time, written after every call,
