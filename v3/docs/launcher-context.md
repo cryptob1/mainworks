@@ -180,6 +180,22 @@ every gate, including any installation-specific extras present in `gates`. The
 model callable receives the bounded payload (mandatory context, notices,
 `file_reads`) and must not be given credentials.
 
+## Adopt Builder preflight evidence for review
+
+The Coordinator supplies the additional evidence through the existing private
+`MW_TEST_REPORT` file. The shared `review-launcher` already embeds that file
+in full. For an installation-specific launcher, retain the complete file as
+mandatory test evidence on every request, including retries and read turns.
+Keep the existing serialized context limit and refuse an oversized mandatory
+briefing before a model call. Never extract pass claims from the quoted log.
+
+Verify the [preflight contract and offline fixture](testing.md#builder-preflight-evidence-in-mw_test_report)
+before scheduling a Coordinator upgrade. Existing commands need no change for
+command-level evidence. Detailed local suite reporting requires a separately
+reviewed adapter and policy change under the project's normal binding rules.
+Keep old events unchanged. Rollback to the previous Coordinator restores the
+previous report for new assignments without a database migration.
+
 ## Reread-loop supervision
 
 Mainworks #6012 recorded one installation whose builder logged 280+

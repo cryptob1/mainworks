@@ -743,6 +743,12 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	if r.Outcome != "failed" {
 		r.Preflight = nil
 	}
+	if a.Stage != "building" || r.Outcome != "passed" {
+		r.SuccessfulPreflight = nil
+	}
+	if a.Stage == "verifying" && r.Outcome == "passed" && a.Group == "" && p.Preflight != "" {
+		r.TestPolicy = p.policyKey()
+	}
 	err = s.Finish(finish, a, r)
 	if err == nil && r.Outcome == "waiting" {
 		return r, ledger.ErrBusy
@@ -1097,7 +1103,7 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	cmd.Env = append(cmd.Env, loopwatch.ProgressEnv+"="+progress, fmt.Sprintf("%s=%d", loopwatch.EpochEnv, a.Epoch))
 	if a.Stage == "review" {
 		report := filepath.Join(home, "test-report")
-		if err = os.WriteFile(report, []byte(a.TestReport), 0600); err != nil {
+		if err = os.WriteFile(report, []byte(p.reviewReport(a)), 0600); err != nil {
 			return err
 		}
 		cmd.Env = append(cmd.Env, "MW_TEST_REPORT="+report)
@@ -1632,6 +1638,15 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			// anything resembling a preflight header, is never a verdict.
 			before := len(r.Detail)
 			err = p.snapshotCheck(ctx, a, r, "preflight", p.Preflight, r.Head)
+			if err == nil && ctx.Err() == nil {
+				// Both local and authenticated remote checks append their own
+				// header followed by output. The header is Coordinator-created.
+				_, output, _ := strings.Cut(strings.TrimPrefix(r.Detail[before:], "\n"), "\n")
+				if r.SuccessfulPreflight == nil {
+					r.SuccessfulPreflight = &ledger.PreflightSuccess{}
+				}
+				p.recordPreflight(r, output)
+			}
 			if err != nil && r.Outcome == "failed" && ctx.Err() == nil {
 				r.Preflight = &ledger.PreflightFailure{
 					Brief: c.Brief, Previous: a.Head, Revision: r.Head,
@@ -2001,6 +2016,19 @@ func (p Project) snapshotCheck(ctx context.Context, a ledger.Assignment, r *ledg
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", script)
 	cmd.Dir = tree
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + root, "MW_REVISION=" + rev, "MW_BASE=" + r.Base, fmt.Sprintf("MW_ID=%d", a.ID), "MW_PHASE=" + phase}
+	// Only an explicitly opted-in operator adapter receives a summary
+	// destination in a separate private directory outside HOME and the
+	// checkout, so candidate code cannot derive it from HOME.
+	var summary string
+	if phase == "preflight" && strings.HasPrefix(script, preflightSummaryOptIn) {
+		summaryDir, err := os.MkdirTemp("", "mw-preflight-summary-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(summaryDir)
+		summary = filepath.Join(summaryDir, "summary.json")
+		cmd.Env = append(cmd.Env, "MW_PREFLIGHT_SUMMARY="+summary)
+	}
 	if slots := os.Getenv("MW_TEST_SLOTS"); slots != "" {
 		cmd.Env = append(cmd.Env, "MW_TEST_SLOTS="+slots)
 	}
@@ -2016,6 +2044,9 @@ func (p Project) snapshotCheck(ctx context.Context, a ledger.Assignment, r *ledg
 	r.Detail += fmt.Sprintf("\n%s %s (%s)\n%s", phase, rev, time.Since(start).Round(time.Millisecond), out.String())
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if err == nil && summary != "" {
+		r.SuccessfulPreflight = &ledger.PreflightSuccess{Summary: preflightSuites(summary, rev)}
 	}
 	var ex *exec.ExitError
 	if errors.As(err, &ex) && ex.ExitCode() == 1 {

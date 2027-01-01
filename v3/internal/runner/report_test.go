@@ -71,6 +71,44 @@ func verifyWith(t *testing.T, p Project, head, script string) (ledger.Result, er
 	return r, err
 }
 
+func TestPreflightReviewRevisionFence(t *testing.T) {
+	p, head := summaryCandidate(t)
+	p.Preflight = "true"
+	r, err := verifyWith(t, p, head, "echo mandatory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(t.TempDir(), "report")
+	p.Review = `cp "$MW_TEST_REPORT" ` + testShellQuote(copied)
+	f := ledger.PreflightSuccess{Policy: p.policyKey(), Revision: head, Base: r.Base, Excerpt: "private-check"}
+	for _, mode := range []string{"match", "base", "submission", "revision", "combined", "policy", "absent"} {
+		a := ledger.Assignment{Work: ledger.Work{Stage: "review", Base: r.Base, Head: head, Candidate: r.Candidate}, TestReport: r.Detail}
+		copy := f
+		a.ReviewPreflight = &copy
+		switch mode {
+		case "base":
+			copy.Base = head
+		case "submission":
+			a.Head = r.Base
+		case "revision":
+			copy.Revision = r.Base
+		case "combined":
+			a.Group = "batch"
+		case "policy":
+			copy.Policy = "different"
+		case "absent":
+			a.ReviewPreflight = nil
+		}
+		if err := p.execute(t.Context(), a, &ledger.Result{Base: a.Base, Head: a.Head, Candidate: a.Candidate}); err != nil {
+			t.Fatal(mode, err)
+		}
+		data, err := os.ReadFile(copied)
+		if err != nil || !strings.HasSuffix(string(data), r.Detail) || strings.Contains(string(data), "private-check") != (mode == "match") {
+			t.Fatal(mode, err)
+		}
+	}
+}
+
 // summaryBlock returns the Coordinator's summary for candidate and checks
 // that no earlier text could pass for it.
 func summaryBlock(t *testing.T, detail, candidate string) string {

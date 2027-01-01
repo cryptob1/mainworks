@@ -345,6 +345,8 @@ type Assignment struct {
 	// Preflight is private feedback from a completed Builder assignment.
 	// It is never part of the work body or a shared status projection.
 	Preflight *PreflightFailure `json:"-"`
+	// ReviewPreflight is private context for the exact tested submission.
+	ReviewPreflight *PreflightSuccess `json:"-"`
 	// TestFlows holds the trusted Test Runner receipts for this work item and
 	// exact candidate, loaded at a validation claim. TestMatch is matched,
 	// stale or missing, and receipts are loaded only when matched.
@@ -540,6 +542,16 @@ type PreflightFailure struct {
 	Excerpt  string `json:"excerpt"`
 }
 
+// PreflightSuccess is recorded only by the Coordinator after the configured
+// snapshot check finishes successfully. It grants no suite or gate credit.
+type PreflightSuccess struct {
+	Policy   string `json:"policy"`
+	Base     string `json:"base"`
+	Revision string `json:"revision"`
+	Summary  string `json:"summary,omitempty"`
+	Excerpt  string `json:"excerpt,omitempty"`
+}
+
 type Result struct {
 	// Flows holds the per-journey suite receipts the flow check recorded for
 	// this candidate. See SuiteProof.
@@ -571,6 +583,9 @@ type Result struct {
 	// Only a failed Builder preflight supplies this private event field.
 	// The normal Finish transaction fences it with the assignment verdict.
 	Preflight *PreflightFailure `json:"preflight,omitempty"`
+	// Private event fields, never copied into Work or dashboard projections.
+	SuccessfulPreflight *PreflightSuccess `json:"successful_preflight,omitempty"`
+	TestPolicy          string            `json:"test_policy,omitempty"`
 }
 
 var ErrBusy = errors.New("no available assignment")
@@ -918,15 +933,36 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			}
 		}
 		if a.Stage == "review" {
-			err = tx.QueryRow(ctx, `SELECT detail, COALESCE((
+			var preflight []byte
+			err = tx.QueryRow(ctx, `SELECT t.detail, COALESCE((
                SELECT detail FROM mw3_events
                WHERE work_id=$1 AND actor=$3 AND action='failed'
                ORDER BY epoch DESC LIMIT 1
-           ), '') FROM mw3_events
-           WHERE work_id=$1 AND stage='review' AND action='passed' AND result->>'Candidate'=$2
-           ORDER BY epoch DESC LIMIT 1`, id, a.Candidate, step.actor).Scan(&a.TestReport, &a.PreviousReview)
+           ), ''), CASE WHEN t.actor='Test Runner' AND t.result->>'Base'=$4
+               AND t.result->>'Head'=$5 AND t.result->>'test_policy'=$6
+               AND b.action='passed' AND b.stage='queued' AND b.epoch<t.epoch
+               AND b.result->>'Base'=$4 AND b.result->>'Head'=$5
+               THEN b.result->'successful_preflight' END
+           FROM mw3_events t LEFT JOIN LATERAL (
+               SELECT action, stage, epoch, result FROM mw3_events
+               WHERE work_id=t.work_id AND actor='Builder' AND result IS NOT NULL
+               ORDER BY epoch DESC, id DESC LIMIT 1
+           ) b ON true
+           WHERE t.work_id=$1 AND t.stage='review' AND t.action='passed' AND t.result->>'Candidate'=$2
+           ORDER BY t.epoch DESC LIMIT 1`, id, a.Candidate, step.actor, a.Base, a.Head,
+				s.policyForReport()).Scan(&a.TestReport, &a.PreviousReview, &preflight)
 			if err != nil {
 				return fmt.Errorf("load candidate test report: %w", err)
+			}
+			// Select the latest handoff before checking identity. Never search
+			// backwards for a more convenient pass on an older submission.
+			if a.Group == "" && a.Base != "" && a.Head != "" && a.Head == a.Candidate && len(preflight) > 0 {
+				var success PreflightSuccess
+				if json.Unmarshal(preflight, &success) == nil && success.Policy == s.policyForReport() &&
+					success.Base == a.Base && success.Revision == a.Head &&
+					len(success.Summary) <= 2048 && len(success.Excerpt) <= 1536 {
+					a.ReviewPreflight = &success
+				}
 			}
 		}
 		if a.Stage == "validation" {
@@ -1065,6 +1101,15 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		return Assignment{}, fmt.Errorf("%w: %s", ErrBusy, a.Waiting)
 	}
 	return a, err
+}
+
+// Open uses the policy digest as the initial project key. Bind preserves
+// that project identity across later policy changes.
+func (s *Store) policyForReport() string {
+	if s.policy != "" {
+		return s.policy
+	}
+	return s.project
 }
 
 // TestWait records when an all-busy Test Runner wait began, for display
