@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -80,7 +81,7 @@ func TestBorrowedSessionNestedPolicy(t *testing.T) {
 	write(t, "mainworks.json", `{}`)
 	commit(t)
 	var log bytes.Buffer
-	checks, nested, err := plan(base, "", nil, []string{suite}, &log)
+	checks, nested, _, err := plan(context.Background(), base, "", nil, []string{suite}, &log)
 	if err != nil {
 		t.Fatal(err)
 	}

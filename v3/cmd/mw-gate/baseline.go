@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -167,7 +168,7 @@ func baseCheckout(ctx context.Context, cwd, tree, base string) error {
 }
 
 func runBase(ctx context.Context, tree, base string, c check, files []string) (map[string]caseEvidence, string) {
-	cmd, err := commandContext(ctx, c.Command, files)
+	cmd, err := command(ctx, c.Command, files)
 	if err != nil {
 		return nil, "unsupported base command"
 	}
@@ -208,17 +209,23 @@ func runBase(ctx context.Context, tree, base string, c check, files []string) (m
 // Only the operator can pin a runner and its installed dependencies. Keep
 // one complete run in this gate process, never in a candidate-writable
 // file. A one-shot sandbox deliberately shares nothing with the next job.
+// Overlap lanes run concurrently, so access is guarded by a mutex.
 var lastBaseline struct {
+	sync.Mutex
 	key   [32]byte
 	cases map[string]caseEvidence
 }
 
-func baselineCompare(base, revision string, c check, failed []string) (map[string]caseEvidence, string) {
+func baselineCompare(ctx context.Context, cwd, base, revision string, c check, failed []string) (map[string]caseEvidence, string) {
 	if len(failed) == 0 {
 		return nil, "no comparable failure evidence"
 	}
-	cwd, err := os.Getwd()
-	if err != nil || clean(revision) != nil {
+	if cwd == "" {
+		var err error
+		if cwd, err = os.Getwd(); err != nil || clean("", revision) != nil {
+			return nil, "candidate checkout changed"
+		}
+	} else if clean(cwd, revision) != nil {
 		return nil, "candidate checkout changed"
 	}
 	pin := os.Getenv("MW_BASELINE_RUNNER")
@@ -230,10 +237,16 @@ func baselineCompare(base, revision string, c check, failed []string) (map[strin
 	}
 	inputs = append(inputs, "", strings.Join(failed, "\x00"))
 	key := sha256.Sum256([]byte(strings.Join(inputs, "\x00")))
-	if pin != "" && lastBaseline.key == key {
-		return lastBaseline.cases, ""
+	lastBaseline.Lock()
+	hit := lastBaseline.key == key
+	cached := lastBaseline.cases
+	lastBaseline.Unlock()
+	if pin != "" && hit {
+		return cached, ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), baselineTimeout)
+	// The baseline inherits the gate's cancellation: cancelling the gate
+	// stops an active baseline run and releases the overlap workspace.
+	ctx, cancel := context.WithTimeout(ctx, baselineTimeout)
 	defer cancel()
 	home, err := os.MkdirTemp("", "mw-baseline-")
 	if err != nil {
@@ -262,13 +275,21 @@ func baselineCompare(base, revision string, c check, failed []string) (map[strin
 				return cases, why
 			}
 		}
+		lastBaseline.Lock()
 		lastBaseline.key, lastBaseline.cases = key, cases
+		lastBaseline.Unlock()
 	}
 	return cases, why
 }
 
-func baselineReport(base, revision string, c check, selected []string, output *baselineOutput, log io.Writer) {
-	cwd, _ := os.Getwd()
+// baselineReport labels a lane's private failure evidence. dir is the lane's
+// own workspace so stack paths normalize against the lane, not the gate's
+// working directory.
+func baselineReport(ctx context.Context, dir, base, revision string, c check, selected []string, output *baselineOutput, log io.Writer) {
+	cwd := dir
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
 	cases := parseCases(output, selected, cwd)
 	var failed []string
 	for _, file := range selected {
@@ -276,7 +297,7 @@ func baselineReport(base, revision string, c check, selected []string, output *b
 			failed = append(failed, file)
 		}
 	}
-	baseCases, why := baselineCompare(base, revision, c, failed)
+	baseCases, why := baselineCompare(ctx, cwd, base, revision, c, failed)
 	switch {
 	case output == nil:
 		why = "no test selection, no baseline run"

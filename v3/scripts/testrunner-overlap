@@ -1,0 +1,43 @@
+#!/bin/sh
+# Shared trusted TestRunner example for overlapping two independent suites
+# on the SAME candidate revision. Copy per installation and adapt paths.
+#
+# Usage:
+#   testrunner-overlap <declared-preMerge-check-name> \
+#       <path-to-mw-gate-isolated> <path-to-mw-gate>
+#
+# No further arguments are forwarded: mw-gate-isolated takes none, and
+# inventing an interface here would only be refused later.
+#
+# The overlap name is operator configuration, never project policy. It is
+# checked here against the committed policy on MW_BASE before any check of
+# the candidate runs, so a typo fails fast as an infrastructure refusal
+# (exit 75) instead of an undeclared-check fault deep inside the trial.
+# The comparison is by literal string against the extracted "check" values
+# (never a pattern interpolated into a regular expression), and it only
+# ever reads committed base policy. This quick pre-flight greps the whole
+# policy file; mw-gate itself re-validates the name against the declared
+# preMerge checks before any lane starts, so the gate stays the authority.
+#
+# Everything else is inherited from mw-gate-isolated: the single host
+# admission slot, the I/O pressure check, network isolation, the sandbox,
+# the fixed forwarded variables, and the defect/retry exit mapping. This
+# script adds no capability of its own and runs nothing from the proposal.
+set -u
+[ $# -eq 3 ] || { echo "usage: testrunner-overlap <check-name> <mw-gate-isolated> <mw-gate>" >&2; exit 75; }
+name=$1; shift
+case $name in
+    *[!a-zA-Z0-9_./:+@-]*|'') echo "invalid overlap check name" >&2; exit 75;;
+esac
+base=${MW_BASE-}
+if ! printf '%s' "$base" | grep -Eq '^[a-f0-9]{40}([a-f0-9]{24})?$'; then
+    echo "MW_BASE must be a full commit ID" >&2; exit 75
+fi
+# Strip all whitespace from the committed policy and match the exact
+# quoted pair, so "tes." cannot pass for "test".
+if ! git show --quiet --no-ext-diff "$base:mainworks.json" 2>/dev/null \
+    | tr -d ' \t\n\r' | grep -qF "\"check\":\"$name\""; then
+    echo "MW_GATE_OVERLAP name $name is not a declared preMerge check on MW_BASE" >&2
+    exit 75
+fi
+MW_GATE_OVERLAP=$name exec "$@"

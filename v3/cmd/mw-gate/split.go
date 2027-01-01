@@ -467,7 +467,7 @@ func runSplit(ctx context.Context, args []string, out io.Writer) int {
 		}
 		return splitPassCode(run.code)
 	}
-	if err := clean(revision); err != nil {
+	if err := clean("", revision); err != nil {
 		fmt.Fprintln(out, "split:", err)
 		return 75
 	}

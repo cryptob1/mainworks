@@ -573,7 +573,7 @@ func TestBorrowedSessionNestedRunner(t *testing.T) {
 	if assigned := os.Getenv("MW_REVISION"); assigned != "" && assigned != revision {
 		t.Fatalf("assigned revision %s differs from checkout %s", assigned, revision)
 	}
-	if err := clean(revision); err != nil {
+	if err := clean("", revision); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MW_REVISION", revision)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -159,7 +160,7 @@ func TestRequiredSuites(t *testing.T) {
 	dir := t.TempDir()
 	var log bytes.Buffer
 	// Without a declaration only the suite selected for the edit runs.
-	if err := runSuites(base, head, "", "", "", &log); err != nil {
+	if err := runSuitesContext(context.Background(), base, head, "", "", "", &log); err != nil {
 		t.Fatal(err, log.String())
 	}
 	if actual, _ := os.ReadFile("actual"); string(actual) != "a\n" {
@@ -169,7 +170,7 @@ func TestRequiredSuites(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := filepath.Join(dir, "results.json")
-	if err := runSuites(base, head, "", `["browser-tests/","test"]`, results, &log); err != nil {
+	if err := runSuitesContext(context.Background(), base, head, "", `["browser-tests/","test"]`, results, &log); err != nil {
 		t.Fatal(err, log.String())
 	}
 	if actual, _ := os.ReadFile("actual"); string(actual) != "browser\na\n" {
@@ -186,7 +187,7 @@ func TestRequiredSuites(t *testing.T) {
 	}
 	// An undeclared suite is a configuration fault, never a defect or a pass.
 	other := filepath.Join(dir, "other.json")
-	err = runSuites(base, head, "", `["journey"]`, other, &log)
+	err = runSuitesContext(context.Background(), base, head, "", `["journey"]`, other, &log)
 	var f *failed
 	if err == nil || errors.As(err, &f) {
 		t.Fatal(err)

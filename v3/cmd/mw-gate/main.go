@@ -9,10 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mainworks.local/v3/internal/job"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -49,7 +56,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "split" {
 		splitMain()
 	}
-	if err := runSuites(os.Getenv("MW_BASE"), os.Getenv("MW_REVISION"), os.Getenv("MW_PROOFS"),
+	// Cancelling the gate ends every check and selector process tree it started.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := runSuitesContext(ctx, os.Getenv("MW_BASE"), os.Getenv("MW_REVISION"), os.Getenv("MW_PROOFS"),
 		os.Getenv("MW_REQUIRED_SUITES"), os.Getenv("MW_SUITE_RESULTS"), os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		var failure *failed
@@ -69,19 +79,38 @@ func main() {
 type failed struct{ error }
 
 func git(args ...string) (string, error) {
-	data, err := exec.Command("git", args...).Output()
+	return gitIn("", args...)
+}
+
+// gitIn runs git in dir so a lane can inspect its own workspace.
+func gitIn(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	data, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return string(data), nil
 }
 
-func clean(revision string) error {
-	head, err := git("rev-parse", "--verify", "HEAD")
+// gitContext is gitIn under a deadline or cancellation, for workspace setup
+// that must stop when the operator cancels the gate.
+func gitContext(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	data, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(data), fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return string(data), nil
+}
+
+func clean(dir, revision string) error {
+	head, err := gitIn(dir, "rev-parse", "--verify", "HEAD")
 	if err != nil || strings.TrimSpace(head) != revision {
 		return errors.New("HEAD differs from MW_REVISION")
 	}
-	_, err = git("diff", "--quiet", "--no-ext-diff", revision, "--")
+	_, err = gitIn(dir, "diff", "--quiet", "--no-ext-diff", revision, "--")
 	if err != nil {
 		return errors.New("tracked files differ from MW_REVISION")
 	}
@@ -92,11 +121,9 @@ func clean(revision string) error {
 // and other runners need explicit support, never a silent shell fallback.
 var plain = regexp.MustCompile(`^[a-zA-Z0-9_./:=,@+ -]+$`)
 
-func command(text string, args []string) (*exec.Cmd, error) {
-	return commandContext(context.Background(), text, args)
-}
-
-func commandContext(ctx context.Context, text string, args []string) (*exec.Cmd, error) {
+// command builds a direct argv command bound to ctx, so cancelling the
+// gate kills the process and its whole process group through job.Run.
+func command(ctx context.Context, text string, args []string) (*exec.Cmd, error) {
 	argv := strings.Fields(text)
 	if len(argv) == 0 || !plain.MatchString(text) {
 		return nil, fmt.Errorf("expected a direct command, got %q", text)
@@ -104,10 +131,15 @@ func commandContext(ctx context.Context, text string, args []string) (*exec.Cmd,
 	return exec.CommandContext(ctx, argv[0], append(argv[1:], args...)...), nil
 }
 
-func plan(base, proofs string, required, paths []string, log io.Writer) ([]check, *nestedWorker, error) {
+// runGroup starts cmd in its own process group through the shared job
+// primitive: Pdeathsig ends children if the gate itself dies, WaitDelay
+// bounds inherited-pipe holds, and cancellation kills the whole tree.
+func runGroup(cmd *exec.Cmd) error { return job.Run(cmd) }
+
+func plan(ctx context.Context, base, proofs string, required, paths []string, log io.Writer) ([]check, *nestedWorker, []string, error) {
 	policy, err := git("show", base+":mainworks.json")
 	if err != nil {
-		return nil, nil, errors.New("cannot read mainworks.json on MW_BASE")
+		return nil, nil, nil, errors.New("cannot read mainworks.json on MW_BASE")
 	}
 	var config struct {
 		Delivery struct {
@@ -118,13 +150,13 @@ func plan(base, proofs string, required, paths []string, log io.Writer) ([]check
 		}
 	}
 	if err = json.Unmarshal([]byte(policy), &config); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var declared []check
 	decoder := json.NewDecoder(bytes.NewReader(config.Delivery.MergeGate.PreMerge))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(&declared); err != nil {
-		return nil, nil, fmt.Errorf("unsupported preMerge contract: %w", err)
+		return nil, nil, nil, fmt.Errorf("unsupported preMerge contract: %w", err)
 	}
 	nested := config.Delivery.MergeGate.NestedWorker
 	if nested != nil {
@@ -134,19 +166,19 @@ func plan(base, proofs string, required, paths []string, log io.Writer) ([]check
 		}
 		for _, name := range nested.Checks {
 			if !seenCheck[name] {
-				return nil, nil, fmt.Errorf("nested-worker policy names undeclared check %q", name)
+				return nil, nil, nil, fmt.Errorf("nested-worker policy names undeclared check %q", name)
 			}
 		}
 		for _, pattern := range nested.Suites {
 			if _, err = regexp.Compile(pattern); err != nil {
-				return nil, nil, fmt.Errorf("nested-worker policy has an invalid suite pattern: %w", err)
+				return nil, nil, nil, fmt.Errorf("nested-worker policy has an invalid suite pattern: %w", err)
 			}
 		}
 	}
 	var names []string
 	if proofs != "" {
 		if err = json.Unmarshal([]byte(proofs), &names); err != nil {
-			return nil, nil, fmt.Errorf("MW_PROOFS: %w", err)
+			return nil, nil, nil, fmt.Errorf("MW_PROOFS: %w", err)
 		}
 	}
 	forced := map[string]bool{}
@@ -163,11 +195,11 @@ func plan(base, proofs string, required, paths []string, log io.Writer) ([]check
 	var selected []check
 	for _, c := range declared {
 		if strings.TrimSpace(c.Check) == "" || seen[c.Check] {
-			return nil, nil, fmt.Errorf("empty or duplicate check %q", c.Check)
+			return nil, nil, nil, fmt.Errorf("empty or duplicate check %q", c.Check)
 		}
 		seen[c.Check] = true
-		if _, err := command(c.Command, nil); err != nil {
-			return nil, nil, fmt.Errorf("check %s: %w", c.Check, err)
+		if _, err := command(ctx, c.Command, nil); err != nil {
+			return nil, nil, nil, fmt.Errorf("check %s: %w", c.Check, err)
 		}
 		needed := c.Paths == nil || forced[c.Check]
 		for _, prefix := range c.Paths {
@@ -185,13 +217,13 @@ func plan(base, proofs string, required, paths []string, log io.Writer) ([]check
 	}
 	for name := range forced {
 		if !seen[name] {
-			return nil, nil, fmt.Errorf("required check %q is undeclared", name)
+			return nil, nil, nil, fmt.Errorf("required check %q is undeclared", name)
 		}
 	}
 	if len(selected) == 0 {
-		return nil, nil, errors.New("no applicable preMerge checks")
+		return nil, nil, nil, errors.New("no applicable preMerge checks")
 	}
-	return selected, nested, nil
+	return selected, nested, namesOf(declared), nil
 }
 
 // selectorManifests are dependency declarations every Node selector loads.
@@ -241,12 +273,25 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func selectTests(s selection, base, revision string, paths []string) ([]string, error) {
+// namesOf lists the declared check names in policy order.
+func namesOf(declared []check) []string {
+	names := make([]string, len(declared))
+	for i, c := range declared {
+		names[i] = c.Check
+	}
+	return names
+}
+
+// selectTests runs the declared selector under ctx: a blocking selector is
+// killed with its process tree on cancellation and a cancelled context
+// never starts one. It runs in the gate's own disposable checkout, before
+// any lane begins.
+func selectTests(ctx context.Context, s selection, base, revision string, paths []string) ([]string, error) {
 	pattern, err := regexp.Compile(s.Pattern)
 	if err != nil || s.Pattern == "" {
 		return nil, errors.New("invalid selection pattern")
 	}
-	cmd, err := command(s.Command, paths)
+	cmd, err := command(ctx, s.Command, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +319,7 @@ func selectTests(s selection, base, revision string, paths []string) ([]string, 
 	cmd.Env = append(os.Environ(), "MAINWORKS_SELECTION_BASE="+base)
 	output, stderr := &capped{}, &tail{}
 	cmd.Stdout, cmd.Stderr = output, stderr
-	if err = cmd.Run(); err != nil {
+	if err = runGroup(cmd); err != nil {
 		return nil, fmt.Errorf("selector failed: %w: %.2048s", err, stderr.data)
 	}
 	if output.over {
@@ -313,7 +358,26 @@ func selectTests(s selection, base, revision string, paths []string) ([]string, 
 }
 
 func run(base, revision, proofs string, log io.Writer) error {
-	return runSuites(base, revision, proofs, "", "", log)
+	return runSuitesContext(context.Background(), base, revision, proofs, "", "", log)
+}
+
+// runSuites runs the gate without cancellation, for tests and direct calls.
+func runSuites(base, revision, proofs, suites, results string, log io.Writer) error {
+	return runSuitesContext(context.Background(), base, revision, proofs, suites, results, log)
+}
+
+// laneEntry keeps a selected check with its declared position and resolved
+// selection so the combined receipt stays in policy order across lanes.
+type laneEntry struct {
+	index int
+	check
+	files []string
+}
+
+// laneResult is a receipt entry with its declared position.
+type laneResult struct {
+	index  int
+	result suiteResult
 }
 
 // nestedReason reports why the resolved gate needs the nested-worker host:
@@ -355,7 +419,7 @@ type suiteResult struct {
 	Cases  int    `json:"cases"`
 }
 
-func runSuites(base, revision, proofs, suites, results string, log io.Writer) error {
+func runSuitesContext(ctx context.Context, base, revision, proofs, suites, results string, log io.Writer) error {
 	sha := regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 	if !sha.MatchString(base) || !sha.MatchString(revision) {
 		return errors.New("MW_BASE and MW_REVISION must be full commit IDs")
@@ -371,7 +435,7 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 	if split != nil && results != "" {
 		return errors.New("MW_GATE_SPLIT cannot write MW_SUITE_RESULTS")
 	}
-	if err := clean(revision); err != nil {
+	if err := clean("", revision); err != nil {
 		return err
 	}
 	if _, err := git("merge-base", "--is-ancestor", base, revision); err != nil {
@@ -386,7 +450,7 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 		paths = strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00")
 	}
 	fmt.Fprintf(log, "preMerge base=%s candidate=%s changed=%d\n", base, revision, len(paths))
-	checks, nested, err := plan(base, proofs, required, paths, log)
+	checks, nested, declared, err := plan(ctx, base, proofs, required, paths, log)
 	if err != nil {
 		return err
 	}
@@ -402,10 +466,10 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 		if reason := selectorChange(*c.Selection, paths); reason != "" {
 			fmt.Fprintf(log, "SELECT %s · trusted full selection: %s\n", c.Check, reason)
 		}
-		if files[i], err = selectTests(*c.Selection, base, revision, paths); err != nil {
+		if files[i], err = selectTests(ctx, *c.Selection, base, revision, paths); err != nil {
 			return fmt.Errorf("%s: %w", c.Check, err)
 		}
-		if err = clean(revision); err != nil {
+		if err = clean("", revision); err != nil {
 			return err
 		}
 	}
@@ -419,14 +483,112 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 			return err
 		}
 	}
-	var executed []suiteResult
+	primary := make([]laneEntry, 0, len(checks))
 	for i, c := range checks {
-		selected := files[i]
-		cmd, err := command(c.Command, selected)
+		primary = append(primary, laneEntry{i, c, files[i]})
+	}
+	primary, second, err := partition(primary, declared, log)
+	if err != nil {
+		return err
+	}
+	if len(second) == 0 {
+		executed, err := runChecks(ctx, base, "", "", primary, revision, log)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(log, "RUN %s · %s", c.Check, c.Command)
+		return finish(results, revision, receipt, executed, log)
+	}
+	return runOverlap(ctx, base, receipt, primary, second, revision, results, log)
+}
+
+// partition splits the opt-in overlap lane from MW_GATE_OVERLAP. Without
+// the variable everything stays in the primary lane and runs serially.
+// A name declared on the base but not applicable to this candidate is
+// dropped with a log line instead of failing the candidate: the wrapper
+// sets the overlap once per installation, so a path-gated check that a
+// docs-only candidate skips must fall back to serial, not to a retry.
+// A name never declared on the base stays a hard refusal, because it
+// cannot be anything but a misconfiguration. Overlapping is a
+// misconfiguration only when it names EVERY declared check — a candidate
+// whose applicable checks all happen to sit in the overlap set still falls
+// back to serial.
+func partition(primary []laneEntry, declared []string, log io.Writer) ([]laneEntry, []laneEntry, error) {
+	overlap := os.Getenv("MW_GATE_OVERLAP")
+	if overlap == "" {
+		return primary, nil, nil
+	}
+	names := map[string]bool{}
+	for _, name := range strings.Split(overlap, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names[name] = true
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil, errors.New("MW_GATE_OVERLAP must name declared checks")
+	}
+	declaredSet := map[string]bool{}
+	for _, name := range declared {
+		declaredSet[name] = true
+	}
+	for name := range names {
+		if !declaredSet[name] {
+			return nil, nil, fmt.Errorf("MW_GATE_OVERLAP names undeclared check %q", name)
+		}
+	}
+	all := len(names) == len(declaredSet)
+	var second []laneEntry
+	kept := make([]laneEntry, 0, len(primary))
+	for _, le := range primary {
+		if names[le.Check] {
+			second = append(second, le)
+		} else {
+			kept = append(kept, le)
+		}
+	}
+	if len(second) == 0 {
+		for _, name := range strings.Split(overlap, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				fmt.Fprintf(log, "overlap: check %q is not applicable to this candidate; running serially\n", name)
+			}
+		}
+		return primary, nil, nil
+	}
+	if all && len(second) == len(primary) {
+		// Overlapping every DECLARED check is a misconfiguration; the
+		// variable cannot leave the primary lane empty.
+		return nil, nil, errors.New("MW_GATE_OVERLAP must leave at least one check in the primary lane")
+	}
+	if len(second) == len(primary) {
+		// Every applicable check is in the overlap set, but the base
+		// declares more: this candidate simply has only overlapped checks.
+		// Run serially instead of refusing — the overlap covers a proper
+		// subset of the declared policy, so nothing is misconfigured.
+		fmt.Fprintln(log, "overlap: every applicable check is in the overlap lane; running serially")
+		return primary, nil, nil
+	}
+	return kept, second, nil
+}
+
+// runChecks runs one lane's checks in order inside the workspace at dir,
+// using the selections resolved up front. An empty label keeps the serial
+// report format. A cancelled context stops the lane before starting any
+// further command.
+func runChecks(ctx context.Context, base, dir, label string, lane []laneEntry, revision string, log io.Writer) ([]laneResult, error) {
+	here := ""
+	if label != "" {
+		here = " [" + label + "]"
+	}
+	var executed []laneResult
+	for _, le := range lane {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("%s%s: work cancelled: %w", le.Check, here, err)
+		}
+		c, selected := le.check, le.files
+		cmd, err := command(ctx, c.Command, selected)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(log, "RUN %s%s · %s", c.Check, here, c.Command)
 		if selected != nil {
 			fmt.Fprintf(log, " · selected=%d", len(selected))
 			for _, file := range selected[:min(len(selected), 12)] {
@@ -448,35 +610,164 @@ func runSuites(base, revision, proofs, suites, results string, log io.Writer) er
 		} else {
 			cmd.Stdout, cmd.Stderr = output, output
 		}
-		if err = cmd.Run(); err != nil {
+		cmd.Dir = dir
+		begin := time.Now()
+		if err = runGroup(cmd); err != nil {
 			fmt.Fprintln(log, output.report())
 			if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
 				if os.Getenv("MW_CANDIDATE_BASELINE") == "1" {
-					baselineReport(base, revision, c, selected, capture, log)
+					baselineReport(ctx, dir, base, revision, c, selected, capture, log)
 				}
-				return &failed{fmt.Errorf("FAIL %s", c.Check)}
+				fmt.Fprintf(log, "FAIL %s%s\n", c.Check, here)
+				return nil, &failed{fmt.Errorf("FAIL %s%s", c.Check, here)}
 			}
-			return fmt.Errorf("%s: %w", c.Check, err)
+			return nil, fmt.Errorf("%s%s: %w", c.Check, here, err)
 		}
-		if err = clean(revision); err != nil {
-			return err
+		if err = clean(dir, revision); err != nil {
+			return nil, err
 		}
-		fmt.Fprintln(log, "PASS", c.Check)
+		if label != "" {
+			fmt.Fprintf(log, "PASS %s%s in %s\n", c.Check, here, time.Since(begin).Round(time.Millisecond))
+		} else {
+			fmt.Fprintln(log, "PASS", c.Check)
+		}
 		cases := 1
 		if c.Selection != nil {
 			cases = len(selected)
 		}
-		executed = append(executed, suiteResult{c.Check, "passed", cases})
+		executed = append(executed, laneResult{le.index, suiteResult{c.Check, "passed", cases}})
+	}
+	return executed, nil
+}
+
+// runOverlap clones the candidate revision into a second disposable
+// workspace and runs the two lanes together on the SAME revision. It awaits
+// both lanes before any verdict, keeps their private diagnostics labelled
+// with elapsed times, and removes the workspace afterwards.
+func runOverlap(ctx context.Context, base, receipt string, primary, second []laneEntry, revision, results string, log io.Writer) error {
+	started := time.Now()
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp("", "mw-gate-overlap-")
+	if err != nil {
+		return fmt.Errorf("overlap workspace: %w", err)
+	}
+	defer os.RemoveAll(work)
+	dir := filepath.Join(work, "suite")
+	// A local shared clone pins the same objects without touching the
+	// candidate checkout, which may be read-only. Refusing here keeps the
+	// whole trial incomplete even if the primary lane would pass.
+	if out, err := gitContext(ctx, "", "clone", "--shared", "--quiet", "--no-checkout", root, dir); err != nil {
+		return fmt.Errorf("overlap workspace: cannot clone %s: %w: %s", root, err, strings.TrimSpace(out))
+	}
+	// Workspace setup honors cancellation, like the lanes it precedes.
+	if _, err := gitContext(ctx, dir, "checkout", "--detach", "--quiet", revision); err != nil {
+		return fmt.Errorf("overlap workspace: %w", err)
+	}
+	if err := clean(dir, revision); err != nil {
+		return fmt.Errorf("overlap workspace: %w", err)
+	}
+	// The clone is Git-only: it carries no installed dependencies. Link the
+	// candidate checkout's read-only node_modules when present, exactly like
+	// the baseline checkout does, so suites that load installed packages
+	// find them instead of failing with a module-not-found defect. Suites
+	// needing wrapper-managed scratch overlays are out of overlap scope.
+	deps := filepath.Join(root, "node_modules")
+	if _, err := os.Stat(deps); err == nil {
+		if err := os.Symlink(deps, filepath.Join(dir, "node_modules")); err != nil {
+			return fmt.Errorf("overlap workspace: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("overlap workspace: %w", err)
+	}
+	lanes := [][]laneEntry{primary, second}
+	dirs := []string{"", dir}
+	names := []string{"primary", "overlap"}
+	type outcome struct {
+		results []laneResult
+		elapsed time.Duration
+		detail  []byte
+		err     error
+	}
+	outcomes := make([]outcome, 2)
+	var wg sync.WaitGroup
+	for i := range lanes {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			var buf bytes.Buffer
+			begin := time.Now()
+			res, err := runChecks(ctx, base, dirs[i], names[i], lanes[i], revision, &buf)
+			outcomes[i] = outcome{res, time.Since(begin), append([]byte(nil), buf.Bytes()...), err}
+		}(i)
+	}
+	wg.Wait()
+	var ordered []laneResult
+	for i, o := range outcomes {
+		if o.err != nil {
+			fmt.Fprintf(log, "== %s lane in %s == error: %v\n", names[i], o.elapsed.Round(time.Millisecond), o.err)
+		} else {
+			fmt.Fprintf(log, "== %s lane in %s ==\n", names[i], o.elapsed.Round(time.Millisecond))
+		}
+		log.Write(o.detail)
+		ordered = append(ordered, o.results...)
+	}
+	slices.SortFunc(ordered, func(a, b laneResult) int { return a.index - b.index })
+	// Await both lanes, then decide once: an explicit product failure wins
+	// over an infrastructure fault, and neither writes a receipt.
+	var defect, fault error
+	for _, o := range outcomes {
+		if o.err == nil {
+			continue
+		}
+		var f *failed
+		if errors.As(o.err, &f) {
+			if defect == nil {
+				defect = o.err
+			}
+		} else if fault == nil {
+			fault = o.err
+		}
+	}
+	if defect != nil {
+		return defect
+	}
+	if fault != nil {
+		return fault
 	}
 	if results != "" {
-		if err = writeResults(results, revision, executed); err != nil {
+		var suites []suiteResult
+		for _, lr := range ordered {
+			suites = append(suites, lr.result)
+		}
+		if err := writeResults(results, revision, suites); err != nil {
 			return fmt.Errorf("MW_SUITE_RESULTS: %w", err)
 		}
 	}
 	if receipt != "" {
 		fmt.Fprintln(log, receipt)
 	}
-	fmt.Fprintf(log, "preMerge passed=%d\n", len(checks))
+	fmt.Fprintf(log, "preMerge passed=%d in %s\n", len(ordered), time.Since(started).Round(time.Millisecond))
+	return nil
+}
+
+// finish writes the receipt and the summary for a serial run.
+func finish(results, revision, receipt string, executed []laneResult, log io.Writer) error {
+	if results != "" {
+		var suites []suiteResult
+		for _, lr := range executed {
+			suites = append(suites, lr.result)
+		}
+		if err := writeResults(results, revision, suites); err != nil {
+			return fmt.Errorf("MW_SUITE_RESULTS: %w", err)
+		}
+	}
+	if receipt != "" {
+		fmt.Fprintln(log, receipt)
+	}
+	fmt.Fprintf(log, "preMerge passed=%d\n", len(executed))
 	return nil
 }
 

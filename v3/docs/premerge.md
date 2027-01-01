@@ -17,6 +17,32 @@ To see where these checks fit among unit, integration and end-to-end responsibil
 - The private report of a failed check stays within 8192 bytes. A recognized failure line starts an excerpt: Go's `--- FAIL: `, the Node spec reporter's `✖ ` case or failing-tests heading, or a TAP `not ok ` line, including the `not ok - <file>` that the bounded Node runner appends. Markers are examined in output order, so the first failure's case line starts the excerpt even when its assertion, a long stack and the runner's `not ok - <file>` arrive in the same write. The excerpt holds at most 2048 bytes and begins with up to 512 bytes of complete preceding lines, for diagnostics that Go prints before its marker. When it fills, the next recognized line after it starts a second excerpt of the same size, which keeps an assertion printed only in a later failing-tests block. Later failures never displace these. The report shows each excerpt followed by `…`, then the final output after the last excerpt as context. The failed case and its assertion therefore survive any amount of later passing output. Output without a recognized line keeps the previous report, the final 8192 bytes. Writes are processed in 4096-byte pieces. Markers may be split across writes without duplication. Every cut lands on a UTF-8 rune boundary, and no retained buffer grows with long lines or long writes. Exit status, checks, suite receipts and the privacy of the report are unchanged.
 - Regression: `go test ./cmd/mw-gate -run 'TestTail|TestFailedCaseSurvivesLatePassingOutput'`. The unit tests deliver each case whole and in 1, 13, 1024, 4096 and 32768-byte writes, including a case line, its assertion, a stack longer than 2048 bytes and `not ok - <file>` in a single write. The end-to-end fixture copies the repository's bounded Node runner and its two preload helpers into a temporary Git checkout and lists every test file in `COMPILED_LAUNCH_TESTS`, so no child loads `tsx` or any other package and no `node_modules` is needed. Through the gate it runs a failing file whose assertion carries a stack longer than 2048 bytes, followed by more than 8192 bytes of passing files. Without the helpers it runs each file with plain `node --test` and the TAP reporter. It is skipped only when Node is absent.
 
+## Overlap two independent suites on one revision
+
+By default `mw-gate` runs its applicable checks serially in the one disposable checkout. That default stays available and unchanged. An operator may instead overlap two **independent** suites, such as the core checks and the browser suite, on the SAME candidate revision. This is different from scheduling several candidates: one candidate, one trial, two lanes.
+
+Set `MW_GATE_OVERLAP` in the Test Runner wrapper to a comma-separated list of declared `preMerge` **check names** to move them into a second lane. The name must be exactly the `check` value declared on the base (for example `ui-tests`); a name that is not declared on the base is refused, and a name declared on the base but not applicable to this candidate (a path-gated check a docs-only change skips) is dropped with a log line and the run falls back to serial — the wrapper sets the variable once per installation, so the fallback must be per candidate, not a refusal. The same fallback applies when the overlap happens to cover every check applicable to a candidate while naming only a proper subset of the declared policy. The gate then clones the candidate revision into its own disposable second workspace, re-verifies that the clone holds exactly `MW_REVISION`, and runs both lanes together. Every wrapper rule is preserved: the single host admission slot, the I/O pressure check, network isolation, the sandbox, the Coordinator budget and deadline, the nested-worker routing and the revision binding. The gate never runs a command from the proposal; both lanes still execute only the checks declared on `MW_BASE`. Selections are still resolved up front, before any lane starts, so the whole gate routes together exactly as in the serial run.
+
+Overlap only when all of these hold:
+
+1. The suites are truly independent: separate, isolated workspaces, no shared mutable fixtures, no fixed ports or paths that collide, and sufficient host capacity for both at once.
+2. Each lane's checks pass with the candidate checkout read-only beside them, because the second lane runs in the clone.
+3. The second workspace is Git-only plus a read-only `node_modules` link: the gate clones the revision and, when the candidate checkout has an installed `node_modules`, links it read-only into the clone exactly as the baseline checkout does. No wrapper-managed scratch overlays (`/work/.mainworks`, `/work/dist`, `@embedded-postgres` caches) and no network installs are provisioned there. A suite that needs such state is not overlap scope; forcing it into the second lane turns missing setup into a spurious product failure, so keep such checks in the primary lane.
+4. Every check moved to the second lane is declared on the base and applicable to the candidate; a name that is never declared on the base is refused outright, and only an overlap that names every DECLARED check — leaving the primary lane empty by policy — is refused.
+
+The gate awaits both lanes before any verdict. Its report labels each lane's private diagnostics and prints elapsed times per check and lane, including the failing lane's exit status. The suite receipt keeps the declared policy order. A defect in either lane (exit 1) still exits 1 for rework; a lane that refuses to run (any other exit) keeps the whole trial incomplete and exits 75 for retry — a passing UI lane cannot rescue a refused core lane, and a trial whose workspace lacks Git metadata is refused outright. Cancelling the gate kills every process tree it started — check commands and a blocked selector alike — and removes the second workspace; an already cancelled context never starts a new command. All of this runs through the shared bounded process-group primitive (`internal/job`), so a child that inherits a pipe cannot hold the gate open and a killed gate takes its children down by parent-death signal.
+
+### Shared TestRunner helper
+
+`scripts/testrunner-overlap` is a small trusted wrapper an installation can copy and adapt. It forwards only the fixed Coordinator variables plus `MW_GATE_OVERLAP`, refuses an overlap name that is not declared in the base `mainworks.json` before starting anything (by literal string match against the extracted `check` values, never a pattern), and then execs the existing isolated wrapper, so the single host admission slot, pressure check, network isolation, sandbox and exit mapping are all inherited, never reimplemented.
+
+Example wrapper fragment (the check name must be a declared `preMerge` check, not a path):
+
+```sh
+/opt/mainworks/bin/testrunner-overlap ui-tests \
+    /opt/mainworks/bin/mw-gate-isolated /opt/mainworks/bin/mw-gate
+```
+
 For large selections, set `MAINWORKS_GATE_FAIL_FAST=1` in the isolated test environment. When a file fails or times out, the bounded Node runner lets active files finish and reports how many files never started. The run fails. The next attempt must pass the entire selection. By default the runner continues through all files.
 
 ### When the change touches selection logic
@@ -88,13 +114,14 @@ These values are data. Parse them as JSON and never pass them to a shell or `eva
 
 Flows cover only the Test Runner stage. These checks are unchanged: the Code Reviewer, `Validate`, required proofs, the scenario producer, visual and interactive QA, and the live check. A tested flow never stands in for a candidate or live proof. Rehearsal and migration source checks run without these variables.
 
-`mw-gate` implements the contract. Each required suite ID must name a `preMerge` check declared on the base. The adapter runs those checks whatever paths changed, and returns 75 for an undeclared ID. Its results list every check it ran. For a check with `selection`, `cases` is the number of selected test files. For a plain command it is 1. Neither is a count of assertions. `scripts/mw-gate-isolated` and `mw-test` forward only their fixed variables. A flow configured behind either one stops as a configuration fault until the wrapper forwards the variables and the results file.
+`mw-gate` implements the contract. Each required suite ID must name a `preMerge` check declared on the base. The adapter runs those checks whatever paths changed, and returns 75 for an undeclared ID. Its results list every check it ran. For a check with `selection`, `cases` is the number of selected test files. For a plain command it is 1. Neither is a count of assertions. `scripts/mw-gate-isolated` and `mw-test` forward only their fixed variables. `MW_GATE_OVERLAP` is not project policy and stays unset by default: set it only in the wrapper that launches the gate, never in data the candidate controls. A flow configured behind either one stops as a configuration fault until the wrapper forwards the variables and the results file.
 
 To run the regressions:
 
 ```sh
 go test ./internal/runner -run 'TestRequiredSuites|TestTestFlowPolicy'
 go test ./cmd/mw-gate -run TestRequiredSuites
+go test -race -count=1 ./cmd/mw-gate -run 'TestOverlap|TestPreCancelled'
 ```
 
 The runner test commits three suites of one journey and edits one. A planner that runs only the edited suite is reported as a configuration fault that names the omitted and skipped siblings. A planner that runs every required suite passes.
