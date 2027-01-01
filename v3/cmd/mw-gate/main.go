@@ -411,6 +411,40 @@ func nestedReason(checks []check, files [][]string, nested *nestedWorker) string
 	return ""
 }
 
+// coreTestCommand is the exact Node core named-file test command declared by
+// the trusted base policy. Only this command is ever reordered.
+const coreTestCommand = "node --import tsx tests/helpers/run-tests.ts"
+
+// failFastOrder stably moves already-selected tests that the trusted Git diff
+// added or modified ahead of the other selected tests, so a failing changed
+// test is reached early under MAINWORKS_GATE_FAIL_FAST=1. It only reorders:
+// the argv multiset, the selection, receipts and every other command, a
+// command with its own arguments and off mode are unchanged. It returns the
+// number of changed tests moved first, or zero when the order is unchanged.
+func failFastOrder(c check, selected, paths []string) ([]string, int) {
+	if os.Getenv("MAINWORKS_GATE_FAIL_FAST") != "1" || c.Selection == nil || c.Command != coreTestCommand {
+		return selected, 0
+	}
+	changed := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		changed[path] = true
+	}
+	first := make([]string, 0, len(selected))
+	var rest []string
+	for _, file := range selected {
+		if changed[file] {
+			first = append(first, file)
+		} else {
+			rest = append(rest, file)
+		}
+	}
+	ordered := append(first, rest...)
+	if slices.Equal(ordered, selected) {
+		return selected, 0
+	}
+	return ordered, len(first)
+}
+
 // suiteResult is one entry of the MW_SUITE_RESULTS receipt. Cases counts the
 // selected test files of a selection check and one for a plain command.
 type suiteResult struct {
@@ -485,7 +519,12 @@ func runSuitesContext(ctx context.Context, base, revision, proofs, suites, resul
 	}
 	primary := make([]laneEntry, 0, len(checks))
 	for i, c := range checks {
-		primary = append(primary, laneEntry{i, c, files[i]})
+		selected := files[i]
+		if ordered, moved := failFastOrder(c, selected, paths); moved > 0 {
+			fmt.Fprintf(log, "ORDER %s · fail-fast: %d changed selected tests first\n", c.Check, moved)
+			selected = ordered
+		}
+		primary = append(primary, laneEntry{i, c, selected})
 	}
 	primary, second, err := partition(primary, declared, log)
 	if err != nil {
