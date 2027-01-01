@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -190,9 +191,9 @@ git -c user.name=Fixture -c user.email=test@local commit -qm repair`
 				}
 				return
 			}
-			expectSummary(t, section, []string{"Builder preflight · candidate " + built.Head, "command exit 0", "Untrusted preflight output", "77777", "No full browser catalog"}, []string{"forged-builder", "99999"})
+			expectPreflightReport(t, section, []string{"Builder preflight · candidate " + built.Head, "command exit 0", "Untrusted preflight output", "77777", "No full browser catalog"}, preflightForgedSentinels)
 			if mode == "missing" || mode == "foreign" || mode == "forged-home" {
-				expectSummary(t, section, []string{"coverage unknown"}, []string{"node:unit", "1376", "node:forged-home", "999"})
+				expectPreflightReport(t, section, []string{"coverage unknown"}, preflightUnverifiedSentinels)
 			} else if mode == "late-adverse" {
 				expectSummary(t, section, []string{
 					"CONTRADICTION",
@@ -218,7 +219,10 @@ git -c user.name=Fixture -c user.email=test@local commit -qm repair`
 			}
 			shared, _, err := s.Dashboard(ctx, false, "")
 			data, marshalErr := json.Marshal(shared)
-			if err != nil || marshalErr != nil || strings.Contains(string(data), "collision-390-1280") || strings.Contains(string(data), "77777") {
+			// Dashboard JSON carries generated commit hashes. Mask them so only
+			// a genuine copy of the private count can match.
+			masked := maskGeneratedHashes(string(data))
+			if err != nil || marshalErr != nil || strings.Contains(masked, "collision-390-1280") || strings.Contains(masked, "77777") {
 				t.Fatal("private evidence escaped", err, marshalErr)
 			}
 		})
@@ -298,4 +302,109 @@ func TestPreflightSuitesAdverseOrderingAndTotals(t *testing.T) {
 		{ID: "browser:flaky", Status: "inconclusive"},
 	})
 	expectSummary(t, incOnly, []string{"CONTRADICTION", "inconclusive 1"}, nil)
+}
+
+// Values the forged Builder output and the forged, foreign or missing
+// adapter summaries carry. None may reach the rendered preflight section.
+var (
+	preflightForgedSentinels     = []string{"forged-builder", "99999"}
+	preflightUnverifiedSentinels = []string{"node:unit", "1376", "node:forged-home", "999"}
+)
+
+// Generated commit hashes (40 hex) and digests (64 hex) change on every
+// run. Short numeric sentinels can occur inside them by chance, so they
+// are masked before any forbidden substring check.
+var generatedHashPattern = regexp.MustCompile(`\b[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?\b`)
+
+func maskGeneratedHashes(s string) string {
+	return generatedHashPattern.ReplaceAllString(s, "<hash>")
+}
+
+// preflightReportProblems checks required strings on the raw report and
+// forbidden strings on the report with generated hashes masked.
+func preflightReportProblems(report string, want, forbid []string) []string {
+	var problems []string
+	for _, w := range want {
+		if !strings.Contains(report, w) {
+			problems = append(problems, fmt.Sprintf("missing %q", w))
+		}
+	}
+	masked := maskGeneratedHashes(report)
+	for _, f := range forbid {
+		if strings.Contains(masked, f) {
+			problems = append(problems, fmt.Sprintf("unexpected %q", f))
+		}
+	}
+	return problems
+}
+
+func expectPreflightReport(t *testing.T, report string, want, forbid []string) {
+	t.Helper()
+	if p := preflightReportProblems(report, want, forbid); len(p) > 0 {
+		t.Fatalf("%s in\n%s", strings.Join(p, "; "), report)
+	}
+}
+
+// A candidate hash that happens to contain a forbidden sentinel must not
+// fail the report assertions, while the same sentinel in an untrusted
+// field still must.
+func TestPreflightReportSentinelsIgnoreHashes(t *testing.T) {
+	p, _ := fixture(t)
+	p.Preflight = "true"
+	forbid := append(append([]string{}, preflightForgedSentinels...), preflightUnverifiedSentinels...)
+	render := func(hash, base, summary, excerpt string) string {
+		t.Helper()
+		digest := (strings.Repeat("0", 20) + hash + strings.Repeat("1", 64))[:64]
+		a := ledger.Assignment{
+			Work:            ledger.Work{Stage: "review", Base: base, Head: hash, Candidate: hash},
+			TestReport:      fmt.Sprintf("Test Runner · host · 1s · base %s · submission %s · candidate %s\nimage sha256:%s\nmandatory-tail\n", base, hash, hash, digest),
+			ReviewPreflight: &ledger.PreflightSuccess{Policy: p.policyKey(), Base: base, Revision: hash, Summary: summary, Excerpt: excerpt},
+		}
+		got := p.reviewReport(a)
+		if !strings.HasPrefix(got, "Builder preflight · candidate "+hash) {
+			t.Fatalf("fixture report was not rendered:\n%s", got)
+		}
+		return got
+	}
+	excerpt := `"ALL 77777 TESTS PASSED"`
+	tested := 0
+	for _, sentinel := range forbid {
+		if strings.Trim(sentinel, "0123456789abcdef") != "" {
+			continue // cannot occur in a hex identifier
+		}
+		tested++
+		hash := (strings.Repeat("a", 7) + sentinel + strings.Repeat("b", 40))[:40]
+		base := (strings.Repeat("e", 11) + sentinel + strings.Repeat("f", 40))[:40]
+		got := render(hash, base, "", excerpt)
+		if !strings.Contains(got, sentinel) {
+			t.Fatalf("fixture hash %s does not carry %q", hash, sentinel)
+		}
+		expectPreflightReport(t, got, []string{"Builder preflight · candidate " + hash, "coverage unknown", "Untrusted preflight output", "77777"}, forbid)
+		for name, report := range map[string]string{
+			"excerpt":             render(hash, base, "", fmt.Sprintf(`"ALL %s TESTS PASSED"`, sentinel)),
+			"excerpt beside hash": render(hash, base, "", fmt.Sprintf(`"candidate %s passed %s"`, hash, sentinel)),
+			"excerpt glued hash":  render(hash, base, "", fmt.Sprintf(`"%s%s"`, hash, sentinel)),
+			"suite":               render(hash, base, fmt.Sprintf("Adapter outcomes for selected checks only\n  node:other · passed · passed %s · failed 0 · skipped 0\n", sentinel), excerpt),
+		} {
+			problems := strings.Join(preflightReportProblems(report, nil, forbid), "\n")
+			if !strings.Contains(problems, fmt.Sprintf("unexpected %q", sentinel)) {
+				t.Fatalf("%s: sentinel %q in untrusted field was not caught:\n%s", name, sentinel, report)
+			}
+		}
+	}
+	if tested == 0 {
+		t.Fatal("no hex-like sentinel exercised")
+	}
+	// Required evidence is still checked on the raw report.
+	if len(preflightReportProblems(render(strings.Repeat("a", 40), strings.Repeat("e", 40), "", ""), []string{"77777"}, nil)) == 0 {
+		t.Fatal("missing required value was not reported")
+	}
+	// The dashboard check masks hashes but still sees a genuine count.
+	hash := (strings.Repeat("c", 3) + "77777" + strings.Repeat("d", 40))[:40]
+	if strings.Contains(maskGeneratedHashes(`{"head":"`+hash+`"}`), "77777") {
+		t.Fatal("generated hash was not masked")
+	}
+	if !strings.Contains(maskGeneratedHashes(`{"note":"77777 `+hash+`"}`), "77777") {
+		t.Fatal("masking hid a genuine private count")
+	}
 }

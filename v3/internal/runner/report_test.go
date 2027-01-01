@@ -146,7 +146,8 @@ func TestTrustedSuiteSummaryReachesReviewer(t *testing.T) {
 	if strings.Index(block, "Suite pytest") > strings.Index(block, "Suite node") {
 		t.Fatalf("failed suites must come first:\n%s", block)
 	}
-	if strings.Contains(block, "forged") || strings.Contains(block, "99999") {
+	// The block header carries the generated candidate hash.
+	if strings.Contains(block, "forged") || strings.Contains(maskGeneratedHashes(block), "99999") {
 		t.Fatalf("candidate text reached the trusted summary:\n%s", block)
 	}
 	omitted := strings.Index(r.Detail, " bytes omitted ...]")
