@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const { Worker, workerData, parentPort } = require('node:worker_threads')
 const jobCount = require('./qa-jobs.cjs')
 const { spawn } = require('node:child_process')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -46,15 +47,20 @@ const LEAD = `<!doctype html><title>Fixture</title><main><h1>Lead</h1>
 <section data-lead-roster><p>Synthetic Lead on duty</p></section>
 <button onclick="this.hidden=true;details.hidden=false">Open details</button>
 <section id=details hidden><p>Details visible</p><button>Close details</button></section></main>`
+const COPY_PAGE = `<!doctype html><main><h1>Copy</h1><button id=good>Copy token</button><button id=big>Copy big token</button></main>
+<script>document.getElementById('good').onclick = () => navigator.clipboard.writeText(${JSON.stringify('Synthetic copy value 7')})
+document.getElementById('big').onclick = () => navigator.clipboard.writeText('x'.repeat(2000))</script>`
 function launcher(name, announce) {
   return script(name, `const fs = require('node:fs'), http = require('node:http')
 const grandchild = require('node:child_process').spawn(process.execPath, ['--disable-sigusr1', '-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
 fs.writeFileSync(${JSON.stringify(logOf(name))}, JSON.stringify({ pids: [process.pid, grandchild.pid], env: process.env }))
 const page = ${JSON.stringify(PAGE)}, lead = ${JSON.stringify(LEAD)}
+const copyPage = ${JSON.stringify(COPY_PAGE)}
 const server = http.createServer((req, res) => {
   if (req.url === '/api/version') return res.end(JSON.stringify({ revision: process.env.MW_REVISION }))
   res.setHeader('content-type', 'text/html')
-  res.end(req.url === '/lead' ? lead : page)
+  const served = new URL(req.url, 'http://x').pathname
+  res.end(served === '/lead' ? lead : served === '/copy' ? copyPage : page)
 })
 server.listen(0, '127.0.0.1', () => { ${announce} })`)
 }
@@ -268,7 +274,9 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
     passed(run)
     assert(run.called, 'a valid setup still asks the model for a fresh verdict')
     run = await leadRun('/lead', defect)
-    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped', evidence: run.result.evidence })
+    // A fail carries the bounded evidence to MW_QA_RESULT in every mode.
+    assert.deepEqual(Object.keys(run.result.evidence).sort(), ['actions', 'copy', 'requests', 'revision', 'viewport', 'views'])
     run = await leadRun('/settings', explorer)
     setupFailed(run, 'Setup missing: fixture for scenario lead did not show the expected element')
 
@@ -278,9 +286,59 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
     passed(run)
     assert(run.called, 'the lead scenario still asks the model for a fresh verdict')
     run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, defect)
-    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped', evidence: run.result.evidence })
     run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer, noLead)
     setupFailed(run, 'Setup missing: fixture for scenario lead did not show the expected element')
+  }
+
+  if (part === 'all' || part === 'copy') {
+    // Copy evidence through the shipped wrapper and the real driver: a correct copy passes with exact
+    // clipboard equality, a wrong expected digest blocks the same visible flow, and only the digest crosses.
+    const SECRET = 'Synthetic copy value 7'
+    const copier = script('copier', `const brief = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+const find = label => brief.actions.findIndex(action => action.label === label)
+if (JSON.stringify(brief).includes('Synthetic copy value')) { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: leak' })) }
+else process.stdout.write(JSON.stringify(brief.step === 1 ? { action: 'click', target: find('Copy token') }
+  : { action: 'pass', reason: 'Copied and matched' }))`)
+    const expect = crypto.createHash('sha256').update(SECRET).digest('hex')
+    let run = await wrap(['--launcher', preview, '--model', copier, '--path', '/copy', '--driver', real, '--copy', expect], { PLAYWRIGHT_BROWSERS_PATH: browsers })
+    passed(run)
+    // The bounded evidence reaches the wrapper result, tied to revision, viewport and actions, and
+    // never carries the copied text. Offline without video the pass blocks on the missing recording
+    // instead, so the evidence is asserted through the fail run below in both modes.
+    if (!system) {
+      assert(run.result.evidence, 'the result carries no evidence')
+      assert.deepEqual(Object.keys(run.result.evidence).sort(), ['actions', 'copy', 'requests', 'revision', 'viewport', 'views'])
+      assert.deepEqual(Object.keys(run.result.evidence.copy).sort(), ['api', 'bytes', 'denied', 'fallback', 'match', 'writes'])
+      assert.deepEqual(Object.keys(run.result.evidence.requests).sort(), ['blocked', 'external', 'externalWrite', 'served', 'write'])
+      assert.equal(run.result.evidence.copy.match, 'matched')
+      assert.equal(run.result.evidence.copy.writes, 1)
+    }
+    assert(!JSON.stringify(run.result).includes('Synthetic copy value'), 'the result carries the copied text')
+    await gone(readLog('preview').pids)
+    run = await wrap(['--launcher', preview, '--model', copier, '--path', '/copy', '--driver', real, '--copy', 'f'.repeat(64)], { PLAYWRIGHT_BROWSERS_PATH: browsers })
+    assert.equal(run.result.verdict, 'blocked')
+    assert.equal(run.result.reason, 'Clipboard proof does not match the expected copy')
+    await gone(readLog('preview').pids)
+    // The trusted unavailable mode reaches the real driver: the async write denies and the pass has
+    // no clipboard proof, so it blocks instead.
+    run = await wrap(['--launcher', preview, '--model', copier, '--path', '/copy', '--driver', real, '--copy', expect, '--clipboard', 'unavailable'], { PLAYWRIGHT_BROWSERS_PATH: browsers })
+    assert.equal(run.result.verdict, 'blocked')
+    assert.equal(run.result.reason, 'Clipboard proof is missing')
+    await gone(readLog('preview').pids)
+    // Counts and bytes above 999 saturate at 999 instead of dropping to zero, so a large correct copy is
+    // never reported as zero bytes. A wrong digest blocks and still carries the saturated evidence.
+    const bigCopier = script('bigCopier', `const brief = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+const find = label => brief.actions.findIndex(action => action.label === label)
+process.stdout.write(JSON.stringify(brief.step === 1 ? { action: 'click', target: find('Copy big token') }
+  : { action: 'pass', reason: 'The big copy claims success' }))`)
+    run = await wrap(['--launcher', preview, '--model', bigCopier, '--path', '/copy', '--driver', real, '--copy', 'f'.repeat(64)], { PLAYWRIGHT_BROWSERS_PATH: browsers })
+    assert.equal(run.result.verdict, 'blocked')
+    assert.equal(run.result.reason, 'Clipboard proof does not match the expected copy')
+    assert.equal(run.result.evidence.copy.bytes, 999, 'bytes above 999 saturate instead of dropping to zero: ' + run.result.evidence?.copy?.bytes)
+    assert.equal(run.result.evidence.copy.writes, 1)
+    assert.equal(run.result.evidence.copy.api, 1)
+    await gone(readLog('preview').pids)
   }
 
   if (part === 'all' || part === 'product') {
@@ -344,7 +402,7 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
     }
     // A visible defect still fails, whatever the automated evidence says.
     run = await check(defect, matched(receipts(all)))
-    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped' })
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped', evidence: run.result.evidence })
   }
   return true
 }
@@ -366,7 +424,7 @@ async function interrupt(name) {
 // Each worker loads this file with its own fixture servers, call logs and scratch directory.
 // Keep the launcher interruption tests in the parent, before starting any workers.
 async function browserCases(fixtures) {
-  const parts = ['lead', 'product', 'evidence']
+  const parts = ['lead', 'copy', 'product', 'evidence']
   if (jobCount(parts.length) < parts.length) return endToEnd(fixtures)
   if (!realDriver()) return false
   const results = await Promise.allSettled(parts.map(part => new Promise((resolve, reject) => {
@@ -448,6 +506,90 @@ module.exports = (async () => {
     assert.equal(run.result.verdict, 'pass')
     assert(!('MW_QA_MAX_STEPS' in readLog('passing').env) && !('MW_QA_RUN_MS' in readLog('passing').env))
     await gone(readLog('preview').pids)
+
+    // The operator's expected copy digest reaches the driver as MW_QA_COPY, and --no-requests as
+    // MW_QA_NO_REQUESTS. Only the digest crosses; an invalid, empty or misplaced --copy blocks before
+    // any preview or browser session.
+    const expect = crypto.createHash('sha256').update('Synthetic copy value 7').digest('hex')
+    run = await wrap([...base, '--driver', passing, '--copy', expect, '--no-requests'])
+    assert.equal(run.result.verdict, 'pass', run.result.reason)
+    assert.equal(readLog('passing').env.MW_QA_COPY, expect)
+    assert.equal(readLog('passing').env.MW_QA_NO_REQUESTS, '1')
+    await gone(readLog('preview').pids)
+    await cleaned(run.dir)
+    run = await wrap([...base, '--driver', passing])
+    assert.equal(run.result.verdict, 'pass')
+    assert(!('MW_QA_COPY' in readLog('passing').env) && !('MW_QA_NO_REQUESTS' in readLog('passing').env))
+    await gone(readLog('preview').pids)
+    // The trusted clipboard mode reaches the driver as MW_QA_CLIPBOARD; an invalid mode blocks first.
+    run = await wrap([...base, '--driver', passing, '--clipboard', 'unavailable'])
+    assert.equal(run.result.verdict, 'pass', run.result.reason)
+    assert.equal(readLog('passing').env.MW_QA_CLIPBOARD, 'unavailable')
+    await gone(readLog('preview').pids)
+    fs.rmSync(logOf('passing'), { force: true })
+    fs.rmSync(logOf('preview'), { force: true })
+    run = await wrap([...base, '--driver', passing, '--clipboard', 'granted'])
+    assert.equal(run.result.verdict, 'blocked')
+    assert.match(run.result.reason, /--clipboard needs the mode unavailable/)
+    assert(!fs.existsSync(logOf('passing')) && !fs.existsSync(logOf('preview')))
+    for (const [name, args, reason] of [
+      ['invalid copy digest', [...base, '--driver', passing, '--copy', 'nope'], /--copy needs a SHA-256 digest/],
+      ['empty copy digest', [...base, '--driver', passing, '--copy', ''], /--copy needs a SHA-256 digest/],
+    ]) {
+      fs.rmSync(logOf('passing'), { force: true })
+      fs.rmSync(logOf('preview'), { force: true })
+      run = await wrap(args)
+      assert.equal(run.result.verdict, 'blocked', name)
+      assert.match(run.result.reason, reason, name)
+      assert(!fs.existsSync(logOf('passing')) && !fs.existsSync(logOf('preview')), `${name}: nothing started`)
+    }
+    // Evidence from the driver is only valid bound to the assigned revision: an empty or mismatched
+    // revision, or a match status outside the bounded set, blocks instead of passing through.
+    const evidenceDriver = (name, evidence) => driver(name, `shot(1); shot(2); video(); observe(revision)
+console.log(JSON.stringify({ verdict: 'pass', reason: 'Fine', evidence: ${JSON.stringify(evidence)} })); process.exitCode = 0`)
+    const soundViews = { desktop: { actions: 1, writes: 1, api: 1, fallback: 0, denied: 0, matched: 1, wrong: 0, served: 1, write: 0, external: 0, externalWrite: 0 } }
+    run = await wrap([...base, '--driver', evidenceDriver('wrong-rev-evidence', { revision: 'other', viewport: 'desktop', actions: 1,
+      copy: { writes: 1, api: 1, fallback: 0, denied: 0, bytes: 3, match: 'matched' },
+      requests: { served: 1, write: 0, external: 0, externalWrite: 0, blocked: 0 }, views: soundViews })])
+    assert.equal(run.result.verdict, 'blocked')
+    assert.equal(run.result.reason, 'The interactive QA evidence names another revision')
+    await gone(readLog('preview').pids)
+    run = await wrap([...base, '--driver', evidenceDriver('empty-rev-evidence', { revision: '', viewport: 'desktop', actions: 1,
+      copy: { writes: 0, api: 0, fallback: 0, denied: 0, bytes: 0, match: 'none' },
+      requests: { served: 0, write: 0, external: 0, externalWrite: 0, blocked: 0 } })])
+    assert.equal(run.result.verdict, 'blocked')
+    assert.equal(run.result.reason, 'The interactive QA evidence names another revision')
+    await gone(readLog('preview').pids)
+    run = await wrap([...base, '--driver', evidenceDriver('bad-match-evidence', { revision: 'abc123', viewport: 'desktop', actions: 1,
+      copy: { writes: 1, api: 1, fallback: 0, denied: 0, bytes: 3, match: 'sha256:ff' },
+      requests: { served: 1, write: 0, external: 0, externalWrite: 0, blocked: 0 } })])
+    assert.equal(run.result.verdict, 'blocked')
+    assert.equal(run.result.reason, 'The interactive QA evidence carries an invalid match status')
+    await gone(readLog('preview').pids)
+    // Sound, revision-bound evidence passes with the bounded fields, saturated counts and views kept.
+    run = await wrap([...base, '--driver', evidenceDriver('ok-evidence', { revision: 'abc123', viewport: 'desktop', actions: 2,
+      copy: { writes: 2, api: 1, fallback: 1, denied: 0, bytes: 5000, match: 'matched' },
+      requests: { served: 3, write: 1, external: 1, externalWrite: 1, blocked: 1 }, views: soundViews })])
+    assert.equal(run.result.verdict, 'pass', run.result.reason)
+    assert.deepEqual(Object.keys(run.result.evidence).sort(), ['actions', 'copy', 'requests', 'revision', 'viewport', 'views'])
+    assert.equal(run.result.evidence.copy.bytes, 999)
+    assert.deepEqual(run.result.evidence.views, soundViews)
+    await gone(readLog('preview').pids)
+    await cleaned(run.dir)
+    const withCopy = checkScenarios({ version: 1, fixtures: ['a'], scenarios: { x: { fixture: 'a', path: '/', copy: expect, noRequests: true } } })
+    assert.equal(withCopy.scenarios.x.copy, expect)
+    assert.equal(withCopy.scenarios.x.noRequests, true)
+    for (const bad of ['nope', expect.toUpperCase(), expect.slice(1), '']) {
+      assert.throws(() => checkScenarios({ version: 1, fixtures: ['a'], scenarios: { x: { fixture: 'a', path: '/', copy: bad } } }), Error, bad)
+    }
+    for (const bad of [false, 'yes', 1]) {
+      assert.throws(() => checkScenarios({ version: 1, fixtures: ['a'], scenarios: { x: { fixture: 'a', path: '/', noRequests: bad } } }), Error, String(bad))
+    }
+    for (const bad of ['granted', true, 1]) {
+      assert.throws(() => checkScenarios({ version: 1, fixtures: ['a'], scenarios: { x: { fixture: 'a', path: '/', clipboard: bad } } }), Error, String(bad))
+    }
+    const withMode = checkScenarios({ version: 1, fixtures: ['a'], scenarios: { x: { fixture: 'a', path: '/', clipboard: 'unavailable' } } })
+    assert.equal(withMode.scenarios.x.clipboard, 'unavailable')
 
     const marker = path.join(work, 'candidate-ran')
     const inTree = tree => {
@@ -626,6 +768,26 @@ module.exports = (async () => {
     assert.equal(run.result.verdict, 'pass', run.result.reason)
     assert.deepEqual(JSON.parse(readLog('passing').env.MW_QA_HOLDS), scriptOnly)
     await gone(readLog('preview').pids)
+
+    // A scenario's copy digest and noRequests gate are forwarded like --copy and --no-requests;
+    // combining --copy with --scenarios is refused.
+    fs.writeFileSync(scenarioFile, JSON.stringify({ version: 1, fixtures: ['synthetic'],
+      scenarios: { copying: { fixture: 'synthetic', path: '/settings', copy: expect, noRequests: true, clipboard: 'unavailable' } }, work: { 7: 'copying' } }))
+    fs.rmSync(logOf('passing'), { force: true })
+    run = await wrap(scenarioArgs())
+    assert.equal(run.result.verdict, 'pass', run.result.reason)
+    assert.equal(readLog('passing').env.MW_QA_COPY, expect)
+    assert.equal(readLog('passing').env.MW_QA_NO_REQUESTS, '1')
+    assert.equal(readLog('passing').env.MW_QA_CLIPBOARD, 'unavailable')
+    await gone(readLog('preview').pids)
+    await cleaned(run.dir)
+    fs.rmSync(logOf('passing'), { force: true })
+    fs.rmSync(logOf('preview'), { force: true })
+    run = await wrap([...scenarioArgs(), '--copy', expect])
+    assert.equal(run.result.verdict, 'blocked')
+    assert.match(run.result.reason, /--copy cannot be combined/)
+    assert(!fs.existsSync(logOf('passing')) && !fs.existsSync(logOf('preview')))
+    scenarioMap({ 7: 'lead' })
 
     // Missing setup and unknown fixtures are blocked before any preview or browser session starts.
     for (const [name, links, env, args, reason] of [

@@ -10,11 +10,12 @@ const { chromium } = require('playwright')
 const { chromiumSandbox } = require('./chromium-sandbox.cjs')
 const { observeLayout } = require('./qa-layout.cjs')
 const { spawn } = require('node:child_process')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { MW_QA_DIR, MW_REVISION, MW_OBSERVED_REVISION, MW_TITLE = '', MW_CRITERIA = '', MW_QA_VIDEO, MW_QA_STEP_MS, MW_QA_MAX_STEPS, MW_QA_RUN_MS, MW_QA_HOLDS,
-  MW_ID = '', MW_TEST_EVIDENCE = '', MW_REQUIRED_ASSERTS = '[]' } = process.env
+  MW_ID = '', MW_TEST_EVIDENCE = '', MW_REQUIRED_ASSERTS = '[]', MW_QA_COPY = '', MW_QA_NO_REQUESTS = '', MW_QA_CLIPBOARD = '' } = process.env
 const { probe } = require('./qa-table-wraps.cjs')
 
 const MAX_SHOT_BYTES = 8 << 20, MAX_REPLY = 16384, MAX_REASON = 1000, MAX_ACTIONS = 40, MAX_TEXT = 200, MAX_MESSAGES = 5
@@ -42,6 +43,9 @@ const SCROLL_EDGES = ['top', 'center', 'bottom']
 const MAX_PX = 4096 // Any model-supplied pixel offset must be a bounded integer.
 // Explains the expanded field to the model. It describes the controls only and never suggests a verdict.
 const NOTES = 'In actions, expanded is the current disclosure state read from the page before this step: true means the control is open now, false means it is closed and null means unknown. It is read again after every click, tap, key press, scroll, viewport change, reload and restart. Clicking, tapping or pressing Enter or Space on a control whose expanded is true closes it. To see more of content that is already open, scroll instead.'
+const SHA256 = /^[0-9a-f]{64}$/ // An operator-supplied expected clipboard digest, never the text itself.
+const MAX_REQUESTS = 999 // Request and clipboard counts saturate, so a busy page can never unbound the brief.
+const bump = count => Math.min(count + 1, MAX_REQUESTS)
 
 class Stop extends Error {} // An expected reason to block the run.
 class Fail extends Error {} // A defect observed on screen: the verdict is fail, never pass.
@@ -296,14 +300,17 @@ function parse(text, choices, actions) {
 const clean = text => String(text).replace(/[^\p{L}\p{N} ()_.,:/-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
 const evidenceOf = control => control && (control.labelled || control.title) ? clean(control.labelled || control.title) : ''
 
-// Prior observations from the same run: path without query or fragment, viewport, action and short
-// visible evidence, and for a click that started a download inside that click's own bounded window
-// the fixed word "started". Never a filename, a URL, bytes, a screenshot, a filled value, raw markup
-// or a token. Shown bounded.
-function record(history, step, page, viewport, reply, control, download) {
+// Prior observations from the same run: path without query or fragment, viewport, action, short
+// visible evidence, for a click that started a download inside that click's own bounded window
+// the fixed word "started", and the bounded clipboard and request counts observed for that action.
+// Never a filename, a URL, bytes, a screenshot, a filled value, raw markup, a token or the copied
+// text itself. Shown bounded.
+function record(history, step, page, viewport, reply, control, download, observed) {
   history.push({ step, path: new URL(page.url()).pathname, viewport, action: reply.action,
     ...((reply.action === 'click' || reply.action === 'tap') && evidenceOf(control) ? { evidence: evidenceOf(control) } : {}),
-    ...(reply.action === 'click' && download ? { download: 'started' } : {}) })
+    ...(reply.action === 'click' && download ? { download: 'started' } : {}),
+    copy: (({ writes, api, fallback, denied }) => ({ writes, api, fallback, denied }))(observed.copy),
+    requests: { ...observed.requests } })
   if (history.length > 24) history.splice(0, history.length - 24)
 }
 
@@ -459,6 +466,71 @@ function tapPoint(node, [dx, dy, selector, kind, x, y]) {
   return { x: px, y: py }
 }
 
+// Isolated synthetic clipboard, installed in every frame before page scripts run. It replaces
+// navigator.clipboard with a one-way accessor whose writes are reported to the trusted driver over a
+// Playwright binding, so a copy action never reaches the operating system clipboard. The legacy copy
+// event path is observed the same way and cancelled. The driver holds the only state: counts, the
+// size and a SHA-256 digest of the current text. No page script can read the text back, re-define the
+// accessor or reach the reporting closure, so a candidate cannot forge a write, only perform one.
+// The operator can start the run with the synthetic clipboard already revoked through
+// MW_QA_CLIPBOARD=unavailable, so the app's own behaviour with an unavailable or permission-denied
+// clipboard — the async API rejecting and its legacy fallback still being observed — is exercised
+// without any cooperation from the page. Calling window.__qaClipboardUnavailable revokes the
+// synthetic clipboard for the rest of the run the same way. Revocation is one-way and only ever
+// denies writes: a page can use it against itself, never to fake a successful copy.
+function installClipboard({ CLIP, startUnavailable }) {
+  const report = window[CLIP]
+  delete window[CLIP] // The raw binding disappears; only the closure keeps it.
+  let available = !startUnavailable // Closure state the page can only turn off.
+  window.__qaClipboardUnavailable = () => { available = false }
+  const deny = () => { report('denied'); return Promise.reject(new DOMException('Clipboard write was denied', 'NotAllowedError')) }
+  // write accepts ClipboardItem list entries, as a real clipboard does; their text/plain payload is
+  // reported like a writeText payload. An entry without a text/plain payload cannot write.
+  const stub = () => ({
+    writeText: data => typeof data !== 'string' || !available ? deny()
+      : Promise.resolve(report('api', data)).then(() => {}),
+    write: items => {
+      if (!available) return deny()
+      const item = Array.from(items || []).find(i => i && Array.isArray(i.types) &&
+        i.types.includes('text/plain') && typeof i.getType === 'function')
+      return item ? item.getType('text/plain').then(blob => blob.text()).then(text => { report('api', text) }) : deny()
+    },
+    readText: () => Promise.resolve('') // The text stays inside the driver; the page cannot read it back.
+  })
+  const access = { configurable: false, get: stub }
+  // Shadow the prototype accessor too, so the native clipboard is unreachable even through
+  // Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard').get.call(navigator).
+  try { Object.defineProperty(Navigator.prototype, 'clipboard', access) } catch {}
+  Object.defineProperty(navigator, 'clipboard', access)
+  // A capture-phase window listener runs before document and element handlers, so a page handler
+  // cannot hide the event from it with stopPropagation, and its preventDefault keeps the OS clipboard
+  // out of the legacy fallback path. Because the data is set by handlers that run after this listener,
+  // the report is deferred one turn and reads what a DataTransfer setData wrapper captured during the
+  // dispatch: reading the DataTransfer after the dispatch would return only Chromium's protected-mode
+  // empty string, so a handler that stops propagation after setting the data would be lost. A fallback
+  // that sets no data — the common `textarea.select(); execCommand('copy')` shape — is still an
+  // observed, cancelled write, recorded with empty text. Exactly one report is made per copy event.
+  const observe = event => {
+    event.preventDefault()
+    let text = ''
+    const transfer = event.clipboardData
+    if (transfer) {
+      try {
+        const setData = transfer.setData
+        transfer.setData = (type, data) => {
+          if (String(type).toLowerCase() === 'text/plain') text = String(data)
+          return setData.call(transfer, type, data)
+        }
+      } catch {}
+    }
+    setTimeout(() => {
+      if (!text && transfer) { try { text = transfer.getData('text/plain') || '' } catch {} }
+      report('fallback', text)
+    }, 0)
+  }
+  window.addEventListener('copy', observe, true)
+}
+
 // Page functions are serialized without their closure, so a page function that calls a helper
 // carries the helper's source with it.
 function bundled(fn, helpers) {
@@ -577,6 +649,16 @@ async function run(argv) {
   const asserts = requiredAsserts(), tests = testEvidence()
   if (!asserts) throw new Stop('The mapped fixture assertions are invalid')
   const expected = expectFile ? readExpect(expectFile) : null, preflight = flag === '--expect'
+  // The operator supplies the expected digest of the text a copy action must place on the synthetic
+  // clipboard, computed offline from the verified expected text. Never the text itself, and never
+  // anything candidate-supplied.
+  const expect = MW_QA_COPY.trim().toLowerCase()
+  if (expect && !SHA256.test(expect)) throw new Stop('The expected clipboard digest is invalid')
+  const noRequests = MW_QA_NO_REQUESTS === '1'
+  // A trusted clipboard mode lets the operator exercise an app against an unavailable or denied
+  // clipboard from the start. It can only deny writes, never forge them.
+  const clipboard = MW_QA_CLIPBOARD.trim().toLowerCase()
+  if (clipboard && clipboard !== 'unavailable') throw new Stop('The clipboard mode is invalid: use unavailable')
   const start = new URL(target), base = start.origin
   // A preflight checks the fixture's own rendered state and never holds requests.
   const holds = preflight ? null : parseHolds(MW_QA_HOLDS)
@@ -607,9 +689,22 @@ async function run(argv) {
     context = await browser.newContext({ viewport: VIEWPORTS.desktop, hasTouch: true, serviceWorkers: 'block', acceptDownloads: false, ...video })
     // Requests stay on the preview. The operator must still isolate the host network. With holds, matching
     // same-origin script and API requests wait separately until the loading tour releases their group.
+    // Every attempt is counted by origin and method group: served preview reads, write attempts on the
+    // preview, and attempted requests to other origins, which are always aborted, so blocked equals
+    // attempted there. Counts only, saturating, never URLs, headers or bodies. A served or blocked count
+    // proves browser traffic only, never a server side effect; server effects need Test Runner evidence.
+    let served = 0, previewWrite = 0, external = 0, externalWrite = 0
+    let win = { served: 0, write: 0, external: 0, externalWrite: 0 }
     await context.route('**/*', route => {
       const request = route.request(), url = new URL(request.url())
-      if (url.origin !== base) return route.abort('blockedbyclient')
+      const read = ['GET', 'HEAD'].includes(request.method())
+      if (url.origin !== base) {
+        external = bump(external); win.external = bump(win.external)
+        if (!read) { externalWrite = bump(externalWrite); win.externalWrite = bump(win.externalWrite) }
+        return route.abort('blockedbyclient')
+      }
+      if (!read) { previewWrite = bump(previewWrite); win.write = bump(win.write) }
+      served = bump(served); win.served = bump(win.served)
       const type = request.resourceType()
       const kind = type === 'script' && holding.script && heldMatch(holds.script, url.pathname) ? 'script'
         : (type === 'xhr' || type === 'fetch') && holding.api && heldMatch(holds.api, url.pathname) ? 'api' : null
@@ -617,11 +712,87 @@ async function run(argv) {
       seen.add(kind)
       held[kind].push(route) // Held: the navigation shows its real loading state until the tour releases it.
     })
+    // Playwright's HTTP routing does not intercept WebSocket connections, so every socket is routed
+    // with routeWebSocket, registered before any page exists. A socket to another origin is an
+    // attempted external request with a write channel that is really closed here before it connects;
+    // a socket to the preview is delivered with connect() as a write-capable connection. WebSocket
+    // origins are normalized to their http form for the comparison only. Counts only, never URLs or
+    // payloads, and an attempted external socket is counted as an attempt that this handler blocked.
+    await context.routeWebSocket('**/*', route => {
+      const url = new URL(route.url().replace(/^ws/, 'http'))
+      if (url.origin !== base) {
+        external = bump(external); win.external = bump(win.external)
+        externalWrite = bump(externalWrite); win.externalWrite = bump(win.externalWrite)
+        return route.close() // Blocked before any byte can be sent to the other origin.
+      }
+      previewWrite = bump(previewWrite); win.write = bump(win.write)
+      served = bump(served); win.served = bump(win.served)
+      route.connectToServer()
+    })
+    // The trusted clipboard store lives here in the driver, not in the page, so it survives navigations
+    // and reloads and no page script can overwrite it or stub the digest.
+    const clip = { text: null, writes: 0, api: 0, fallback: 0, denied: 0 }
+    const digest = text => crypto.createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')
+    const clipBinding = async (_source, kind, data) => {
+      if (kind === 'denied') { clip.denied = bump(clip.denied); return }
+      if ((kind !== 'api' && kind !== 'fallback') || typeof data !== 'string') return
+      clip.text = data, clip.writes = bump(clip.writes), clip[kind] = bump(clip[kind])
+    }
+    // The binding name is random per run and dropped from the page after the install script runs.
+    const CLIP = '__mwClip' + crypto.randomBytes(12).toString('hex')
+    await context.exposeBinding(CLIP, clipBinding)
+    await context.addInitScript(installClipboard, { CLIP, startUnavailable: clipboard === 'unavailable' })
     const page = await context.newPage()
     context.on('page', popup => popup.close().catch(() => {}))
     page.on('dialog', dialog => dialog.dismiss().catch(() => {}))
     page.setDefaultTimeout(15000)
     recording = page.video()
+    // Clipboard and request observations over the window since the previous observation: what the
+    // actions since then wrote to the synthetic clipboard and attempted over the network. Counts, the
+    // size and a digest only, never text, URLs, headers or bodies. Per-viewport totals accumulate the
+    // same windows, so a pass can show clipboard equality and zero requests at every width.
+    let prev = { writes: 0, api: 0, fallback: 0, denied: 0 }, proof = null, prevActions = 0
+    const views = {}
+    async function sample() {
+      const wrote = clip.writes > prev.writes
+      const copy = { writes: clip.writes - prev.writes, api: clip.api - prev.api,
+        fallback: clip.fallback - prev.fallback, denied: clip.denied - prev.denied,
+        bytes: clip.text === null ? 0 : Buffer.byteLength(clip.text, 'utf8'),
+        match: expect ? (wrote ? (clip.text !== null && digest(clip.text) === expect ? 'matched' : 'wrong') : 'none')
+          : (wrote ? 'written' : 'none') }
+      if (wrote && clip.text !== null) proof = { writes: clip.writes, api: clip.api, fallback: clip.fallback,
+        denied: clip.denied, bytes: Buffer.byteLength(clip.text, 'utf8'), sha256: digest(clip.text) }
+      prev = { writes: clip.writes, api: clip.api, fallback: clip.fallback, denied: clip.denied }
+      const requests = { ...win }
+      win = { served: 0, write: 0, external: 0, externalWrite: 0 }
+      const t = views[viewport] ??= { actions: 0, writes: 0, api: 0, fallback: 0, denied: 0, matched: 0, wrong: 0,
+        served: 0, write: 0, external: 0, externalWrite: 0 }
+      t.actions = Math.min(t.actions + Math.max(0, interactions - prevActions), MAX_REQUESTS)
+      prevActions = interactions
+      t.writes = Math.min(t.writes + copy.writes, MAX_REQUESTS)
+      t.api = Math.min(t.api + copy.api, MAX_REQUESTS)
+      t.fallback = Math.min(t.fallback + copy.fallback, MAX_REQUESTS)
+      t.denied = Math.min(t.denied + copy.denied, MAX_REQUESTS)
+      if (copy.match === 'matched') t.matched = Math.min(t.matched + 1, MAX_REQUESTS)
+      if (copy.match === 'wrong') t.wrong = Math.min(t.wrong + 1, MAX_REQUESTS)
+      for (const k of Object.keys(requests)) t[k] = Math.min(t[k] + requests[k], MAX_REQUESTS)
+      return { copy, requests }
+    }
+    // The bounded evidence for the whole run, tied to the confirmed revision, the last viewport and the
+    // observed actions. Counts, the size and a bounded match status only, computed from the run totals
+    // so a denial after the last write is still counted and the status names matched, wrong, written or
+    // none. Never text, URLs, headers, bodies, a digest or screenshots: a digest of short synthetic text
+    // can be brute-forced, so it is derived from the copied data and never exported.
+    const snapshot = () => {
+      const wrote = clip.writes > 0
+      const match = expect ? (wrote && clip.text !== null && digest(clip.text) === expect ? 'matched'
+        : wrote ? 'wrong' : 'none') : wrote ? 'written' : 'none'
+      return { revision: MW_REVISION, viewport, actions: interactions,
+        copy: { writes: clip.writes, api: clip.api, fallback: clip.fallback, denied: clip.denied,
+          bytes: clip.text === null ? 0 : Buffer.byteLength(clip.text, 'utf8'), match },
+        requests: { served, write: previewWrite, external, externalWrite, blocked: external }, views }
+    }
+    const blockedStop = message => Object.assign(new Stop(message), { evidence: snapshot() })
     async function observe() {
       const response = await page.request.get(base + '/api/version', { maxRedirects: 0, timeout: 15000 })
       const revision = response.ok() && (await response.json().catch(() => ({}))).revision
@@ -757,7 +928,8 @@ async function run(argv) {
       await page.waitForLoadState().catch(() => {})
       await page.waitForTimeout(500) // Let the last action settle on screen.
       if (new URL(page.url()).origin !== base) throw new Stop('Left the preview')
-      if (pending) { record(history, pending.step, page, viewport, pending.reply, pending.control, pending.download); pending = null }
+      let observed = null
+      if (pending) { observed = await sample(); record(history, pending.step, page, viewport, pending.reply, pending.control, pending.download, observed); pending = null }
       // The loading tour and the interactive steps share one step budget; nothing is captured beyond it.
       if (shots >= MAX_STEPS) throw new Stop(`Step limit of ${MAX_STEPS} reached without a verdict`)
       const screenshot = await page.screenshot({ path: path.join(MW_QA_DIR, ++shots + '.png') })
@@ -784,6 +956,9 @@ async function run(argv) {
         path: new URL(page.url()).pathname, choices,
         actions: actions.map(({ x, y, el, index, ...shown }, id) => ({ id, ...shown })),
         messages, history: history.slice(-5), layout, notes: NOTES, tables: await page.evaluate(probe), screenshot: screenshot.toString('base64'),
+        // Bounded clipboard and request counts for the window since the last observation, kept apart
+        // from the visible criteria. No text, no URLs, no headers, no bodies, no console output.
+        observed: observed ?? await sample(),
         // Automated proof the model cannot see on screen, kept apart from the visible criteria.
         tests, asserts, fixtureOnly: asserts.length > 0 }
       const reply = parse(await ask(model, brief, deadline), choices, actions)
@@ -823,10 +998,22 @@ async function run(argv) {
       const state = tests.status === 'stale' ? 'stale' : 'missing'
       throw new Stop(`Automated proof is ${state} for mapped fixture assertions: ${gaps.map(a => `${a.flow} ${a.suite} ${a.assertion}`).join(', ')}`.slice(0, MAX_REASON))
     }
+    // A pass that a copy action should back stands only with a write observed on the isolated synthetic
+    // clipboard whose digest equals the expected one exactly. Wrong copy, a copy the app denies without
+    // any write, or no write at all is missing evidence and blocks the run. A fail or blocked verdict is
+    // never changed.
+    if (result.verdict === 'pass' && expect) {
+      if (!proof) throw blockedStop('Clipboard proof is missing')
+      if (proof.sha256 !== expect) throw blockedStop('Clipboard proof does not match the expected copy')
+    }
+    // A no-request pass claims nothing was sent: any attempted request, delivered on the preview or
+    // blocked beyond it, breaks that claim. The blocked verdict still carries the counts.
+    if (result.verdict === 'pass' && noRequests && (previewWrite || external))
+      throw blockedStop(`A no-request pass attempted ${previewWrite + external} request${previewWrite + external === 1 ? '' : 's'} on or beyond the preview`.slice(0, MAX_REASON))
     const revision = await observe()
     await finish() // Routes are removed, held requests released and the video flushed on every exit path.
     fs.writeFileSync(MW_OBSERVED_REVISION, revision)
-    return result
+    return { ...result, evidence: snapshot() }
   } catch (error) {
     // Every exit path cleans up routes, closes the context and flushes the video, including a Stop during the
     // loading tour with requests still held.
@@ -844,6 +1031,7 @@ run(process.argv.slice(2)).then(result => {
   if (result.setup) process.exitCode = 78
 }, error => {
   if (!(error instanceof Stop)) console.error(error.message)
-  console.log(JSON.stringify({ verdict: 'blocked', reason: error instanceof Stop ? error.message : 'Interactive QA failed' }))
+  console.log(JSON.stringify({ verdict: 'blocked', reason: error instanceof Stop ? error.message : 'Interactive QA failed',
+    ...(error instanceof Stop && error.evidence ? { evidence: error.evidence } : {}) }))
   process.exitCode = 75
 })

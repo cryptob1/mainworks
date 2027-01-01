@@ -223,6 +223,10 @@ func TestInteractiveQA(t *testing.T) {
 		{name: "pass beside visual QA", answer: pass, visual: true, evidence: missing},
 		{name: "fail", answer: `{"revision":"REV","verdict":"fail","reason":"Button clipped"}`, want: "failed", visual: true},
 		{name: "blocked", answer: `{"revision":"REV","verdict":"blocked","reason":"Login failed"}`, want: "attention", visual: true},
+		{name: "blocked with evidence", answer: `{"revision":"REV","verdict":"blocked","reason":"Automated proof is stale",` +
+			`"evidence":{"revision":"` + base + `","viewport":"desktop","actions":2,` +
+			`"copy":{"writes":1,"api":1,"fallback":0,"denied":0,"bytes":3,"match":"matched"},` +
+			`"requests":{"served":1,"write":0,"external":1,"externalWrite":1,"blocked":1}}}`, want: "attention"},
 		{name: "stale revision", answer: `{"revision":"0000000000000000000000000000000000000000","verdict":"pass","reason":"ok"}`, want: "attention"},
 		{name: "no reason", answer: `{"revision":"REV","verdict":"pass","reason":" "}`, want: "attention"},
 		{name: "unknown verdict", answer: `{"revision":"REV","verdict":"maybe","reason":"ok"}`, want: "attention"},
@@ -304,6 +308,13 @@ func TestInteractiveQA(t *testing.T) {
 				}
 				if tc.name == "blocked" && !slices.Contains(got.Files, "interactive-1.png") {
 					t.Fatal("blocked attempt lost its screenshots", got.Files)
+				}
+				if tc.name == "blocked with evidence" {
+					// The runner records the revision-checked evidence beside the blocked verdict, not only the reason.
+					if !strings.Contains(r.Detail, "\nInteractive QA evidence ") || !strings.Contains(r.Detail, `"blocked":1`) ||
+						!strings.Contains(r.Detail, `"revision":"`+base+`"`) {
+						t.Fatalf("the blocked hold lost the evidence record: %q", r.Detail)
+					}
 				}
 			}
 		})
@@ -575,6 +586,7 @@ require(real)
 		})
 	}
 }
+
 // TestInteractivePackagedUpgrade runs the released qa-interactive-wrapper.cjs through an
 // operator wrapper from an earlier release, written as docs/qa.md shows and left unchanged.
 // The engine passes the project's limits and archives a journey longer than eight steps.
@@ -736,5 +748,49 @@ git -c user.email=builder@localhost -c user.name=Builder commit -qm "$MW_TITLE"`
 	}
 	if !slices.Contains(r.Interactive.Files, "interactive-12.png") {
 		t.Fatal("the raised limit lost the long journey", r.Interactive.Files)
+	}
+}
+
+func TestInteractiveEvidenceShape(t *testing.T) {
+	sound := `{"revision":"REV","viewport":"desktop","actions":2,` +
+		`"copy":{"writes":1,"api":1,"fallback":0,"denied":0,"bytes":999,"match":"matched"},` +
+		`"requests":{"served":3,"write":0,"external":1,"externalWrite":1,"blocked":1},` +
+		`"views":{"desktop":{"actions":1,"writes":1,"api":1,"fallback":0,"denied":0,"matched":1,"wrong":0,` +
+		`"served":3,"write":0,"external":1,"externalWrite":1}}}`
+	parse := func(t *testing.T, data string) *qaEvidence {
+		t.Helper()
+		var ev qaEvidence
+		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+			t.Fatal(err)
+		}
+		return &ev
+	}
+	if !validQAEvidence(nil, "REV") {
+		t.Error("missing evidence stays allowed for an older wrapper")
+	}
+	if !validQAEvidence(parse(t, sound), "REV") {
+		t.Error("sound revision-bound evidence is valid")
+	}
+	for name, data := range map[string]string{
+		"other revision":  strings.Replace(sound, `"revision":"REV"`, `"revision":"other"`, 1),
+		"empty revision":  strings.Replace(sound, `"revision":"REV"`, `"revision":""`, 1),
+		"bad match":       strings.Replace(sound, `"match":"matched"`, `"match":"sha256:abc"`, 1),
+		"unsaturated":     strings.Replace(sound, `"bytes":999`, `"bytes":1000`, 1),
+		"negative count":  strings.Replace(sound, `"actions":2`, `"actions":-1`, 1),
+		"unknown view":    strings.Replace(sound, `"views":{"desktop"`, `"views":{"Desktop"`, 1),
+		"view over bound": strings.Replace(sound, `"matched":1`, `"matched":1000`, 1),
+	} {
+		if validQAEvidence(parse(t, data), "REV") {
+			t.Errorf("%s must not pass validation", name)
+		}
+	}
+	r := &ledger.Result{Detail: "Interactive QA · pass · fine"}
+	noteEvidence(r, parse(t, sound))
+	if !strings.Contains(r.Detail, "\nInteractive QA evidence ") || !strings.Contains(r.Detail, `"desktop"`) {
+		t.Errorf("the structured evidence record is missing from the detail: %q", r.Detail)
+	}
+	noteEvidence(r, nil)
+	if strings.Count(r.Detail, "Interactive QA evidence") != 1 {
+		t.Errorf("missing evidence must add no record: %q", r.Detail)
 	}
 }

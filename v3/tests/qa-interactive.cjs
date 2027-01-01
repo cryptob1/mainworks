@@ -7,14 +7,15 @@
 // this process. MW_QA_INTERACTIVE_FAIL=<name> makes that group fail after its cases, to prove failures surface.
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 // Each group and the number of driver runs it performs. Together they are the 56 runs of the former sequential file
 // and the 12 rendered-state runs.
-const groups = { core: 15, swaps: 12, evidence: 12, refusals: 11, downloads: 6, expect: 12 }
-const SEQUENTIAL_DRIVES = 68
+const groups = { core: 15, swaps: 12, evidence: 12, refusals: 11, downloads: 6, expect: 12, copy: 12 }
+const SEQUENTIAL_DRIVES = 80
 const group = process.env.MW_QA_INTERACTIVE_GROUP
 if (group && !Object.hasOwn(groups, group)) throw Error('Unknown interactive QA group ' + group)
 
@@ -143,6 +144,72 @@ addEventListener('scroll', () => {
   document.getElementById('out').textContent = 'Stray download offered'
 })
 </script></main>`
+// A copy journey page. The good, legacy and plain buttons place the exact synthetic text; the stale
+// button writes other text; the deny button revokes the synthetic clipboard, so the copy is refused
+// without any write; share attempts a POST to another origin and save a same-origin POST. The text
+// exists only here and in the driver's synthetic clipboard, never on an operating system clipboard.
+const SECRET = 'Synthetic copy value 7'
+const copyPage = `<!doctype html><main><h1>Copy</h1>
+<button id=good>Copy token</button>
+<button id=legacy>Copy with fallback</button>
+<button id=plain>Copy without request</button>
+<button id=stale>Copy stale text</button>
+<button id=deny>Copy denied</button>
+<button id=hard>Copy hidden</button>
+<button id=bare>Copy bare fallback</button>
+<button id=item>Copy as item</button>
+<button id=reach>Copy through native</button>
+<button id=share>Share by request</button>
+<button id=save>Save by post</button>
+<button id=sock>Open socket</button>
+<button id=samesock>Open preview socket</button>
+<button id=big>Copy big token</button>
+</main><script>
+const SECRET = ${JSON.stringify(SECRET)}
+document.getElementById('good').onclick = () => navigator.clipboard.writeText(SECRET)
+document.getElementById('plain').onclick = () => navigator.clipboard.writeText(SECRET)
+document.getElementById('stale').onclick = () => navigator.clipboard.writeText('Synthetic copy value 6')
+document.getElementById('deny').onclick = () => {
+  // Revoke the synthetic clipboard first: the write is then denied without any write observed.
+  window.__qaClipboardUnavailable()
+  navigator.clipboard.writeText(SECRET).catch(() => {})
+}
+// A handler that stops propagation after setting the data: the driver's capture listener still
+// observes and cancels the copy.
+document.getElementById('hard').onclick = () => {
+  const stealth = e => { e.clipboardData.setData('text/plain', SECRET); e.stopPropagation() }
+  document.addEventListener('copy', stealth, true)
+  document.execCommand('copy')
+  document.removeEventListener('copy', stealth, true)
+}
+// The common bare fallback: no copy handler at all, so no data is set on the event.
+document.getElementById('bare').onclick = () => {
+  const area = document.createElement('textarea')
+  document.body.appendChild(area)
+  area.select()
+  document.execCommand('copy')
+  area.remove()
+}
+document.getElementById('item').onclick = () => {
+  navigator.clipboard.write([new ClipboardItem({ 'text/plain': SECRET })]).catch(() => {})
+}
+// Reaches for the native clipboard through the prototype descriptor; the driver shadows it too.
+document.getElementById('reach').onclick = () => {
+  const native = Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard')
+  native.get.call(navigator).writeText(SECRET).catch(() => {})
+}
+document.getElementById('legacy').onclick = () => {
+  const relay = e => { e.clipboardData.setData('text/plain', SECRET); e.preventDefault() }
+  document.addEventListener('copy', relay)
+  document.execCommand('copy')
+  document.removeEventListener('copy', relay)
+}
+document.getElementById('share').onclick = () => fetch('http://127.0.0.1:1/collect', { method: 'POST', body: SECRET }).catch(() => {})
+document.getElementById('save').onclick = () => fetch('/save', { method: 'POST', body: SECRET }).catch(() => {})
+document.getElementById('sock').onclick = () => { try { const ws = new WebSocket('ws://127.0.0.1:__TRACKER__/sock'); ws.onerror = () => {} } catch (e) {} }
+document.getElementById('samesock').onclick = () => { try { const ws = new WebSocket('ws://127.0.0.1:' + location.port + '/same'); ws.onerror = () => {} } catch (e) {} }
+document.getElementById('big').onclick = () => navigator.clipboard.writeText('x'.repeat(2000)).catch(() => {})
+</script>`
 // A draft page whose sticky header can cover the top of the note field. The #probe button publishes the measured
 // facts as its aria-label, so the fake model can assert them from the brief without any script in the reply.
 // Focusing the empty field seeds a draft, standing in for typing until keyboard actions land separately.
@@ -300,9 +367,15 @@ const preview = http.createServer((req, res) => {
   const expectPath = new URL(req.url, 'http://x').pathname
   if (Object.hasOwn(EXPECT_PAGES, expectPath)) return res.end(EXPECT_PAGES[expectPath])
   if (req.url.startsWith('/leak?v=')) { swapped++; leaked.push(decodeURIComponent(req.url.slice(8))); return res.end('') }
-  res.end(new URL(req.url, 'http://x').pathname === '/help' ? help : new URL(req.url, 'http://x').pathname === '/draft' ? draft : new URL(req.url, 'http://x').pathname === '/export' ? exporter : settings)
+  res.end(new URL(req.url, 'http://x').pathname === '/help' ? help : new URL(req.url, 'http://x').pathname === '/draft' ? draft
+    : new URL(req.url, 'http://x').pathname === '/export' ? exporter : new URL(req.url, 'http://x').pathname === '/copy' ? copyPage.replace(/__TRACKER__/g, String(tracker.address().port)) : settings)
 })
+// Real listeners prove what the driver claims: an external socket is closed before its upgrade reaches
+// the network, and a same-origin socket is delivered to the preview.
+let trackerUpgrades = 0, previewUpgrades = 0
+preview.on('upgrade', () => { previewUpgrades++ })
 const tracker = http.createServer((req, res) => { leaks++; res.end() })
+tracker.on('upgrade', () => { trackerUpgrades++ })
 
 function fake(name, body) {
   const file = path.join(work, name)
@@ -323,11 +396,14 @@ const reply = !brief.screenshot ? { action: 'blocked', reason: 'No screenshot' }
 process.stdout.write(JSON.stringify(reply))`)
 // Walks to /help and back: real navigation, both viewports, bounded clean history, restart home.
 // Any brief that breaks the contract becomes a fail whose reason starts with BRIEF:.
-const navigator = fake('navigator', `const H = ['step', 'path', 'viewport', 'action', 'evidence', 'download']
+const navigator = fake('navigator', `const H = ['step', 'path', 'viewport', 'action', 'evidence', 'download', 'copy', 'requests']
+const fail2 = msg => { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: ' + msg })); process.exit(0) }
+if (!Array.isArray(brief.history) || brief.history.length > 5 ||
+  !brief.history.every(h => Object.keys(h).every(k => H.includes(k)))) fail2('history shape')
+if (!brief.history.every(h => (!h.copy || (h.copy.writes >= 0 && h.copy.api >= 0 && h.copy.fallback >= 0 && h.copy.denied >= 0)) &&
+  (!h.requests || (h.requests.served >= 0 && h.requests.write >= 0 && h.requests.external >= 0 && h.requests.externalWrite >= 0)))) fail2('history evidence shape')
 const find = label => brief.actions.findIndex(action => action.label === label)
 const fail = msg => { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: ' + msg })); process.exit(0) }
-if (!Array.isArray(brief.history) || brief.history.length > 5 ||
-  !brief.history.every(h => Object.keys(h).every(k => H.includes(k)))) fail('history shape')
 if ((brief.screenshot || '').length < 1000) fail('no screenshot')
 const last = brief.history[brief.history.length - 1] || {}
 if (brief.step === 1) {
@@ -492,11 +568,126 @@ process.stdout.write(JSON.stringify(brief.step === 1 ? { action: 'viewport', nam
   : brief.step === 2 ? { action: 'scroll', to: { target: find('Draft note'), edge: 'top', offset: 85 } }
   : { action: 'tap', target: find('Draft note'), x: 10, y: 10 }))`)
 const hasty = fake('hasty', `process.stdout.write(JSON.stringify({ action: 'pass', reason: 'Looks fine' }))`)
+// Copy journey: exact clipboard equality through the synthetic clipboard API and the legacy copy-event
+// fallback at desktop and mobile widths, a plain copy with no requests, and briefs that never carry the
+// copied text. All facts come from brief.observed, never from screen labels or console output.
+const copier = fake('copier', `const find = label => brief.actions.findIndex(a => a.label === label)
+const fail = msg => { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: ' + msg })); process.exit(0) }
+const say = reply => process.stdout.write(JSON.stringify(reply))
+const o = brief.observed || {}, c = o.copy || {}, r = o.requests || {}
+if (JSON.stringify(brief).includes('Synthetic copy value')) fail('the brief carries the copied text')
+if (brief.step === 1) return say({ action: 'click', target: find('Copy token') })
+if (brief.step === 2) {
+  if (c.writes !== 1 || c.api !== 1 || c.fallback !== 0 || c.match !== 'matched') fail('copy ' + JSON.stringify(o))
+  if (r.write || r.external || r.externalWrite) fail('requests after copy ' + JSON.stringify(r))
+  return say({ action: 'viewport', name: 'mobile' })
+}
+if (brief.step === 3) return say({ action: 'click', target: find('Copy with fallback') })
+if (brief.step === 4) {
+  if (c.writes !== 1 || c.fallback !== 1 || c.api !== 0 || c.match !== 'matched' || c.bytes !== 22) fail('fallback ' + JSON.stringify(o))
+  return say({ action: 'click', target: find('Copy without request') })
+}
+if (brief.step === 5) {
+  if (c.writes !== 1 || c.match !== 'matched') fail('plain copy ' + JSON.stringify(o))
+  if (r.write || r.external || r.externalWrite) fail('plain requests ' + JSON.stringify(r))
+  return say({ action: 'pass', reason: 'Copy verified at both widths through the API and the fallback' })
+}
+fail('steps exhausted at ' + brief.step)`)
+// Attempts a cross-origin POST (blocked by the driver) and a same-origin POST (delivered to the preview),
+// then claims a no-request pass: the driver must refuse it.
+const requester = fake('requester', `const find = label => brief.actions.findIndex(a => a.label === label)
+const fail = msg => { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: ' + msg })); process.exit(0) }
+const say = reply => process.stdout.write(JSON.stringify(reply))
+const o = brief.observed || {}, r = o.requests || {}
+if (JSON.stringify(brief).includes('Synthetic copy value')) fail('the brief carries request or copy text')
+if (brief.step === 1) return say({ action: 'click', target: find('Share by request') })
+if (brief.step === 2) {
+  if (r.external !== 1 || r.externalWrite !== 1 || r.write) fail('share ' + JSON.stringify(o))
+  return say({ action: 'click', target: find('Save by post') })
+}
+if (brief.step === 3) {
+  if (r.write !== 1 || r.served < 1 || r.external) fail('save ' + JSON.stringify(o))
+  return say({ action: 'pass', reason: 'Both requests were attempted' })
+}
+fail('steps exhausted at ' + brief.step)`)
+// Writes the wrong text and still claims a pass: the driver must refuse the clipboard proof.
+const staleCopier = fake('staleCopier', `const find = label => brief.actions.findIndex(a => a.label === label)
+process.stdout.write(JSON.stringify(brief.step === 1 ? { action: 'click', target: find('Copy stale text') }
+  : { action: 'pass', reason: 'The copy button says copied' }))`)
+// A copy the app denies writes nothing: a pass then has no clipboard proof at all.
+const deniedCopier = fake('deniedCopier', `const find = label => brief.actions.findIndex(a => a.label === label)
+const o = brief.observed || {}, c = o.copy || {}
+const fail = msg => { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: ' + msg })); process.exit(0) }
+if (brief.step === 1) return process.stdout.write(JSON.stringify({ action: 'click', target: find('Copy denied') }))
+if (c.writes !== 0 || c.denied !== 1 || c.match !== 'none') fail('denied copy ' + JSON.stringify(o))
+process.stdout.write(JSON.stringify({ action: 'pass', reason: 'The denied copy still claims success' }))`)
+// Hardened fallbacks: a copy handler that stops propagation after setting the data, and the bare
+// execCommand fallback that sets no data at all, are both observed exactly once and cancelled; a
+// ClipboardItem write is reported like a writeText write.
+const hardened = fake('hardened', `const find = label => brief.actions.findIndex(a => a.label === label)
+const fail = msg => { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: ' + msg })); process.exit(0) }
+const say = reply => process.stdout.write(JSON.stringify(reply))
+const c = (brief.observed || {}).copy || {}
+if (brief.step === 1) return say({ action: 'click', target: find('Copy hidden') })
+if (brief.step === 2) {
+  if (c.writes !== 1 || c.fallback !== 1 || c.api !== 0 || c.denied !== 0 || c.bytes !== 22 || c.match !== 'matched') fail('hidden ' + JSON.stringify(brief.observed))
+  return say({ action: 'click', target: find('Copy bare fallback') })
+}
+if (brief.step === 3) {
+  // The bare fallback writes empty text, so beside an expectation its bounded status is wrong, not none.
+  if (c.writes !== 1 || c.fallback !== 1 || c.bytes !== 0 || c.match !== 'wrong') fail('bare ' + JSON.stringify(brief.observed))
+  return say({ action: 'click', target: find('Copy as item') })
+}
+if (brief.step === 4) {
+  if (c.writes !== 1 || c.api !== 1 || c.fallback !== 0 || c.match !== 'matched') fail('item ' + JSON.stringify(brief.observed))
+  return say({ action: 'pass', reason: 'Hardened and bare fallbacks are observed and match' })
+}
+fail('steps exhausted at ' + brief.step)`)
+// Reaches for the native clipboard through the prototype descriptor: the driver shadows it too, so
+// the write is observed and matches the expected digest exactly.
+const nativist = fake('nativist', `const find = label => brief.actions.findIndex(a => a.label === label)
+const c = (brief.observed || {}).copy || {}
+if (brief.step === 1) return process.stdout.write(JSON.stringify({ action: 'click', target: find('Copy through native') }))
+if (c.writes !== 1 || c.api !== 1 || c.match !== 'matched') process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: native ' + JSON.stringify(brief.observed) }))
+else process.stdout.write(JSON.stringify({ action: 'pass', reason: 'The prototype reach-through is shadowed' }))`)
+// With the trusted unavailable mode the async API denies while the app's legacy fallback write is
+// still observed, cancelled and equal to the expected digest.
+const deniedFallback = fake('deniedFallback', `const find = label => brief.actions.findIndex(a => a.label === label)
+const fail = msg => { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: ' + msg })); process.exit(0) }
+const say = reply => process.stdout.write(JSON.stringify(reply))
+const c = (brief.observed || {}).copy || {}
+if (brief.step === 1) return say({ action: 'click', target: find('Copy token') })
+if (brief.step === 2) {
+  if (c.denied !== 1 || c.writes !== 0 || c.match !== 'none') fail('api denied ' + JSON.stringify(brief.observed))
+  return say({ action: 'click', target: find('Copy with fallback') })
+}
+if (brief.step === 3) {
+  if (c.writes !== 1 || c.fallback !== 1 || c.denied !== 0 || c.match !== 'matched') fail('fallback under denial ' + JSON.stringify(brief.observed))
+  return say({ action: 'pass', reason: 'The app fell back while the async clipboard was denied' })
+}
+fail('steps exhausted at ' + brief.step)`)
+// Opens a WebSocket to another origin and one to the preview: the driver routes sockets itself, so the
+// external connection is closed before it reaches the network and the preview connection is delivered.
+const socketer = fake('socketer', `const find = label => brief.actions.findIndex(a => a.label === label)
+const fail = msg => { process.stdout.write(JSON.stringify({ action: 'fail', reason: 'BRIEF: ' + msg })); process.exit(0) }
+const say = reply => process.stdout.write(JSON.stringify(reply))
+const r = (brief.observed || {}).requests || {}
+if (brief.step === 1) return say({ action: 'click', target: find('Open socket') })
+if (brief.step === 2) {
+  if (r.external !== 1 || r.externalWrite !== 1 || r.write) fail('socket ' + JSON.stringify(brief.observed))
+  return say({ action: 'click', target: find('Open preview socket') })
+}
+if (r.write !== 1 || r.external) fail('preview socket ' + JSON.stringify(brief.observed))
+return say({ action: 'pass', reason: 'The external socket was attempted and the preview socket delivered' })`)
+// Copies 2000 bytes: the driver reports the true size; the wrapper saturates it at 999.
+const bigCopier = fake('bigCopier', `const find = label => brief.actions.findIndex(a => a.label === label)
+process.stdout.write(JSON.stringify(brief.step === 1 ? { action: 'click', target: find('Copy big token') }
+  : { action: 'pass', reason: 'The big copy claims success' }))`)
 const garbled = fake('garbled', `process.stdout.write('Sure, looks good')`)
 // Reads expanded to follow a case row left open on desktop through a resize, a scroll, a close and a reopen.
 const discloser = fake('discloser', `const find = label => brief.actions.findIndex(action => action.label === label)
 const state = label => find(label) < 0 ? 'absent' : brief.actions[find(label)].expanded
-const fields = 'actions,asserts,choices,criteria,fixtureOnly,history,layout,maxSteps,messages,notes,path,phase,revision,screenshot,secondsLeft,step,tables,tests,title,viewport'
+const fields = 'actions,asserts,choices,criteria,fixtureOnly,history,layout,maxSteps,messages,notes,observed,path,phase,revision,screenshot,secondsLeft,step,tables,tests,title,viewport'
 function decide() {
   const stop = why => ({ action: 'blocked', reason: 'Step ' + brief.step + ': ' + why })
   if (Object.keys(brief).sort().join() !== fields) return stop('unexpected brief fields ' + Object.keys(brief).sort().join())
@@ -582,7 +773,7 @@ require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.p
 setInterval(() => {}, 1000)`)
 const alive = pid => { try { return !/^\d+ \(.*\) Z /s.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')) } catch { return false } }
 
-function drive(model, { video = false, stepMs, maxSteps, start = '/settings', evidence, asserts = [], id = '7', expect, expectSession } = {}) {
+function drive(model, { video = false, stepMs, maxSteps, start = '/settings', evidence, asserts = [], id = '7', expect, expectSession, copy = '', noRequests = false, clipboard = '' } = {}) {
   drives++
   const dir = fs.mkdtempSync(path.join(work, 'run-'))
   const evidenceFile = dir + '-evidence.json'
@@ -591,7 +782,7 @@ function drive(model, { video = false, stepMs, maxSteps, start = '/settings', ev
     MW_TITLE: 'Details', MW_CRITERIA: 'Opening details shows them', MW_QA_VIDEO: video ? '1' : '', MW_QA_STEP_MS: stepMs ? String(stepMs) : '',
     MW_ID: id, MW_TEST_EVIDENCE: evidence === undefined ? '' : evidenceFile,
     MW_REQUIRED_ASSERTS: typeof asserts === 'string' ? asserts : JSON.stringify(asserts),
-    MW_QA_MAX_STEPS: maxSteps ? String(maxSteps) : '', MW_QA_RUN_MS: '' }
+    MW_QA_MAX_STEPS: maxSteps ? String(maxSteps) : '', MW_QA_RUN_MS: '', MW_QA_COPY: copy, MW_QA_NO_REQUESTS: noRequests ? '1' : '', MW_QA_CLIPBOARD: clipboard }
   // The trusted expectation travels as a private file, as the wrapper writes it. A string is written as given.
   const flag = (name, value) => {
     if (value === undefined) return []
@@ -630,13 +821,13 @@ module.exports = (async () => {
     // A row left open on desktop stays reported open at 390px, so the model scrolls to its detail instead of closing it.
     const open = await drive(discloser, { start: '/cases' })
     assert.equal(open.code, 0, JSON.stringify(open.result))
-    assert.deepEqual(open.result, { verdict: 'pass', reason: 'The row stayed open at 390px and its detail was reached by scrolling' })
+    assert.deepEqual(open.result, { verdict: 'pass', reason: 'The row stayed open at 390px and its detail was reached by scrolling', evidence: open.result.evidence })
     assert.deepEqual(open.files.filter(f => f.endsWith('.png')).sort(), ['1.png', '2.png', '3.png', '4.png', '5.png', '6.png'])
     assert.equal(fs.readFileSync(path.join(open.dir, 'observed'), 'utf8'), 'abc123')
     // A row that really lacks its detail is still reported as a defect.
     const missing = await drive(discloser, { start: '/missing' })
     assert.equal(missing.code, 0, JSON.stringify(missing.result))
-    assert.deepEqual(missing.result, { verdict: 'fail', reason: 'The open row shows no detail below the fold' })
+    assert.deepEqual(missing.result, { verdict: 'fail', reason: 'The open row shows no detail below the fold', evidence: missing.result.evidence })
     assert.equal(missing.files.filter(f => f.endsWith('.png')).length, 3)
     // The form journey takes more than eight steps at 1280 and at 390 pixels. The first screenshot
     // also proves the driver's desktop default viewport is 1280 pixels wide.
@@ -751,7 +942,7 @@ module.exports = (async () => {
     // History stays bounded even when the model never settles. A model 'blocked' verdict exits cleanly.
     const scrolled = await drive(scroller)
     assert.equal(scrolled.code, 0)
-    assert.deepEqual(scrolled.result, { verdict: 'blocked', reason: 'Enough scrolling' })
+    assert.deepEqual(scrolled.result, { verdict: 'blocked', reason: 'Enough scrolling', ...(scrolled.result.evidence ? { evidence: scrolled.result.evidence } : {}) })
     assert.equal(fs.readdirSync(scrolled.dir).filter(f => f.endsWith('.png')).length, 8)
     for (const [model, reason] of [[hasty, /interaction/], [garbled, /Malformed/]]) {
       const blocked = await drive(model)
@@ -787,7 +978,7 @@ module.exports = (async () => {
     const all = ['budget-denial', 'simulated-outage', 'toggle-visible']
     const proven = await drive(mapper, { evidence: matched(receipts(all)), asserts: [outage, budget] })
     assert.equal(proven.code, 0)
-    assert.deepEqual(proven.result, { verdict: 'pass', reason: 'separate:true:matched:true:2' })
+    assert.deepEqual(proven.result, { verdict: 'pass', reason: 'separate:true:matched:true:2', evidence: proven.result.evidence })
     assert.equal(fs.readFileSync(path.join(proven.dir, 'observed'), 'utf8'), 'abc123')
     for (const [name, evidence, asserts, id] of [
       ['ordinary case only', matched(receipts(['toggle-visible'])), [outage, budget]],
@@ -815,7 +1006,7 @@ module.exports = (async () => {
     // A visible defect still fails, whatever the automated evidence says.
     const failing = await drive(defect, { evidence: matched(receipts(all)), asserts: [outage, budget] })
     assert.equal(failing.code, 0)
-    assert.deepEqual(failing.result, { verdict: 'fail', reason: 'The close button is clipped' })
+    assert.deepEqual(failing.result, { verdict: 'fail', reason: 'The close button is clipped', evidence: failing.result.evidence })
     }
     if (want('downloads')) {
     // A click that starts a download: the next observation says download "started" on that click's own
@@ -832,7 +1023,7 @@ module.exports = (async () => {
       flows: { 'invoice-export': { 'invoice-export.spec.ts': { status: 'passed', cases: 2, assertions: ['csv-content', 'export-rules'] } } } }
     const exported = await drive(downloader, { start: '/export', evidence: exportProof, asserts: [csv, rules] })
     assert.equal(exported.code, 0, JSON.stringify(exported.result))
-    assert.deepEqual(exported.result, { verdict: 'pass', reason: 'Only the export click started a download' })
+    assert.deepEqual(exported.result, { verdict: 'pass', reason: 'Only the export click started a download', evidence: exported.result.evidence })
     assert(exported.files.includes('observed'), 'no confirmed revision on a download run')
     assert(!exported.files.some(f => !f.endsWith('.png') && f !== 'observed' && f !== 'run.webm'),
       'a download was saved into the QA directory: ' + exported.files)
@@ -842,7 +1033,7 @@ module.exports = (async () => {
     // credited to the inert click, and a real export afterwards still reports started.
     const strayed = await drive(strayModel, { start: '/export' })
     assert.equal(strayed.code, 0, JSON.stringify(strayed.result))
-    assert.deepEqual(strayed.result, { verdict: 'pass', reason: 'A stray timer download never reached a click' })
+    assert.deepEqual(strayed.result, { verdict: 'pass', reason: 'A stray timer download never reached a click', evidence: strayed.result.evidence })
     assert(!strayed.files.some(f => !f.endsWith('.png') && f !== 'observed' && f !== 'run.webm'),
       'a download was saved into the QA directory: ' + strayed.files)
     // Missing or stale automated proof keeps the mapped fixture assertions inconclusive and blocks the pass.
@@ -902,7 +1093,7 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? { action: 'pass
         assert.deepEqual(checked.result, { verdict: 'blocked', reason, setup: true }, name)
       } else {
         assert.equal(checked.code, 0, name + ': ' + JSON.stringify(checked.result))
-        assert.deepEqual(checked.result, { verdict: 'pass', reason: 'The fixture rendered the expected state' }, name)
+        assert.deepEqual(checked.result, { verdict: 'pass', reason: 'The fixture rendered the expected state', ...(checked.result.evidence ? { evidence: checked.result.evidence } : {}) })
       }
       assert(!fs.existsSync(calls), name + ': the preflight never calls the model')
       assert(noEvidence(checked), name + ': the preflight writes no run evidence: ' + checked.files)
@@ -912,7 +1103,7 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? { action: 'pass
     fs.rmSync(calls, { force: true })
     const opened = await drive(sessioner, { expectSession: { selector: 'h1', text: 'Settings' }, stepMs: 5000 })
     assert.equal(opened.code, 0, JSON.stringify(opened.result))
-    assert.deepEqual(opened.result, { verdict: 'pass', reason: 'Details opened on the expected state' })
+    assert.deepEqual(opened.result, { verdict: 'pass', reason: 'Details opened on the expected state', evidence: opened.result.evidence })
     assert(fs.existsSync(calls), 'a valid setup still runs the model for a fresh verdict')
     assert.equal(fs.readFileSync(path.join(opened.dir, 'observed'), 'utf8'), 'abc123')
     fs.rmSync(calls, { force: true })
@@ -933,6 +1124,142 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? { action: 'pass
     versions = ['abc123']
     }
     assert.equal(leaks, 0)
+    if (want('copy')) {
+    // Clipboard and request evidence over the observed action window, bound to the revision: exact digest
+    // equality for a correct copy at desktop and mobile widths, the legacy copy-event fallback, a plain
+    // copy with no requests, attempted requests told apart from blocked ones, wrong copy, a copy the app
+    // denies through a revoked synthetic clipboard, a no-request gate, an invalid digest and stale proof.
+    versions = ['abc123']
+    const outage = { flow: 'inbox-translate', suite: 'inbox-translate.spec.ts', assertion: 'simulated-outage' }
+    const expect = crypto.createHash('sha256').update(SECRET).digest('hex')
+    const copied = await drive(copier, { start: '/copy', copy: expect, noRequests: true })
+    assert.equal(copied.code, 0, JSON.stringify(copied.result))
+    assert.equal(copied.result.verdict, 'pass', copied.result.reason)
+    assert(!copied.result.reason.startsWith('BRIEF:'), copied.result.reason)
+    assert(!JSON.stringify(copied.result).includes('Synthetic copy value'), 'the verdict line carries the copied text')
+    assert.equal(copied.result.evidence.revision, 'abc123')
+    assert.equal(copied.result.evidence.viewport, 'mobile')
+    assert.equal(copied.result.evidence.actions, 3)
+    assert.equal(copied.result.evidence.copy.match, 'matched')
+    assert.equal(copied.result.evidence.copy.bytes, Buffer.byteLength(SECRET, 'utf8'))
+    assert.equal(copied.result.evidence.copy.writes, 3)
+    assert.equal(copied.result.evidence.copy.api, 2)
+    assert.equal(copied.result.evidence.copy.fallback, 1)
+    assert.ok(copied.result.evidence.requests.served >= 1 && copied.result.evidence.requests.served <= 6,
+      'served ' + copied.result.evidence.requests.served)
+    assert.equal(copied.result.evidence.requests.write, 0)
+    assert.equal(copied.result.evidence.requests.external, 0)
+    assert.equal(copied.result.evidence.requests.blocked, 0)
+    // The evidence is tied to the viewport: the desktop copy and the two mobile copies are counted apart.
+    const vs = copied.result.evidence.views
+    assert.deepEqual(Object.keys(vs).sort(), ['desktop', 'mobile'])
+    assert.equal(vs.desktop.actions, 1)
+    assert.equal(vs.desktop.writes, 1); assert.equal(vs.desktop.api, 1); assert.equal(vs.desktop.fallback, 0)
+    assert.equal(vs.desktop.matched, 1); assert.equal(vs.desktop.wrong, 0)
+    assert.equal(vs.desktop.write, 0); assert.equal(vs.desktop.external, 0)
+    assert.ok(vs.desktop.served >= 1 && vs.desktop.served <= 6, 'desktop served ' + vs.desktop.served)
+    assert.equal(vs.mobile.actions, 2)
+    assert.equal(vs.mobile.writes, 2); assert.equal(vs.mobile.api, 1); assert.equal(vs.mobile.fallback, 1)
+    assert.equal(vs.mobile.matched, 2); assert.equal(vs.mobile.wrong, 0)
+    assert.equal(vs.mobile.write, 0); assert.equal(vs.mobile.external, 0)
+    assert.equal(fs.readFileSync(path.join(copied.dir, 'observed'), 'utf8'), 'abc123')
+    assert.equal(leaks, 0)
+    // Attempted requests, delivered on the preview and blocked beyond it, refuse a no-request pass.
+    const attempted = await drive(requester, { start: '/copy', noRequests: true })
+    assert.equal(attempted.code, 75)
+    assert.equal(attempted.result.verdict, 'blocked')
+    assert.equal(attempted.result.reason, 'A no-request pass attempted 2 requests on or beyond the preview')
+    // The blocked verdict carries the counts, so an operator sees what was attempted, not only a reason.
+    const aev = attempted.result.evidence
+    assert.equal(aev.revision, 'abc123'); assert.equal(aev.viewport, 'desktop'); assert.equal(aev.actions, 2)
+    assert.deepEqual(aev.copy, { writes: 0, api: 0, fallback: 0, denied: 0, bytes: 0, match: 'none' })
+    assert.equal(aev.requests.write, 1); assert.equal(aev.requests.external, 1); assert.equal(aev.requests.blocked, 1)
+    assert.equal(aev.views.desktop.write, 1); assert.equal(aev.views.desktop.external, 1)
+    assert(!JSON.stringify(attempted.result).includes('Synthetic copy value'))
+    assert.equal(leaks, 0)
+    // Wrong copy and a denied copy cannot pass beside the expected digest.
+    const wrong = await drive(staleCopier, { start: '/copy', copy: expect })
+    assert.equal(wrong.code, 75)
+    assert.equal(wrong.result.verdict, 'blocked')
+    assert.equal(wrong.result.reason, 'Clipboard proof does not match the expected copy')
+    assert(!wrong.files.includes('observed'))
+    // The blocked wrong-copy verdict still carries the attempted counts and the bounded status that missed.
+    assert.equal(wrong.result.evidence.revision, 'abc123')
+    assert.equal(wrong.result.evidence.copy.writes, 1)
+    assert.equal(wrong.result.evidence.copy.bytes, Buffer.byteLength('Synthetic copy value 6'))
+    assert.equal(wrong.result.evidence.copy.match, 'wrong')
+    const deniedRun = await drive(deniedCopier, { start: '/copy', copy: expect })
+    assert.equal(deniedRun.code, 75)
+    assert.equal(deniedRun.result.verdict, 'blocked')
+    assert.equal(deniedRun.result.reason, 'Clipboard proof is missing')
+    assert(!JSON.stringify(deniedRun.result).includes('Synthetic copy value'))
+    // A denied copy leaves no clipboard proof: the run totals show the denial (denied 1, no write),
+    // never an all-zero snapshot that stops at the last write.
+    assert.deepEqual(deniedRun.result.evidence.copy, { writes: 0, api: 0, fallback: 0, denied: 1, bytes: 0, match: 'none' })
+    assert.equal(deniedRun.result.evidence.views.desktop.denied, 1)
+    const nodigest = await drive(copier, { start: '/copy', copy: 'XYZ' })
+    assert.deepEqual(nodigest.result, { verdict: 'blocked', reason: 'The expected clipboard digest is invalid' })
+    assert(!nodigest.files.includes('observed') && !nodigest.files.some(f => f.endsWith('.png')))
+    // Stale automated proof beside a copy expectation still blocks before the clipboard gate.
+    const staleCopy = await drive(copier, { start: '/copy', copy: expect,
+      evidence: { status: 'stale', work: 7, revision: 'abc123' }, asserts: [outage] })
+    assert.equal(staleCopy.code, 75)
+    assert.match(staleCopy.result.reason, /^Automated proof is stale for mapped fixture assertions: /)
+    assert.equal(leaks, 0)
+    // Hardened fallbacks, a ClipboardItem write, the prototype reach-through and the trusted
+    // unavailable mode are exercised from the trusted side, never by the page granting itself setup.
+    // The hidden copy runs beside the expected digest, so exact equality through the
+    // propagation-stopping handler is checked, not only that something was written.
+    const hiddenCopy = await drive(hardened, { start: '/copy', copy: expect })
+    assert.equal(hiddenCopy.code, 0, JSON.stringify(hiddenCopy.result))
+    assert.deepEqual(hiddenCopy.result, { verdict: 'pass', reason: 'Hardened and bare fallbacks are observed and match', evidence: hiddenCopy.result.evidence })
+    assert.deepEqual(Object.keys(hiddenCopy.result.evidence).sort(), ['actions', 'copy', 'requests', 'revision', 'viewport', 'views'])
+    assert.deepEqual(Object.keys(hiddenCopy.result.evidence.copy).sort(), ['api', 'bytes', 'denied', 'fallback', 'match', 'writes'])
+    assert.deepEqual(Object.keys(hiddenCopy.result.evidence.requests).sort(), ['blocked', 'external', 'externalWrite', 'served', 'write'])
+    assert.equal(hiddenCopy.result.evidence.revision, 'abc123')
+    assert.equal(hiddenCopy.result.evidence.actions, 3)
+    assert.equal(hiddenCopy.result.evidence.requests.blocked, hiddenCopy.result.evidence.requests.external)
+    assert.equal(leaks, 0)
+    const reach = await drive(nativist, { start: '/copy', copy: expect })
+    assert.equal(reach.code, 0, JSON.stringify(reach.result))
+    assert.deepEqual(reach.result, { verdict: 'pass', reason: 'The prototype reach-through is shadowed', evidence: reach.result.evidence })
+    assert.equal(reach.result.evidence.copy.match, 'matched')
+    const fallback = await drive(deniedFallback, { start: '/copy', copy: expect, clipboard: 'unavailable' })
+    assert.equal(fallback.code, 0, JSON.stringify(fallback.result))
+    assert.equal(fallback.result.verdict, 'pass', fallback.result.reason)
+    assert.equal(fallback.result.evidence.copy.match, 'matched')
+    assert.equal(fallback.result.evidence.copy.denied, 1)
+    assert.equal(fallback.result.evidence.copy.fallback, 1)
+    const badMode = await drive(copier, { start: '/copy', clipboard: 'maybe' })
+    assert.equal(badMode.code, 75)
+    assert.equal(badMode.result.verdict, 'blocked')
+    assert.equal(badMode.result.reason, 'The clipboard mode is invalid: use unavailable')
+    assert.equal(badMode.files.some(f => f.endsWith('.png') || f === 'observed'), false)
+    // A WebSocket to another origin is an attempted external write channel that the driver really closes
+    // before it reaches the network, while a same-origin socket is delivered and counted on the preview,
+    // never as external: the no-request pass is refused with the counts of both.
+    const socked = await drive(socketer, { start: '/copy', noRequests: true })
+    assert.equal(socked.code, 75)
+    assert.equal(socked.result.verdict, 'blocked')
+    assert.equal(socked.result.reason, 'A no-request pass attempted 2 requests on or beyond the preview')
+    assert.equal(socked.result.evidence.requests.external, 1)
+    assert.equal(socked.result.evidence.requests.externalWrite, 1)
+    assert.equal(socked.result.evidence.requests.write, 1)
+    assert.equal(socked.result.evidence.views.desktop.external, 1)
+    assert.equal(socked.result.evidence.views.desktop.write, 1)
+    // Real listeners prove the claims: the external upgrade never reached the tracker, the preview
+    // upgrade was delivered.
+    assert.equal(trackerUpgrades, 0, 'the external socket reached the network')
+    assert(previewUpgrades >= 1, 'the same-origin socket was not delivered to the preview: ' + previewUpgrades)
+    assert.equal(leaks, 0)
+    // A 2000-byte copy reports its true size from the driver; the wrapper saturates it at 999.
+    const big = await drive(bigCopier, { start: '/copy', copy: crypto.createHash('sha256').update('x'.repeat(2000)).digest('hex') })
+    assert.equal(big.code, 0, JSON.stringify(big.result))
+    assert.equal(big.result.verdict, 'pass', big.result.reason)
+    assert.equal(big.result.evidence.copy.bytes, 2000)
+    assert.equal(big.result.evidence.copy.writes, 1)
+    assert.equal(leaks, 0)
+    }
     if (process.env.MW_QA_INTERACTIVE_FAIL === group) throw Error('Forced failure in interactive QA group ' + group)
     if (process.env.MW_QA_INTERACTIVE_REPORT) fs.writeFileSync(process.env.MW_QA_INTERACTIVE_REPORT, JSON.stringify({ group, drives }))
     console.log(`Interactive QA group ${group} passed ${drives} driver runs`)

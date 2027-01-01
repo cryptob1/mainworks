@@ -225,12 +225,22 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 	if mediaErr != nil {
 		return hold("returned missing or invalid screenshots", "Screenshots were missing or invalid", mediaErr)
 	}
-	var answer struct{ Revision, Verdict, Reason string }
+	var answer struct {
+		Revision, Verdict, Reason string
+		Evidence                  *qaEvidence `json:"evidence"`
+	}
 	data, readErr := job.ReadRegular(result, 65536)
 	complete := readErr == nil && json.Unmarshal(data, &answer) == nil && strings.TrimSpace(answer.Reason) != "" && len(answer.Reason) <= 4096
+	// The driver's bounded clipboard and request evidence travels beside the verdict. It is only valid
+	// bound to this exact candidate, with counts within the driver's saturated bounds and a well-formed
+	// copy digest; anything else holds the run instead of trusting another candidate's counts.
+	if complete && !validQAEvidence(answer.Evidence, a.Candidate) {
+		return hold("reported invalid interactive QA evidence", "The clipboard and request evidence is invalid or names another revision", errors.New("invalid interactive QA evidence"))
+	}
 	// A blocked verdict for this revision keeps its own reason, such as missing
 	// automated proof, even when the driver stopped before confirming the revision.
 	if complete && strings.TrimSpace(answer.Revision) == a.Candidate && answer.Verdict == "blocked" {
+		noteEvidence(r, answer.Evidence)
 		return hold("was blocked", answer.Reason, errors.New("the wrapper reported blocked"))
 	}
 	sha, err := job.ReadRegular(observed, 128)
@@ -249,15 +259,110 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 		r.Interactive.Verdict, r.Interactive.Reason = "fail", answer.Reason
 		r.Outcome = "failed"
 		r.Detail = fmt.Sprintf("Interactive QA · fail · %d screenshots · %s\n%s", count, answer.Reason, r.Detail)
+		noteEvidence(r, answer.Evidence)
 		return errors.New("interactive QA found a defect")
 	case "blocked":
+		// The bounded evidence the driver attached to the blocked verdict is recorded beside the hold too.
+		noteEvidence(r, answer.Evidence)
 		return hold("was blocked", answer.Reason, errors.New("the wrapper reported blocked"))
 	default:
 		return hold("returned an unknown verdict", "The verdict was not pass, fail or blocked", errors.New("unknown verdict"))
 	}
 	r.Interactive.Verdict, r.Interactive.Reason = "pass", answer.Reason
 	r.Detail = fmt.Sprintf("Interactive QA · pass · %d screenshots · %s\n%s", count, answer.Reason, r.Detail)
+	noteEvidence(r, answer.Evidence)
 	return nil
+}
+
+type qaEvidence struct {
+	Revision string `json:"revision"`
+	Viewport string `json:"viewport"`
+	Actions  int    `json:"actions"`
+	Copy     struct {
+		Writes   int    `json:"writes"`
+		API      int    `json:"api"`
+		Fallback int    `json:"fallback"`
+		Denied   int    `json:"denied"`
+		Bytes    int    `json:"bytes"`
+		Match    string `json:"match"`
+	} `json:"copy"`
+	Requests struct {
+		Served        int `json:"served"`
+		Write         int `json:"write"`
+		External      int `json:"external"`
+		ExternalWrite int `json:"externalWrite"`
+		Blocked       int `json:"blocked"`
+	} `json:"requests"`
+	Views map[string]struct {
+		Actions       int `json:"actions"`
+		Writes        int `json:"writes"`
+		API           int `json:"api"`
+		Fallback      int `json:"fallback"`
+		Denied        int `json:"denied"`
+		Matched       int `json:"matched"`
+		Wrong         int `json:"wrong"`
+		Served        int `json:"served"`
+		Write         int `json:"write"`
+		External      int `json:"external"`
+		ExternalWrite int `json:"externalWrite"`
+	} `json:"views"`
+}
+
+// qaEvidence mirrors the bounded clipboard and request evidence the trusted driver and wrapper write
+// beside the verdict. Counts saturate at 999 on the driver side; Match is a bounded equality status
+// (matched, wrong, written, none) the driver computed, never a digest of the clipboard text, which for
+// short synthetic text could be brute-forced. Views hold the same counts per observed viewport width.
+var (
+	qaMatchStatus = map[string]bool{"matched": true, "wrong": true, "written": true, "none": true}
+	qaViewPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
+)
+
+// validQAEvidence checks the candidate binding and the bounded shape of the evidence. Missing evidence
+// stays allowed so an older wrapper still records an ordinary verdict; present evidence must be sound.
+func validQAEvidence(ev *qaEvidence, candidate string) bool {
+	if ev == nil {
+		return true
+	}
+	if strings.TrimSpace(ev.Revision) != candidate || len(ev.Viewport) > 16 || len(ev.Revision) > 128 {
+		return false
+	}
+	bounded := func(n int) bool { return n >= 0 && n <= 999 }
+	counts := []int{ev.Actions, ev.Copy.Writes, ev.Copy.API, ev.Copy.Fallback, ev.Copy.Denied, ev.Copy.Bytes,
+		ev.Requests.Served, ev.Requests.Write, ev.Requests.External, ev.Requests.ExternalWrite, ev.Requests.Blocked}
+	for _, n := range counts {
+		if !bounded(n) {
+			return false
+		}
+	}
+	if ev.Copy.Match != "" && !qaMatchStatus[ev.Copy.Match] {
+		return false
+	}
+	if len(ev.Views) > 16 {
+		return false
+	}
+	for name, view := range ev.Views {
+		if !qaViewPattern.MatchString(name) {
+			return false
+		}
+		for _, n := range []int{view.Actions, view.Writes, view.API, view.Fallback, view.Denied, view.Matched, view.Wrong,
+			view.Served, view.Write, view.External, view.ExternalWrite} {
+			if !bounded(n) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// noteEvidence appends the revision-checked evidence as a structured, bounded record beside the verdict,
+// so the private detail carries counts tied to action, viewport and revision, not only log text.
+func noteEvidence(r *ledger.Result, ev *qaEvidence) {
+	if ev == nil {
+		return
+	}
+	if data, err := json.Marshal(ev); err == nil {
+		r.Detail += "\nInteractive QA evidence " + truncate(string(data), 4096)
+	}
 }
 
 // keepInteractive validates the attempt's media and archives every valid

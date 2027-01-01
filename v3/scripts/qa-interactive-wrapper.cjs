@@ -8,7 +8,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
-const USAGE = 'Usage: qa-interactive-wrapper.cjs --launcher <absolute path> --model <absolute path> [--path /start | --scenarios <absolute file> --fixtures <absolute directory>] [--start-seconds N] [--preflight-seconds N] [--driver <absolute path>]'
+const USAGE = 'Usage: qa-interactive-wrapper.cjs --launcher <absolute path> --model <absolute path> [--path /start [--copy <sha-256 digest>] [--no-requests] [--clipboard unavailable] | --scenarios <absolute file> --fixtures <absolute directory>] [--start-seconds N] [--preflight-seconds N] [--driver <absolute path>]'
 const SAFE_PATH = '/usr/local/bin:/usr/bin:/bin'
 const STOP_MS = 5000, MAX_LINE = 512, MAX_OUTPUT = 65536, MAX_LOG = 262144, MAX_REASON = 4000, MAX_SHOTS = 60
 // The only settings the driver sees. MW_QA_MAX_STEPS and MW_QA_RUN_MS carry the project's limits from Mainworks.
@@ -30,6 +30,9 @@ const MAX_SCENARIOS = 65536
 const FLOW = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/, SUITE = /^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]{0,127}$/
 const ASSERTION = /^[a-zA-Z0-9][a-zA-Z0-9_.:@\/+-]{0,127}$/, WORK_ID = /^[1-9]\d{0,14}$/
 const MAX_EVIDENCE = 65536, MAX_ITEMS = 64
+// A scenario, --copy or --no-requests may bind the QA to the driver's isolated synthetic clipboard and
+// request gate. Only the digest crosses this boundary, never the text itself.
+const COPY = /^[0-9a-f]{64}$/
 
 class Stop extends Error {} // An expected reason to block the run.
 const children = new Set() // Process groups to stop on every exit path.
@@ -131,16 +134,23 @@ const tell = line => { if (sentinel?.stdin.writable) sentinel.stdin.write(line +
 function options(argv) {
   const o = { path: '/', startSeconds: 120, preflightSeconds: 120, driver: path.join(__dirname, 'qa-interactive.cjs') }
   const keys = { '--launcher': 'launcher', '--model': 'model', '--path': 'path', '--driver': 'driver', '--start-seconds': 'startSeconds',
-    '--scenarios': 'scenarios', '--fixtures': 'fixtures', '--preflight-seconds': 'preflightSeconds' }
-  for (let i = 0; i < argv.length; i += 2) {
+    '--scenarios': 'scenarios', '--fixtures': 'fixtures', '--copy': 'copy', '--clipboard': 'clipboard', '--preflight-seconds': 'preflightSeconds' }
+  const flags = new Set(['--no-requests'])
+  for (let i = 0; i < argv.length; i++) {
+    if (flags.has(argv[i])) { o.noRequests = true; continue }
     if (!Object.hasOwn(keys, argv[i]) || argv[i + 1] === undefined) throw new Stop(USAGE)
     o[keys[argv[i]]] = argv[i + 1]
+    i++
   }
   o.startSeconds = Number(o.startSeconds)
   o.preflightSeconds = Number(o.preflightSeconds)
   if (!o.launcher || !o.model || !(o.startSeconds > 0 && o.startSeconds <= 600) || !(o.preflightSeconds > 0 && o.preflightSeconds <= 600)) throw new Stop(USAGE)
   if (Boolean(o.scenarios) !== Boolean(o.fixtures)) throw new Stop('--scenarios and --fixtures must be given together')
   if (o.scenarios && argv.includes('--path')) throw new Stop('--path cannot be combined with --scenarios, which choose the start page')
+  // Presence checks: a supplied but empty --copy, or one beside --scenarios, is refused, never ignored.
+  if (argv.includes('--copy') && o.scenarios) throw new Stop('--copy cannot be combined with --scenarios, whose scenarios carry their own copy digest')
+  if (argv.includes('--copy') && !COPY.test(o.copy)) throw new Stop('--copy needs a SHA-256 digest of 64 lowercase hex characters')
+  if (o.clipboard !== undefined && o.clipboard !== 'unavailable') throw new Stop('--clipboard needs the mode unavailable')
   const start = startPath(o.path)
   if (start === null) throw new Stop('The start path must stay on the preview')
   o.path = start
@@ -273,11 +283,17 @@ function checkScenarios(map) {
       new Set(asserts.map(a => `${a.flow} ${a.suite} ${a.assertion}`)).size !== asserts.length) {
       fail(`scenario ${name.slice(0, 64)} needs asserts with distinct flow, suite and assertion names`)
     }
+    // An optional copy digest binds the scenario's copy action to exact clipboard equality in the driver,
+    // and noRequests gates a pass on zero attempted requests. See v3/docs/qa.md, clipboard evidence.
+    if (s.copy !== undefined && !COPY.test(s.copy)) fail(`scenario ${name.slice(0, 64)} needs a copy digest of 64 lowercase hex characters`)
+    if (s.noRequests !== undefined && s.noRequests !== true) fail(`scenario ${name.slice(0, 64)} needs noRequests to be true`)
+    if (s.clipboard !== undefined && s.clipboard !== 'unavailable') fail(`scenario ${name.slice(0, 64)} needs clipboard to be unavailable`)
     // Operator-selected loading holds travel with their scenario only. See v3/docs/qa.md#hold-loading-states.
     const holds = s.holds === undefined ? {} : { holds: checkHolds(s.holds) }
     // A rendered-state expectation also travels with its scenario only.
     const expect = s.expect === undefined ? {} : { expect: checkExpect(s.expect, name) }
-    scenarios[name] = { name, fixture: s.fixture, path: start, asserts: asserts.map(({ flow, suite, assertion }) => ({ flow, suite, assertion })), ...holds, ...expect }
+    scenarios[name] = { name, fixture: s.fixture, path: start, asserts: asserts.map(({ flow, suite, assertion }) => ({ flow, suite, assertion })),
+      ...(s.copy ? { copy: s.copy } : {}), ...(s.noRequests ? { noRequests: true } : {}), ...(s.clipboard ? { clipboard: s.clipboard } : {}), ...holds, ...expect }
   }
   const known = name => typeof name === 'string' && Object.hasOwn(scenarios, name)
   if (map.work !== undefined && !plain(map.work)) fail('work must map work IDs to scenarios')
@@ -409,7 +425,7 @@ function origin(child, ms, fixture) {
 // The checked Test Runner evidence goes to a private file in the driver's directory, with the scenario's mapped
 // assertions and the validated work ID. See v3/docs/qa.md#test-runner-evidence.
 // flags carry --expect or --expect-session with the private expectation file. ms bounds a preflight.
-function drive(driver, target, model, env, dir, evidence, asserts, holds, flags = [], ms = driverMs(env)) {
+function drive(driver, target, model, env, dir, evidence, asserts, holds, flags = [], ms = driverMs(env), copy, noRequests, clipboard) {
   const evidenceFile = path.join(dir, 'test-evidence.json')
   fs.writeFileSync(evidenceFile, JSON.stringify(evidence), { mode: 0o600 })
   const childEnv = { PATH: SAFE_PATH, HOME: dir, MW_QA_DIR: env.MW_QA_DIR, MW_REVISION: env.MW_REVISION,
@@ -417,6 +433,11 @@ function drive(driver, target, model, env, dir, evidence, asserts, holds, flags 
     MW_TEST_EVIDENCE: evidenceFile, MW_REQUIRED_ASSERTS: JSON.stringify(asserts) }
   if (holds) childEnv.MW_QA_HOLDS = JSON.stringify(holds)
   if (WORK_ID.test(env.MW_ID || '')) childEnv.MW_ID = env.MW_ID
+  // Only the digest crosses, never the text. noRequests asks the driver to refuse a pass that attempted
+  // any request, delivered on the preview or blocked beyond it.
+  if (copy) childEnv.MW_QA_COPY = copy
+  if (noRequests) childEnv.MW_QA_NO_REQUESTS = '1'
+  if (clipboard) childEnv.MW_QA_CLIPBOARD = clipboard
   for (const name of FORWARD) if (env[name]) childEnv[name] = env[name]
   const child = launch(process.execPath, ['--disable-sigusr1', driver, ...flags, target, model], dir, childEnv)
   return new Promise((resolve, reject) => {
@@ -468,7 +489,41 @@ function verdict({ code, out }) {
   const reason = typeof reply?.reason === 'string' ? reply.reason.trim() : ''
   if (!['pass', 'fail', 'blocked'].includes(reply?.verdict) || !reason) throw new Stop('The interactive QA driver printed an invalid verdict')
   if (code !== 0 && reply.verdict !== 'blocked') throw new Stop('The interactive QA driver failed')
-  return { verdict: reply.verdict, reason, ...(reply.verdict === 'blocked' && reply.setup === true ? { setup: true } : {}) }
+  // The driver's bounded clipboard and request evidence travels with the verdict, so MW_QA_RESULT
+  // and anything that reads it carry status and counts tied to action, viewport and revision. Only
+  // the known bounded fields pass; the copied text, URLs, headers and bodies never do.
+  let evidence
+  if (reply.evidence && typeof reply.evidence === 'object') {
+    const ev = reply.evidence
+    // The evidence is only valid bound to this run's assigned revision. An empty or mismatched one
+    // is refused, never copied through: the operator result must never carry another candidate's counts.
+    if (String(ev.revision ?? '').trim() !== String(process.env.MW_REVISION ?? '').trim())
+      throw new Stop('The interactive QA evidence names another revision')
+    // The match status is bounded: equality is a status the driver computed, never a digest of the
+    // copied text, which for short synthetic text could be brute-forced.
+    const match = typeof ev.copy?.match === 'string' ? ev.copy.match : ''
+    if (match && !['matched', 'wrong', 'written', 'none'].includes(match))
+      throw new Stop('The interactive QA evidence carries an invalid match status')
+    // Counts and bytes saturate at the driver's own bound instead of being dropped, so a large copy
+    // still shows as 999 bytes rather than as zero.
+    const bounded = value => Number.isInteger(value) && value >= 0 ? Math.min(value, 999) : 0
+    const views = {}
+    if (ev.views && typeof ev.views === 'object') for (const [name, t] of Object.entries(ev.views).slice(0, 16)) {
+      if (!/^[a-z]{1,16}$/.test(name) || !t || typeof t !== 'object') continue
+      views[name] = { actions: bounded(t.actions), writes: bounded(t.writes), api: bounded(t.api),
+        fallback: bounded(t.fallback), denied: bounded(t.denied), matched: bounded(t.matched), wrong: bounded(t.wrong),
+        served: bounded(t.served), write: bounded(t.write), external: bounded(t.external), externalWrite: bounded(t.externalWrite) }
+    }
+    evidence = { revision: String(ev.revision ?? '').slice(0, 128), viewport: String(ev.viewport ?? '').slice(0, 16),
+      actions: bounded(ev.actions),
+      copy: { writes: bounded(ev.copy?.writes), api: bounded(ev.copy?.api), fallback: bounded(ev.copy?.fallback),
+        denied: bounded(ev.copy?.denied), bytes: bounded(ev.copy?.bytes), match },
+      requests: { served: bounded(ev.requests?.served), write: bounded(ev.requests?.write),
+        external: bounded(ev.requests?.external), externalWrite: bounded(ev.requests?.externalWrite),
+        blocked: bounded(ev.requests?.blocked) },
+      ...(Object.keys(views).length ? { views } : {}) }
+  }
+  return { verdict: reply.verdict, reason, ...(reply.verdict === 'blocked' && reply.setup === true ? { setup: true } : {}), ...(evidence ? { evidence } : {}) }
 }
 
 // Check a regular file's leading bytes without following links.
@@ -561,12 +616,16 @@ async function run(argv, env) {
     if (setup) return setup
     flags = ['--expect-session', expectFile]
   }
-  const result = verdict(await drive(driver, base + start, model, env, scratch, evidence, asserts, scenario?.holds, flags))
+  const result = verdict(await drive(driver, base + start, model, env, scratch, evidence, asserts, scenario?.holds, flags,
+    driverMs(env), scenario?.copy ?? o.copy, scenario?.noRequests || o.noRequests, scenario?.clipboard ?? o.clipboard))
   if (result.setup) return scenario?.expect ? setupFailure(scenario, result.reason) : { verdict: 'blocked', reason: result.reason }
   if (result.verdict !== 'pass') return result
   const missing = missingEvidence(env)
-  if (missing) return { verdict: 'blocked', reason: missing }
-  if (preview.exitCode !== null || preview.signalCode !== null) return { verdict: 'blocked', reason: 'The preview stopped during the run' }
+  // A pass blocked for missing media or revision keeps the bounded counts: the operator sees what was
+  // attempted over the run, not only a reason string.
+  if (missing) return { verdict: 'blocked', reason: missing, ...(result.evidence ? { evidence: result.evidence } : {}) }
+  if (preview.exitCode !== null || preview.signalCode !== null)
+    return { verdict: 'blocked', reason: 'The preview stopped during the run', ...(result.evidence ? { evidence: result.evidence } : {}) }
   return result
 }
 
@@ -575,7 +634,8 @@ function report(result) {
   const { MW_QA_RESULT: file, MW_REVISION: revision } = process.env
   let reason = result.reason
   while (Buffer.byteLength(reason) > MAX_REASON) reason = reason.slice(0, -1)
-  const line = JSON.stringify({ revision, verdict: result.verdict, reason, ...(result.setup ? { setup: true } : {}) })
+  const line = JSON.stringify({ revision, verdict: result.verdict, reason, ...(result.setup ? { setup: true } : {}),
+    ...(result.evidence ? { evidence: result.evidence } : {}) })
   console.log(line)
   try {
     if (!file || !revision) throw new Error('MW_QA_RESULT or MW_REVISION is not set')
