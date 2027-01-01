@@ -249,7 +249,8 @@ def upgrade_cases(server):
                           ("3.1.93-dev", "3.1.94-dev"),
                           ("3.1.94-dev", "3.1.95-dev"),
                           ("3.1.95-dev", "3.1.96-dev"),
-                          ("3.1.96-dev", "3.1.97-dev")):
+                          ("3.1.96-dev", "3.1.97-dev"),
+                          ("3.1.97-dev", "3.1.98-dev")):
         r = attempt(server, local, target)
         calls = upgrades(r)
         expect(r.code == 0 and f"upgraded {local}" in r.out and len(calls) == 1, target, r)
