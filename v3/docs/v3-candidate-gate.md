@@ -278,3 +278,87 @@ Use the worker release SHA from the trusted change record. Include
 `--producer /absolute/path/to/producer` to check that the installed
 producer actually invokes the active tree. An engine upgrade alone
 leaves the worker unchanged.
+
+## When the secret scan blocks the build
+
+The trial runs the pinned `gitleaks --redact` scan over the commits the
+candidate adds before it builds and before any scenario starts. A
+finding fails the build with the failed name `secret-scan`. The adapter
+exits 1 and, after the failed names, prints:
+
+```text
+  build: failed at secret-scan, the earliest failing prerequisite
+  build: secret-scan finding v3/tests/review-bridge.py:1844:generic-api-key
+  build: 16 dependent scenarios did not run because the build stopped first; they are not failures
+  e2e:smoke: not run: the build failed at secret-scan first, so the case never started
+```
+
+The trial reads the earliest finding's `File`, `StartLine` and `RuleID`
+from gitleaks' JSON report in a private temporary file and then deletes
+the report. The adapter prints the finding only when the file is a
+repository-relative path of at most 160 safe characters without empty,
+`.` or `..` segments, the line is a positive number and the rule ID
+uses lower-case letters, digits and hyphens. Otherwise it prints
+`location not reported`, plus `build: secret-scan rule RULE` when only
+the rule is safe. It never prints the matched value, finding text,
+fingerprints, commits, authors or the report. On a remote-shard trial the remote scan names no
+finding, so the same scan runs once more locally with the private
+report to name the earliest finding; a re-scan that reaches no finding
+keeps the same verdict with `location not reported`. A case with its
+own result keeps its own line, so an independent scenario failure still
+says `failed at`. A build that fails another way names its first failed
+name in the same way.
+
+When the scanner itself is unavailable, the trial reaches no verdict.
+The adapter prints `Candidate gate stopped: build: secret-scan scanner
+unavailable` and exits 75 as before, so V3 retries instead of failing
+the change.
+
+A Builder returning to rework reads this ahead of the private
+diagnostics:
+
+- `Diagnosis: secret scan failure` with category `product failure`, or
+  `secret scanner unavailable` with category `infrastructure`. A host
+  fault in the same log keeps the infrastructure diagnosis.
+- `Blocked at: build secret-scan, the earliest failing prerequisite`.
+- `Finding: FILE:LINE:RULE`, validated again by the V3 engine, or
+  `location not reported`.
+- `Dependent scenarios: did not run`.
+
+The excerpt below it withholds the scanner's `Finding`, `Secret`,
+`Match`, `Fingerprint`, `Commit`, `Author`, `Email`, `Message`, `Date`,
+`Description` and `Tags` fields with the continuation lines of a
+multi-line value, a `Line` that is not a line number, and the JSON
+`Line`, `Description` and `Tags` values. The dashboard shows only a
+fixed sentence without file, line or rule. None of this changes a
+verdict.
+
+Troubleshooting:
+
+- **Finding.** Remove the flagged value. For a test fixture, build the
+  value at run time instead of writing a literal. Add no scanner
+  exemption or ignore entry, and keep the scan scope.
+- **Scanner unavailable.** Restore the pinned scanner or its download on
+  the trial host. The change was not scanned.
+- **`location not reported`.** The installed trial predates the JSON
+  report or the finding named an unsafe path. Reproduce offline on the
+  trial host with the pinned `gitleaks git --redact` against a private
+  checkout of the candidate, and keep its report private.
+
+Fresh and upgraded installations behave the same. An engine upgraded
+before the installed Mainworks release still reads the older gate line
+`Candidate gate failed build secret-scan` and reports the blocked
+prerequisite with `location not reported`. An upgraded release adds the
+finding line. Check both from the repository root with
+`node --disable-sigusr1 --import tsx --test tests/v3-candidate-gate.test.ts` and from
+`v3/` with `go test ./internal/diagnose ./internal/runner -run 'SecretScan|Scrub'`.
+
+Shared verification (`v3/scripts/verify-v3`) runs the focused secret-scan
+cases with TAP output, so each case is named in the receipt, and exits 75
+when the repository's `node_modules/tsx` is missing. It then sets
+`MW_REQUIRE_NODE_TESTS=1` and `MW_NODE_MODULES` for the runner package, so
+`TestSecretScanCandidateGate`, which carries the real gate's output to the
+Builder, the Lead and the dashboard sentence, fails instead of skipping
+when it cannot run. Outside shared verification it still skips without
+node or tsx; point `MW_NODE_MODULES` or `NODE_PATH` at a `node_modules`
+directory that holds `tsx` to run it from a checkout copy.

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"mainworks.local/v3/internal/diagnose"
 	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/ledger"
 )
@@ -228,8 +229,10 @@ func (p Project) moveScratch(ctx context.Context, c *checkpoint, root string) er
 
 // Check before excerpting so a cut cannot separate a credential from its
 // identifying prefix. Treat each source independently so a sensitive log
-// cannot suppress the other repair context.
+// cannot suppress the other repair context. Scanner values are withheld
+// first, so the gate's rule and location lines survive the check below.
 func repairExcerpt(raw string) string {
+	raw = diagnose.Scrub(raw)
 	raw = strings.ToValidUTF8(strings.ReplaceAll(raw, "\x00", ""), "�")
 	if privateData.MatchString(raw) {
 		return "[sensitive repair details omitted]"

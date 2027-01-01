@@ -123,4 +123,39 @@ trap - EXIT
   grep -q 'Hold ownership and missing-evidence views passed on' "$log" \
     || { echo 'verify-v3: missing the hold-explains observed-steps pass line' >&2; exit 75; }
 ) || exit $?
+# GY-6104: the offline secret-scan reproduction drives the real candidate gate
+# through the merge trial, and TestSecretScanCandidateGate carries its output
+# through the Builder path. The focused TypeScript cases run here with TAP
+# output, so the receipt of record names each one. A missing tsx is a missing
+# capability: exit 75, never a pass or a silent skip.
+if [ ! -d "$root/node_modules/tsx" ]; then
+  echo "verify-v3: the repository dependency tsx is unavailable, the secret-scan reproduction cannot run here and this is not a pass" >&2
+  exit 75
+fi
+(
+  cd "$root" || exit 75
+  log=$(mktemp) || exit 75
+  trap 'rm -f "$log"' EXIT
+  status=0
+  node --disable-sigusr1 --import tsx --test --test-reporter=tap --test-name-pattern='scan|blocked build' \
+    tests/trial-secret-scan-local-finding.test.ts tests/trial-secret-scan-remote-finding.test.ts tests/v3-candidate-gate.test.ts >"$log" 2>&1 || status=$?
+  cat "$log"
+  [ "$status" -eq 0 ] || exit "$status"
+  if grep -qE '^ *not ok [0-9]+ ' "$log"; then
+    echo 'verify-v3: a secret-scan case failed' >&2
+    exit 1
+  fi
+  for name in 'unit:tests/trial-secret-scan-local-finding.test.ts' 'unit:tests/trial-secret-scan-remote-finding.test.ts' \
+    'a blocked secret scan names its earliest prerequisite' 'an independent case failure beside a blocked build'; do
+    grep -E '^ *ok [0-9]+ - ' "$log" | grep -v '# SKIP' | grep -qF "$name" \
+      || { echo "verify-v3: missing executed secret-scan case: $name" >&2; exit 75; }
+  done
+  echo 'verify-v3: the secret-scan reproduction cases ran and passed'
+) || exit $?
+# The runner package below includes TestSecretScanCandidateGate. With these
+# set it finds the repository's tsx and fails instead of skipping when it
+# cannot run, so the builder-path no-leak check is part of the gate verdict.
+MW_REQUIRE_NODE_TESTS=1
+MW_NODE_MODULES="$root/node_modules"
+export MW_REQUIRE_NODE_TESTS MW_NODE_MODULES
 exec "$root/v3/scripts/verify-runner" "$@"

@@ -15,6 +15,7 @@ import { computeLaneHosts, HostGoneError, mirrorName, remoteShardSession, trialE
 import { patchEnv } from './helpers/env.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { scanFixtureGate, scanFixtureValue } from './helpers/v3-candidate-gate-scan.js';
 
 async function fixture() {
   const root = join(await temporaryDirectory('v3-gate'), 'candidate');
@@ -216,6 +217,40 @@ test('unit:tests/v3-candidate-gate.test.ts — name each failed case and its ste
   assert.doesNotMatch(text, /ghp_|hunter2secret|\u001b/);
   assert.ok(text.split('\n').every(line => line.length < 1000), 'every diagnostic line is bounded');
   assert.ok(!text.includes('x'.repeat(400)), 'the failing step is cut');
+});
+
+test('unit:tests/v3-candidate-gate.test.ts — a blocked secret scan names its earliest prerequisite, its validated finding and the cases it kept from running, on fresh and upgraded trials, offline', async t => {
+  for (const [mode, code, want, absent] of [
+    ['finding', 1, [/^Candidate gate failed build secret-scan e2e:/m, /^  build: failed at secret-scan, the earliest failing prerequisite$/m,
+      /^  build: secret-scan finding v3\/tests\/review-bridge\.py:1844:generic-api-key$/m, /^  build: \d+ dependent scenarios? did not run because the build stopped first; they are not failures$/m,
+      /e2e:refund: not run: the build failed at secret-scan first/], [/missing evidence/, /location not reported/, /unavailable/]],
+    ['unsafe', 1, [/^  build: secret-scan finding location not reported$/m, /^  build: secret-scan rule generic-api-key$/m], [/alice/, /\/home/]],
+    ['upgraded', 1, [/^  build: failed at secret-scan/m, /^  build: secret-scan finding location not reported$/m, /dependent scenario/], [/generic-api-key/, /review-bridge/]],
+    ['unavailable', 75, [/^Candidate gate stopped: build: secret-scan scanner unavailable/m], [/secret-scan finding/, /Candidate gate failed/]],
+  ] as const) {
+    const errors = t.mock.method(console, 'error', () => {});
+    const exit = await scanFixtureGate(mode).catch(() => 75);
+    const text = errors.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+    errors.mock.restore();
+    assert.equal(exit, code, text);
+    for (const pattern of want) assert.match(text, pattern, mode);
+    for (const pattern of absent) assert.doesNotMatch(text, pattern, mode);
+    assert.ok(!text.includes(scanFixtureValue) && !text.includes('api' + '_key'), mode + ': no fixture value leaks');
+  }
+});
+
+test('unit:tests/v3-candidate-gate.test.ts — an independent case failure beside a blocked build keeps its own line, and an unsafe finding prints no location', async t => {
+  const { env, base } = await fixture();
+  const errors = t.mock.method(console, 'error', () => {});
+  const code = await candidateGate(base, env, async () => ({ build: 'fail', tests: { files: 0, failed: ['secret-scan'], passed: 0 },
+    e2e: [{ proof: 'e2e:smoke', case: 'smoke', executed: 1, failed: 1, failingStep: 'step 1 Verify: exit 1' }], files: [], proofs: {}, durationMs: 1, logTail: '',
+    secretScan: { finding: { file: '../../etc/passwd', line: 0, rule: 'Generic<key>' } } }));
+  assert.equal(code, 1);
+  const text = errors.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+  assert.match(text, /e2e:smoke: failed at step 1 Verify: exit 1/);
+  assert.match(text, /^  build: 4 dependent scenarios did not run/m);
+  assert.match(text, /^  build: secret-scan finding location not reported$/m);
+  assert.doesNotMatch(text, /passwd|Generic|missing evidence/);
 });
 
 test('integration:v3-candidate-gate — the installed command refuses cases needing secrets before launching a trial', async () => {

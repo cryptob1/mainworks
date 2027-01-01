@@ -5,7 +5,7 @@ import { benchHost, localBenchKey } from '../hosts.js';
 import { type ChildRun } from '../child-runner.js';
 import { allocateSessionCheckout } from '../install/worktree-root.js';
 import { type PackageManager } from '../package-manager.js';
-import { gitleaksIgnorePath, runSecretScan, secretScanArgv, secretScanCacheDirectory } from './secret-scan.js';
+import { gitleaksIgnorePath, runSecretScan, secretScanArgv, secretScanCacheDirectory, type SecretScanFinding } from './secret-scan.js';
 import { type TrialE2eCase } from './e2e-trial.js';
 import { underTestRunner } from '../runtime-environment.js';
 import { trialContainerBoundary } from './trial-container.js';
@@ -233,16 +233,23 @@ export function trialAttemptLog(a: TrialAttempt) {
     if (!scanFn) return;
     a.enterStep(a.stepLabelFor('scan'));
     const badScanStatus = (ended: Ended) => runnerFailure('install', { ...ended, cause: ended.cause ?? (ended.signal ? undefined : `gitleaks exited with status ${ended.status ?? 'unknown'}, not its findings status`) });
-    const secretFound = () => { a.enter('build'); return failBuild(['secret-scan']); };
+    // GY-6104: the earliest finding's validated file, line and rule ride the verdict; its value, matched text and report never do.
+    const secretFound = async (finding?: SecretScanFinding): Promise<TrialRun> => { a.enter('build'); const verdict = await failBuild(['secret-scan']); return finding ? { ...verdict, secretScan: { finding } } : verdict; };
+    const useRoot = !!(a.remoteTrial && !a.localPrepared), scanCwd = useRoot ? a.input.root : a.worktree;
     if (a.remoteTrial && scanFn === runSecretScan) {
       const args = secretScanArgv('.', 'gitleaks', await holds(gitleaksIgnorePath), a.input.baseTip);
       const remote = await remoteStep('install', ['/bin/sh', '-c', 'command -v gitleaks >/dev/null 2>&1 || exit 127; exec "$@"', 'sh', ...args]);
       if (remote.ok) return;
-      if (remote.status === 1) return secretFound();
+      if (remote.status === 1) {
+        // GY-6104: the remote scan names no finding, so the same scan runs again here with the private JSON report; any missing
+        // data still degrades to `location not reported`, and the verdict and scope are unchanged.
+        const scanned = await scanFn({ worktree: scanCwd, ...(useRoot ? { head: a.input.mergeSha } : {}), cacheDirectory: secretScanCacheDirectory(a.input.base), run: a.run, timeoutMs: a.remaining(), report: true, ...(a.input.baseTip ? { baseTip: a.input.baseTip } : {}) }).catch(() => null);
+        if (scanned && !scanned.ok && !scanned.unavailable && !scanned.execution) return secretFound(scanned.finding);
+        return secretFound();
+      }
       if (remote.status !== 127) throw badScanStatus(remote);
     }
-    const useRoot = !!(a.remoteTrial && !a.localPrepared), scanCwd = useRoot ? a.input.root : a.worktree;
-    const scanned = await scanFn({ worktree: scanCwd, ...(useRoot ? { head: a.input.mergeSha } : {}), cacheDirectory: secretScanCacheDirectory(a.input.base), run: a.run, timeoutMs: a.remaining(), ...(a.input.baseTip ? { baseTip: a.input.baseTip } : {}) });
+    const scanned = await scanFn({ worktree: scanCwd, ...(useRoot ? { head: a.input.mergeSha } : {}), cacheDirectory: secretScanCacheDirectory(a.input.base), run: a.run, timeoutMs: a.remaining(), report: true, ...(a.input.baseTip ? { baseTip: a.input.baseTip } : {}) });
     if (!scanned.ok) {
       a.log.push(`$ ${secretScanArgv(scanCwd, undefined, undefined, a.input.baseTip, useRoot ? a.input.mergeSha : 'HEAD').join(' ')}\n${scanned.detail}`);
       if (scanned.unavailable) throw runnerFailure('install', { ok: false, out: scanned.detail, status: null, signal: null, cause: scanned.detail });
@@ -250,7 +257,7 @@ export function trialAttemptLog(a: TrialAttempt) {
         if (scanned.execution.timedOut || a.now() >= a.deadline) throw a.timeoutError('install');
         throw badScanStatus(endedOf(scanned.execution, scanned.detail));
       }
-      return secretFound();
+      return secretFound(scanned.finding);
     }
   };
   const finishTests = async (...verdict: Parameters<typeof finish>) => {

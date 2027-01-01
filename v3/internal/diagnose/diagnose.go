@@ -33,9 +33,11 @@ const (
 	Infrastructure
 	MissingEvidence
 	Conflict
+	SecretScan
+	ScannerUnavailable
 )
 
-var kindNames = [...]string{"unrecognized", "compiler failure", "assertion mismatch", "browser expectation", "timeout", "response format", "review rejection", "infrastructure failure", "missing evidence", "merge conflict"}
+var kindNames = [...]string{"unrecognized", "compiler failure", "assertion mismatch", "browser expectation", "timeout", "response format", "review rejection", "infrastructure failure", "missing evidence", "merge conflict", "secret scan failure", "secret scanner unavailable"}
 
 func (k Kind) String() string { return kindNames[k] }
 
@@ -52,6 +54,12 @@ type Failure struct {
 	// InfraCode is a fixed short code for the host fault: namespace, disk,
 	// network or host. It never carries log text.
 	InfraCode string
+	// Scan is "finding" when the build secret scan blocked the candidate and
+	// "unavailable" when the scanner never ran. ScanFile, ScanLine and ScanRule
+	// name the earliest finding's validated repository-relative location and
+	// rule ID, empty or zero when not reported or unsafe. No value is kept.
+	Scan, ScanFile, ScanRule string
+	ScanLine                 int
 }
 
 // Roles and their stage names. Only these names appear in a public sentence.
@@ -207,8 +215,11 @@ func Parse(actor, detail string) Failure {
 				break
 			}
 		}
-	} else if f.Location = location.FindString(region); f.Location == "" {
-		f.Location = location.FindString(tail)
+	} else {
+		// A secret-scan finding names its own validated location, never here.
+		if f.Location = location.FindString(scanLines.ReplaceAllString(region, "")); f.Location == "" {
+			f.Location = location.FindString(scanLines.ReplaceAllString(tail, ""))
+		}
 	}
 	f.Location = clean(f.Location)
 	if f.Expected, f.Actual = expectations(region); f.Expected == "" && f.Actual == "" {
@@ -237,7 +248,13 @@ func Parse(actor, detail string) Failure {
 	if blocked != nil && f.Missing == "" {
 		f.QAReason = safe(blocked[1])
 	}
-	f.Kind = classify(f.Role, evidence, f.Infrastructure != "", blocked != nil)
+	// A secret-scan state comes only from failing, unattributed gate lines: a
+	// passing test's logged output and a Code Reviewer quoting the gate are
+	// data, never a blocked scan.
+	if f.Role != "Code Reviewer" {
+		scanState(&f, evidence)
+	}
+	f.Kind = classify(f.Role, evidence, f.Infrastructure != "", blocked != nil, f.Scan)
 	if verifiedOOMAnchored(detail) {
 		f.Kind = Infrastructure
 	}
@@ -438,8 +455,10 @@ func provenFailure(detail string) bool {
 // alone, and a proven defect beside either stays a product failure. A code
 // review that quotes a fault verbatim stays a rejection: the quoted text is
 // data, not the host failing. The order matters: a proven defect is decided
-// first, so a later deadline or fault line never buries it.
-func classify(role, detail string, infra, blocked bool) Kind {
+// first, so a later deadline or fault line never buries it. A host fault
+// comes before a blocked secret scan, and a scanner that never ran before a
+// finding, so neither reads as the other.
+func classify(role, detail string, infra, blocked bool, scan string) Kind {
 	proven := provenFailure(detail)
 	switch {
 	case role == "Code Reviewer":
@@ -457,6 +476,10 @@ func classify(role, detail string, infra, blocked bool) Kind {
 		return MissingEvidence
 	case infra:
 		return Infrastructure
+	case scan == "unavailable":
+		return ScannerUnavailable
+	case scan != "":
+		return SecretScan
 	case deadline.MatchString(detail):
 		return Timeout
 	case assert.MatchString(detail):
@@ -527,6 +550,10 @@ func Sentence(actor, action, stage, detail string) string {
 		return fmt.Sprintf("%s stopped because interactive QA lacked the evidence for a verdict; %s.", label, next)
 	case Conflict:
 		return fmt.Sprintf("%s failed because the change conflicted with main; %s.", label, next)
+	case SecretScan:
+		return fmt.Sprintf("%s failed because the secret scan reported a finding in the build, so dependent scenarios did not run; %s.", label, next)
+	case ScannerUnavailable:
+		return fmt.Sprintf("%s stopped because the secret scanner was unavailable, so dependent scenarios did not run; %s.", label, next)
 	}
 	if action == "retry" {
 		return fmt.Sprintf("%s stopped before reaching a verdict, and the details are in the private log; %s.", label, next)
@@ -565,6 +592,12 @@ func SummaryFor(actor, reason string, limit int) string {
 	}
 	line("Diagnosis", diagnosis)
 	line("Category", category(f.Kind))
+	if f.Scan != "" {
+		line("Blocked at", "build secret-scan, the earliest failing prerequisite")
+		line("Secret scan", scanStatus(f))
+		line("Finding", scanFinding(f))
+		line("Dependent scenarios", "did not run because the build stopped first, so they are not failures")
+	}
 	line("Infrastructure", f.Infrastructure)
 	line("Missing step", f.Missing)
 	line("QA reason", f.QAReason)
@@ -634,11 +667,11 @@ func clean(s string) string {
 // category separates causes that do not prove a product failure.
 func category(k Kind) string {
 	switch k {
-	case Infrastructure:
+	case Infrastructure, ScannerUnavailable:
 		return "infrastructure"
 	case MissingEvidence:
 		return "missing evidence"
-	case Compile, Assertion, Browser, Format, Review:
+	case Compile, Assertion, Browser, Format, Review, SecretScan:
 		return "product failure"
 	case Conflict:
 		return "merge conflict"
@@ -1007,4 +1040,120 @@ func passing(t map[string]int) bool {
 	_, pass := t["pass"]
 	_, fail := t["fail"]
 	return tests && pass && fail && t["fail"] == 0 && t["pass"] <= t["tests"]
+}
+
+// The build secret scan as the candidate gate reports it on stderr. The
+// gate names the earliest failing prerequisite, then the earliest finding
+// as FILE:LINE:RULE only, already validated by the trusted trial. An older
+// gate names only "build secret-scan" among its failed names. A scanner
+// that never ran stops the gate without a verdict. Only a revalidated rule
+// ID, repository-relative path and line are taken from these lines.
+var (
+	scanStep    = regexp.MustCompile(`(?m)^(?:Candidate gate failed build secret-scan\b|[ \t]*build: failed at secret-scan\b)`)
+	scanAt      = regexp.MustCompile(`(?m)^[ \t]*build: secret-scan finding (\S{1,400}):(\d{1,7}):([a-z0-9][a-z0-9-]{0,63})[ \t]*$`)
+	scanRule    = regexp.MustCompile(`(?m)^[ \t]*build: secret-scan rule ([a-z0-9][a-z0-9-]{0,63})[ \t]*$`)
+	scanLines   = regexp.MustCompile(`(?m)^[ \t]*build: secret-scan (?:finding|rule) [^\n]*$`)
+	scanMissing = regexp.MustCompile(`(?m)^Candidate gate stopped: build: secret-scan scanner unavailable\b`)
+	leaksFound  = regexp.MustCompile(`(?i)\bleaks found:`)
+	scanReport  = regexp.MustCompile(`"RuleID"[ \t]*:`)
+	repoPath    = regexp.MustCompile(`^[A-Za-z0-9_.@+-][A-Za-z0-9_.@+/-]{0,159}$`)
+	longHex     = regexp.MustCompile(`[0-9A-Fa-f]{32,}`)
+)
+
+// scanState records what the gate's lines show about a blocked secret scan.
+func scanState(f *Failure, detail string) {
+	if scanMissing.MatchString(detail) {
+		f.Scan = "unavailable"
+		return
+	}
+	if !scanStep.MatchString(detail) {
+		return
+	}
+	f.Scan = "finding"
+	if m := scanAt.FindStringSubmatch(detail); m != nil {
+		if n, err := strconv.Atoi(m[2]); err == nil && n > 0 && repoRelative(m[1]) {
+			f.ScanFile, f.ScanLine = m[1], n
+		}
+		f.ScanRule = m[3]
+	} else if m := scanRule.FindStringSubmatch(detail); m != nil {
+		f.ScanRule = m[1]
+	}
+}
+
+// repoRelative accepts a bounded repository-relative path of safe characters.
+func repoRelative(p string) bool {
+	if !repoPath.MatchString(p) || longHex.MatchString(p) {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// scanStatus is fixed wording for the state of a blocked secret scan.
+func scanStatus(f Failure) string {
+	if f.Scan == "unavailable" {
+		return "the scanner did not run, so the change was not scanned and no finding was judged"
+	}
+	return "a finding; remove the flagged value or generate it at run time, and add no scanner exemption"
+}
+
+// scanFinding names the earliest finding by validated location and rule only.
+func scanFinding(f Failure) string {
+	switch {
+	case f.Scan != "finding":
+		return ""
+	case f.ScanFile != "":
+		return fmt.Sprintf("%s:%d:%s", f.ScanFile, f.ScanLine, f.ScanRule)
+	case f.ScanRule != "":
+		return "location not reported, rule " + f.ScanRule
+	}
+	return "location not reported"
+}
+
+// Scanner fields Scrub withholds. A text field's continuation lines are
+// withheld until a blank line or the next field, and a Line field unless it
+// is a line number. JSON values are withheld by name.
+var (
+	scanField  = regexp.MustCompile(`(?i)^([ \t]*(?:Finding|Secret|Match|Fingerprint|Commit|Author|Email|Message|Date|Description|Tags)[ \t]*:)`)
+	scanNumber = regexp.MustCompile(`(?i)^([ \t]*(?:Start|End)?Line[ \t]*:)[ \t]*(.*)$`)
+	logField   = regexp.MustCompile(`^[ \t]*[A-Z][A-Za-z]*[ \t]*:`)
+	lineNumber = regexp.MustCompile(`^\d{1,7}[ \t]*$`)
+	scanJSON   = regexp.MustCompile(`(?i)"(Secret|Match|Line|Fingerprint|Commit|Author|Email|Message|Description)"[ \t]*:[ \t]*"(?:[^"\\\n]|\\.)*"`)
+	scanTags   = regexp.MustCompile(`(?i)"Tags"[ \t]*:[ \t]*\[[^\]\n]*\]`)
+)
+
+// Scrub withholds scanner values from a log that shows a secret scan, so
+// excerpts handed to agents never quote matched values, finding text,
+// fingerprints or report fields, without relying on a later credential
+// check. Other logs are returned unchanged.
+func Scrub(text string) string {
+	if !scanStep.MatchString(text) && !leaksFound.MatchString(text) && !scanReport.MatchString(text) {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	withheld := false
+	for i, l := range lines {
+		if m := scanField.FindStringSubmatch(l); m != nil {
+			lines[i], withheld = m[1]+" [value withheld]", true
+			continue
+		}
+		if m := scanNumber.FindStringSubmatch(l); m != nil {
+			withheld = !lineNumber.MatchString(m[2])
+			if withheld {
+				lines[i] = m[1] + " [value withheld]"
+			}
+			continue
+		}
+		if withheld && strings.TrimSpace(l) != "" && !logField.MatchString(l) {
+			lines[i] = "[value withheld]"
+			continue
+		}
+		withheld = false
+	}
+	text = scanJSON.ReplaceAllString(strings.Join(lines, "\n"), `"${1}": "[value withheld]"`)
+	return scanTags.ReplaceAllString(text, `"Tags": ["[value withheld]"]`)
 }

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { allocateSessionCheckout, defaultWorktreeRootMinFreeGb, removeSessionCheckout, type FilesystemProbe } from '../install/worktree-root.js';
 import { pnpm, testArgv, type PackageManager } from '../package-manager.js';
-import { type SecretScanInput, type SecretScanResult } from './secret-scan.js';
+import { type SecretScanFinding, type SecretScanInput, type SecretScanResult } from './secret-scan.js';
 import { machineName } from '../model/machine-load.js';
 import { reproductionCommit, type TrialE2eCase } from './e2e-trial.js';
 import type { HostMemoryReading } from '../master/host-memory.js';
@@ -51,6 +51,8 @@ export interface TrialRun {
   testCache?: { cached: number; ran: number }; host?: string; cpu?: string[];
   /** GY-5752: every case this trial selected — each test file and e2e case — whether it ran or was reused, and its seconds. */
   cases?: TrialCaseCost[];
+  /** GY-6104: a build the secret scan stopped: its earliest finding's validated file, line and rule ID, never its value. */
+  secretScan?: { finding: SecretScanFinding };
 }
 const trialRetries = 1;
 export interface TrialGroup { files: string[]; status: number | null; signal: string | null; failed: string[] }

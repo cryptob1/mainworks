@@ -26,3 +26,13 @@ test('integration:v3-candidate-gate — the repository candidate gate suite pass
   assert.ok(count('pass') > 0 && count('fail') === 0, `the repository suite ran no passing test or had failures:\n${output}`);
   t.diagnostic(`repository candidate gate suite: pass ${count('pass')} fail ${count('fail')}`);
 });
+
+test('integration:v3-candidate-gate — the installed gate names a synthetic #6104 secret-scan block offline, on fresh and upgraded trials, without its value', { timeout: 300_000 }, () => {
+  for (const [mode, status, line] of [['finding', 1, /^  build: secret-scan finding v3\/tests\/review-bridge\.py:1844:generic-api-key$/m], ['upgraded', 1, /^  build: secret-scan finding location not reported$/m],
+    ['unavailable', 75, /^Candidate gate stopped: build: secret-scan scanner unavailable/m]] as const) {
+    const run = spawnSync(process.execPath, ['--disable-sigusr1', '--import', 'tsx', 'tests/helpers/v3-candidate-gate-scan.ts', mode], { cwd: root, encoding: 'utf8', timeout: 90_000 });
+    assert.equal(run.status, status, `${run.stdout}${run.stderr}`);
+    assert.match(run.stderr, line, mode);
+    assert.ok(!run.stderr.includes('mwsyn' + 'Zq4'.repeat(8)) && !run.stderr.includes('api' + '_key'), mode);
+  }
+});

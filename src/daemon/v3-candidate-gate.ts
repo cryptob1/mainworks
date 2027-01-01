@@ -5,11 +5,12 @@ import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { featureMapCaseId } from '../app-feature-check.js';
 import { gateChecks, gateLimitMs } from '../batch-gate.js';
 import { defaultChildRun } from '../child-runner.js';
-import { runMergeTrial, type MergeTrialInput } from '../merge-writer/executor.js';
+import { runMergeTrial, type MergeTrialInput, type MergeTrialRun } from '../merge-writer/executor.js';
 import { neverRan, type TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { readShardHosts, type HostReading } from '../merge-writer/remote-shards.js';
 import { trialDockerfile } from '../merge-writer/repository-trial-image.js';
 import { gateTrialKey } from '../merge-writer/trial-load.js';
+import { safeScanFinding } from '../merge-writer/secret-scan.js';
 import { maskSecrets } from '../redaction.js';
 import { releaseCore } from './batch-gate-ports.js';
 import { caseFailed, lines } from './catalog-shards.js';
@@ -30,8 +31,10 @@ function bounded(text: string, limit: number): string {
 /**
  * One concise line for a case that did not pass: missing or deferred evidence and cases that never ran are named apart from
  * actual failures, and an actual failure names its failing step and the last lines of its output, redacted and bounded.
+ * A case with no result behind a failed build prerequisite (`blockedBy`) never started: it is `not run`, not missing evidence (GY-6104).
  */
-export function caseDiagnostic(proof: string, entry: TrialE2eCase | undefined): string {
+export function caseDiagnostic(proof: string, entry: TrialE2eCase | undefined, blockedBy?: string): string {
+  if (!entry && blockedBy) return proof + ': not run: the build failed at ' + blockedBy + ' first, so the case never started';
   if (!entry) return proof + ': missing evidence: the trial returned no result for this case';
   if (entry.missing) return proof + ': missing evidence: the candidate holds no case file for it';
   if (entry.deferred) return proof + ': deferred evidence: the case was not run, so it neither passed nor failed';
@@ -41,6 +44,30 @@ export function caseDiagnostic(proof: string, entry: TrialE2eCase | undefined): 
   const output = (entry.output ?? []).slice(-outputTail).map(line => bounded(line, outputChars)).filter(Boolean);
   return proof + ': failed' + (step ? ' at ' + step : '') + (output.length ? ' | output: ' + output.join(' / ') : '');
 }
+
+/** The step a failed build names first: its earliest failing prerequisite. */
+function prerequisite(result: Pick<MergeTrialRun, 'tests'>): string {
+  const first = result.tests.failed[0];
+  return first === 'secret-scan' ? first : bounded(first ?? '', stepChars) || 'build';
+}
+
+/**
+ * The private lines a failed build adds (GY-6104): its earliest failing prerequisite, a secret-scan finding as a validated
+ * repository-relative file, line and rule ID only, and how many cases it kept from running. Never the matched value or report.
+ */
+function buildDiagnostic(result: Pick<MergeTrialRun, 'tests' | 'secretScan'>, unrun: number): string[] {
+  const step = prerequisite(result), lines = ['build: failed at ' + step + ', the earliest failing prerequisite'];
+  if (step === 'secret-scan') {
+    const found = safeScanFinding(result.secretScan?.finding);
+    lines.push('build: secret-scan finding ' + (found?.file && found.line && found.rule ? found.file + ':' + found.line + ':' + found.rule : 'location not reported'));
+    if (found?.rule && !(found.file && found.line)) lines.push('build: secret-scan rule ' + found.rule);
+  }
+  if (unrun) lines.push('build: ' + unrun + ' dependent scenario' + (unrun === 1 ? '' : 's') + ' did not run because the build stopped first; they are not failures');
+  return lines;
+}
+
+/** Whether the trial stopped because the secret scanner itself was unavailable: no verdict on the change, never a finding. */
+const scannerUnavailable = (error: unknown) => /\bsecret scan unavailable\b/.test(String((error as { outputTail?: unknown } | null)?.outputTail ?? ''));
 
 /** MW_CANDIDATE_HOSTS: space-separated simple SSH aliases. Unset or blank means this machine only. */
 function candidateHosts(value: string | undefined): string[] {
@@ -133,7 +160,12 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
     let result: Awaited<ReturnType<typeof trial>>;
     const started = Date.now();
     setupMs = started - gateStarted;
-    try { result = await trial({ ...input, onTiming: timing.onTiming, onWait: timing.onTiming }); } finally { wallMs = Date.now() - started; }
+    try {
+      result = await trial({ ...input, onTiming: timing.onTiming, onWait: timing.onTiming }).catch((error: unknown) => {
+        if (scannerUnavailable(error)) console.error('Candidate gate stopped: build: secret-scan scanner unavailable, the earliest failing prerequisite; the change was not scanned and dependent scenarios did not run');
+        throw error;
+      });
+    } finally { wallMs = Date.now() - started; }
     trialMs = typeof result.durationMs === 'number' && Number.isFinite(result.durationMs) && result.durationMs >= 0 ? result.durationMs : undefined;
     if (result.e2e) e2eCases = cases.map(proof => {
       const entry = result.e2e?.find(item => item.proof === proof);
@@ -146,8 +178,12 @@ export async function candidateGate(baseTip: string, env: NodeJS.ProcessEnv, tri
     });
     if (result.build !== 'pass' || result.tests.failed.length || failed.length) {
       console.error('Candidate gate failed', ...(result.build === 'pass' ? [] : ['build']), ...result.tests.failed, ...failed);
+      // A failed build names its earliest failing prerequisite first; a case with no result never started behind it (GY-6104).
+      const blockedBy = result.build === 'pass' ? undefined : prerequisite(result);
+      const unrun = blockedBy ? failed.filter(proof => !result.e2e?.some(e => e.proof === proof)).length : 0;
+      if (blockedBy) for (const line of buildDiagnostic(result, unrun)) console.error('  ' + line);
       // Private operator diagnostic: each case that did not pass, with its failing step where the trial named one.
-      for (const proof of failed) console.error('  ' + caseDiagnostic(proof, result.e2e?.find(e => e.proof === proof)));
+      for (const proof of failed) console.error('  ' + caseDiagnostic(proof, result.e2e?.find(e => e.proof === proof), blockedBy));
       return 1;
     }
     console.log('Candidate gate passed', mergeSha, ...cases);

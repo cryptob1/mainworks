@@ -1,7 +1,8 @@
 // Concern: the merge writer's secret scan (GY-2009) — the same pinned gitleaks check the former
 // Actions secrets job ran, now part of the trial that gates every merge.
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import type { ChildRun } from '../child-runner.js';
@@ -27,7 +28,31 @@ const gitleaksFindingsStatus = 1;
  * `unavailable` when the binary could not be had, `execution` when gitleaks ran but did not end with
  * its findings status (a deadline kill, a signal, a spawn or capture failure, an error exit).
  */
-export type SecretScanResult = { ok: true } | { ok: false; detail: string; unavailable?: true; execution?: SecretScanExecution };
+export type SecretScanResult = { ok: true } | { ok: false; detail: string; unavailable?: true; execution?: SecretScanExecution; finding?: SecretScanFinding };
+
+/** GY-6104: the earliest finding of a scan, as a validated repository-relative file, line and rule ID; never its value or text. */
+export interface SecretScanFinding { file?: string; line?: number; rule?: string }
+const findingRule = /^[a-z0-9][a-z0-9-]{0,63}$/, findingPath = /^[A-Za-z0-9_.@+-][A-Za-z0-9_.@+/-]{0,159}$/;
+/** The safe parts of a finding: a bounded repository-relative path without empty, `.` or `..` segments or long hex runs, a positive line and a rule ID; null when none is safe. */
+export function safeScanFinding(raw: unknown): SecretScanFinding | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { file, line, rule } = raw as Record<string, unknown>;
+  const safe: SecretScanFinding = {
+    ...(typeof file === 'string' && findingPath.test(file) && !/[0-9a-f]{32,}/i.test(file) && file.split('/').every(part => part !== '' && part !== '.' && part !== '..') ? { file } : {}),
+    ...(typeof line === 'number' && Number.isInteger(line) && line > 0 && line < 1e7 ? { line } : {}),
+    ...(typeof rule === 'string' && findingRule.test(rule) ? { rule } : {}),
+  };
+  return Object.keys(safe).length ? safe : null;
+}
+/** The first finding of gitleaks' JSON report, read for its File, StartLine and RuleID alone. */
+function secretScanReportFinding(report: string): SecretScanFinding | null {
+  try {
+    const entries: unknown = JSON.parse(report), first: unknown = Array.isArray(entries) ? entries[0] : undefined;
+    if (!first || typeof first !== 'object') return null;
+    const { File, StartLine, RuleID } = first as Record<string, unknown>;
+    return safeScanFinding({ file: File, line: StartLine, rule: RuleID });
+  } catch { return null; }
+}
 
 export interface SecretScanInput {
   /** The trial checkout whose HEAD history is scanned. */
@@ -47,6 +72,8 @@ export interface SecretScanInput {
   arch?: string;
   /** The archive digest the download must match; `gitleaksSha256` unless a test's fake archive names its own. */
   sha256?: string;
+  /** GY-6104: also write gitleaks' JSON report to a private temporary file, read the earliest finding's file, line and rule from it, then remove it. */
+  report?: boolean;
 }
 
 /**
@@ -96,15 +123,25 @@ export async function runSecretScan(input: SecretScanInput): Promise<SecretScanR
   try { binary = await pinnedBinary(input, timeoutMs); }
   catch (error) { return { ok: false, unavailable: true, detail: `secret scan unavailable: ${error instanceof Error ? error.message : String(error)}` }; }
   const [command, ...args] = secretScanArgv(input.worktree, binary, undefined, input.baseTip, input.head);
+  // GY-6104: the JSON report goes to a private temporary file, read for the earliest finding's rule, file and line, then removed.
+  const reportDirectory = input.report ? await mkdtemp(join(tmpdir(), 'mw-secret-scan-')).catch(() => null) : null;
+  const reportFile = reportDirectory ? join(reportDirectory, 'report.json') : null;
   try {
-    await input.run(command!, args, { cwd: input.worktree, timeoutMs });
+    // The report flags go before the trailing worktree positional, so consumers reading the last argument as the worktree keep working.
+    const report = reportFile ? ['--report-format', 'json', '--report-path', reportFile] : [];
+    await input.run(command!, [...args.slice(0, -1), ...report, ...args.slice(-1)], { cwd: input.worktree, timeoutMs });
     return { ok: true };
   } catch (error) {
     const failed = error as { status?: number | null; signal?: string | null; cause?: unknown; timedOut?: boolean; stdout?: unknown; stderr?: unknown; message?: string };
     const out = `${typeof failed.stdout === 'string' ? failed.stdout : ''}${typeof failed.stderr === 'string' ? failed.stderr : ''}` || String(failed.message ?? error);
     const detail = out.slice(0, 4000);
     const status = typeof failed.status === 'number' ? failed.status : null, signal = failed.signal ?? null;
-    if (status === gitleaksFindingsStatus && signal === null && failed.cause === undefined && !failed.timedOut) return { ok: false, detail };
+    if (status === gitleaksFindingsStatus && signal === null && failed.cause === undefined && !failed.timedOut) {
+      const finding = reportFile ? await readFile(reportFile, 'utf8').then(secretScanReportFinding, () => null) : null;
+      return { ok: false, detail, ...(finding ? { finding } : {}) };
+    }
     return { ok: false, detail, execution: { status, signal, ...(failed.cause !== undefined ? { cause: failed.cause } : {}), ...(failed.timedOut ? { timedOut: true } : {}) } };
+  } finally {
+    if (reportDirectory) await rm(reportDirectory, { recursive: true, force: true }).catch(() => {});
   }
 }

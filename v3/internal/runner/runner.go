@@ -1050,7 +1050,8 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	cmd.Dir = dir
 	// A Builder returning to rework reads a deterministic summary of the latest
 	// failure before the bounded diagnostics. The ledger keeps the raw reason.
-	reason := headTail(a.Reason, reasonLimit)
+	// Agents never see scanner finding values from a blocked secret scan.
+	reason := headTail(diagnose.Scrub(a.Reason), reasonLimit)
 	if a.Stage == "building" {
 		reason = repairReason(a, c, resumed)
 		// The latest actionable rejection of this unchanged submission takes
@@ -1903,9 +1904,9 @@ func builderReasonWithin(reason string, limit int) string {
 	if strings.TrimSpace(reason) == "" {
 		return headTail(reason, limit)
 	}
-	excerpt := feedbackExcerpt(reason, limit)
+	excerpt := feedbackExcerpt(diagnose.Scrub(reason), limit)
 	summary := diagnose.Summary(excerpt, limit/4)
-	return summary + diagnosticsMarker + feedbackExcerpt(reason, limit-len(summary)-len(diagnosticsMarker))
+	return summary + diagnosticsMarker + feedbackExcerpt(diagnose.Scrub(reason), limit-len(summary)-len(diagnosticsMarker))
 }
 
 // runeEnd backs n off to the start of the rune containing byte n.
