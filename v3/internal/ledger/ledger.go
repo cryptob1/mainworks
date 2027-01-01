@@ -160,23 +160,70 @@ type Work struct {
 	// without a trusted signal never gate speculative successors. Written
 	// only by the Coordinator from the trusted progress report, fenced by
 	// the current assignment. See TestAdmission below.
-	TestAdmitted  *bool      `json:"test_admitted,omitempty"`
-	Slot          bool       `json:"slot,omitempty"`
-	RetryAt       *time.Time `json:"retry_at,omitempty"`
-	ID            int64      `json:"id"`
-	Title         string     `json:"title"`
-	Criteria      string     `json:"criteria"`
-	Feature       int        `json:"feature"`
-	Priority      int        `json:"priority"`
-	Stage         string     `json:"stage"`
-	RehearsalBase string     `json:"rehearsal_base,omitempty"`
-	Base          string     `json:"base"`
-	Head          string     `json:"head"`
-	Candidate     string     `json:"candidate"`
-	Owner         string     `json:"owner"`
-	Epoch         int64      `json:"epoch"`
-	Updated       time.Time  `json:"updated_at"`
-	Reason        string     `json:"reason"`
+	TestAdmitted *bool `json:"test_admitted,omitempty"`
+	// TestStarted records when the current Test Runner assignment was
+	// claimed, persisted on the row for verifying claims so an early review
+	// knows the elapsed seconds of the running test. Finish stores the
+	// attempt's observed runtime in LastTestSeconds; an early review
+	// rejection estimates the remaining test runtime it avoids from that
+	// recorded duration. Set by claim for verifying, cleared for every
+	// other stage and stripped from shared views. See earlyreview.go.
+	TestStarted *time.Time `json:"test_started,omitempty"`
+	// LastTestSeconds is the observed runtime of this item's most recent
+	// completed Test Runner attempt (verifying passed or failed), recorded
+	// by Finish. It is the per-item duration an early review rejection
+	// uses to estimate the remaining test seconds it avoids, independent
+	// of the command timeout lease. See earlyreview.go.
+	LastTestSeconds float64    `json:"last_test_seconds,omitempty"`
+	Slot            bool       `json:"slot,omitempty"`
+	RetryAt         *time.Time `json:"retry_at,omitempty"`
+	ID              int64      `json:"id"`
+	Title           string     `json:"title"`
+	Criteria        string     `json:"criteria"`
+	Feature         int        `json:"feature"`
+	Priority        int        `json:"priority"`
+	Stage           string     `json:"stage"`
+	RehearsalBase   string     `json:"rehearsal_base,omitempty"`
+	Base            string     `json:"base"`
+	Head            string     `json:"head"`
+	Candidate       string     `json:"candidate"`
+
+	// Early review state for the current candidate, written only when the
+	// Coordinator enabled early review (SetEarlyReview). See earlyreview.go
+	// and docs/early-review.md. EarlyReview holds the per-candidate state:
+	// approved (pending, consumed by a passed test of the same candidate),
+	// rejected, deferred (reviewer asked for the test evidence), skipped
+	// (attempt bound) or consumed. EarlySavedSeconds is the test time
+	// saved: the estimated remaining Test Runner runtime an early rejection
+	// avoided, taken from the item's recorded last test duration, or on a
+	// first test run from the recent recorded test durations of the
+	// project, minus the elapsed seconds and bounded by the unexpired
+	// test lease (with no recorded duration anywhere it is the lease
+	// remainder, an explicit upper bound; the rejection event records the
+	// source).
+	// EarlyWastedSeconds is review time
+	// spent on candidates whose test then failed. Recorded per item,
+	// reported in state output.
+	EarlyReview    string     `json:"early_review,omitempty"`
+	EarlyCandidate string     `json:"early_candidate,omitempty"`
+	EarlyBase      string     `json:"early_base,omitempty"`
+	EarlyLease     string     `json:"early_lease,omitempty"`
+	EarlyOwner     string     `json:"early_owner,omitempty"`
+	EarlyExpires   *time.Time `json:"early_expires,omitempty"`
+	EarlyStarted   *time.Time `json:"early_started,omitempty"`
+	EarlyAttempts  int        `json:"early_attempts,omitempty"`
+	// EarlyClaims counts every early review claim of this candidate and is
+	// never refunded, so claim and fault event actions stay unique per
+	// epoch even after a released wait (events are unique per work, epoch
+	// and action). Only EarlyAttempts feeds the attempt bound.
+	EarlyClaims        int       `json:"early_claims,omitempty"`
+	EarlySeconds       float64   `json:"early_seconds,omitempty"`
+	EarlySavedSeconds  float64   `json:"early_saved_seconds,omitempty"`
+	EarlyWastedSeconds float64   `json:"early_wasted_seconds,omitempty"`
+	Owner              string    `json:"owner"`
+	Epoch              int64     `json:"epoch"`
+	Updated            time.Time `json:"updated_at"`
+	Reason             string    `json:"reason"`
 }
 
 // FailureProvenance records the trusted ledger stage and actor of the latest
@@ -328,6 +375,17 @@ type Store struct {
 	// HoldSharedReview records a review gate for the member whose shared
 	// review failed. The Coordinator opts in before dispatch.
 	HoldSharedReview bool
+	// EarlyReview starts the independent Code Reviewer on the prepared
+	// candidate while the Test Runner runs. Off by default; SetEarlyReview
+	// configures it after Open. See earlyreview.go.
+	earlyReview bool
+
+	// Inconclusive early dispatches (no eligible reviewer account, role
+	// lookup failure) defer the next attempt by earlyBackoff, so a busy
+	// reviewer pool is not polled on every idle tick. Guarded by earlyMu.
+	earlyMu        sync.Mutex
+	earlyNotBefore time.Time
+	earlyBackoff   time.Duration
 }
 type Assignment struct {
 	manual                                                                   bool
@@ -338,6 +396,11 @@ type Assignment struct {
 	LastLive       string
 	TestReport     string
 	PreviousReview string
+	// Early marks an early review assignment: the Code Reviewer runs on the
+	// prepared candidate while its Test Runner is still running, so no test
+	// report exists yet and the reviewer may ask for the test evidence
+	// (runner earlyEvidenceExit). See earlyreview.go.
+	Early bool
 	// PriorRejection is the recorded detail of Work.Rejection, loaded only
 	// for a Builder claim on the same head. Never stored in the body.
 	PriorRejection string `json:"-"`
@@ -573,6 +636,11 @@ type Result struct {
 	Base        string
 	Head        string
 	Candidate   string
+
+	// WantsTestEvidence is recorded only by an early review: the Code
+	// Reviewer asks for the Test Runner result of this candidate, so the
+	// ledger keeps today's order for it. See earlyreview.go.
+	WantsTestEvidence bool `json:"wants_test_evidence,omitempty"`
 
 	// TestTiming is reported only by a trusted mw-test adapter.
 	TestTiming *TestTiming `json:"test_timing,omitempty"`
@@ -1058,6 +1126,17 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 		if err != nil {
 			return err
 		}
+		// A verifying claim starts the Test Runner run whose elapsed seconds
+		// an early review rejection needs to estimate the remaining test
+		// runtime it avoids; the estimate itself comes from the recorded
+		// LastTestSeconds of the item's previous completed run.
+		if step.active == "verifying" {
+			started := a.Updated
+			a.TestStarted = &started
+			a.Work.TestStarted = &started
+		} else {
+			a.TestStarted, a.Work.TestStarted = nil, nil
+		}
 		if lostGroup != "" {
 			lost := a.Work
 			lost.Group = lostGroup
@@ -1220,6 +1299,16 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 		actor := w.Owner
 		step := steps[w.Stage]
 		from := w.Stage
+		// The observed runtime of this completed Test Runner attempt: the
+		// per-item duration an early review rejection later uses to estimate
+		// the remaining test runtime it avoids. Recorded only for a verdict
+		// (passed or failed), never for a retry, slot or wait outcome, so a
+		// run that never judged anything cannot pollute the estimate.
+		if from == "verifying" && a.TestStarted != nil && (r.Outcome == "passed" || r.Outcome == "failed") {
+			if d := w.Updated.Sub(*a.TestStarted).Seconds(); d > 0 {
+				w.LastTestSeconds = d
+			}
+		}
 		discarded, leasedGroup := w.Candidate, w.Group
 		if w.Owner != a.Owner || w.Stage != a.Stage || w.Head != a.Head || w.Base != a.Base || w.Candidate != a.Candidate {
 			return ErrStale
@@ -1253,6 +1342,9 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			if testing {
 				action = "deferred"
 				w.Candidate = ""
+				if from == "verifying" {
+					clearEarlyReview(&w, false)
+				}
 				w.Reason = fmt.Sprintf("Waiting for a tested base. #%d was still in testing when this check failed.\n%s", w.QueueAfter, r.Detail)
 			}
 		}
@@ -1322,6 +1414,40 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.Candidate, w.Base = r.Candidate, r.Base
 				w.Suspect = ""
 			}
+			// Consume an early review approval only for this exact candidate
+			// and base, and only now that the required Test Runner result for
+			// the same candidate passed. The verdict was already recorded as
+			// review evidence; advance straight to validation. A stale approval
+			// for another candidate is never reused.
+			if from == "verifying" && s.earlyReview {
+				if w.EarlyReview == earlyApproved && w.EarlyCandidate == r.Candidate && w.EarlyBase == r.Base {
+					reviewer := w.EarlySeconds
+					saved := earlyReviewMinutes(reviewer)
+					// The verdict event recorded at approval time (actor Code
+					// Reviewer, action early-approved, keyed by this exact
+					// candidate) is the review evidence for this item. The
+					// recovery predicates in retire accept it in place of a
+					// review stage passed event; inserting a second passed
+					// event here would collide with the Test Runner's own
+					// passed event for this epoch.
+					clearEarlyReview(&w, false)
+					w.EarlyReview = earlyConsumed
+					// The reviewer's own minutes stay recorded (not counted
+					// as saved test minutes): if this candidate's test then
+					// fails, the failure moves them into EarlyWastedSeconds.
+					w.EarlySeconds = reviewer
+					r.Detail += fmt.Sprintf("\nEarly review approved candidate %s and the Test Runner passed the same candidate; the %s review ran during the test, so validation follows without a second review run.", r.Candidate, saved)
+					// The review passed for this candidate: lift the review gate
+					// hold a prior review rejection (or a charged second failure)
+					// left on the item, exactly as an ordinary review pass does, or
+					// queued followers would stay held under the option only. A
+					// validation gate is never lifted here.
+					if w.FailedGate == "review" {
+						w.FailedGate = ""
+					}
+					step.next = "validation"
+				}
+			}
 			// Passing the gate it failed, or validation, lifts the hold on
 			// queued entrants. See unstableClear in queue.go.
 			if from == "validation" || from == w.FailedGate {
@@ -1381,6 +1507,12 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				}
 				w.Stage, w.Group = "queued", ""
 				w.Candidate, w.QueueBase, w.QueueAfter, w.Lane = "", "", 0, 0
+				if from == "verifying" {
+					// The candidate is discarded for a fresh run; any early
+					// review verdict bound to it is never reused. The test did
+					// not fail, so the minutes are not counted as wasted.
+					clearEarlyReview(&w, false)
+				}
 			}
 		case "failed":
 			switch w.Stage {
@@ -1389,6 +1521,11 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				w.Stage = "rework"
 				w.Candidate = ""
 				w.Suspect = ""
+				if from == "verifying" {
+					// Review minutes spent on this candidate's early review are
+					// recorded as wasted: the candidate's test failed.
+					clearEarlyReview(&w, true)
+				}
 				// A rebuilt candidate verifies fresh: keep no binding to the
 				// failed predecessor, or queue ordering would exclude the row
 				// while that predecessor is in flight.
@@ -1504,6 +1641,9 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 			w.StalePredecessor = w.QueueBase
 			w.Stage, w.Candidate = "queued", ""
 			w.QueueAfter, w.QueueBase, w.Lane = 0, "", 0
+			if from == "verifying" {
+				clearEarlyReview(&w, false)
+			}
 			if _, err = s.dissolve(ctx, tx, w, false, "Main moved before the shared candidate merged. Requeued for a fresh candidate."); err != nil {
 				return err
 			}
@@ -1572,6 +1712,9 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 				return err
 			}
 			w.Stage, w.Candidate, w.Group = "rework", "", ""
+			if from == "verifying" {
+				clearEarlyReview(&w, false)
+			}
 			w.Reason = "Main conflicts with the submission. Requeued for Builder conflict resolution on the new base.\n" + r.Detail
 			w.QueueBase, w.QueueAfter, w.Lane, w.StalePredecessor = "", 0, 0, ""
 			w.LastFailure = nil
@@ -1716,7 +1859,7 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 		}
 		rows, err := tx.Query(ctx, `SELECT CASE
  WHEN $3 AND body->>'stage'='live' THEN jsonb_build_object('id',id,'goal',body->>'goal','stage','live','title',body->>'title','feature',body->'feature','updated_at',body->'updated_at')
- WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'rejection'-'launches'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated'-'last_failure' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
+ WHEN $2 THEN body-'reason'-'builders'-'retry_builders'-'rejection'-'launches'-'account'-'source_checks'-'hold_seen'-'hold_at'-'hold_repair'-'hold_issue'-'hold_failures'-'hold_retry_at'-'hold_note'-'lead_plan'-'lead_seen'-'lead_interventions'-'lead_escalated'-'last_failure'-'early_lease'-'early_owner'-'early_expires'-'early_started'-'test_started' ELSE body END, expires FROM mw3_work WHERE project=$1 ORDER BY (body->>'priority')::int,id`, s.project, shared, compact)
 		if err != nil {
 			return err
 		}

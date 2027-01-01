@@ -279,6 +279,23 @@ func worker(ctx, stop context.Context, s *ledger.Store, p runner.Project, waitFo
 			skipped = append(skipped, id)
 			continue
 		}
+		// Nothing else to dispatch: start an early review on a prepared
+		// candidate whose Test Runner is still running, when the operator
+		// enabled it. ErrBusy means nothing is eligible; treat it like the
+		// idle poll below.
+		if s.EarlyReview() {
+			r, err := p.RunEarlyReview(ctx, s)
+			if err == nil {
+				fmt.Println("early-review", r.Outcome)
+				continue
+			}
+			if !errors.Is(err, ledger.ErrBusy) && !errors.Is(err, ledger.ErrStale) && !errors.Is(err, ledger.ErrConflict) {
+				// Early review is an optional idle-capacity feature: any
+				// other error must never terminate the dispatch worker.
+				// Log it and fall back to today's sequential order.
+				fmt.Fprintln(os.Stderr, "early-review failed, keeping the review after the Test Runner:", err)
+			}
+		}
 		// Only the first worker of an unbounded loop commissions approved
 		// goals. Drain stays finite: it exits once the queue is empty and
 		// never plans new work.

@@ -1693,6 +1693,36 @@ done, count = run("approve", env_extra={"MW_LOOP_PROGRESS": str(progress_dir / "
                                         "MW_EPOCH": "4", "MW_ID": "7"})
 expect("supervised launch", done, count, 0, calls=1)
 
+# Early review (MW_EARLY_REVIEW, no MW_TEST_REPORT): the briefing states the
+# test is still running; an approval is never final and ends the launch with
+# exit 85, while a rejection stays the ordinary final exit 1.
+done, count = run("approve", env_extra={"MW_EARLY_REVIEW": "1"})
+expect("early review approval defers", done, count, 85, calls=1,
+       reason="asks for the accepted Test Runner result")
+done, count = run("reject", env_extra={"MW_EARLY_REVIEW": "1"})
+expect("early review rejection stays final", done, count, 1, calls=1,
+       reason_line=True)
+# A launcher fault stays the ordinary no-verdict exit 75 during an early
+# review, never a charged exit 1 rejection: provider unavailable, and a
+# reply that stays malformed after the one format repair.
+done, count = run("unavail", env_extra={"MW_EARLY_REVIEW": "1"})
+expect("early review unavailable adapter", done, count, 75, calls=1,
+       reason="temporarily unavailable")
+done, count = run("notjson:notjson", env_extra={"MW_EARLY_REVIEW": "1"})
+expect("early review terminal bad format", done, count, 75, calls=2,
+       reason="stayed malformed after one format repair")
+assert "No review verdict" in done.stdout
+# With the report attached, MW_EARLY_REVIEW is inert: an approval is the
+# ordinary final exit 0.
+# With a real accepted report attached, MW_EARLY_REVIEW is inert: the
+# ordinary contract applies and an approval is the final exit 0.
+with tempfile.TemporaryDirectory(prefix="mw-early-report-") as directory:
+    report = Path(directory, "report")
+    report.write_text("all 412 checks passed\n")
+    done, count = run("approve", env_extra={"MW_EARLY_REVIEW": "1",
+                                            "MW_TEST_REPORT": str(report)})
+expect("early review flag inert with the report", done, count, 0, calls=1)
+
 print("All review launcher tests passed")
 
 # TAP line the repository runner (tests/run-suites.py) counts as an executed case;

@@ -12,6 +12,9 @@ Environment, mostly provided by the Coordinator:
 - MW_REVISION      required. The candidate revision under review.
 - MW_TITLE, MW_CRITERIA, MW_BASE, MW_ID   the review briefing.
 - MW_TEST_REPORT   path of the accepted test report for this candidate.
+                   Unset for an early review (MW_EARLY_REVIEW set): the
+                   Test Runner is still running, so no test result exists
+                   yet and the briefing says so.
 - MW_PREVIOUS_REVIEW  path of the most recent rejection, when reworked.
 - MW_LATE_FINDINGS   optional path of late review findings handed off by an
                    operator or the Lead, with MW_LATE_FINDINGS_RECEIPT and
@@ -31,6 +34,14 @@ Environment, mostly provided by the Coordinator:
                    launcher; without it the launcher reviews exactly as
                    before, unsupervised, and never fails for its absence.
 - REVIEWER_ADAPTER required. One command string, run through /bin/sh -c.
+- MW_EARLY_REVIEW  set by the Coordinator for an early review: the review
+                   starts while the candidate's Test Runner is still
+                   running. A rejection here is final like any other; an
+                   approval asks for the accepted test evidence instead of
+                   being final: the launcher exits 85, the Coordinator
+                   keeps today's order and the review runs again after the
+                   test with the report attached. Nothing is approved
+                   without a passed test of the same candidate.
 - REVIEW_REPLY_LEGACY  optional opt-out to the explicit compatible legacy
                    mode: the reviewer is asked for the legacy three-key
                    reply (exactly revision, verdict and reason) and that
@@ -60,6 +71,9 @@ Adapter protocol, one process per model request:
          treated as zero.
 - exit   0 with a reply, or 75 when the provider is temporarily
          unavailable. Any other exit ends the launch with no verdict. The
+         one exception is the early review's exit 85 (MW_EARLY_REVIEW): an
+         approval that defers to the candidate's test evidence, never a
+         verdict. The
          reported cost is recorded even when the adapter fails; a failure
          without a usable usage report retains the reserved worst-case
          cost on the launch reservation instead.
@@ -490,6 +504,15 @@ def build_task():
     instruction = os.environ.get("MW_DOCS_INSTRUCTION", "")
     if instruction:
         parts.insert(0, instruction)
+    early = os.environ.get("MW_EARLY_REVIEW", "").strip()
+    if early and not os.environ.get("MW_TEST_REPORT", "").strip():
+        parts.append("Early review: the Test Runner is still running for this"
+                     " candidate, so no test report exists yet. Review the"
+                     " source as always. A rejection here is final like any"
+                     " other; if you approve, the Coordinator reviews this"
+                     " candidate again after the test with the accepted"
+                     " report attached, and only a passed test makes the"
+                     " approval count.")
     report = os.environ.get("MW_TEST_REPORT", "")
     if report:
         body = bounded_text(Path(report))
@@ -549,4 +572,29 @@ def main():
 
 
 if __name__ == "__main__":
+    # An early review (MW_EARLY_REVIEW, no test report) never approves
+    # finally: an approval asks for the candidate's test evidence and the
+    # launch ends with exit 85. The Coordinator keeps today's order and
+    # reviews the same candidate again after the test, with the report.
+    # The launch itself always runs inside review_reply.launch, exactly like
+    # the ordinary path: a missing provider, a malformed or truncated reply
+    # after the one format repair, a wrong revision, an exhausted allowance
+    # and an exceeded deadline all stay exit 75 (no verdict, no charge), and
+    # a rejection stays the ordinary final exit 1. Only a clean approval
+    # leaves the launch as exit 85.
+    if os.environ.get("MW_EARLY_REVIEW", "").strip() and not os.environ.get("MW_TEST_REPORT", "").strip():
+        verdict = None
+
+        def early_launch():
+            global verdict
+            verdict = main()
+            return verdict
+
+        code = review_reply.launch(early_launch)
+        if code == 0 and verdict is not None and verdict[0] == "approve":
+            print("Early review approved the candidate; the Code Reviewer"
+                  " asks for the accepted Test Runner result of this"
+                  " candidate before a final verdict.")
+            sys.exit(85)
+        sys.exit(code)
     sys.exit(review_reply.launch(main))

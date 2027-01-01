@@ -126,7 +126,7 @@ func (s *Store) PausedIdle(ctx context.Context, repo string) error {
 		return errors.New("the project is not paused: run mw pause and wait until mw state shows nothing assigned")
 	}
 	var leased bool
-	if err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM mw3_work WHERE project=$1 AND expires>clock_timestamp())", project).Scan(&leased); err != nil {
+	if err := s.db.QueryRow(ctx, activeAssignmentSQL, project).Scan(&leased); err != nil {
 		return err
 	}
 	if leased {
@@ -291,7 +291,7 @@ func (s *Store) extendPolicy(ctx context.Context, path, old, next, note string, 
 		if !paused {
 			return errors.New("pause the project first (mw pause) and wait until mw state shows nothing assigned")
 		}
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM mw3_work WHERE project=$1 AND expires>clock_timestamp())", project).Scan(&leased); err != nil {
+		if err := tx.QueryRow(ctx, activeAssignmentSQL, project).Scan(&leased); err != nil {
 			return err
 		}
 		if leased {
@@ -327,4 +327,16 @@ func (s *Store) extendPolicy(ctx context.Context, path, old, next, note string, 
 		s.policy = next
 	}
 	return err
+}
+
+// ExtendEarlyReview moves a bound project to a policy that only toggles the
+// EarlyReview switch, the reversible opt-in and roll back for starting the
+// independent Code Reviewer on a prepared candidate while its Test Runner
+// runs (docs/early-review.md). It goes through the same transactional
+// extendPolicy mechanism as extend-reviewers, so it works while work is
+// unfinished: extendPolicy requires the paused project and no active
+// assignment, keeps every work row, counter and gate untouched, records the
+// change in mw3_policy_history, and ordinary Bind stays strict.
+func (s *Store) ExtendEarlyReview(ctx context.Context, path, old, next, note string) error {
+	return s.extendPolicy(ctx, path, old, next, note, false, nil)
 }

@@ -57,7 +57,7 @@ func main() {
 	}
 }
 func run(args []string) error {
-	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | flow-audit [-apply] | coverage [-apply] | gaps [run|show] | pause | resume | drain | loop | step ID | retest ID EPOCH HEAD MAIN_FIX NOTE | run ID | agents | attention | doctor [-workers N] [inspect] | doctor [-workers N] request ID | doctor resolve INCIDENT | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | extend-testlanes NEW_PROJECT.json | extend-follow-up NEW_PROJECT.json | extend-checks NEW_PROJECT.json | extend-suites NEW_PROJECT.json | repair-check-status NEW_PROJECT.json | extend-reviewers NEW_PROJECT.json | extend-builders NEW_PROJECT.json | qa-setup | lead-setup [-planner PLANNER -follow-up FOLLOWUP] | lead-view [-max-age SECONDS] status|events|item ID | lead-view-setup [-dir DIR] | targets [-window HOURS] [-config FILE] [-observations FILE] [-prev-observations FILE] | guidance | guide-apply DRAFT CHECKOUT [BASE_BLOB|-] | docs plan -out DIR | release-drift [-commission] VERIFIED_VERSION VERIFIED_REVISION PUBLISHED_VERSION PUBLISHED_REVISION | version")
+	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | flow-audit [-apply] | coverage [-apply] | gaps [run|show] | pause | resume | drain | loop | step ID | retest ID EPOCH HEAD MAIN_FIX NOTE | run ID | agents | attention | doctor [-workers N] [inspect] | doctor [-workers N] request ID | doctor resolve INCIDENT | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | extend-testlanes NEW_PROJECT.json | extend-follow-up NEW_PROJECT.json | extend-checks NEW_PROJECT.json | extend-suites NEW_PROJECT.json | repair-check-status NEW_PROJECT.json | extend-reviewers NEW_PROJECT.json | extend-builders NEW_PROJECT.json | extend-early-review NEW_PROJECT.json | qa-setup | lead-setup [-planner PLANNER -follow-up FOLLOWUP] | lead-view [-max-age SECONDS] status|events|item ID | lead-view-setup [-dir DIR] | targets [-window HOURS] [-config FILE] [-observations FILE] [-prev-observations FILE] | guidance | guide-apply DRAFT CHECKOUT [BASE_BLOB|-] | docs plan -out DIR | release-drift [-commission] VERIFIED_VERSION VERIFIED_REVISION PUBLISHED_VERSION PUBLISHED_REVISION | version")
 	if len(args) == 0 {
 		return usage
 	}
@@ -92,6 +92,8 @@ func run(args []string) error {
 		return extendPolicy(args[0], args[1:])
 	case "extend-reviewers":
 		return extendReviewers(args[1:])
+	case "extend-early-review":
+		return extendEarlyReview(args[1:])
 	case "extend-builders":
 		return extendBuilders(args[1:])
 	case "cutover":
@@ -201,6 +203,8 @@ func run(args []string) error {
 	s.Doctor = p.Doctor != ""
 	s.PostMerge = p.PostMerge != ""
 	s.SetLanes(p.LaneLimit())
+	// Early review is off by default; the project setting opts in and out.
+	s.SetEarlyReview(p.EarlyReview)
 	// 1 keeps the original limit. gaps is the reversible pilot that counts
 	// through reviewed candidates. Anything else leaves both off.
 	limit := os.Getenv("MW_LIMIT_UNREVIEWED")

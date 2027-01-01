@@ -169,9 +169,13 @@ func TestRetireObsoleteFeedbackRefusesWithoutChange(t *testing.T) {
 			f.sql("UPDATE mw3_work SET expires=clock_timestamp()+interval '1 minute' WHERE id=$1", f.put(Work{Stage: "building", Head: "other"}))
 		}},
 		{"dependent", "depends", func(f *retireFixture, _ *ObsoleteFeedback) { f.put(Work{Stage: "ready", After: f.feedback}) }},
-		{"owned", "candidate validation", func(f *retireFixture, _ *ObsoleteFeedback) { f.change(f.feedback, func(w *Work) { w.Owner = "Validator" }) }},
+		{"owned", "candidate validation", func(f *retireFixture, _ *ObsoleteFeedback) {
+			f.change(f.feedback, func(w *Work) { w.Owner = "Validator" })
+		}},
 		{"no hold", "candidate validation", func(f *retireFixture, _ *ObsoleteFeedback) { f.change(f.feedback, func(w *Work) { w.Attention = "" }) }},
-		{"queued hold", "candidate validation", func(f *retireFixture, _ *ObsoleteFeedback) { f.change(f.feedback, func(w *Work) { w.Stage = "queued" }) }},
+		{"queued hold", "candidate validation", func(f *retireFixture, _ *ObsoleteFeedback) {
+			f.change(f.feedback, func(w *Work) { w.Stage = "queued" })
+		}},
 		{"investigating", "investigated", func(f *retireFixture, _ *ObsoleteFeedback) {
 			f.change(f.feedback, func(w *Work) { now := time.Now(); w.HoldAt = &now })
 		}},
@@ -179,7 +183,9 @@ func TestRetireObsoleteFeedbackRefusesWithoutChange(t *testing.T) {
 			repair := f.put(Work{Stage: "ready"})
 			f.change(f.feedback, func(w *Work) { w.HoldRepair = repair })
 		}},
-		{"publication", "publication", func(f *retireFixture, _ *ObsoleteFeedback) { f.change(f.feedback, func(w *Work) { w.PublishOrder = 3 }) }},
+		{"publication", "publication", func(f *retireFixture, _ *ObsoleteFeedback) {
+			f.change(f.feedback, func(w *Work) { w.PublishOrder = 3 })
+		}},
 		{"ordinary QA hold", "Doctor feedback link", func(f *retireFixture, _ *ObsoleteFeedback) {
 			f.sql("DELETE FROM mw3_goals WHERE project=$1 AND goal=$2", f.s.project, f.goal)
 		}},
@@ -193,7 +199,9 @@ func TestRetireObsoleteFeedbackRefusesWithoutChange(t *testing.T) {
 			r.Source = f.put(Work{Stage: "live", Head: "unrelated", Candidate: f.revs[1]})
 		}},
 		{"still failing source", "not cleanly live", func(f *retireFixture, _ *ObsoleteFeedback) { f.change(f.source, func(w *Work) { w.Stage = "rework" }) }},
-		{"failed after live", "code review", func(f *retireFixture, _ *ObsoleteFeedback) { f.record(f.source, 13, "Validator", "failed", "rework", "") }},
+		{"failed after live", "code review", func(f *retireFixture, _ *ObsoleteFeedback) {
+			f.record(f.source, 13, "Validator", "failed", "rework", "")
+		}},
 		{"never reviewed", "code review", func(f *retireFixture, _ *ObsoleteFeedback) {
 			f.sql("DELETE FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND action='passed'", f.source)
 		}},
@@ -371,9 +379,13 @@ func TestRetireHeldCandidateRefusesWithoutChange(t *testing.T) {
 			f.sql("UPDATE mw3_work SET expires=clock_timestamp()+interval '1 minute' WHERE id=$1", f.put(Work{Stage: "building", Head: "other"}))
 		}},
 		{"dependent", "depends", func(f *retireCandFixture, _ *RetiredCandidate) { f.put(Work{Stage: "ready", After: f.held}) }},
-		{"owned", "candidate validation", func(f *retireCandFixture, _ *RetiredCandidate) { f.change(f.held, func(w *Work) { w.Owner = "Validator" }) }},
+		{"owned", "candidate validation", func(f *retireCandFixture, _ *RetiredCandidate) {
+			f.change(f.held, func(w *Work) { w.Owner = "Validator" })
+		}},
 		{"no hold", "candidate validation", func(f *retireCandFixture, _ *RetiredCandidate) { f.change(f.held, func(w *Work) { w.Attention = "" }) }},
-		{"queued hold", "candidate validation", func(f *retireCandFixture, _ *RetiredCandidate) { f.change(f.held, func(w *Work) { w.Stage = "queued" }) }},
+		{"queued hold", "candidate validation", func(f *retireCandFixture, _ *RetiredCandidate) {
+			f.change(f.held, func(w *Work) { w.Stage = "queued" })
+		}},
 		{"live-stage hold", "candidate validation", func(f *retireCandFixture, _ *RetiredCandidate) { f.change(f.held, func(w *Work) { w.Stage = "live" }) }},
 		{"investigating", "investigated", func(f *retireCandFixture, _ *RetiredCandidate) {
 			f.change(f.held, func(w *Work) { now := time.Now(); w.HoldAt = &now })
@@ -382,7 +394,9 @@ func TestRetireHeldCandidateRefusesWithoutChange(t *testing.T) {
 			repair := f.put(Work{Stage: "ready"})
 			f.change(f.held, func(w *Work) { w.HoldRepair = repair })
 		}},
-		{"publication", "publication", func(f *retireCandFixture, _ *RetiredCandidate) { f.change(f.held, func(w *Work) { w.PublishOrder = 3 }) }},
+		{"publication", "publication", func(f *retireCandFixture, _ *RetiredCandidate) {
+			f.change(f.held, func(w *Work) { w.PublishOrder = 3 })
+		}},
 		{"doctor feedback", "retire-feedback", func(f *retireCandFixture, _ *RetiredCandidate) {
 			goal := fmt.Sprintf("Doctor feedback for work %d failure %016x", f.replacement, 0xfeed)
 			f.sql("INSERT INTO mw3_goals(project,goal,plan,ids) VALUES($1,$2,'{}',ARRAY[$3::bigint])", f.s.project, goal, f.held)
@@ -394,7 +408,9 @@ func TestRetireHeldCandidateRefusesWithoutChange(t *testing.T) {
 			r.Replacements = []int64{f.replacement, f.replacement}
 		}},
 		{"empty note", "note", func(f *retireCandFixture, r *RetiredCandidate) { r.Note = "   " }},
-		{"replacement still failing", "not cleanly live", func(f *retireCandFixture, _ *RetiredCandidate) { f.change(f.replacement, func(w *Work) { w.Stage = "rework" }) }},
+		{"replacement still failing", "not cleanly live", func(f *retireCandFixture, _ *RetiredCandidate) {
+			f.change(f.replacement, func(w *Work) { w.Stage = "rework" })
+		}},
 		{"replacement never reviewed", "code review", func(f *retireCandFixture, _ *RetiredCandidate) {
 			f.sql("DELETE FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND action='passed'", f.replacement)
 		}},
@@ -629,5 +645,28 @@ func TestRetireAccidentalHelpRefusesWithoutChange(t *testing.T) {
 				t.Fatalf("a refused retirement changed the ledger:\n%s\n%s", before, after)
 			}
 		})
+	}
+}
+
+// A consumed early review approval counts as the reviewed evidence: manual
+// recovery (retire) accepts an early approval of exactly the live candidate
+// in place of a review stage passed event, and never a stale one.
+func TestRetireAcceptsConsumedEarlyApproval(t *testing.T) {
+	f := newRetireFixture(t, pgtest.URL(t))
+	f.sql("DELETE FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND action='passed'", f.source)
+	f.sql("DELETE FROM mw3_events WHERE work_id=$1 AND actor='Validator' AND stage='live'", f.source)
+	// Real consumed order: the early approval lands while the test runs,
+	// before the Test Runner and Live check pass the same candidate.
+	f.record(f.source, 10, "Code Reviewer", "early-approved", "review", f.revs[1])
+	f.record(f.source, 12, "Validator", "passed", "live", f.revs[1])
+	if err := f.retire(f.r); err != nil {
+		t.Fatalf("a consumed early approval was not accepted as review evidence: %v", err)
+	}
+	// An early approval of another candidate is never accepted.
+	f = newRetireFixture(t, pgtest.URL(t))
+	f.sql("DELETE FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND action='passed'", f.source)
+	err := f.retire(f.r)
+	if err == nil || !strings.Contains(err.Error(), "code review") {
+		t.Fatalf("a stale early approval approved a retirement: %v", err)
 	}
 }

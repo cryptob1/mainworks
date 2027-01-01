@@ -37,6 +37,16 @@ type Project struct {
 	// Zero defaults to two lanes. One selects serial tests. Part of project policy.
 	TestLanes int `json:",omitempty"`
 
+	// EarlyReview starts the independent Code Reviewer on the exact prepared
+	// candidate at the same time as the Test Runner instead of after it. A
+	// rejection that names a source defect ends the item's test run at once;
+	// an approval counts only for that exact candidate and only once the
+	// required Test Runner result for the same candidate passed. Off by
+	// default and reversible; part of the project policy, so switching it
+	// follows the same paused-project rules as the other policy settings.
+	// See docs/early-review.md.
+	EarlyReview bool `json:",omitempty"`
+
 	// BatchGroups maps each operator-defined test environment group to the
 	// repository path prefixes it covers. Only adaptive batches whose every
 	// member's submitted change stays inside one group share a candidate;
@@ -442,6 +452,7 @@ func (p Project) policyKey() string {
 		ReleaseStrategy                                         string              `json:",omitempty"`
 		MaxBatchSize                                            int                 `json:",omitempty"`
 		TestLanes                                               int                 `json:",omitempty"`
+		EarlyReview                                             bool                `json:",omitempty"`
 		BatchGroups                                             map[string][]string `json:",omitempty"`
 
 		// The run limits InteractiveSteps and InteractiveMinutes stay out of the
@@ -453,7 +464,7 @@ func (p Project) policyKey() string {
 		ReuseSuites      []string            `json:",omitempty"`
 		TestDiscovery    []TestFramework     `json:",omitempty"`
 		Guidance         []string            `json:",omitempty"`
-	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.Planner, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Preflight, p.PostMerge, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.TestLanes, p.BatchGroups, p.InteractiveQA, p.InteractivePaths, p.TestFlows, p.ReuseSuites, p.TestDiscovery, p.Guidance})
+	}{p.Machines, p.AccountProbe, p.Rollback, p.LeadFollowUp, p.Planner, p.MigrationSandbox, p.MigrationChecks, p.RehearsalChecks, p.Registry, p.RequiredProofs, p.RepairLive, p.Preflight, p.PostMerge, p.Repo, p.Builder, p.TestRunner, p.Review, p.Validate, p.Deploy, p.Live, p.Seconds, p.Remote, p.ScenarioProducer, p.BuilderAccounts, p.ReviewAccounts, p.QAAgent, p.QACapture, p.QAArchive, strategy, p.MaxBatchSize, p.TestLanes, p.EarlyReview, p.BatchGroups, p.InteractiveQA, p.InteractivePaths, p.TestFlows, p.ReuseSuites, p.TestDiscovery, p.Guidance})
 	return fmt.Sprintf("%x", sha256.Sum256(policy))
 }
 
@@ -966,6 +977,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			if err := p.holdCostly(ctx, s, []ledger.Assignment{a}, r.Base, r.Candidate); err != nil {
 				return err
 			}
+		}
+		if s != nil && (s.Lanes() > 1 || s.EarlyReview()) && a.Group == "" {
+			// Publishing the prepared candidate while the test runs lets an
+			// enabled early review start on the exact candidate now, instead
+			// of after the Test Runner verdict.
 			if a.Stage == "verifying" && p.progressAdapter(a, historical) {
 				if err := s.TestAdmission(ctx, a, false); err != nil && !errors.Is(err, ledger.ErrStale) {
 					return err
@@ -1133,11 +1149,21 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	progress := filepath.Join(home, "loop-progress.jsonl")
 	cmd.Env = append(cmd.Env, loopwatch.ProgressEnv+"="+progress, fmt.Sprintf("%s=%d", loopwatch.EpochEnv, a.Epoch))
 	if a.Stage == "review" {
-		report := filepath.Join(home, "test-report")
-		if err = os.WriteFile(report, []byte(p.reviewReport(a)), 0600); err != nil {
-			return err
+		// An early review has no test report: the Test Runner is still
+		// running. MW_TEST_REPORT stays unset (the visible difference from
+		// a review stage request, per the launcher contract) and the
+		// launcher learns the early order from MW_EARLY_REVIEW. Attaching
+		// an empty report would make launchers that require the accepted
+		// evidence fail the launch instead of reviewing the source.
+		if a.TestReport != "" {
+			report := filepath.Join(home, "test-report")
+			if err = os.WriteFile(report, []byte(p.reviewReport(a)), 0600); err != nil {
+				return err
+			}
+			cmd.Env = append(cmd.Env, "MW_TEST_REPORT="+report)
+		} else if a.Early {
+			cmd.Env = append(cmd.Env, "MW_EARLY_REVIEW=1")
 		}
-		cmd.Env = append(cmd.Env, "MW_TEST_REPORT="+report)
 		if a.PreviousReview != "" {
 			previous := filepath.Join(home, "previous-review")
 			if err = os.WriteFile(previous, []byte(a.PreviousReview), 0600); err != nil {

@@ -385,10 +385,38 @@ func (s *Store) PrepareCandidates(ctx context.Context, all []Assignment, base, c
 				return ErrStale
 			}
 			w.Base, w.Candidate = base, candidate
+			if (w.EarlyCandidate != "" && w.EarlyCandidate != candidate) ||
+				(w.EarlyReview != "" && w.EarlyCandidate == "") {
+				// The candidate was re-prepared (new base or rebuilt commit),
+				// or the item carries a closed early review verdict for an
+				// earlier candidate (rejected, consumed or skipped). Any early
+				// review state is bound to its candidate and is never reused
+				// across candidates; a pending approval for the same candidate
+				// survives.
+				// EarlyClaims stays: the assignment epoch does not change on a
+				// re-prepare, and events are unique per (work, epoch, action),
+				// so the claim counter must never restart within one epoch.
+				claims := w.EarlyClaims
+				clearEarlyReview(&w, false)
+				w.EarlyClaims = claims
+			}
 			if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&w.Updated); err != nil {
 				return err
 			}
-			if err = s.save(ctx, tx, w, "Coordinator", "prepared", candidate, a.principal, nil); err != nil {
+			// A re-prepared candidate within one verifying epoch (rebuilt
+			// commit) needs a fresh event key: events are unique per
+			// (work, epoch, action), so a repeat preparation is recorded as
+			// prepared-2, prepared-3, ... after the first plain prepared.
+			var prepared int
+			if err = tx.QueryRow(ctx, `SELECT count(*) FROM mw3_events
+   WHERE work_id=$1 AND epoch=$2 AND action LIKE 'prepared%'`, w.ID, w.Epoch).Scan(&prepared); err != nil {
+				return err
+			}
+			action := "prepared"
+			if prepared > 0 {
+				action = fmt.Sprintf("prepared-%d", prepared+1)
+			}
+			if err = s.save(ctx, tx, w, "Coordinator", action, candidate, a.principal, nil); err != nil {
 				return err
 			}
 		}
@@ -414,6 +442,11 @@ func (s *Store) requeueCandidate(ctx context.Context, tx pgx.Tx, d Work, detail 
 	d.TestWaitMS = 0
 	d.TestAdmitted = nil
 	d.Stage, d.Candidate, d.QueueAfter, d.QueueBase, d.Lane, d.Reason, d.Owner = "queued", "", 0, "", 0, detail, ""
+	// The claim counter survives the requeue: if the epoch does not change
+	// before the next early claim, its event action must stay unique.
+	claims := d.EarlyClaims
+	clearEarlyReview(&d, false)
+	d.EarlyClaims = claims
 	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&d.Updated); err != nil {
 		return err
 	}
@@ -483,7 +516,7 @@ func (s *Store) RequeueDiverged(ctx context.Context, seen Work, main string) err
  AND coalesce(e.body->>'group','')='' AND coalesce(e.body->>'rehearsal_base','')='')
  AND EXISTS (SELECT FROM mw3_work v JOIN mw3_events p ON p.work_id=v.id
  WHERE v.id=$2 AND v.project=$1 AND v.expires>clock_timestamp()
- AND p.epoch=$3 AND p.principal=v.principal AND p.action='prepared' AND p.detail=$4)`,
+ AND p.epoch=$3 AND p.principal=v.principal AND p.action LIKE 'prepared%' AND p.detail=$4)`,
 				s.project, w.ID, w.Epoch, w.Candidate).Scan(&blocking)
 			if err != nil {
 				return err

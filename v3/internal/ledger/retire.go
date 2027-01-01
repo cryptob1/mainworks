@@ -120,7 +120,7 @@ func (s *Store) RetireHeldCandidate(ctx context.Context, r RetiredCandidate, mai
 			var failed, reviewed, live int64
 			if err = tx.QueryRow(ctx, `SELECT
  coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND action IN ('failed','conflict')),0),
- coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND action='passed'),0),
+ coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND (action='passed' OR (action='early-approved' AND result->>'Candidate'=$2))),0),
  coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND actor='Validator' AND action='passed' AND stage='live' AND result->>'Candidate'=$2),0)`, rep.ID, rep.Candidate).Scan(&failed, &reviewed, &live); err != nil {
 				return err
 			}
@@ -298,7 +298,7 @@ func (s *Store) RetireObsoleteFeedback(ctx context.Context, r ObsoleteFeedback, 
 		if err = tx.QueryRow(ctx, `SELECT
  coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND action IN ('failed','conflict')),0),
  coalesce((SELECT min(id) FROM mw3_events WHERE work_id=$2),0),
- coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND action='passed'),0),
+ coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND actor='Code Reviewer' AND (action='passed' OR (action='early-approved' AND result->>'Candidate'=$3))),0),
  coalesce((SELECT max(id) FROM mw3_events WHERE work_id=$1 AND actor='Validator' AND action='passed' AND stage='live' AND result->>'Candidate'=$3),0)`, src.ID, w.ID, src.Candidate).Scan(&failed, &commissioned, &reviewed, &live); err != nil {
 			return err
 		}
