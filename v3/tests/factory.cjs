@@ -726,6 +726,167 @@ const assert = require('node:assert/strict')
     assert.equal(await histItems.count(),12)
     assert(await histList.evaluate(n=>getComputedStyle(n).overflowY==='auto'),'long activity keeps its scroller')
     await page.unroute('**/api/state',histState)
+    // #6023: a QA hold stays current only until a later event ends it. A resolved
+    // hold is history under the earlier attempt — never a pass, never a current
+    // request — and a retry after the resolution is distinct from the resolved
+    // wait, at phone and desktop widths. Each navigation uses a distinct query
+    // so every goto is a full document load.
+    const holdAt=m=>'2026-12-14T11:'+String(m).padStart(2,'0')+':00Z'
+    const qa=(id,action,m,extra)=>({id,work_id:60,actor:'Validator',action,stage:'validation',at:holdAt(m),...extra})
+    const holdEvents=[qa(301,'assigned',0),qa(302,'attention',5,{environment:'candidate',revision:'c1'}),
+     {id:303,work_id:60,actor:'Operator',action:'attention-resolved',stage:'validation',at:holdAt(10)},
+     qa(304,'assigned',15),qa(305,'attention',20,{environment:'candidate',revision:'c1'})]
+    const lease={owner:'Validator',expires:new Date(Date.now()+3600000).toISOString()}
+    // A public note can add a summary to the hold event (Activity.Attach). Once the hold ended it never reads as current.
+    const stale='Interactive QA needs human attention. Nothing was approved.'
+    const summarized=[holdEvents[0],{...holdEvents[1],summary:stale},...holdEvents.slice(2)]
+    // A current browser QA hold carries the safe public qa_hold view, as the state API publishes it.
+    const qaHold={state:'waiting',detail:'the browser check could not run',evidence:'No QA media was archived for this attempt.'}
+    const holdCases=[
+     ['held',{attention:'Interactive QA was blocked',qa_hold:qaHold},holdEvents.slice(0,2),s=>{
+      assert.match(s,/Candidate · Needs human attention/)
+      assert.match(s,/Interactive QA needs human attention\. Nothing was approved\./)}],
+     ['resolved',{},holdEvents.slice(0,3),s=>{
+      assert.match(s,/Candidate · Hold resolved · waiting for the next assignment/)
+      assert.match(s,/Candidate · Earlier attempt · Held for human attention, resolved · not a pass/)
+      assert.doesNotMatch(s,/Check started/)}],
+     ['reassigned',lease,holdEvents.slice(0,4),s=>{
+      assert.match(s,/retry after a resolved hold/)
+      assert.match(s,/Candidate · Earlier attempt · Held for human attention, resolved/)
+      assert.doesNotMatch(s,/waiting for the next assignment/)}],
+     ['summary resolved',{},summarized.slice(0,3),s=>{
+      assert.match(s,/Candidate · Hold resolved · waiting for the next assignment/)
+      assert.match(s,/Candidate · Earlier attempt · Held for human attention, resolved · not a pass/)
+      assert.match(s,/earlier hold for human attention is no longer current\. Nothing was approved\./)}],
+     ['summary reassigned',lease,summarized.slice(0,4),s=>{
+      assert.match(s,/retry after a resolved hold/)
+      assert.match(s,/earlier hold for human attention is no longer current/)
+      assert.doesNotMatch(s,/waiting for the next assignment/)}],
+     ['held again',{attention:'Interactive QA was blocked again',qa_hold:qaHold},summarized,s=>{
+      assert.match(s,/Needs attention · operator acts next/)
+      assert.match(s,/Interactive QA was blocked again/)
+      assert.match(s,/Candidate · Needs human attention/)
+      assert.doesNotMatch(s,/Earlier attempt|Hold resolved/)}],
+     ['other revision',{...lease,candidate:'c2'},[holdEvents[0],{...holdEvents[1],revision:'old1'},holdEvents[2],holdEvents[3]],s=>{
+      assert.match(s,/Candidate · Earlier attempt · Held for human attention, resolved/)
+      assert.doesNotMatch(s,/Earlier revision only/)}],
+     ['passed then live',{stage:'live'},[...holdEvents.slice(0,4),qa(306,'passed',25,{stage:'approved',environment:'candidate',revision:'c1'}),qa(307,'passed',40,{stage:'live',environment:'live',revision:'c1',observed_revision:'c1'})],s=>{
+      assert.match(s,/Candidate · Passed/)
+      assert.match(s,/Live · Passed/)
+      assert.doesNotMatch(s,/waiting for the next assignment|Earlier attempt/)}],
+     // A non-Validator (merged-stage) hold after a candidate pass must not
+     // rewrite that recorded pass into a hold history, and its resolution must
+     // not read as a current request for a person.
+     ['candidate pass then hold',{},[qa(401,'passed',0,{stage:'approved',environment:'candidate',revision:'c1'}),
+      {id:402,work_id:60,actor:'Merge writer',action:'attention',stage:'merged',at:holdAt(5)},
+      {id:403,work_id:60,actor:'Operator',action:'attention-resolved',stage:'merged',at:holdAt(10)}],s=>{
+      assert.match(s,/Candidate · Passed/)
+      assert.doesNotMatch(s,/Candidate · Earlier attempt|Hold resolved|waiting for the next assignment/)}],
+     // The Lead repair path resolves a hold through 'hold-recheck'
+     // (recoverAttention), not 'attention-resolved'. It must read exactly like
+     // any other resolution: history under the earlier attempt, never a
+     // current request for a person.
+     ['lead recheck',{attention:''},[holdEvents[0],holdEvents[1],{id:308,work_id:60,actor:'Lead',action:'hold-recheck',stage:'validation',at:holdAt(10)}],s=>{
+      assert.match(s,/Candidate · Hold resolved · waiting for the next assignment/)
+      assert.match(s,/Candidate · Earlier attempt · Held for human attention, resolved · not a pass/)
+      assert.doesNotMatch(s,/Needs human attention/)}],
+     // A displaced lane requeues after the Lead recheck; the item then waits
+     // for its next assignment behind newer work.
+     ['lead recheck requeued',{attention:''},[holdEvents[0],holdEvents[1],{id:308,work_id:60,actor:'Lead',action:'hold-recheck',stage:'validation',at:holdAt(10)},
+      {id:309,work_id:60,actor:'Coordinator',action:'requeued',stage:'validation',at:holdAt(12)}],s=>{
+      assert.match(s,/Candidate · Hold resolved · waiting for the next assignment/)
+      assert.match(s,/Candidate · Earlier attempt · Held for human attention, resolved · not a pass/)
+      assert.match(s,/Lead rechecked the held attention after a repair/)
+      assert.doesNotMatch(s,/Needs human attention/)}],
+     ['lead recheck assigned',lease,[holdEvents[0],holdEvents[1],{id:308,work_id:60,actor:'Lead',action:'hold-recheck',stage:'validation',at:holdAt(10)},qa(310,'assigned',15)],s=>{
+      assert.match(s,/retry after a resolved hold/)
+      assert.match(s,/Candidate · Earlier attempt · Held for human attention, resolved/)
+      assert.doesNotMatch(s,/waiting for the next assignment|Needs human attention/)}],
+     // A Coordinator 'requeued' (a displaced lane), 'base-moved' or 'isolate'
+     // does not end a hold: the ledger keeps attention and hold_* set, so the
+     // item still waits for ResolveAttention and must keep asking for a person.
+     ['held requeued',{attention:'Interactive QA was blocked',qa_hold:qaHold},[holdEvents[0],holdEvents[1],{id:311,work_id:60,actor:'Coordinator',action:'requeued',stage:'validation',at:holdAt(8)}],s=>{
+      assert.match(s,/Candidate · Needs human attention/)
+      assert.match(s,/Interactive QA was blocked/)
+      assert.match(s,/Interactive QA needs human attention\. Nothing was approved\./)
+      assert.doesNotMatch(s,/no longer current|Earlier attempt|Hold resolved/)}]]
+    // The regression evidence must show every #6023 case. A missing or skipped case fails the run
+    // instead of silently shortening the report, and the summary line below names the counts.
+    const requiredHoldCases=['held','resolved','reassigned','summary resolved','summary reassigned','held again','other revision','passed then live',
+     'candidate pass then hold','lead recheck','lead recheck requeued','lead recheck assigned','held requeued']
+    assert.deepEqual(requiredHoldCases.filter(n=>!holdCases.some(([name])=>name===n)),[],'every #6023 hold case is defined')
+    assert.equal(new Set(holdCases.map(([name])=>name)).size,holdCases.length,'hold case names are unique')
+    const holdWidths=[390,1280],replayPerWidth=2*4+3+2
+    let holdRuns=0,replayRuns=0
+    for(const width of [390,1280]){
+     await page.setViewportSize({width,height:850})
+     for(const [name,extra,history,check] of holdCases){
+      await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:60,title:'Held QA',stage:'validation',candidate:'c1',updated_at:holdAt(20),...extra}],queue:[],events:history}}))
+      await page.goto(new URL('/factory?work=60&case='+encodeURIComponent(name)+'&w='+width+'#detail',process.env.MW_URL).href)
+      await page.locator('#detail h3',{hasText:'Validation results'}).waitFor()
+      // Activity is part of the visible inspector: open it so every earlier reason is read too.
+      await openActivity()
+      const shown=await page.locator('#detail').innerText()
+      // The inspector as a whole reads as needing a person only for a current hold.
+      assert.equal(/needs human attention/i.test(shown),name.startsWith('held'),name+' at '+width+': '+shown)
+      if(!['passed then live','candidate pass then hold'].includes(name))assert.doesNotMatch(shown,/· Passed/,'a hold never reads as a pass')
+      check(shown)
+      assert.equal(/earlier hold for human attention is no longer current/.test(await page.locator('#detail ol').innerText()),!['held','held requeued'].includes(name),name+' activity labels an ended hold as history at '+width)
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'hold overflow at '+width)
+      holdRuns++
+      console.log('ok '+name+' '+width+'px')
+     }
+     // Replay reads the hold as current exactly at its event boundary, with or without a public summary.
+     for(const [variant,events] of [['',holdEvents],[' summary',summarized]]){
+     await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:60,title:'Held QA',stage:'validation',candidate:'c1'}],queue:[],events}}))
+     for(const [event,held] of [['302',true],['303',false],['304',false],['305',true]]){
+      await page.goto(new URL('/factory?work=60&stage=all&event='+event+'&w='+width+(variant?'&v=summary':''),process.env.MW_URL).href)
+      await page.locator('#mode').getByText('Replay',{exact:true}).waitFor()
+      await page.locator('#detail h2').getByText('Held QA').waitFor()
+      assert.equal(/Blocked/.test(await page.locator('#detail .badge').textContent()),held,'replay hold badge at event '+event)
+      assert.equal(/Interactive QA needs human attention/.test(await page.locator('#detail').textContent()),held,'replay active hold text at event '+event)
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'replay overflow at '+width)
+      replayRuns++
+      console.log('ok replay '+event+' '+width+'px'+variant)
+     }
+     }
+     // Replay ends the hold exactly at the hold-recheck boundary, like any other resolution.
+     {
+      const recheckEvents=[holdEvents[0],holdEvents[1],{id:308,work_id:60,actor:'Lead',action:'hold-recheck',stage:'validation',at:holdAt(10)},qa(310,'assigned',15)]
+      await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:60,title:'Held QA',stage:'validation',candidate:'c1'}],queue:[],events:recheckEvents}}))
+      for(const [event,held] of [['302',true],['308',false],['310',false]]){
+       await page.goto(new URL('/factory?work=60&stage=all&event='+event+'&w='+width+'&v=recheck',process.env.MW_URL).href)
+       await page.locator('#mode').getByText('Replay',{exact:true}).waitFor()
+       await page.locator('#detail h2').getByText('Held QA').waitFor()
+       assert.equal(/Blocked/.test(await page.locator('#detail .badge').textContent()),held,'replay recheck badge at event '+event)
+       assert.equal(/Interactive QA needs human attention/.test(await page.locator('#detail').textContent()),held,'replay recheck active hold text at event '+event)
+       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'replay recheck overflow at '+width)
+       replayRuns++
+       console.log('ok replay recheck '+event+' '+width+'px')
+      }
+     }
+     // A requeue after an unresolved hold keeps the hold blocked in replay too;
+     // only a resolution (here none) would end it.
+     {
+      const requeueEvents=[holdEvents[0],holdEvents[1],{id:311,work_id:60,actor:'Coordinator',action:'requeued',stage:'validation',at:holdAt(8)}]
+      await page.route('**/api/state',r=>r.fulfill({json:{work:[{id:60,title:'Held QA',stage:'queued',candidate:'c1'}],queue:[],events:requeueEvents}}))
+      for(const [event,held] of [['302',true],['311',true]]){
+       await page.goto(new URL('/factory?work=60&stage=all&event='+event+'&w='+width+'&v=requeued',process.env.MW_URL).href)
+       await page.locator('#mode').getByText('Replay',{exact:true}).waitFor()
+       await page.locator('#detail h2').getByText('Held QA').waitFor()
+       assert.equal(/Blocked/.test(await page.locator('#detail .badge').textContent()),held,'replay requeue badge at event '+event)
+       if(event==='311')assert.match(await page.locator('#detail').innerText(),/Blocked for human attention at this point in the replay/,'replay requeue keeps the hold')
+       assert.doesNotMatch(await page.locator('#detail').innerText(),/no longer current/,'replay requeue never reads as resolved')
+       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'replay requeue overflow at '+width)
+       replayRuns++
+       console.log('ok replay requeue '+event+' '+width+'px')
+      }
+     }
+    }
+    // Explicit evidence: all hold cases and all replay boundaries ran at phone and desktop widths.
+    assert.equal(holdRuns,holdCases.length*holdWidths.length,'every hold case ran at every width')
+    assert.equal(replayRuns,replayPerWidth*holdWidths.length,'every replay boundary ran at every width')
+    console.log('ok #6023 hold regression · '+holdRuns+' hold cases ('+holdCases.length+' × '+holdWidths.join(' and ')+'px) · '+replayRuns+' replay boundaries · cases: '+holdCases.map(([name])=>name).join(', '))
     // Agents tab: the header link opens it. Rows show exhausted, busy and stale health in words.
     const at=minutes=>new Date(Date.now()+minutes*60000).toISOString()
     const roster={checked_at:at(0),registry:true,health_readable:true,agents:[

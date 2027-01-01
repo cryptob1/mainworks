@@ -697,6 +697,7 @@ function headline(e){
   case 'escalated':return 'Lead escalated this item for review'
   case 'retry-authorized':return 'Lead authorized another attempt'
   case 'attention-resolved':return 'Resolved the held attention'
+  case 'hold-recheck':return 'Lead rechecked the held attention after a repair'
   }
   return e.action?capital(e.action):label(e.stage||'')
 }
@@ -722,7 +723,27 @@ function span(ms){
   const s=Math.round(ms/1000),m=Math.floor(s/60)
   return s<60?s+'s':m<60?m+'m '+s%60+'s':Math.floor(m/60)+'h '+m%60+'m'
 }
-function explanation(e){
+// One reading of QA holds for the whole inspector. A hold stays current only
+// until a later resolution, assignment, result or newer hold on the same item.
+function qaHolds(history){
+  // hold-recheck is the Lead repair path's resolution (recoverAttention).
+  // A Coordinator 'requeued' (a displaced lane), 'base-moved' or 'isolate'
+  // does NOT end a hold: the ledger keeps attention, hold_* and the epoch on
+  // a held item through those moves, so it still waits for ResolveAttention.
+  // Only a resolution, an assignment, a result or a newer hold ends a hold.
+  const ends=['attention-resolved','hold-recheck','assigned','recovered','passed','failed','retry','attention']
+  const over=new Set()
+  let current=null
+  for(const e of history||[]){
+    if(current&&ends.includes(e.action)){over.add(current);current=null}
+    if(e.action==='attention')current=e
+  }
+  return {over,current}
+}
+function explanation(e,holds){
+  // An ended hold is history and never reads as a current request for a person.
+  if(e.action==='attention'&&holds?.over.has(e))return 'This earlier hold for human attention is no longer current. Nothing was approved.'
+  // A public summary describes the hold while it was current, so an ended hold keeps the fixed historical wording.
   if(e.summary)return e.summary
   if(e.action==='attention')return 'Interactive QA needs human attention. Nothing was approved.'
   if(e.qa_reason)return ''
@@ -788,20 +809,43 @@ function observations(box,event,showRevision=true){
     box.append(el('p',name+' · '+(text||'Passed · Observation private')))
   }
 }
-function validation(panel,w,events){
+function validation(panel,w,events,holds=qaHolds(events)){
   panel.append(el('h3','Validation results'))
   // A new test pass starts a different candidate. Earlier receipts remain in Activity.
   const boundary=events.findLastIndex(e=>e.action==='base-moved'||(e.action==='passed'&&['queued','review'].includes(e.stage)))
-  const attempts=events.slice(boundary+1).filter(e=>e.actor==='Validator')
+  const attempts=events.slice(boundary+1)
   for(const live of [false,true]){
     const name=live?'Live':'Candidate'
-    const checks=attempts.filter(e=>(e.environment==='live'||['released','live'].includes(e.stage))===live)
+    // The side keeps the resolver's own event, so a resolution counts here.
+    const side=attempts.filter(e=>(e.environment==='live'||['released','live'].includes(e.stage))===live)
+    const checks=side.filter(e=>e.actor==='Validator')
+    // The latest Validator-owned QA hold on this side is history once a later
+    // event ended it. Holds recorded by other actors (a merged-stage or live
+    // hold) belong to their own paths and never rewrite this side's verdicts.
+    const holdAt=side.findLastIndex(e=>e.action==='attention'&&e.actor==='Validator')
+    const holdPast=holdAt>=0&&holds.over.has(side[holdAt])
+    const resolvedAt=holdPast?side.findLastIndex(e=>['attention-resolved','hold-recheck'].includes(e.action)):-1
+    const holdResolved=resolvedAt>holdAt
     const latest=checks.at(-1)
     if(latest&&['assigned','recovered'].includes(latest.action)){
       const state=w.note|| (latest.action==='assigned'?'Check started':'Check resumed')
-      panel.append(el('p',name+' · '+state+' · '+date(latest.at),'receipt-note'))
+      const retry=holdPast&&side.indexOf(latest)>holdAt?' · retry after '+(holdResolved?'a resolved':'an earlier')+' hold':''
+      panel.append(el('p',name+' · '+state+retry+' · '+date(latest.at),'receipt-note'))
+    }else if(holdResolved&&!side.slice(resolvedAt+1).some(e=>['assigned','recovered','passed','failed','retry'].includes(e.action))){
+      panel.append(el('p',name+' · Hold resolved · waiting for the next assignment · '+date(side[resolvedAt].at),'receipt-note'))
     }
-    const last=checks.findLast(e=>['passed','failed','retry','attention'].includes(e.action))
+    // Only a current unresolved hold reads as a request for a person. A resolved
+    // hold awaiting a new assignment stays distinct from a retry already assigned.
+    const last=checks.findLast(e=>['passed','failed','retry'].includes(e.action)||(e.action==='attention'&&e===holds.current))
+    if(holdPast&&(!last||side.indexOf(last)<holdAt)){
+      // Keep the ended hold and its evidence as history. It was never a pass.
+      const held=side[holdAt],box=el('div',null,'receipt-note'),evidence=el('div')
+      box.append(el('b',name+' · Earlier attempt · Held for human attention'+(holdResolved?', resolved':'')+' · not a pass'),el('div',date(held.at),'meta'),el('p',explanation(held,holds)))
+      evidenceLink(evidence,held,true)
+      if(evidence.childNodes.length)box.append(el('div','Previous reason and evidence · history only','meta'),evidence)
+      panel.append(box)
+      continue
+    }
     if(!last){
       panel.append(el('p',name+' · No result recorded','receipt-note'))
       continue
@@ -816,7 +860,7 @@ function validation(panel,w,events){
     const box=el('div',null,last.action==='passed'?'verdict':'verdict warn')
     box.append(el('b',name+' · '+outcome),el('div',date(last.at),'meta'))
     observations(box,last)
-    if(explanation(last))box.append(el('p',explanation(last)))
+    if(explanation(last,holds))box.append(el('p',explanation(last,holds)))
     evidenceLink(box,last,true)
     if(!receipt&&!last.qa_verdict&&!last.interactive_qa&&last.action==='passed')box.append(el('p','No individual observations recorded.','receipt-note'))
     panel.append(box)
@@ -854,7 +898,12 @@ function showDetails(w, history) {
   }
   panel.append(el('span','#'+w.id+' · '+label(w.stage)+(w.hold?' · '+capital(w.hold):''),'badge '+w.stage),el('h2',w.title),
     el('p',hostWait(w,Date.now())||w.note||(w.owner?'Assigned to '+assignedRole(w.owner)+'.':prompts[w.stage]),'prompt'));
-  if(w.qa_hold&&w.attention){
+  // The ledger's hold text is current only while no later event ended the recorded hold.
+  // Invariant: mw3 records w.attention only in the 'attention' ledger case, which always
+  // appends an 'attention' event and clears it on resolution — so a current hold either
+  // is holds.current or predates every recorded hold (holds.over empty).
+  const holds=qaHolds(history),holdCurrent=!!w.attention&&(!!holds.current||!holds.over.size)
+  if(holdCurrent&&w.qa_hold){
    // The hold block carries the full public-safe explanation once: what
    // the check could not verify, whether evidence exists and who acts
    // next — the Lead, the operator, or an owner only on an explicit
@@ -870,7 +919,7 @@ function showDetails(w, history) {
    const hold=el('div',null,'copy reason')
    hold.append(el('b',holdTitle),el('p',w.attention))
    panel.append(hold)
-  }else if(w.attention){
+  }else if(holdCurrent){
    // An attention hold without a qa_hold public view (a live, merged or
    // other non-QA-stage hold) is not a browser QA hold: it keeps a safe,
    // accurate label and its raw text never reaches this shared view.
@@ -901,7 +950,7 @@ function showDetails(w, history) {
       panel.append(el('h3','Goal'),goal)
     }
     testingStatus(panel,w,history)
-    validation(panel,w,history)
+    validation(panel,w,history,holds)
     for(const prerequisite of w.needs||[]){
       const parent=work.find(item=>item.id===prerequisite);
       const link=el('a','#'+prerequisite+(parent?' · '+parent.title+' · '+label(parent.stage):''));
@@ -929,7 +978,7 @@ function showDetails(w, history) {
     li.append(el('b',headline(e)),el('div',[date(e.at),ms!=null&&!e.test_timing&&'took '+span(ms),revision&&'Revision '+revision.slice(0,10),handoff(e)].filter(Boolean).join(' · '),'meta activity-meta'));
     if(timing)li.append(el('div',timing,'meta test-timing'))
     if(['Builder','Code Reviewer'].includes(e.actor)&&['assigned','recovered'].includes(e.action))li.append(el('div',agentSetup(e.agent),'meta agent-setup'))
-    if(explanation(e))li.append(el('p',explanation(e)))
+    if(explanation(e,holds))li.append(el('p',explanation(e,holds)))
     if(e.actor==='Validator'||e.screenshot)observations(li,e,false)
     evidenceLink(li,e)
     if (e.detail) li.append(el('div',e.detail,'copy'));
@@ -968,7 +1017,14 @@ function inspectWork() {
     // a terminal archived item never replays as blocked. A recorded owner
     // request never resolves anything, so it keeps the hold blocked too.
     const isHoldDecision=a=>a==='attention'||a==='hold-waiting'||a==='hold-repair'||a==='hold-owner-request'||a.startsWith('hold-relink')
-    const hold=isHoldDecision(last.action)?'blocked':''
+    // A requeue, base move or isolation that follows an unresolved attention
+    // hold does not end it (the ledger keeps the hold through those moves),
+    // so the replay keeps the item blocked until a real resolution. Any other
+    // non-hold transition still ends the replayed hold, so a retired or
+    // otherwise terminal item never replays as blocked.
+    const ended=timeline.findLastIndex(e=>['attention-resolved','hold-recheck','assigned','recovered','passed','failed','retry'].includes(e.action)||e.action.startsWith('retired'))
+    const held=timeline.findLastIndex(e=>e.action==='attention')
+    const hold=isHoldDecision(last.action)||(['requeued','base-moved','isolate'].includes(last.action)&&held>ended)?'blocked':''
     // The replay carries no qa_hold view, so the note stays neutral: the
     // recorded hold could be a browser QA hold or any other attention hold.
     return {id:w.id,title:w.title,stage:last.stage,updated_at:last.at,owner,hold,note:hold&&'Blocked for human attention at this point in the replay.'};
