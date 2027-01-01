@@ -86,6 +86,45 @@ set to `false` (or removed) in the new file and the factory returns to
 today's order. A running `mw loop` picks the setting up when the coordinator
 processes restart.
 
+### Approved legacy isolated projects
+
+On a project that runs under the approved legacy isolated Test Runner policy
+([migration-checks](migration-checks.md#existing-binding-with-unfinished-work)),
+`EarlyReview` is part of the pinned policy digest, so opting in changes the
+digest and the proposed policy is not yet approved. Like `extend-suites`,
+`extend-early-review` accepts an explicit, operator-supplied approval of the
+proposed policy, named by its full digest. Nothing broader is accepted: the
+project must still be paused with nothing assigned, the current bound digest
+must match `MW_LEGACY_ISOLATED_POLICY`, the proposed file may differ only in
+`EarlyReview`, and any changed Test Runner, MigrationSandbox, check, gate or
+account setting is refused.
+
+Environment values, in order (the same shape rolls the option back with
+`EarlyReview: false`, where the "proposed" digest is the previous one):
+
+1. While paused, keep the trusted environment of the Coordinator, dashboard
+   and operator CLI unchanged: `MW_LEGACY_ISOLATED_POLICY` stays at the
+   current bound digest (and `MW_LEGACY_TEST_PROGRESS_POLICY`, if used, stays
+   equal to it).
+2. Run the command once with both approvals, command-scoped, plus the usual
+   `MW_PROJECT` and `MW_DATABASE_URL`:
+
+   ```sh
+   MW_PROJECT=project.json MW_DATABASE_URL=... \
+   MW_LEGACY_ISOLATED_POLICY=<current digest> \
+   MW_LEGACY_ISOLATED_NEXT_POLICY=<proposed digest> \
+   mw extend-early-review project-early.json
+   ```
+
+3. Before restarting, update the same trusted environment to the new
+   runtime pin: set `MW_LEGACY_ISOLATED_POLICY` to the proposed digest,
+   remove `MW_LEGACY_ISOLATED_NEXT_POLICY` (it exists only for the command),
+   and set `MW_LEGACY_TEST_PROGRESS_POLICY`, if used, to the new digest.
+4. Point `MW_PROJECT` at `project-early.json` for every `mw` process and
+   restart the Coordinator, dashboard and operator CLI. A missing, stale or
+   wrong pin stops the swap or the startup; never reuse the previous digest
+   for the extended policy.
+
 Early reviews are dispatched by workers that find nothing else to do, so a
 busy factory keeps tests first; idle capacity reviews prepared candidates.
 

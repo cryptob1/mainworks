@@ -21,16 +21,16 @@ func extendEarlyReview(args []string) error {
 		return errors.New("mw extend-early-review NEW_PROJECT.json, with MW_PROJECT set to the bound project")
 	}
 	nextPath := args[0]
-	from, to, err := runner.EarlyReviewExtension(os.Getenv("MW_PROJECT"), nextPath)
-	if err != nil {
-		return err
-	}
-	next, _, err := runner.Load(nextPath)
+	// EarlyReviewExtension already validated both files and returns the
+	// bound repo and the proposed EarlyReview state; reloading the proposed
+	// file through ordinary loading would reject a legacy proposal whose
+	// digest is only approved for this swap.
+	repo, early, from, to, err := runner.EarlyReviewExtension(os.Getenv("MW_PROJECT"), nextPath)
 	if err != nil {
 		return err
 	}
 	state := "off"
-	if next.EarlyReview {
+	if early {
 		state = "on"
 	}
 	db := os.Getenv("MW_DATABASE_URL")
@@ -43,9 +43,9 @@ func extendEarlyReview(args []string) error {
 		return err
 	}
 	defer s.Close()
-	if err = s.ExtendEarlyReview(ctx, next.Repo, from, to, "extend-early-review "+state); err != nil {
+	if err = s.ExtendEarlyReview(ctx, repo, from, to, "extend-early-review "+state); err != nil {
 		return err
 	}
-	fmt.Printf("Turned early review %s. Point MW_PROJECT at %s for every mw process and restart them. The project stays paused; run mw resume only when you are ready for the queue to claim work again. Turning the option back off uses the same command with EarlyReview set to false in the new project: items keep their recorded state, and candidates with a pending early approval complete through the ordinary review stage.\n", state, nextPath)
+	fmt.Printf("Turned early review %s. Before restarting, point MW_PROJECT at %s for every mw process and set MW_LEGACY_ISOLATED_POLICY to the new policy digest %s; if MW_LEGACY_ISOLATED_NEXT_POLICY or MW_LEGACY_TEST_PROGRESS_POLICY is set in the shared environment, remove the next-policy pin and move the progress pin to %s too, then restart the Coordinator, dashboard and operator CLI. The project stays paused; run mw resume only when you are ready for the queue to claim work again. Turning the option back off uses the same command with EarlyReview set to false in the new project: items keep their recorded state, and candidates with a pending early approval complete through the ordinary review stage.\n", state, nextPath, to, to)
 	return nil
 }
