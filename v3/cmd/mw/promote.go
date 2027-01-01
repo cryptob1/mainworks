@@ -39,8 +39,12 @@ func promoteCommand(ctx context.Context, s *ledger.Store, p runner.Project, in i
 		return errors.New("the promotion file names a different repository than MW_PROJECT; nothing changed")
 	}
 	r := &promote.Runner{Config: c, Ledger: s, Out: out, Lock: filepath.Clean(p.Repo) + ".mw-production-" + c.Target + ".lock",
-		Checkout: func(ctx context.Context, revision, dir string) error { return gitops.Checkout(ctx, p.Repo, revision, dir) },
-		Descends: func(ctx context.Context, older, newer string) (bool, error) { return gitops.Ancestor(ctx, p.Repo, older, newer) },
+		Checkout: func(ctx context.Context, revision, dir string) error {
+			return gitops.Checkout(ctx, p.Repo, revision, dir)
+		},
+		Descends: func(ctx context.Context, older, newer string) (bool, error) {
+			return gitops.Ancestor(ctx, p.Repo, older, newer)
+		},
 	}
 	switch {
 	case args[0] == "approve" && len(args) == 2:

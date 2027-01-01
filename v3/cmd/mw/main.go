@@ -19,6 +19,7 @@ import (
 	"mainworks.local/v3/internal/fleet"
 	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/guide"
+	"mainworks.local/v3/internal/leadview"
 	"mainworks.local/v3/internal/ledger"
 	"mainworks.local/v3/internal/migrate"
 	"mainworks.local/v3/internal/runner"
@@ -56,7 +57,7 @@ func main() {
 	}
 }
 func run(args []string) error {
-	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | flow-audit [-apply] | coverage [-apply] | gaps [run|show] | pause | resume | drain | loop | step ID | retest ID EPOCH HEAD MAIN_FIX NOTE | run ID | agents | attention | doctor [-workers N] [inspect] | doctor [-workers N] request ID | doctor resolve INCIDENT | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | extend-testlanes NEW_PROJECT.json | extend-follow-up NEW_PROJECT.json | extend-checks NEW_PROJECT.json | extend-suites NEW_PROJECT.json | repair-check-status NEW_PROJECT.json | extend-reviewers NEW_PROJECT.json | extend-builders NEW_PROJECT.json | qa-setup | lead-setup [-planner PLANNER -follow-up FOLLOWUP] | targets [-window HOURS] [-config FILE] [-observations FILE] [-prev-observations FILE] | guidance | guide-apply DRAFT CHECKOUT [BASE_BLOB|-] | docs plan -out DIR | release-drift [-commission] VERIFIED_VERSION VERIFIED_REVISION PUBLISHED_VERSION PUBLISHED_REVISION | version")
+	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | flow-audit [-apply] | coverage [-apply] | gaps [run|show] | pause | resume | drain | loop | step ID | retest ID EPOCH HEAD MAIN_FIX NOTE | run ID | agents | attention | doctor [-workers N] [inspect] | doctor [-workers N] request ID | doctor resolve INCIDENT | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | extend-testlanes NEW_PROJECT.json | extend-follow-up NEW_PROJECT.json | extend-checks NEW_PROJECT.json | extend-suites NEW_PROJECT.json | repair-check-status NEW_PROJECT.json | extend-reviewers NEW_PROJECT.json | extend-builders NEW_PROJECT.json | qa-setup | lead-setup [-planner PLANNER -follow-up FOLLOWUP] | lead-view [-max-age SECONDS] status|events|item ID | lead-view-setup [-dir DIR] | targets [-window HOURS] [-config FILE] [-observations FILE] [-prev-observations FILE] | guidance | guide-apply DRAFT CHECKOUT [BASE_BLOB|-] | docs plan -out DIR | release-drift [-commission] VERIFIED_VERSION VERIFIED_REVISION PUBLISHED_VERSION PUBLISHED_REVISION | version")
 	if len(args) == 0 {
 		return usage
 	}
@@ -128,6 +129,22 @@ func run(args []string) error {
 			return err
 		}
 		return leadSetup(os.Stdout, os.Getenv("MW_PROJECT"), planner, followUp)
+	case "lead-view":
+		// Sandboxed Lead reader. It opens no database, no Git and no network,
+		// so it must stay before the MW_DATABASE_URL block below.
+		return leadViewRead(os.Stdout, args[1:])
+	case "lead-view-setup":
+		// Read-only report, or wire the view directory. No database is opened.
+		if len(args) > 3 {
+			return usage
+		}
+		dir := ""
+		if len(args) == 3 && args[1] == "-dir" {
+			dir = args[2]
+		} else if len(args) != 1 {
+			return usage
+		}
+		return leadViewSetup(os.Stdout, os.Getenv("MW_PROJECT"), dir)
 	case "guidance":
 		// Manifest of what main shares with model-backed roles, never contents. Reading main refreshes the mirror like every command. Nothing else changes.
 		if len(args) != 1 {
@@ -190,6 +207,47 @@ func run(args []string) error {
 	s.LimitUnreviewed = limit == "1" || limit == "gaps"
 	s.LimitThroughReviewed = limit == "gaps"
 	s.HoldSharedReview = os.Getenv("MW_HOLD_SHARED_REVIEW") == "1"
+	// Set before anything that can read the store concurrently (the periodic
+	// Lead view refresher below reads it through s.Dashboard).
+	s.ShareQA = os.Getenv("MW_SHARE_QA") == "1"
+	// The sandboxed Lead view. Registered after defer s.Close so the deferred
+	// refresh runs while the pool is still open. The snapshot is captured
+	// before the command runs, so the view exists and is fresh while it works,
+	// and captured again after it finishes, so it carries the command's own
+	// change (mw add, mw step, mw run, mw resume and every other ledger
+	// command). The long-running commands loop, serve and operator also
+	// recapture periodically while they work. A failed refresh warns here; the
+	// Lead-side reader rejects stale or missing data with a nonzero exit, so
+	// nothing silently claims success. LoadView is used so the view works on
+	// every project the coordinator itself accepted, including approved
+	// legacy isolated ones plain Load rejects. If the project still cannot be
+	// keyed here, the view is left alone rather than rewritten unkeyed: an
+	// unkeyed snapshot would not be project-scoped and wrong-project
+	// rejection could no longer apply. The hook starts only after s.lanes
+	// (SetLanes) and s.ShareQA above are written, so no refresher can race
+	// those stores.
+	if p.LeadView != "" {
+		_, viewKey, keyErr := runner.LoadView(os.Getenv("MW_PROJECT"))
+		if keyErr != nil {
+			fmt.Fprintln(os.Stderr, "lead view refresh skipped, project file rejected:", keyErr)
+		} else {
+			refreshView := func() {
+				if err := leadview.Refresh(ctx, s, viewKey, p.Repo, p.LeadView); err != nil {
+					fmt.Fprintln(os.Stderr, "lead view refresh failed:", err)
+				}
+			}
+			refreshView()
+			defer refreshView()
+			if args[0] == "loop" || args[0] == "serve" || args[0] == "operator" {
+				// StartPeriodic is evaluated now so the ticker runs during the
+				// command; the deferred call stops it and waits for the last
+				// refresh before run returns (defers run before s.Close). The
+				// interval defaults to 30s and can be shortened with
+				// MW_LEADVIEW_INTERVAL for tests and tight operator loops.
+				defer leadview.StartPeriodic(refreshView, leadview.IntervalFromEnv())()
+			}
+		}
+	}
 	switch args[0] {
 	case "resume-item":
 		if len(args) != 4 || len(p.MigrationChecks) == 0 {
@@ -269,7 +327,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		descends := func(ctx context.Context, older, newer string) (bool, error) { return gitops.Ancestor(ctx, p.Repo, older, newer) }
+		descends := func(ctx context.Context, older, newer string) (bool, error) {
+			return gitops.Ancestor(ctx, p.Repo, older, newer)
+		}
 		if err = s.RetireObsoleteFeedback(ctx, r, p.Base, descends); err != nil {
 			return err
 		}
@@ -315,7 +375,9 @@ func run(args []string) error {
 			}
 		}
 		r := ledger.DeployRecovery{Parked: ids[0], Epoch: ids[1], Candidate: args[3], PriorLive: args[4], Repair: ids[2], Tip: args[6], Note: args[7]}
-		descends := func(ctx context.Context, older, newer string) (bool, error) { return gitops.Ancestor(ctx, p.Repo, older, newer) }
+		descends := func(ctx context.Context, older, newer string) (bool, error) {
+			return gitops.Ancestor(ctx, p.Repo, older, newer)
+		}
 		if err = s.RecoverDeploy(ctx, r, p.Base, descends); err != nil {
 			return err
 		}
@@ -520,7 +582,6 @@ func run(args []string) error {
 				return st.Events, err
 			}))
 		}
-		s.ShareQA = os.Getenv("MW_SHARE_QA") == "1"
 		if p.QAArchive != "" && (args[0] == "operator" || s.ShareQA) {
 			m.HandleFunc("GET /api/qa/{event}/{file}", qaFile(s, p.QAArchive))
 		}

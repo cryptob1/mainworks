@@ -176,7 +176,9 @@ func TestDaily10QuestionChecks(t *testing.T) {
 	reject("answer index", "out of range", with(func(v *daily10Question) { v.Answer = 3 }))
 	// Duplicates are found anywhere in the list, not only side by side.
 	reject("non-adjacent duplicate", "duplicate options", with(func(v *daily10Question) { v.Options = []string{"It is stored", "It disappears", "It is stored"} }))
-	reject("spacing and case duplicate", "duplicate options", with(func(v *daily10Question) { v.Options = []string{"It is stored", "It disappears", "it  IS stored", "It errors"} }))
+	reject("spacing and case duplicate", "duplicate options", with(func(v *daily10Question) {
+		v.Options = []string{"It is stored", "It disappears", "it  IS stored", "It errors"}
+	}))
 	reject("secret source", "secret", with(func(v *daily10Question) { v.Sources = []string{".env:1"} }))
 	reject("missing source", "not a file", with(func(v *daily10Question) { v.Sources = []string{"src/gone.js:1"} }))
 	reject("source line", "past the end", with(func(v *daily10Question) { v.Sources = []string{"src/notes.js:99"} }))

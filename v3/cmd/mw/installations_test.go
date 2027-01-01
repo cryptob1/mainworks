@@ -281,9 +281,9 @@ func newInstFixture(t *testing.T, root, name, bin string) instFixture {
 	// The protected ScenarioProducer owns every proof receipt. The project names
 	// no RequiredProofs, so only items whose plan names a proof owe one.
 	config := map[string]any{"Repo": f.repo, "Seconds": 60, "Planner": f.planner,
-		"Guidance":     []string{"docs/product.md"},
-		"TestFlows":    map[string]any{"guide-journey": map[string]any{"Suites": []string{"unit:guide"}, "Paths": []string{"GUIDE.md", "AGENTS.md"}}},
-		"QAArchive":    f.qaArchive, "InteractiveQA": filepath.Join(adapters, "interactive"),
+		"Guidance":  []string{"docs/product.md"},
+		"TestFlows": map[string]any{"guide-journey": map[string]any{"Suites": []string{"unit:guide"}, "Paths": []string{"GUIDE.md", "AGENTS.md"}}},
+		"QAArchive": f.qaArchive, "InteractiveQA": filepath.Join(adapters, "interactive"),
 		"InteractivePaths": []string{"GUIDE.md"}, "Registry": f.registry,
 		"ScenarioProducer": filepath.Join(adapters, "producer"),
 		"BuilderAccounts":  []string{"build-" + name}, "ReviewAccounts": []string{"review-" + name}}

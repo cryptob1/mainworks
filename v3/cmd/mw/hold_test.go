@@ -17,7 +17,8 @@ import (
 // A blocked QA hold is prompted by the dedicated hold loop even while every
 // worker is busy or between one-minute reviews, and drain still exits with
 // LeadQA configured. Run with:
-//   MW_REQUIRE_DATABASE_TESTS=1 go test ./cmd/mw -run TestSuperviseHolds -v
+//
+//	MW_REQUIRE_DATABASE_TESTS=1 go test ./cmd/mw -run TestSuperviseHolds -v
 func TestSuperviseHoldsPromptsWithoutWorker(t *testing.T) {
 	ctx := t.Context()
 	s, err := ledger.Open(ctx, pgtest.URL(t), rand.Text())

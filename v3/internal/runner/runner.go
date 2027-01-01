@@ -101,6 +101,12 @@ type Project struct {
 	// while items are held. See docs/qa.md.
 	LeadQA string `json:",omitempty"`
 
+	// LeadView is the directory of the sandboxed Lead's read-only snapshot.
+	// It is a view location, not delivery policy: it stays out of the policy
+	// key. The Coordinator rewrites the snapshot around every command that
+	// opens the ledger; the Lead only reads files. See docs/leadview.md.
+	LeadView string `json:",omitempty"`
+
 	// DeliveryTargets is "default" or an absolute targets file. Guidance for
 	// the Lead follow-up only, outside the policy key. See docs/targets.md.
 	DeliveryTargets string `json:",omitempty"`
@@ -145,6 +151,22 @@ type Project struct {
 func Load(path string) (Project, string, error) {
 	return loadProject(path, "")
 }
+
+// LoadView loads a project the way the running coordinator does, including
+// an approved legacy isolated policy from MW_LEGACY_ISOLATED_POLICY. The
+// read-only Lead view commands use it so the view works on every V3 project
+// the coordinator itself accepts, including upgraded legacy-isolated ones
+// that plain Load rejects by design. It grants no capability: the returned
+// Project carries no runtime policy, and the view commands never write to
+// the ledger.
+func LoadView(path string) (Project, string, error) {
+	return loadProject(path, os.Getenv("MW_LEGACY_ISOLATED_POLICY"))
+}
+
+// PolicyKey is the ledger identity of a loaded project, for operators and
+// tests that must pin an approved policy (see LoadView and the approved
+// legacy isolated policy in docs/migration-checks.md).
+func (p Project) PolicyKey() string { return p.policyKey() }
 
 func loadProject(path, approved string) (Project, string, error) {
 	b, err := os.ReadFile(path)
@@ -238,6 +260,14 @@ func decodeProject(b []byte, approved string) (Project, string, error) {
 		}
 		if rel, err := filepath.Rel(filepath.Clean(p.Repo), wrapper[0]); err == nil && filepath.IsLocal(rel) {
 			return p, "", errors.New("TestRunnerNested must be an operator-controlled path outside the candidate repository")
+		}
+	}
+	if p.LeadView != "" {
+		if !filepath.IsAbs(p.LeadView) || filepath.Clean(p.LeadView) != p.LeadView {
+			return p, "", errors.New("LeadView must be a canonical absolute directory path")
+		}
+		if rel, err := filepath.Rel(filepath.Clean(p.Repo), p.LeadView); err == nil && filepath.IsLocal(rel) {
+			return p, "", errors.New("LeadView must be outside the repository")
 		}
 	}
 	if p.Registry != "" && (!filepath.IsAbs(p.Registry) || len(p.BuilderAccounts) == 0 || len(p.ReviewAccounts) == 0) {
