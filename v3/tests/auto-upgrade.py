@@ -253,7 +253,8 @@ def upgrade_cases(server):
                           ("3.1.97-dev", "3.1.98-dev"),
                           ("3.1.98-dev", "3.1.99-dev"),
                           ("3.1.99-dev", "3.1.100-dev"),
-                          ("3.1.100-dev", "3.1.101-dev")):
+                          ("3.1.100-dev", "3.1.101-dev"),
+                          ("3.1.101-dev", "3.1.102-dev")):
         r = attempt(server, local, target)
         calls = upgrades(r)
         expect(r.code == 0 and f"upgraded {local}" in r.out and len(calls) == 1, target, r)
@@ -556,6 +557,14 @@ def other_cases(server):
         ("3.1.100-dev", "3.1.99-dev", "older"),
         ("3.1.100-dev", "3.1.101", "channels"),
         ("3.1.100-dev", "4.0.0-dev", "major"),
+        ("3.1.101-dev", "3.1.101-dev", "up to date"),
+        ("3.1.101-dev", "3.1.100-dev", "older"),
+        ("3.1.101-dev", "3.1.102", "channels"),
+        ("3.1.101-dev", "4.0.0-dev", "major"),
+        ("3.1.102-dev", "3.1.102-dev", "up to date"),
+        ("3.1.102-dev", "3.1.101-dev", "older"),
+        ("3.1.102-dev", "3.1.103", "channels"),
+        ("3.1.102-dev", "4.0.0-dev", "major"),
     )
     for local, target, reason in refusals:
         r = attempt(server, local, target)
