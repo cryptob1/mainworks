@@ -320,6 +320,8 @@ type Store struct {
 	LimitUnreviewed bool
 	// CostlyPath is a literal repository path selected by the Coordinator.
 	CostlyPath string
+	// CostlyReviewPaths opts automatic verification into the review wait.
+	CostlyReviewPaths []string
 	// LimitThroughReviewed is the reversible pilot, MW_LIMIT_UNREVIEWED=gaps.
 	// With LimitUnreviewed it keeps counting through reviewed candidates.
 	LimitThroughReviewed bool
@@ -328,6 +330,7 @@ type Store struct {
 	HoldSharedReview bool
 }
 type Assignment struct {
+	manual                                                                   bool
 	previouslyWaiting                                                        bool
 	previousFailures, previousRetries, previousRecoveries, previousConflicts int
 	Members                                                                  []Work
@@ -624,6 +627,21 @@ func Open(ctx context.Context, url, project string) (*Store, error) {
 	if prefix != "" && (prefix == "." || !filepath.IsLocal(prefix) || filepath.Clean(prefix) != prefix) {
 		return nil, errors.New("MW_COSTLY_TEST_PATH must be a repository-relative file or directory")
 	}
+	var reviewPaths []string
+	if raw := os.Getenv("MW_COSTLY_REVIEW_PATHS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &reviewPaths); err != nil || len(reviewPaths) == 0 {
+			return nil, errors.New("MW_COSTLY_REVIEW_PATHS must be a nonempty JSON array of repository paths")
+		}
+		for i, path := range reviewPaths {
+			path = strings.TrimSuffix(path, "/")
+			if path == "." || !filepath.IsLocal(path) || filepath.Clean(path) != path || strings.ContainsRune(path, '\x00') {
+				return nil, errors.New("MW_COSTLY_REVIEW_PATHS must contain repository-relative files or directories")
+			}
+			reviewPaths[i] = path
+		}
+		slices.Sort(reviewPaths)
+		reviewPaths = slices.Compact(reviewPaths)
+	}
 	db, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, err
@@ -641,7 +659,7 @@ func Open(ctx context.Context, url, project string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, project: project, Prepared: make(chan struct{}, 1), CostlyPath: prefix}, nil
+	return &Store{db: db, project: project, Prepared: make(chan struct{}, 1), CostlyPath: prefix, CostlyReviewPaths: reviewPaths}, nil
 }
 func (s *Store) Close() { s.db.Close() }
 
@@ -748,9 +766,10 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			return err
 		}
 		manual := filter == ""
+		a.manual = manual
 		if s.lanes > 1 && manual && id != 0 {
 			// Manual steps must respect ordering, including the audited base.
-			filter = orderedGate(s.lanes) + laneWriter + s.costGate()
+			filter = orderedGate(s.lanes) + laneWriter + s.sharedCostGate()
 		}
 		err := tx.QueryRow(ctx, `SELECT body`+s.eligible()+filter+` AND id=$2 FOR UPDATE OF w SKIP LOCKED`, s.project, id).Scan(&a.Work)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1639,6 +1658,9 @@ func (s *Store) snapshot(ctx context.Context, shared, compact bool, known string
 			}
 			if s.CostlyPath != "" {
 				tag = strings.TrimSuffix(tag, `"`) + fmt.Sprintf(`-cost-%x"`, sha256.Sum256([]byte(s.CostlyPath)))
+			}
+			if len(s.CostlyReviewPaths) != 0 {
+				tag = strings.TrimSuffix(tag, `"`) + "-" + s.reviewCostScope() + `"`
 			}
 			if known == tag {
 				return nil

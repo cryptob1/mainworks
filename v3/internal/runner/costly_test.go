@@ -50,6 +50,7 @@ if [ -n "${MW_GROUP-}" ]; then
   exit ` + fmt.Sprint(map[bool]int{true: 1, false: 0}[tc.split]) + `
 fi`
 			t.Setenv("MW_COSTLY_TEST_PATH", "")
+			t.Setenv("MW_COSTLY_REVIEW_PATHS", "")
 			s, err := ledger.Open(ctx, url, key)
 			if err != nil {
 				t.Fatal(err)
@@ -159,5 +160,90 @@ fi`
 			}
 			t.Logf("10 live, %d verification commands, %s", len(launches), time.Since(start))
 		})
+	}
+}
+
+func TestCostlyReviewComparison(t *testing.T) {
+	url := pgtest.URL(t)
+	for _, verdict := range []string{"clean", "reject", "defect"} {
+		for _, mode := range []string{"off", "shared", "review"} {
+			t.Run(verdict+"/"+mode, func(t *testing.T) {
+				ctx := t.Context()
+				root := t.TempDir()
+				p, key := laneProject(t, root, 3, "")
+				logs := queueLogs{root}
+				p.TestRunner = `echo "launch $MW_ID $MW_REVISION" >> ` + shquote(logs.write())
+				p.Review = "true"
+				t.Setenv("MW_COSTLY_TEST_PATH", "")
+				t.Setenv("MW_COSTLY_REVIEW_PATHS", "")
+				if mode == "shared" {
+					t.Setenv("MW_COSTLY_TEST_PATH", "full")
+				}
+				if mode == "review" {
+					t.Setenv("MW_COSTLY_REVIEW_PATHS", `["another,file","full/"]`)
+				}
+				s, err := ledger.Open(ctx, url, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				s.SetLanes(3)
+				ids := laneItems(t, s, 3)
+				step := func(id int64, want string) {
+					t.Helper()
+					r, err := p.Automatic(ctx, s, id)
+					if err != nil || r.Outcome != want {
+						t.Fatal(id, want, err, r)
+					}
+				}
+				step(ids[0], "passed")
+				build := p.Builder
+				p.Builder = "mkdir -p fuller\n" + strings.Replace(build, "change-$MW_ID.txt", "fuller/cheap", 1)
+				step(ids[1], "passed")
+				p.Builder = "mkdir -p full\n" + strings.Replace(build, "change-$MW_ID.txt", "full/check", 1)
+				step(ids[2], "passed")
+				step(ids[0], "passed")
+				step(ids[1], "passed") // Cheap work overlaps pending review.
+				step(ids[1], "passed") // Clear review across the gap.
+				want := "passed"
+				if verdict == "defect" {
+					p.TestRunner += "\nexit 1"
+					want = "failed"
+				}
+				if mode == "review" {
+					if _, err := p.Automatic(ctx, s, ids[2]); !errors.Is(err, ledger.ErrBusy) {
+						t.Fatal("expected review wait", err)
+					}
+				} else {
+					step(ids[2], want)
+				}
+				early := countLines(t, logs, "launch", ids[2])
+				if (early == 0) != (mode == "review") {
+					t.Fatal("unexpected early launches", early)
+				}
+				if verdict == "reject" {
+					p.Review = "exit 1"
+					step(ids[0], "failed")
+					p.Review = "true"
+					step(ids[1], "passed")
+					step(ids[1], "passed")
+				} else {
+					step(ids[0], "passed")
+				}
+				if mode == "review" || verdict == "reject" {
+					step(ids[2], want)
+				}
+				launches, _ := line(t, logs, "launch")
+				expected := 3
+				if verdict == "reject" {
+					expected = 4 + early
+				}
+				w, err := s.Preview(ctx, ids[2])
+				if err != nil || len(launches) != expected || (w.Failures == 1) != (verdict == "defect") || w.Retries+w.Recoveries != 0 {
+					t.Fatal(err, launches, w)
+				}
+				t.Logf("launches=%d costly_before_review=%d outcome=%s", len(launches), early, w.Stage)
+			})
+		}
 	}
 }

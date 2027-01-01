@@ -5,17 +5,16 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
 
 // Follow the actual speculative chain, including cheap intervening lanes.
-// A group can finish its members separately. Count the combined candidate
-// once and keep waiting while any of its members is still verifying.
-// The key binds the wait to this tip and this exact verifying attempt.
-const costlyChain = `WITH RECURSIVE active AS MATERIALIZED (
+// Both waits use the same exact edges and strictly decreasing lane order.
+const costWalk = `WITH RECURSIVE active AS MATERIALIZED (
  SELECT r.id, r.body->>'candidate' AS candidate, r.body->>'group' AS grp,
-        (r.body->>'lane')::bigint AS lane, r.body->>'stage' AS stage,
+        coalesce((r.body->>'lane')::bigint,0) AS lane, r.body->>'stage' AS stage,
         (r.body->>'epoch')::bigint AS epoch,
         (r.body->>'queue_after')::bigint AS parent, r.body->>'queue_base' AS base
  FROM mw3_work r WHERE r.project=$1` + inFlight + published + `
@@ -26,7 +25,11 @@ const costlyChain = `WITH RECURSIVE active AS MATERIALIZED (
  UNION ALL
  SELECT p.* FROM chain c JOIN active p ON p.id=c.parent
   AND p.candidate=c.base AND p.lane<c.lane
-), blocker AS (
+)`
+
+// The original single-path option waits only on shared verification.
+// A group can finish its members separately.
+const costlyChain = costWalk + `, blocker AS (
  SELECT v.id, v.epoch, v.grp, v.lane, v.candidate
  FROM chain c JOIN active v ON v.grp=c.grp AND v.lane=c.lane
   AND v.candidate=c.candidate AND v.stage='verifying'
@@ -40,20 +43,55 @@ SELECT tip.id AS tip_id,tip.candidate AS tip_candidate,blocker.id AS blocker_id,
            blocker.grp,blocker.lane,blocker.candidate) AS identity
  FROM tip CROSS JOIN blocker`
 
+// Include the named singleton or every active member of the exact group.
+// A reviewed member can still name a pending sibling. Fingerprint the
+// ordered walk, including reviewed gaps, so a changed link, stage or epoch
+// causes a fresh integrated diff even if the nearest blocker stays the same.
+const reviewCostChain = costWalk + `, members AS (
+ SELECT v.* FROM chain c JOIN active v ON v.lane=c.lane AND v.candidate=c.candidate
+  AND (v.id=c.id OR (c.grp<>'' AND v.grp=c.grp))
+), blocker AS (
+ SELECT id FROM members WHERE stage IN ('verifying','review')
+ ORDER BY lane DESC,id DESC LIMIT 1
+)
+SELECT tip.id,tip.candidate,blocker.id,
+ (SELECT md5(jsonb_agg(to_jsonb(m) ORDER BY m.lane,m.id)::text) FROM members m) AS identity
+ FROM tip CROSS JOIN blocker`
+
 func (s *Store) costScope() string {
 	return fmt.Sprintf("%x:", sha256.Sum256([]byte(s.CostlyPath)))
 }
 
+func (s *Store) reviewCostScope() string {
+	return fmt.Sprintf("review-%x:", sha256.Sum256([]byte(strings.Join(s.CostlyReviewPaths, "\x00"))))
+}
+
+func (s *Store) CostConfigured() bool {
+	return s.CostlyPath != "" || len(s.CostlyReviewPaths) != 0
+}
+
 // No stored marker is authoritative on its own. A changed path setting,
-// chain or verifying epoch makes it inert on the next poll. Keep the row
+// chain or assignment epoch makes it inert on the next poll. Keep the row
 // in queuedReady so later queued work cannot jump the waiting submission.
 func (s *Store) costGate() string {
+	gate := s.sharedCostGate()
+	if len(s.CostlyReviewPaths) != 0 && s.lanes > 1 {
+		gate += costMarkerGate(s.reviewCostScope(), reviewCostChain)
+	}
+	return gate
+}
+
+func (s *Store) sharedCostGate() string {
 	if s.CostlyPath == "" || s.lanes <= 1 {
 		return ""
 	}
-	// Only the hexadecimal digest enters SQL, never the configured path.
+	return costMarkerGate(s.costScope(), costlyChain)
+}
+
+func costMarkerGate(scope, query string) string {
+	// Only fixed text and hexadecimal digests enter SQL, never paths.
 	return ` AND (w.body->>'stage'<>'queued' OR w.body->>'cost_wait' IS NULL
- OR w.body->>'cost_wait' IS DISTINCT FROM (SELECT '` + s.costScope() + `' || identity FROM (` + costlyChain + `) pending))`
+ OR w.body->>'cost_wait' IS DISTINCT FROM (SELECT '` + scope + `' || identity FROM (` + query + `) pending))`
 }
 
 // verificationRows fences every included member, including a replacement
@@ -89,7 +127,23 @@ func (s *Store) verificationRows(ctx context.Context, tx pgx.Tx, all []Assignmen
 // A held group ends uncounted. Re-entry recomputes Git changes and runs all
 // checks from scratch. No lease, worker, command deadline or slot is held.
 func (s *Store) HoldCostly(ctx context.Context, all []Assignment, base, candidate string) (bool, error) {
-	if s.CostlyPath == "" || s.lanes <= 1 || len(all) == 0 || all[0].QueueBase == "" {
+	if s.CostlyPath == "" {
+		return false, nil
+	}
+	return s.holdCostly(ctx, all, base, candidate, costlyChain, s.costScope(), "shared verification")
+}
+
+// HoldCostlyReview is automatic only. An explicit recovery step still
+// observes the original shared wait when its own literal path matches.
+func (s *Store) HoldCostlyReview(ctx context.Context, all []Assignment, base, candidate string) (bool, error) {
+	if len(s.CostlyReviewPaths) == 0 || len(all) == 0 || all[0].manual {
+		return false, nil
+	}
+	return s.holdCostly(ctx, all, base, candidate, reviewCostChain, s.reviewCostScope(), "verification or independent review")
+}
+
+func (s *Store) holdCostly(ctx context.Context, all []Assignment, base, candidate, query, scope, reason string) (bool, error) {
+	if s.lanes <= 1 || len(all) == 0 || all[0].QueueBase == "" || all[0].Candidate != "" {
 		return false, nil
 	}
 	held := false
@@ -106,7 +160,7 @@ func (s *Store) HoldCostly(ctx context.Context, all []Assignment, base, candidat
 		}
 		var tip, blocker int64
 		var commit, key string
-		err = tx.QueryRow(ctx, costlyChain, s.project).Scan(&tip, &commit, &blocker, &key)
+		err = tx.QueryRow(ctx, query, s.project).Scan(&tip, &commit, &blocker, &key)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -114,8 +168,8 @@ func (s *Store) HoldCostly(ctx context.Context, all []Assignment, base, candidat
 			return err
 		}
 		for _, w := range rows {
-			w.CostWait, w.CostBlocker = s.costScope()+key, blocker
-			detail := fmt.Sprintf("Costly test waiting for shared verification of work %d before launch.", blocker)
+			w.CostWait, w.CostBlocker = scope+key, blocker
+			detail := fmt.Sprintf("Costly test waiting for %s of work %d before launch.", reason, blocker)
 			if err := s.requeueCandidate(ctx, tx, w, detail); err != nil {
 				return err
 			}

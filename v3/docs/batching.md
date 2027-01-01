@@ -147,6 +147,44 @@ on disposable PostgreSQL and Git. The ten-item trials expect nine launches
 on clean runs and 13 after a split with the pilot off, 11 with the first
 follower costly and 12 with the second costly.
 
+### Experiment with costly checks behind pending review
+
+This separate experiment is off by default. In the trusted Coordinator
+environment for one project, set `MW_COSTLY_REVIEW_PATHS='["expensive/checks","tools/full-check.ts"]'`.
+Use a nonempty JSON array of literal repository-relative files or directories.
+Commas inside names are literal. A directory matches its descendants at slash
+boundaries. Restart every loop, drain and state or dashboard reader with the
+same setting. No installation, policy change or schema migration is needed.
+`MW_COSTLY_TEST_PATH` still takes one literal path and waits only for shared
+verification. Both settings can coexist.
+
+With multiple lanes, a matching integrated diff waits before publication if
+any exact predecessor is verifying or awaiting independent review, including
+a singleton or a pending member of a partly reviewed group. The walk crosses
+reviewed and approved candidates. `mw state` reports `costly-review` with
+the pending work ID and stage. The assignment is released, preserving queue
+age. Unchanged polls do not reclaim it. A changed chain, stage, epoch or path
+set prompts a fresh decision. Retained reviewer waits follow the existing
+stall release. Cheap checks keep ordinary admission and ordering, including
+the place of an earlier waiting submission. Manual recovery bypasses this
+experiment. Every candidate still needs its own checks and evidence.
+
+From `v3`, run `MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -v ./internal/ledger ./internal/runner -run Costly`
+with disposable PostgreSQL and Git. The three-item comparison expects three
+launches on clean runs in all modes. Rejection costs five launches with the
+experiment off or shared-only and four with it on. A real follower defect
+surfaces one predecessor review later with the experiment on.
+
+Compare equal periods at similar lane, slot and reviewer capacity. Count
+actual command launches once per attempt, including interrupted executions.
+Join runner timing logs to candidate revisions and predecessor invalidations
+to total discarded execution minutes per Live item. Exclude prelaunch cost
+waits and slot waits. Track submission-to-first-confirmed-failure time,
+queue delay, p95 delivery latency and Live items per hour alongside savings.
+To roll back, unset `MW_COSTLY_REVIEW_PATHS` and restart the same processes.
+Old review markers immediately become inert. Leave the original shared
+setting unchanged to retain its behavior.
+
 ## How the queue works
 
 - Entry is ordered. A queued item enters only while the pipeline has spare capacity and no earlier queued item (by priority, then age) is waiting. Solo work, dependencies, holds, attention and retry backoff gate entry exactly as before.

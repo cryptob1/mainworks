@@ -1216,7 +1216,7 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		if flows, err = p.planFlows(ctx, r.Base, revision, home); err != nil {
 			return err
 		}
-		if s != nil && s.CostlyPath != "" && a.QueueBase != "" && s.Lanes() > 1 {
+		if s != nil && s.CostConfigured() && a.QueueBase != "" && s.Lanes() > 1 {
 			if len(members) == 0 {
 				members = []ledger.Assignment{*assignment}
 			}

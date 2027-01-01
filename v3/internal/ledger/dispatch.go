@@ -572,7 +572,10 @@ func (s *Store) queueReasons(ctx context.Context, tx pgx.Tx, st State) ([]QueueR
 		case ready[w.ID]:
 			r.Reason = "next"
 		case costly[w.ID]:
-			r.Reason, r.Blocker, r.BlockerStage = "costly-shared", w.CostBlocker, "verifying"
+			r.Reason, r.Blocker, r.BlockerStage = "costly-shared", w.CostBlocker, stages[w.CostBlocker]
+			if strings.HasPrefix(w.CostWait, "review-") {
+				r.Reason = "costly-review"
+			}
 		case limited[w.ID]:
 			r.Reason, r.Blocker, r.BlockerStage = "unreviewed", pending, pendingStage
 		case open[w.ID] && len(limited) > 0 && !inFlightBase[w.QueueBase] && turn == 0 && !w.NeedsTestedBase && w.RehearsalBase == "" && w.ResumedFrom == "" && w.Repairs == 0 && len(w.SourceChecks) == 0:
