@@ -10,6 +10,12 @@ import (
 
 // Keep the original project key when the command set changes. A new
 // policy cannot inherit in-flight verdicts, or hide the old work list.
+// Only finished work lets the binding move: live rows and terminal archived
+// rows without any owner or lease. Every other row, including held, parked,
+// queued, pending, leased or unknown stages, keeps the old policy bound.
+// Repository and project identity, epochs, history and evidence stay
+// untouched, and processes still on the old policy are fenced by
+// checkPolicy.
 func (s *Store) Bind(ctx context.Context, path string) error {
 	repo, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -29,7 +35,7 @@ func (s *Store) Bind(ctx context.Context, path string) error {
 			return nil
 		}
 		var active bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM mw3_work WHERE project=$1 AND body->>'stage'<>'live')", project).Scan(&active); err != nil {
+		if err := tx.QueryRow(ctx, finishedWorkSQL, project).Scan(&active); err != nil {
 			return err
 		}
 		if active {
@@ -44,6 +50,13 @@ func (s *Store) Bind(ctx context.Context, path string) error {
 	}
 	return err
 }
+
+// finishedWorkSQL reports whether any row of the project is unfinished. Live
+// rows are finished. Archived rows are finished only while nobody owns them
+// and no lease is recorded. Anything else, including a missing stage, blocks.
+const finishedWorkSQL = `SELECT EXISTS(SELECT FROM mw3_work WHERE project=$1 AND NOT (
+ coalesce(body->>'stage','')='live'
+ OR (coalesce(body->>'stage','')='archived' AND principal IS NULL AND expires IS NULL)))`
 
 // BindExisting opens only the exact existing binding. A compatibility
 // request must never create a project or change even an idle policy.

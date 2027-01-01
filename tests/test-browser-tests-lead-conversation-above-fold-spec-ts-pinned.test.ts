@@ -8,6 +8,7 @@ import { explainAnalyzeBuffers } from './helpers/query-plan.js';
 import { itemObservation } from './helpers/observation-fixture.js';
 import { mergeDelivered } from './helpers/merge-ledger.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
+import { flushedSeqScans } from './helpers/scan-stats.js';
 
 // GY-5060: browser-tests/lead-conversation-above-fold.spec.ts timed out at 900s seeding 4,030 items
 // through real commands because every decisionWork call sequentially scanned all settled rows in
@@ -55,10 +56,10 @@ test('unit:test-browser-tests-lead-conversation-above-fold-spec-ts-pinned', asyn
 
     // 2. Real create, ready, claim, submit, observe and mergeDelivered on a 4,000-row board must not
     //    sequentially scan work_items or work_index, while still enforcing duplicate-title and dependency rules.
-    const seqScans = async () => {
-      const { rows } = await store.pool.query("SELECT relname, seq_scan::int AS scans FROM pg_stat_user_tables WHERE relname IN ('work_items', 'work_index')");
-      return Object.fromEntries(rows.map((r: { relname: string; scans: number }) => [r.relname, r.scans])) as Record<string, number>;
-    };
+    // Each boundary first flushes the pending stats of every idle backend on the main, lease and
+    // report pools (tests/helpers/scan-stats.ts), so a phase's scans are counted in that phase:
+    // workspace registration no longer lands in submit, and lease-pool claim/submit scans are seen.
+    const seqScans = () => flushedSeqScans(store.pool, [store.pool, store.leasePool, store.reportPool], ['work_items', 'work_index']);
     const before = await seqScans();
 
     // Duplicate open title is still refused; unknown dependency is still refused.
