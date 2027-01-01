@@ -339,6 +339,7 @@ type State struct {
 	Work        []Work        `json:"work"`
 	Events      []Event       `json:"events"`
 	Queue       []QueueReason `json:"queue"`
+	Builds      *BuildQuality `json:"builds,omitempty"`
 }
 
 type Store struct {
@@ -396,6 +397,8 @@ type Assignment struct {
 	LastLive       string
 	TestReport     string
 	PreviousReview string
+	// BuilderNotes is the Builder's untrusted self-check for a review claim.
+	BuilderNotes string `json:"-"`
 	// Early marks an early review assignment: the Code Reviewer runs on the
 	// prepared candidate while its Test Runner is still running, so no test
 	// report exists yet and the reviewer may ask for the test evidence
@@ -654,6 +657,10 @@ type Result struct {
 	// Private event fields, never copied into Work or dashboard projections.
 	SuccessfulPreflight *PreflightSuccess `json:"successful_preflight,omitempty"`
 	TestPolicy          string            `json:"test_policy,omitempty"`
+
+	// SelfCheck holds the Builder's bounded self-check notes: untrusted,
+	// never proof and never a verdict. Only the Code Reviewer receives them.
+	SelfCheck string `json:"self_check,omitempty"`
 }
 
 var ErrBusy = errors.New("no available assignment")
@@ -1031,6 +1038,17 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 					len(success.Summary) <= 2048 && len(success.Excerpt) <= 1536 {
 					a.ReviewPreflight = &success
 				}
+			}
+		}
+		if a.Stage == "review" && a.Head != "" {
+			// The Builder's untrusted self-check for this exact submission, a
+			// map for the Code Reviewer. It is never proof and never reaches
+			// the Test Runner.
+			err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT result->>'self_check' FROM mw3_events
+               WHERE work_id=$1 AND actor='Builder' AND action='passed' AND result->>'Head'=$2
+               ORDER BY epoch DESC, id DESC LIMIT 1), '')`, id, a.Head).Scan(&a.BuilderNotes)
+			if err != nil {
+				return fmt.Errorf("load Builder self-check notes: %w", err)
 			}
 		}
 		if a.Stage == "validation" {
@@ -1810,6 +1828,10 @@ func (s *Store) Finish(ctx context.Context, a Assignment, r Result) error {
 func (s *Store) State(ctx context.Context) (State, error) {
 	state, _, err := s.snapshot(ctx, false, false, "")
 	state.DoctorScope = fmt.Sprintf("%x", sha256.Sum256([]byte(s.project)))
+	if err == nil {
+		builds := MeasureBuilds(state.Events, time.Now())
+		state.Builds = &builds
+	}
 	return state, err
 }
 

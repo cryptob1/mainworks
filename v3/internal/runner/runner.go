@@ -1111,7 +1111,8 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	// original brief intact and supply role instructions separately.
 	switch a.Stage {
 	case "building":
-		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+builderDocs)
+		// The Builder launcher writes its self-check here as untrusted notes.
+		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+builderDocs, selfCheckEnv+"="+filepath.Join(home, selfCheckFile))
 	case "review":
 		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+reviewerDocs)
 	}
@@ -1170,6 +1171,14 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 				return err
 			}
 			cmd.Env = append(cmd.Env, "MW_PREVIOUS_REVIEW="+previous)
+		}
+		// The Builder's self-check is a map of where to look, never evidence.
+		if a.BuilderNotes != "" {
+			notes := filepath.Join(home, "builder-notes")
+			if err = os.WriteFile(notes, []byte(a.BuilderNotes), 0600); err != nil {
+				return err
+			}
+			cmd.Env = append(cmd.Env, builderNotesEnv+"="+notes)
 		}
 	}
 	// Account-backed roles may record one fixed launch reason code before
@@ -1523,6 +1532,10 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			}
 		}
 		r.Detail += loop.Stop()
+		if a.Stage == "building" {
+			r.SelfCheck = readSelfCheck(filepath.Join(home, selfCheckFile))
+			r.Detail += selfCheckLine(r.SelfCheck)
+		}
 		if lateFindings != nil {
 			// Only an acknowledgement of the exact receipt from a request that
 			// ended with a verdict (exit 0, or 1 for a rejection or defect)

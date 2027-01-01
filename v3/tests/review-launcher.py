@@ -1723,6 +1723,30 @@ with tempfile.TemporaryDirectory(prefix="mw-early-report-") as directory:
                                             "MW_TEST_REPORT": str(report)})
 expect("early review flag inert with the report", done, count, 0, calls=1)
 
+# The Builder self-check notes reach the Code Reviewer briefing as a map.
+import tempfile as _tempfile
+_notes = os.path.join(_tempfile.mkdtemp(), "builder-notes")
+with open(_notes, "w", encoding="utf-8") as _handle:
+    _handle.write('{"kind": "builder self-check", "status": "passed",'
+                  ' "criteria": [{"criterion": 1, "location": "lib/a.go:3"}]}')
+_saved = dict(os.environ)
+_cwd = os.getcwd()
+try:
+    for _name in ("MW_TEST_REPORT", "MW_PREVIOUS_REVIEW", "MW_LATE_FINDINGS", "MW_EARLY_REVIEW"):
+        os.environ.pop(_name, None)
+    os.chdir(fresh_tree())
+    os.environ["MW_BASE"] = os.environ["MW_REVISION"]
+    os.environ["MW_BUILDER_NOTES"] = _notes
+    _task = launcher.build_task()
+    assert "--- builder self-check begins ---" in _task, _task[-500:]
+    assert "lib/a.go:3" in _task and "never as proof" in _task, _task[-500:]
+    os.environ["MW_BUILDER_NOTES"] = _notes + ".missing"
+    assert "builder self-check begins" not in launcher.build_task()
+finally:
+    os.chdir(_cwd)
+    os.environ.clear()
+    os.environ.update(_saved)
+
 print("All review launcher tests passed")
 
 # TAP line the repository runner (tests/run-suites.py) counts as an executed case;

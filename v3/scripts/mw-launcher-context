@@ -81,7 +81,8 @@ NOTICE = "[launcher notice]"
 ROLES = ("builder", "reviewer")
 # Keys reserved for the helper's own payload fields; a caller-supplied
 # mandatory key with one of these names would be silently clobbered.
-RESERVED_KEYS = ("notices", "file_reads", "replacement_notes", "recent_paths", "repair", "excerpts")
+RESERVED_KEYS = ("notices", "file_reads", "replacement_notes", "recent_paths", "repair", "excerpts",
+                 "self_check")
 # Optional metadata bounds: a replacement note is one bounded line per read
 # reply that supplies one, only the newest few are kept, and the recent path
 # history is a short deduplicated list of paths with no file contents.
@@ -499,6 +500,220 @@ def env_doctor(environ=None, timeout=10):
     return doctor
 
 
+# Builder self-check (docs/operations.md, Builder self-check before
+# submitting): before a Builder submits, LaunchSession asks the model for
+# one bounded self-check turn in the same session and account. The launcher
+# verifies what the model claims instead of trusting it: every criterion
+# must point at an existing file and line, every cited path, identifier or
+# quoted string must exist as written, the affected tests (plus the docs
+# inventory tests when docs change) run here and their exit decides, and
+# every prior review finding needs a stated resolution. A failed check asks
+# the model to fix the candidate within the existing model-call budget. The
+# result is written to MW_SELF_CHECK as untrusted notes: never proof, never
+# a verdict, never shown to the Test Runner. A session that runs out of calls
+# submits as before with the self-check recorded as incomplete.
+SELF_CHECK_ENV = "MW_SELF_CHECK"
+MAX_SELF_CHECK_ROUNDS = 2
+MAX_SELF_CHECK_CHARACTERS = 16000
+MAX_SELF_CHECK_OUTPUT = 4000
+SELF_CHECK_TEST_SECONDS = 600
+DOCS_INVENTORY_TESTS = (("go", "test", "./internal/docchecks"),)
+SELF_CHECK_INSTRUCTION = ("Before submitting, check your own candidate in this one turn."
+    " Answer with done true and a self_check object: criteria lists one entry"
+    " per acceptance criterion in order as {'location': 'path:line'} naming"
+    " the file and line that satisfies it, with an empty location when you"
+    " cannot point to one; citations lists every file path, identifier or"
+    " quoted string your docs or comments cite as {'path', 'text'};"
+    " findings lists one entry per prior review finding as {'resolution'}"
+    " stating how this candidate resolves it. The launcher runs the affected"
+    " tests itself and reads the result.")
+SELF_CHECK_FIX = ("The self-check found the problems listed. Fix each one in the"
+    " candidate now, then answer done true with a new complete self_check object.")
+
+
+def _docs_path(path):
+    text = str(path)
+    return text.startswith("docs/") or "/docs/" in text
+
+
+def _inside(root, path):
+    """The real path of a repository-relative path inside root, or None."""
+    if not isinstance(path, str) or not path.strip() or os.path.isabs(path):
+        return None
+    base = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(base, path))
+    if full != base and not full.startswith(base + os.sep):
+        return None
+    return full
+
+
+def _read_text(full):
+    try:
+        with open(full, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+def check_location(root, location):
+    """True when path or path:line names an existing file and line."""
+    path, line = str(location).strip(), None
+    head, sep, tail = path.rpartition(":")
+    if sep and tail.isdigit():
+        path, line = head, int(tail)
+    full = _inside(root, path)
+    if full is None or not os.path.isfile(full):
+        return False
+    if line is None:
+        return True
+    text = _read_text(full)
+    return text is not None and 1 <= line <= len(text.splitlines())
+
+
+def check_citations(root, citations):
+    """Problems with cited paths and strings; empty when all exist as written."""
+    problems = []
+    for item in citations if isinstance(citations, list) else []:
+        if not isinstance(item, dict):
+            problems.append("a citation is not an object with path and text")
+            continue
+        path = item.get("path")
+        full = _inside(root, path)
+        if full is None or not os.path.isfile(full):
+            problems.append(f"cited path {str(path)[:200]!r} does not exist")
+            continue
+        text = item.get("text")
+        if text not in (None, ""):
+            body = _read_text(full)
+            if body is None or str(text) not in body:
+                problems.append(f"cited text {str(text)[:200]!r} is not in {path}")
+    return problems
+
+
+def run_affected_test(command, root, seconds=SELF_CHECK_TEST_SECONDS):
+    """Run one affected test command: (exit code or None, bounded output)."""
+    try:
+        done = subprocess.run(list(command), cwd=root, capture_output=True,
+                              text=True, timeout=seconds)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return None, str(error)[-MAX_SELF_CHECK_OUTPUT:]
+    return done.returncode, (done.stdout + done.stderr)[-MAX_SELF_CHECK_OUTPUT:]
+
+
+class SelfCheck:
+    """One Builder self-check: the request, the verification and the notes.
+
+    tests are the affected test commands (argv lists) from the existing
+    affected-test selection; changed paths under docs/ add the docs
+    inventory tests. runner(command) returns (exit code or None, output)
+    and defaults to running the command in root.
+    """
+
+    def __init__(self, root, criteria, tests=(), prior_findings=(), changed=(),
+                 runner=None, test_seconds=SELF_CHECK_TEST_SECONDS):
+        self.root = root
+        self.criteria = [str(c) for c in criteria]
+        self.tests = [tuple(str(part) for part in t) for t in tests]
+        if any(_docs_path(p) for p in changed):
+            for command in DOCS_INVENTORY_TESTS:
+                if command not in self.tests:
+                    self.tests.append(command)
+        self.prior_findings = [str(f) for f in prior_findings]
+        self.runner = runner or (lambda command: run_affected_test(command, root, test_seconds))
+        self.rounds = 0
+        self.outputs = {}
+        self.record = None
+
+    def request(self, problems=None):
+        """The self_check payload field for the next model call."""
+        request = {"instruction": SELF_CHECK_FIX if problems else SELF_CHECK_INSTRUCTION,
+                   "criteria": list(self.criteria),
+                   "prior_findings": list(self.prior_findings),
+                   "affected_tests": [" ".join(t) for t in self.tests]}
+        if problems:
+            request["problems"] = list(problems)
+            if self.outputs:
+                request["test_output"] = dict(self.outputs)
+        return request
+
+    def evaluate(self, answer):
+        """Verify one self-check answer. Returns the record: passed or failed."""
+        self.rounds += 1
+        report = answer.get("self_check") if isinstance(answer, dict) else None
+        problems = []
+        if not isinstance(report, dict):
+            problems.append("no self_check object was answered")
+            report = {}
+        entries = report.get("criteria") if isinstance(report.get("criteria"), list) else []
+        criteria = []
+        for index in range(len(self.criteria)):
+            entry = entries[index] if index < len(entries) and isinstance(entries[index], dict) else {}
+            location = str(entry.get("location") or "").strip()[:300]
+            met = bool(location) and check_location(self.root, location)
+            if not location:
+                problems.append(f"criterion {index + 1} has no file and line that satisfies it")
+            elif not met:
+                problems.append(f"criterion {index + 1} points to {location}, which does not exist")
+            criteria.append({"criterion": index + 1, "location": location, "met": met})
+        citations = report.get("citations") if isinstance(report.get("citations"), list) else []
+        problems += check_citations(self.root, citations)
+        answered = report.get("findings") if isinstance(report.get("findings"), list) else []
+        findings = []
+        for index in range(len(self.prior_findings)):
+            entry = answered[index] if index < len(answered) and isinstance(answered[index], dict) else {}
+            resolution = str(entry.get("resolution") or "").strip()[:500]
+            if not resolution:
+                problems.append(f"prior finding {index + 1} has no stated resolution")
+            findings.append({"finding": index + 1, "resolution": resolution})
+        tests = []
+        self.outputs = {}
+        for command in self.tests:
+            name = " ".join(command)
+            code, output = self.runner(command)
+            tests.append({"command": name, "exit": code})
+            if code != 0:
+                self.outputs[name] = str(output)[-MAX_SELF_CHECK_OUTPUT:]
+                if code is None:
+                    problems.append(f"affected test {name} could not run")
+                else:
+                    problems.append(f"affected test {name} failed with exit {code}")
+        self.record = {"status": "failed" if problems else "passed", "rounds": self.rounds,
+                       "criteria": criteria, "citations": len(citations),
+                       "findings": findings, "tests": tests, "problems": problems}
+        return self.record
+
+    def finish(self, status, reason):
+        """Record a self-check the session could not complete within its limits."""
+        self.record = dict(self.record or {"problems": []}, status=status,
+                           reason=reason, rounds=self.rounds)
+        return self.record
+
+    def notes(self):
+        """The bounded untrusted notes for the Code Reviewer: JSON, never proof."""
+        record = dict(self.record or {"status": "incomplete", "reason": "not run"})
+        text = json.dumps({"untrusted": True, "kind": "builder self-check", **record},
+                          sort_keys=True)
+        if len(text) > MAX_SELF_CHECK_CHARACTERS:
+            problems = [str(p)[:200] for p in record.get("problems", [])[:20]]
+            text = json.dumps({"untrusted": True, "kind": "builder self-check",
+                               "status": record.get("status"), "rounds": self.rounds,
+                               "truncated": True, "problems": problems}, sort_keys=True)
+        return text[:MAX_SELF_CHECK_CHARACTERS]
+
+    def write(self, environ=None):
+        """Write the notes to MW_SELF_CHECK when the runner set it. Best effort."""
+        env = os.environ if environ is None else environ
+        path = env.get(SELF_CHECK_ENV, "").strip()
+        if not path or not os.path.isabs(path):
+            return False
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(self.notes())
+        except OSError:
+            return False
+        return True
+
+
 class ContextTooLarge(Exception):
     """The context cannot meet the serialized bound; the launch must stop."""
 
@@ -566,6 +781,8 @@ class LauncherContext:
         self.repeated_patches = 0
         self.repeated_failures = 0
         self.repair_coverage = {}
+        # Builder self-check request for the next model call (SelfCheck).
+        self.self_check = None
 
     def add_read(self, path, content, note=None):
         """Record one whole file read. A deliberate reread supersedes the older copy.
@@ -779,6 +996,8 @@ class LauncherContext:
                 # Actionable repair context ranks right after the mandatory
                 # assignment and ahead of every ordinary file read.
                 payload["repair"] = self._repair_payload(keep)
+            if self.self_check is not None:
+                payload["self_check"] = dict(self.self_check)
             payload["file_reads"] = {read["path"]: read["content"] for read in self.reads}
             # Newest source ahead of optional metadata; notices keep their
             # original always-present contract unless they must be shed.
@@ -877,7 +1096,7 @@ class LaunchSession:
     """
 
     def __init__(self, context, model, role, gates, max_model_calls=MAX_MODEL_CALLS,
-                 doctor=None, watch=None):
+                 doctor=None, watch=None, self_check=None):
         if role not in ROLES:
             raise ValueError(f"role must be one of {ROLES}")
         if max_model_calls < 1:
@@ -898,6 +1117,10 @@ class LaunchSession:
         self.doctor = doctor
         self.incidents = []
         self.doctor_errors = []
+        # Builder self-check (SelfCheck): builders only, never a reviewer.
+        self.self_check = self_check if role == "builder" else None
+        self.self_check_pending = False
+        self.self_check_record = None
 
     def gates_passed(self):
         """True only when every required and caller-supplied gate is exactly True."""
@@ -937,13 +1160,26 @@ class LaunchSession:
             if self.watch is not None:
                 self.watch.observe_answer(answer)
                 self._surface_loop_incident()
+            if (isinstance(answer, dict) and answer.get("done") is True
+                    and self.self_check is not None and self._self_check_turn(answer)):
+                continue
             if isinstance(answer, dict) and answer.get("done") is True:
                 # Reviewer independence: only a reviewer session can ever
                 # carry an approval, and only with the exact candidate
                 # revision; a builder's answer never approves.
                 approved = self._approves(answer)
-                return {"role": self.role, "approved": approved, "status": "model finished",
-                        "calls": self.calls}
+                outcome = {"role": self.role, "approved": approved, "status": "model finished",
+                           "calls": self.calls}
+                if self.self_check_record is not None:
+                    outcome["self_check"] = self.self_check_record["status"]
+                return outcome
+        if self.self_check_pending and self.self_check_record is None:
+            # The candidate was ready; the self-check ran out of calls. Submit
+            # as before and record that it could not complete.
+            self._finish_self_check(self.self_check.finish(
+                "incomplete", "the model-call limit ended the self-check"))
+            return {"role": self.role, "approved": False, "status": "model finished",
+                    "calls": self.calls, "self_check": "incomplete"}
         raise BudgetExhausted(
             f"{self.role} session ended after {self.max_model_calls} model calls without approval; "
             "nothing was approved and the item returns to the queue"
@@ -953,6 +1189,36 @@ class LaunchSession:
         """Count-only audit for the session: numbers only, never private contents."""
         return {"role": self.role, "calls": self.calls, "answers": len(self.answers),
                 "max_model_calls": self.max_model_calls, **self.context.audit()}
+
+    def _self_check_turn(self, answer):
+        """Advance the Builder self-check on a done answer; True asks for another call."""
+        check = self.self_check
+        if self.self_check_record is not None:
+            return False
+        if not self.self_check_pending:
+            self.self_check_pending = True
+            if self.calls >= self.max_model_calls:
+                self._finish_self_check(check.finish(
+                    "incomplete", "the model-call limit left no turn for the self-check"))
+                return False
+            self.context.self_check = check.request()
+            return True
+        record = check.evaluate(answer)
+        if record["status"] == "passed":
+            self._finish_self_check(record)
+            return False
+        if check.rounds >= MAX_SELF_CHECK_ROUNDS or self.calls >= self.max_model_calls:
+            self._finish_self_check(check.finish(
+                "failed", "the self-check still found problems when its limit was reached"))
+            return False
+        self.context.self_check = check.request(record["problems"])
+        return True
+
+    def _finish_self_check(self, record):
+        """Record the self-check result and write the untrusted notes."""
+        self.context.self_check = None
+        self.self_check_record = record
+        self.self_check.write()
 
     def _surface_loop_incident(self):
         """Record one private incident, ask cooperatively, notify the doctor.

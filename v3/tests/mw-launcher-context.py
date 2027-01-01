@@ -1083,6 +1083,113 @@ if shutil.which("git"):
     finally:
         subprocess.run(["rm", "-rf", work], check=False)
 
+# Builder self-check: one bounded turn catches misses before submission.
+import json
+import os
+import subprocess
+import tempfile
+
+
+def _helper(name):
+    return helper[name] if isinstance(helper, dict) else getattr(helper, name)
+
+
+SelfCheck = _helper("SelfCheck")
+self_check_gates = {name: True for name in _helper("REQUIRED_GATES")}
+check_root = tempfile.mkdtemp()
+try:
+    with open(os.path.join(check_root, "a.txt"), "w", encoding="utf-8") as handle:
+        handle.write("alpha\nbeta\n")
+
+    def check_session(answers, check, calls=_helper("MAX_MODEL_CALLS"), role="builder"):
+        seen = []
+
+        def model(payload):
+            seen.append(payload.get("self_check"))
+            return answers.pop(0)
+        context = _helper("LauncherContext")({"task": "build", "revision": "r"})
+        session = _helper("LaunchSession")(context, model, role, self_check_gates,
+                                           max_model_calls=calls, self_check=check)
+        return session.run(), seen
+
+    def passing(command):
+        return 0, ""
+
+    def failing(command):
+        return 1, ""
+
+    one = {"criteria": [{"location": "a.txt:1"}]}
+    both = {"criteria": [{"location": "a.txt:1"}, {"location": "a.txt:2"}]}
+
+    # A missed criterion is caught and fixed before submission.
+    notes_path = os.path.join(check_root, "self-check.json")
+    os.environ["MW_SELF_CHECK"] = notes_path
+    try:
+        check = SelfCheck(check_root, ["alpha works", "beta works"],
+                          tests=[["fake-test"]], runner=passing)
+        outcome, seen = check_session([{"done": True}, {"done": True, "self_check": one},
+                                       {"done": True, "self_check": both}], check)
+    finally:
+        os.environ.pop("MW_SELF_CHECK", None)
+    assert outcome["self_check"] == "passed" and outcome["approved"] is False, outcome
+    assert outcome["calls"] == 3, outcome
+    assert seen[0] is None and seen[1]["instruction"] == _helper("SELF_CHECK_INSTRUCTION"), seen
+    assert any("criterion 2" in p for p in seen[2]["problems"]), seen[2]
+    with open(notes_path, encoding="utf-8") as handle:
+        notes = json.load(handle)
+    assert notes["untrusted"] is True and notes["status"] == "passed", notes
+    assert notes["criteria"][1]["location"] == "a.txt:2", notes
+
+    # A wrong citation or location is caught.
+    check = SelfCheck(check_root, ["alpha works"], runner=passing)
+    record = check.evaluate({"self_check": {"criteria": [{"location": "a.txt:1"}], "citations": [
+        {"path": "missing.go"}, {"path": "../a.txt"}, {"path": "a.txt", "text": "gamma"},
+        {"path": "a.txt", "text": "beta"}]}})
+    assert record["status"] == "failed" and len(record["problems"]) == 3, record
+    assert "missing.go" in record["problems"][0] and "gamma" in record["problems"][2], record
+    record = check.evaluate({"self_check": {"criteria": [{"location": "a.txt:9"}]}})
+    assert record["problems"] == ["criterion 1 points to a.txt:9, which does not exist"], record
+
+    # An affected test failure is caught and fixed before submission.
+    exits = [1, 0]
+    check = SelfCheck(check_root, ["alpha works"], tests=[["fake-test", "-run", "X"]],
+                      runner=lambda command: (exits.pop(0), "FAIL: X"))
+    outcome, seen = check_session([{"done": True}, {"done": True, "self_check": one},
+                                   {"done": True, "self_check": one}], check)
+    assert outcome["self_check"] == "passed" and exits == [], outcome
+    assert "affected test fake-test -run X failed with exit 1" in seen[2]["problems"], seen[2]
+    assert seen[2]["test_output"] == {"fake-test -run X": "FAIL: X"}, seen[2]
+
+    # The limit is respected and the outcome recorded.
+    check = SelfCheck(check_root, ["alpha works"], tests=[["fake-test"]], runner=failing)
+    outcome, _ = check_session([{"done": True}, {"done": True, "self_check": one}], check, calls=2)
+    assert outcome["self_check"] == "failed" and outcome["calls"] == 2, outcome
+    assert check.record["reason"].startswith("the self-check still found problems"), check.record
+    check = SelfCheck(check_root, ["alpha works"], runner=passing)
+    outcome, _ = check_session([{"done": True}], check, calls=1)
+    assert outcome["self_check"] == "incomplete" and outcome["calls"] == 1, outcome
+    check = SelfCheck(check_root, ["alpha works"], tests=[["fake-test"]], runner=failing)
+    outcome, _ = check_session([{"done": True}, {"done": True, "self_check": one},
+                                {"read": "a.txt"}], check, calls=3)
+    assert outcome["self_check"] == "incomplete" and outcome["calls"] == 3, outcome
+    check = SelfCheck(check_root, ["alpha works"], tests=[["fake-test"]], runner=failing)
+    outcome, _ = check_session([{"done": True}] + [{"done": True, "self_check": one}] * 5, check)
+    assert outcome["self_check"] == "failed", outcome
+    assert check.rounds == _helper("MAX_SELF_CHECK_ROUNDS") and outcome["calls"] == 3, outcome
+
+    # Reviewers never run it; docs changes add the inventory tests; findings need a resolution.
+    check = SelfCheck(check_root, ["alpha works"], runner=passing)
+    outcome, _ = check_session([{"done": True, "approved": True, "revision": "r"}], check,
+                               role="reviewer")
+    assert "self_check" not in outcome and outcome["calls"] == 1, outcome
+    check = SelfCheck(check_root, [], changed=["v3/docs/operations.md"])
+    assert ("go", "test", "./internal/docchecks") in check.tests, check.tests
+    check = SelfCheck(check_root, [], prior_findings=["key spelled differently"], runner=passing)
+    record = check.evaluate({"self_check": {"findings": [{}]}})
+    assert record["problems"] == ["prior finding 1 has no stated resolution"], record
+finally:
+    subprocess.run(["rm", "-rf", check_root], check=False)
+
 print("mw-launcher-context checks passed")
 
 # TAP lines the repository runner (tests/run-suites.py) counts as executed
