@@ -18,17 +18,21 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 
 const repository = join(import.meta.dirname, '..');
 
-async function fixtureRepo(label: string, steps: unknown[]) {
+const defaultServe = `require('node:http').createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); }).listen(Number(process.env.MAINWORKS_E2E_SERVE_PORT), '127.0.0.1');\n`;
+
+async function fixtureRepo(label: string, steps: unknown[], serveSource = defaultServe) {
   const scratch = await temporaryDirectory(label, tmpdir());
-  const port = 22000 + ((process.pid + Math.floor(Math.random() * 10_000)) % 20_000);
+  // The serve port is resolved by resolveServePort, not guessed here: a `{port}` URL makes the trial hand a
+  // free loopback port to the serve command as MAINWORKS_E2E_SERVE_PORT (GY-5333), so another listener can
+  // never collide with a guessed port and the occupied-port rejection still guards a genuinely held one.
   const { root, head } = await gitRepo({
     root: join(scratch, 'repo'),
     files: {
       'package.json': JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }),
       'mainworks.json': JSON.stringify({
-        e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${port}`, readySeconds: 10 } },
+        e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: 'http://127.0.0.1:{port}', readySeconds: 10 } },
       }),
-      'serve.js': `require('node:http').createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); }).listen(${port}, '127.0.0.1');\n`,
+      'serve.js': serveSource,
       'e2e/cases/home.json': JSON.stringify({ id: 'home', title: 'Home responds', target: 'any', required: false, steps }),
     },
   });
@@ -119,8 +123,8 @@ test('integration:release-check-e2e-silent-step-ends — a live batch-gate e2e r
 
   assert.equal(run.build, 'pass', run.logTail);
   assert.equal(run.e2e?.length, 1);
-  assert.equal(run.e2e![0]!.executed, 1);
-  assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? run.logTail);
+  assert.equal(run.e2e![0]!.executed, 1, `executed ${run.e2e![0]!.executed}: ${run.e2e![0]!.failingStep ?? String(run.logTail).slice(-800)}`);
+  assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? String(run.logTail).slice(-800));
 });
 
 test('integration:release-check-e2e-silent-step-ends — a command step running silently within its declared timeoutSeconds exceeds e2eSilenceMs without being aborted', async () => {
@@ -156,8 +160,8 @@ test('integration:release-check-e2e-silent-step-ends — a command step running 
 
   assert.equal(run.build, 'pass', run.logTail);
   assert.equal(run.e2e?.length, 1);
-  assert.equal(run.e2e![0]!.executed, 1);
-  assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? run.logTail);
+  assert.equal(run.e2e![0]!.executed, 1, `executed ${run.e2e![0]!.executed}: ${run.e2e![0]!.failingStep ?? String(run.logTail).slice(-800)}`);
+  assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? String(run.logTail).slice(-800));
 });
 
 test('integration:release-check-e2e-silent-step-ends — a launcher admission wait past e2eSilenceMs is not killed, and the watchdog arms once starting is printed', async () => {
@@ -210,8 +214,8 @@ test('integration:release-check-e2e-silent-step-ends — a launcher admission wa
 
   assert.equal(run.build, 'pass', run.logTail);
   assert.equal(run.e2e?.length, 1);
-  assert.equal(run.e2e![0]!.executed, 1);
-  assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? run.logTail);
+  assert.equal(run.e2e![0]!.executed, 1, `executed ${run.e2e![0]!.executed}: ${run.e2e![0]!.failingStep ?? String(run.logTail).slice(-800)}`);
+  assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? String(run.logTail).slice(-800));
 
   // Part 2: launcher waits silently past e2eSilenceMs, prints starting, then hangs silently -> watchdog arms after starting and aborts.
   const hangWaitMs = 1_200, hangSilenceMs = 500;
@@ -239,4 +243,90 @@ test('integration:release-check-e2e-silent-step-ends — a launcher admission wa
   assert.match(error.outputTail, /e2e case home:.*no output.*starting/i, `expected silence cause after starting, got: ${error.outputTail}`);
   assert.ok(elapsedMs >= hangWaitMs + hangSilenceMs - 100, `ended too early (${elapsedMs}ms) during admission wait`);
   assert.ok(elapsedMs < 10_000, `held too long (${elapsedMs}ms) instead of ending after starting`);
+});
+
+test('integration:release-check-e2e-silent-step-ends \u2014 two batch-gate trials running the silent step at the same time both serve on loopback and finish the step', async () => {
+  // Overlap: both trials serve on loopback at once, the way two shards or two copies of this file do.
+  const uncontained: ChildRun = async (command, args, options) => {
+    const script = args.at(-1) ?? '';
+    if (command === 'node' && script.endsWith('run.mjs')) {
+      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
+      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
+    }
+    return defaultChildRun(command, args, { ...options, wrapper: undefined });
+  };
+  const trial = async (label: string) => {
+    const { scratch, root, mergeSha } = await fixtureRepo(label, [
+      { kind: 'command', name: 'silent step within declared timeout', run: 'node -e "setTimeout(() => {}, 3500)"', timeoutSeconds: 10 },
+    ]);
+    return runMergeTrial({
+      root,
+      base: join(scratch, 'managed'),
+      mergeSha,
+      changedFiles: ['e2e/cases/home.json'],
+      proofs: [],
+      e2eProofs: ['e2e:home'],
+      proofFiles: [],
+      run: uncontained,
+      remote: { hosts: [] },
+      timeoutMs: 60_000,
+      e2eSilenceMs: 2_500,
+      key: gateTrialKey,
+      environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
+      retries: 0,
+      cpu: () => null,
+    });
+  };
+
+  const runs = await Promise.all([trial('release-check-e2e-overlap-a'), trial('release-check-e2e-overlap-b')]);
+  for (const run of runs) {
+    assert.equal(run.build, 'pass', run.logTail);
+    assert.equal(run.e2e?.length, 1);
+    assert.equal(run.e2e![0]!.executed, 1, `executed ${run.e2e![0]!.executed}: ${run.e2e![0]!.failingStep ?? String(run.logTail).slice(-800)}`);
+    assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? String(run.logTail).slice(-800));
+  }
+});
+
+test('integration:release-check-e2e-silent-step-ends \u2014 a serve that fails to start on its assigned port does not pass and names the startup cause', async () => {
+  const { scratch, root, mergeSha } = await fixtureRepo('release-check-e2e-serve-fails', [
+    { kind: 'http', method: 'GET', path: '/', status: 200 },
+  ], "process.stderr.write('fixture serve refused to start on port ' + process.env.MAINWORKS_E2E_SERVE_PORT + '\\n'); process.exit(3);\n");
+  const uncontained: ChildRun = async (command, args, options) => {
+    const script = args.at(-1) ?? '';
+    if (command === 'node' && script.endsWith('run.mjs')) {
+      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
+      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
+    }
+    return defaultChildRun(command, args, { ...options, wrapper: undefined });
+  };
+  const startedAt = Date.now();
+  const outcome = await runMergeTrial({
+    root,
+    base: join(scratch, 'managed'),
+    mergeSha,
+    changedFiles: ['e2e/cases/home.json'],
+    proofs: [],
+    e2eProofs: ['e2e:home'],
+    proofFiles: [],
+    run: uncontained,
+    remote: { hosts: [] },
+    timeoutMs: 60_000,
+    e2eSilenceMs: 2_500,
+    key: gateTrialKey,
+    environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
+    retries: 0,
+    cpu: () => null,
+  }).then(run => ({ run }), (error: unknown) => ({ error }));
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.equal('error' in outcome && outcome.error instanceof TrialTimeoutError, false, `a failed serve start must end before the trial timeout (${elapsedMs}ms)`);
+  if ('run' in outcome) {
+    const result = outcome.run.e2e?.[0];
+    const cause = result?.failingStep ?? '';
+    assert.equal(result?.executed ?? 0, 0, `executed ${result?.executed}: ${cause || String(outcome.run.logTail).slice(-800)}`);
+    assert.ok(cause.trim(), `a failed serve start must name its cause, got log: ${String(outcome.run.logTail).slice(-800)}`);
+  } else {
+    assert.ok(outcome.error instanceof TrialRunnerError, `expected TrialRunnerError, got ${outcome.error instanceof Error ? outcome.error.stack : String(outcome.error)}`);
+    assert.match(outcome.error.outputTail, /serve|start/i, `expected a serve start cause, got: ${outcome.error.outputTail}`);
+  }
 });

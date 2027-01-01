@@ -16,6 +16,17 @@ import (
 // must prove "own-file" through the protected ScenarioProducer, whose live
 // run is the post-deployment acceptance of the exact deployed release.
 func acceptanceProject(t *testing.T, strategy string, titles ...string) (Project, *ledger.Store, string, []int64) {
+	p, s, dir, ids, _ := acceptanceProjectURL(t, strategy, titles...)
+	return p, s, dir, ids
+}
+
+// acceptanceProjectURL is acceptanceProject and also returns the ledger
+// database URL, so a test can open a second store on the same database.
+// Asking pgtest again would return an independently empty cluster whenever
+// MW_TEST_DATABASE_URL is unset (gate mode starts one private cluster per
+// test), and a ledger there would mint work IDs that collide with the
+// release tags the first ledger already recorded in the shared repository.
+func acceptanceProjectURL(t *testing.T, strategy string, titles ...string) (Project, *ledger.Store, string, []int64, string) {
 	t.Helper()
 	url := pgtest.URL(t)
 	p, key := fixture(t)
@@ -70,7 +81,7 @@ printf '{"revision":"%s","environment":"%s","passed":{"own-file":"present"}}\n' 
 		}
 		ids = append(ids, w.ID)
 	}
-	return p, s, dir, ids
+	return p, s, dir, ids, url
 }
 
 func acceptanceRuns(t *testing.T, dir, environment string) int {
@@ -558,7 +569,7 @@ func acceptanceDrainBounded(t *testing.T, p Project, s *ledger.Store, rounds int
 // a receipt must never pass on the populated observation path of the earlier
 // release check, on fresh or reused receipts.
 func TestStagingAcceptanceConfirmNeedsFreshObservation(t *testing.T) {
-	p, s, dir, ids := acceptanceProject(t, "", "first", "second")
+	p, s, dir, ids, url := acceptanceProjectURL(t, "", "first", "second")
 	live := filepath.Join(dir, "live-calls")
 	// The adapter writes the right SHA on its first call only; later calls
 	// exit 0 without writing MW_OBSERVED_REVISION.
@@ -582,7 +593,7 @@ exit 0`
 	p.Live = `test -f "item-$MW_ID"
 printf '%s\n' "$MW_REVISION" > "$MW_OBSERVED_REVISION"`
 	_, key := fixture(t)
-	cs, err := ledger.Open(t.Context(), pgtest.URL(t), key)
+	cs, err := ledger.Open(t.Context(), url, key)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,13 +11,12 @@ import (
 	"testing"
 
 	"mainworks.local/v3/internal/ledger"
-	"mainworks.local/v3/internal/pgtest"
 
 	"github.com/jackc/pgx/v5"
 )
 
 func TestDoctorDeadRepairHoldNotRelinked(t *testing.T) {
-	ctx, s, p, dir := doctorSetup(t)
+	ctx, s, p, dir, url := doctorSetupURL(t)
 	// Even a repair verdict must not commission anything: the hold is
 	// already decided and its link is dead.
 	doctorScript(t, dir, `{"code":"fixture","diagnosis":"the fixture is missing","action":"repair","repair_title":"Fresh fixture repair","repair_criteria":"Serve the fixture the QA check reads."}`)
@@ -38,7 +37,7 @@ func TestDoctorDeadRepairHoldNotRelinked(t *testing.T) {
 		t.Fatal("no repair commissioned", w, err)
 	}
 	dead := w.HoldRepair
-	conn, err := pgx.Connect(ctx, pgtest.URL(t))
+	conn, err := pgx.Connect(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}

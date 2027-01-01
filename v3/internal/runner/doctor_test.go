@@ -31,9 +31,19 @@ const doctorFixtureBoiler = "Interactive QA was blocked. Nothing was approved. I
 const doctorFixtureBlock = "Interactive QA · blocked · Missing inbound fixture for the preview\nwrapper log"
 
 func doctorSetup(t *testing.T) (context.Context, *ledger.Store, Project, string) {
+	ctx, s, p, dir, _ := doctorSetupURL(t)
+	return ctx, s, p, dir
+}
+
+// doctorSetupURL is doctorSetup and also returns the ledger database URL, so
+// a test can inspect the same database directly. Asking pgtest again would
+// return an independently empty cluster whenever MW_TEST_DATABASE_URL is
+// unset (gate mode starts one private cluster per test).
+func doctorSetupURL(t *testing.T) (context.Context, *ledger.Store, Project, string, string) {
 	t.Helper()
 	ctx := t.Context()
-	s, err := ledger.Open(ctx, pgtest.URL(t), rand.Text())
+	url := pgtest.URL(t)
+	s, err := ledger.Open(ctx, url, rand.Text())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +54,7 @@ func doctorSetup(t *testing.T) (context.Context, *ledger.Store, Project, string)
 	if out, err := exec.Command("git", "init", "--bare", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatal("git init:", err, string(out))
 	}
-	return ctx, s, Project{Doctor: filepath.Join(dir, "doctor"), DoctorDir: filepath.Join(dir, "history"), Repo: repo}, dir
+	return ctx, s, Project{Doctor: filepath.Join(dir, "doctor"), DoctorDir: filepath.Join(dir, "history"), Repo: repo}, dir, url
 }
 
 func doctorStep(t *testing.T, ctx context.Context, s *ledger.Store, id int64, r ledger.Result) {
