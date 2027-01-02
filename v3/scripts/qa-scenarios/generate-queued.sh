@@ -52,11 +52,11 @@ fi
 
 # The two internal waits carry bounded deadlines that exit 1 through the EXIT
 # trap when they expire: waiting for the loop to fill every lane (default 90s)
-# and waiting for the Coordinator to report the recorded state (default 60s).
+# and waiting for the Coordinator to report the recorded state (default 180s).
 # The environment may shorten them for tests that must exercise the deadline
 # path itself; production runs keep the defaults.
 lane_wait_secs=${MW_TEST_LANE_WAIT_SECS:-90}
-coord_wait_secs=${MW_TEST_COORD_WAIT_SECS:-60}
+coord_wait_secs=${MW_TEST_COORD_WAIT_SECS:-180}
 
 work=$(mktemp -d) || exit 2
 pgdata=

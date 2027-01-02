@@ -626,7 +626,9 @@ const { MW_QA_DIR, MW_QA_MAX_STEPS, MW_QA_RUN_MS, MW_OBSERVED_REVISION } = proce
 fs.writeFileSync(%q, JSON.stringify({ steps: MW_QA_MAX_STEPS, run: MW_QA_RUN_MS }))
 for (let n = 1; n <= Number(MW_QA_MAX_STEPS); n++) fs.copyFileSync(%q, path.join(MW_QA_DIR, n + '.png'))
 fs.writeFileSync(path.join(MW_QA_DIR, 'run.webm'), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0]))
-fetch(new URL(process.argv[2]).origin + '/api/version').then(response => response.json()).then(({ revision }) => {
+// Flags precede the target and the model follows it, so the start page is
+// the second-to-last argument even when the preflight probe passes --expect.
+fetch(new URL(process.argv.at(-2)).origin + '/api/version').then(response => response.json()).then(({ revision }) => {
   fs.writeFileSync(MW_OBSERVED_REVISION, revision)
   console.log(JSON.stringify({ verdict: 'pass', reason: 'Completed ' + MW_QA_MAX_STEPS + ' steps' }))
 })

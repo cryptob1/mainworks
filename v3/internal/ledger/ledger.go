@@ -419,6 +419,10 @@ type Assignment struct {
 	// stale or missing, and receipts are loaded only when matched.
 	TestFlows map[string]map[string]SuiteProof
 	TestMatch string
+	// PriorRetries mirrors Work.Retries at a claim, so the runner can cap free
+	// retries itself — an interactive QA environment fault releases as a plain
+	// retry only while the count stays low. Scratch state, never stored.
+	PriorRetries int
 	// SuiteProof is the latest trusted Test Runner suite record for this
 	// candidate and base. The ledger loads it only when validation is claimed.
 	SuiteProof      *SuiteRecord
@@ -890,6 +894,10 @@ func (s *Store) claim(ctx context.Context, id int64, ttl time.Duration, filter s
 			return ErrBusy
 		}
 		a.CostWait, a.CostBlocker = "", 0
+		// Mirror the retry count on every claim path, not only a reserved
+		// claim: the runner caps free interactive-QA environment-fault
+		// retries by it on ClaimAutomatic and Claim too.
+		a.PriorRetries = a.Retries
 		if s.lanes > 1 && a.Stage == "queued" {
 			if err = s.bindQueue(ctx, tx, &a); err != nil {
 				return err

@@ -4,6 +4,10 @@
 [docs/qa.md](../../docs/qa.md) describes under "Scenario files". It maps
 dashboard code to selectable scenarios, and each scenario names one fixture
 from [fixtures/](fixtures/) and the start path on the isolated preview.
+The example carries no list of work items: a scenario is chosen from the
+files the candidate changes, with declared title keywords as the fallback,
+and the `product-guide` scenario reaches `/product/guide`, whose repository
+data the shipped preview always provides.
 
 ## Fixtures
 

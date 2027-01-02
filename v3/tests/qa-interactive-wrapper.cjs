@@ -47,6 +47,8 @@ const LEAD = `<!doctype html><title>Fixture</title><main><h1>Lead</h1>
 <section data-lead-roster><p>Synthetic Lead on duty</p></section>
 <button onclick="this.hidden=true;details.hidden=false">Open details</button>
 <section id=details hidden><p>Details visible</p><button>Close details</button></section></main>`
+// The environment-fault state: the preview serves an error notice instead of the page under test.
+const FAULT = `<!doctype html><title>Fixture</title><main><p class="warn">Guide unavailable. Check the project repository, then reload.</p></main>`
 const COPY_PAGE = `<!doctype html><main><h1>Copy</h1><button id=good>Copy token</button><button id=big>Copy big token</button></main>
 <script>document.getElementById('good').onclick = () => navigator.clipboard.writeText(${JSON.stringify('Synthetic copy value 7')})
 document.getElementById('big').onclick = () => navigator.clipboard.writeText('x'.repeat(2000))</script>`
@@ -55,12 +57,12 @@ function launcher(name, announce) {
 const grandchild = require('node:child_process').spawn(process.execPath, ['--disable-sigusr1', '-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
 fs.writeFileSync(${JSON.stringify(logOf(name))}, JSON.stringify({ pids: [process.pid, grandchild.pid], env: process.env }))
 const page = ${JSON.stringify(PAGE)}, lead = ${JSON.stringify(LEAD)}
-const copyPage = ${JSON.stringify(COPY_PAGE)}
+const copyPage = ${JSON.stringify(COPY_PAGE)}, fault = ${JSON.stringify(FAULT)}
 const server = http.createServer((req, res) => {
   if (req.url === '/api/version') return res.end(JSON.stringify({ revision: process.env.MW_REVISION }))
   res.setHeader('content-type', 'text/html')
   const served = new URL(req.url, 'http://x').pathname
-  res.end(served === '/lead' ? lead : served === '/copy' ? copyPage : page)
+  res.end(served === '/lead' ? lead : served === '/copy' ? copyPage : served === '/fault' ? fault : page)
 })
 server.listen(0, '127.0.0.1', () => { ${announce} })`)
 }
@@ -73,12 +75,17 @@ function driver(name, body) {
   return script(name, `const fs = require('node:fs'), path = require('node:path')
 fs.writeFileSync(${JSON.stringify(logOf(name))}, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), env: process.env }))
 require('node:assert/strict').deepEqual(process.execArgv, ['--disable-sigusr1'])
+// A --expect probe here is the --path start-page load probe; this simple preview serves the
+// page, so the probe passes and the session follows as usual.
+if (process.argv[2] === '--expect') { console.log(JSON.stringify({ verdict: 'pass', reason: 'The start page loaded' })); return }
 const at = name => path.join(process.env.MW_QA_DIR, name)
 const shot = n => fs.writeFileSync(at(n + '.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))
 const video = () => fs.writeFileSync(at('run.webm'), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0]))
 const observe = revision => fs.writeFileSync(process.env.MW_OBSERVED_REVISION, revision)
 const say = (verdict, reason, code = 0) => { console.log(JSON.stringify({ verdict, reason })); process.exitCode = code }
-fetch(new URL(process.argv[2]).origin + '/api/version').then(response => response.json()).then(({ revision }) => { ${body} })`)
+// flags precede the target, so the start page is the second-to-last argument.
+const target = () => process.argv.at(-2)
+fetch(new URL(target()).origin + '/api/version').then(response => response.json()).then(({ revision }) => { ${body} })`)
 }
 const passing = driver('passing', "shot(1); shot(2); video(); observe(revision); say('pass', 'Details opened after the click')")
 const noVideo = driver('no-video', "shot(1); observe(revision); say('pass', 'Looks fine')")
@@ -110,8 +117,17 @@ const at = name => path.join(process.env.MW_QA_DIR, name)
 const selector = expect && expect.selector
 if (flag === '--expect') {
   if (selector === '#missing') say('blocked', 'did not show the expected element', { setup: true }, 78)
+  else if (selector === '#absent') say('blocked', 'did not show the expected element', { setup: true }, 78)
+  else if (selector === 'p.warn') say('pass', 'The environment-fault state is shown')
+  else if (selector === '#ready') say(new URL(args.at(-2)).pathname === '/lead' ? 'pass' : 'blocked', new URL(args.at(-2)).pathname === '/lead' ? 'The fixture rendered the expected state' : 'did not show the expected element', new URL(args.at(-2)).pathname === '/lead' ? {} : { setup: true }, new URL(args.at(-2)).pathname === '/lead' ? 0 : 78)
   else if (selector === '#unsafe') say('blocked', 'showed the private campaign Acme', { setup: true }, 78)
   else if (selector === '#stale') say('blocked', 'Wrong version', {}, 75)
+  // A --path start-page probe whose driver answers with its own blocked reason: a wrong served
+  // revision is a driver block, never the retryable environment fault. A start-path redirect is
+  // the driver's own verdict too, so an existing --path wrapper keeps its behaviour instead of
+  // looping as environment faults.
+  else if (selector === 'body' && new URL(args.at(-2)).pathname === '/stale') say('blocked', 'Wrong version', {}, 75)
+  else if (selector === 'body' && new URL(args.at(-2)).pathname === '/redirect') say('blocked', 'redirected the scenario start path', { setup: true }, 78)
   else if (selector === '#hang') setInterval(() => {}, 1000)
   else say('pass', 'The fixture rendered the expected state')
 } else if (flag === '--expect-session' && selector === '#session') {
@@ -211,8 +227,10 @@ async function endToEnd(fixtures, part = 'all') {
   const system = Boolean(process.env.CHROMIUM)
   // Every model call leaves a mark, so a failed preflight can prove that it invoked zero models.
   const calls = path.join(work, 'model-calls')
+  const briefLog = path.join(work, 'last-brief.json')
   const model = (name, verdict) => script(name, `require('node:fs').appendFileSync(${JSON.stringify(calls)}, 'call\\n')
 const brief = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+require('node:fs').writeFileSync(${JSON.stringify(briefLog)}, JSON.stringify({ scenario: brief.scenario, path: brief.path }))
 const find = label => brief.actions.findIndex(action => action.label === label)
 process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
   : { action: 'click', target: find('Open details') }))`)
@@ -285,6 +303,9 @@ process.stdout.write(JSON.stringify(find('Close details') >= 0 ? ${verdict}
     run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer)
     passed(run)
     assert(run.called, 'the lead scenario still asks the model for a fresh verdict')
+    const observedBrief = JSON.parse(fs.readFileSync(briefLog, 'utf8'))
+    assert.equal(observedBrief.scenario, 'scenario lead chosen by work 7; start page /factory#lead', 'the brief names the chosen scenario and page')
+    assert.equal(observedBrief.path, '/factory', 'the brief names the page under test')
     run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, defect)
     assert.deepEqual(run.result, { revision: 'abc123', verdict: 'fail', reason: 'The close button is clipped', evidence: run.result.evidence })
     run = await exampleRun('mainworks.json', 'lead', { expect: leadExpect }, explorer, noLead)
@@ -609,8 +630,14 @@ console.log(JSON.stringify({ verdict: 'pass', reason: 'Fine', evidence: ${JSON.s
       return ['--launcher', file, '--model', model, '--driver', passing]
     }
     for (const [name, args, reason] of [
+      // Launch failures are configuration a person must fix: they hold as ordinary blocked
+      // verdicts with their own reason, never as a retryable environment fault.
       ['non-loopback origin', ['--launcher', remote, '--model', model, '--driver', passing], /loopback/],
+      // A preview that never announces an origin holds for human attention too.
       ['silent launcher', ['--launcher', silent, '--model', model, '--start-seconds', '1', '--driver', passing], /in time/],
+      // The untouched preview-serve template exits 78 with no fixture selected: a serve step a
+      // person must add is missing setup, not a retryable environment fault.
+      ['template launcher', ['--launcher', refuser, '--model', model, '--driver', passing], /Setup missing: the preview launcher reported missing setup/],
       ['launcher in the checkout', inTree, /outside the candidate checkout/],
       ['relative launcher', ['--launcher', 'start-preview', '--model', model, '--driver', passing], /absolute/],
     ]) {
@@ -619,22 +646,40 @@ console.log(JSON.stringify({ verdict: 'pass', reason: 'Fine', evidence: ${JSON.s
       assert.equal(run.code, 0, name)
       assert.equal(run.result.verdict, 'blocked', name)
       assert.match(run.result.reason, reason, name)
+      if (/Environment fault/.test(reason)) assert.equal(run.result.environment, true, name)
       assert(!fs.existsSync(logOf('passing')), `${name}: the driver never ran`)
     }
     assert(!fs.existsSync(marker), 'candidate files are never executed')
     await gone([...readLog('remote').pids, ...readLog('silent').pids])
 
-    // Scenarios come from explicit work and feature metadata, never from words in the title.
+    // Scenarios are chosen from explicit metadata: a work link, then the first listed feature whose
+    // paths changed, then the operator's title keywords, then the default. Never a list of work items.
     const examples = path.join(__dirname, '../scripts/qa-scenarios')
     const exampleFile = path.join(examples, 'mainworks.json'), sampleFile = path.join(examples, 'fixtures', 'mainworks-mixed', 'fixture.json')
     const { map: mainworks } = loadScenarios(exampleFile, path.join(examples, 'fixtures'), [])
     const pick = env => selectScenario(mainworks, { MW_TITLE: '[UX] Lead guide', ...env }).name
-    assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/product.js' }), 'product-features')
+    // The shipped example ships no per-item list: the guide page is reached through the files the
+    // candidate changes (guide.go, documents.go or product.js, which open /product/guide).
+    assert.equal(mainworks.work && Object.keys(mainworks.work).length ? Object.keys(mainworks.work).length : 0, 0, 'the shipped example carries no per-item work list')
+    assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/guide.go' }), 'product-guide')
+    assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/documents.go' }), 'product-guide')
+    assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/product.js' }), 'product-guide')
+    assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/features.go' }), 'product-features')
     assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/guide/page.html' }), 'guide')
     assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/agents.js' }), 'lead')
     // A change across several features takes the first listed feature.
-    assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/help.js\nv3/internal/dashboard/product.js' }), 'product-features')
+    assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/dashboard/help.js\nv3/internal/dashboard/product.js' }), 'product-guide')
+    // Title keywords are the fallback when no changed path matches, and the unrelated candidate
+    // without a default stays missing setup instead of inheriting another scenario.
+    assert.equal(pick({ MW_ID: '9', MW_UX_PATHS: '', MW_TITLE: 'Rework the Project guide documents' }), 'product-guide')
     assert.throws(() => pick({ MW_ID: '9', MW_UX_PATHS: '' }), /Setup missing: no QA scenario/)
+    assert.throws(() => pick({ MW_ID: '9', MW_UX_PATHS: 'README.md', MW_TITLE: 'Tune the fleet report' }), /Setup missing: no QA scenario/)
+    // An unrelated candidate keeps its own scenario: gitops dispatch or merge changes and feature-list
+    // changes never inherit the product-guide scenario, because the shipped example routes no
+    // gitops or feature-list path to it and carries no per-item work list to flip them.
+    assert.throws(() => pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/gitops/dispatch.go' }), /Setup missing: no QA scenario/)
+    assert.throws(() => pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/gitops/merge.go' }), /Setup missing: no QA scenario/)
+    assert.throws(() => pick({ MW_ID: '9', MW_UX_PATHS: 'v3/internal/ledger/features.go', MW_TITLE: 'Update the feature list' }), /Setup missing: no QA scenario/)
     // The delivery-queue scenarios select the busy fixtures by explicit links only, and the
     // fixtures pin the exact counts of the reproduced diagnostic: 4 validating and 59 waiting
     // with four busy lanes, 1 and 62 with one. The lanes, not MW_TEST_SLOTS,
@@ -693,9 +738,15 @@ console.log(JSON.stringify({ verdict: 'pass', reason: 'Fine', evidence: ${JSON.s
         asserts: [{ flow: 'work-journeys', suite: 'v3/tests/factory.cjs', assertion: 'fleet-delay-loading-state' }] })
     const one = { version: 1, fixtures: ['a'], scenarios: { x: { fixture: 'a', path: '/' } } }
     for (const bad of [{ ...one, version: 2 }, { ...one, scenarios: { x: { fixture: 'a', path: 'https://203.0.113.5/' } } },
-      { ...one, features: [{ id: 'f', paths: ['../web'], scenario: 'x' }] }, { ...one, work: { 3: 'y' } }, { ...one, default: 'y' }]) {
+      { ...one, features: [{ id: 'f', paths: ['../web'], scenario: 'x' }] }, { ...one, work: { 3: 'y' } }, { ...one, default: 'y' },
+      { ...one, titles: [{ scenario: 'y', keywords: ['ab'] }] }, { ...one, titles: [{ scenario: 'x' }] },
+      { ...one, titles: [{ scenario: 'x', keywords: [] }] }, { ...one, titles: [{ scenario: 'x', keywords: ['a', 'a'] }] },
+      { ...one, titles: 'x' }]) {
       assert.throws(() => checkScenarios(bad), Error, JSON.stringify(bad))
     }
+    assert.deepEqual(checkScenarios({ ...one, titles: [{ scenario: 'x', keywords: ['Alpha', 'beta-x'] }] }).titles,
+      [{ scenario: 'x', keywords: ['alpha', 'beta-x'] }])
+    assert.deepEqual(selectScenario(checkScenarios({ ...one, titles: [{ scenario: 'x', keywords: ['spare'] }] }), { MW_ID: '9', MW_TITLE: 'Fit the spare part' }).source, 'title keywords')
     // asserts name exact journey, suite and assertion IDs. A suite alone, a repeat or an unsafe name is invalid.
     const outage = { flow: 'inbox-translate', suite: 'inbox-translate.spec.ts', assertion: 'simulated-outage' }
     assert.deepEqual(checkScenarios({ ...one, scenarios: { x: { fixture: 'a', path: '/', asserts: [outage] } } }).scenarios.x.asserts, [outage])
@@ -764,10 +815,12 @@ console.log(JSON.stringify({ verdict: 'pass', reason: 'Fine', evidence: ${JSON.s
     assert.equal(seeded.env.MW_QA_FIXTURE, 'synthetic')
     assert.equal(seeded.env.MW_QA_FIXTURE_DIR, path.join(fixtures, 'synthetic'))
     assert.match(readLog('passing').argv[0], /^http:\/\/127\.0\.0\.1:\d+\/settings$/)
+    assert.equal(readLog('passing').env.MW_QA_SCENARIO_NOTE, 'scenario settings chosen by feature settings; start page /settings')
     await gone(seeded.pids)
     run = await wrap(scenarioArgs(), { MW_UX_PATHS: 'web/settings/page.js' })
     assert.equal(run.result.verdict, 'pass', run.result.reason)
     assert.equal(readLog('preview').env.MW_QA_SCENARIO, 'lead')
+    assert.equal(readLog('passing').env.MW_QA_SCENARIO_NOTE, 'scenario lead chosen by work 7; start page /lead')
     assert.match(readLog('passing').argv[0], /\/lead$/)
     assert(!('MW_QA_HOLDS' in readLog('passing').env), 'a scenario without holds sends none to the driver')
     await gone(readLog('preview').pids)
@@ -896,6 +949,67 @@ console.log(JSON.stringify({ verdict: 'pass', reason: 'Fine', evidence: ${JSON.s
     run = await expectRun({ ...clinic, scenarios: { ...clinic.scenarios, schedule: { ...clinic.scenarios.schedule, expect: { selector: '#missing' } } } },
       { MW_UX_PATHS: 'web/schedule/week.tsx' })
     assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason: 'Setup missing: fixture for scenario schedule did not show the expected element', setup: true })
+
+    // An unloadable page is an environment fault, not a QA block: the wrapper probes the scenario's
+    // declared unavailable state before any model session, reports the fixed reason and never holds.
+    // The Validator retries such an attempt without charging the item.
+    const envMap = (start, fault, extra = {}) => ({ version: 1, fixtures: ['synthetic'],
+      scenarios: { guide: { fixture: 'synthetic', path: start, unavailable: { selector: fault }, ...extra } },
+      features: [{ id: 'guide', paths: ['v3/internal/dashboard/guide.go'], scenario: 'guide' }] })
+    const envEnv = { MW_UX_PATHS: 'v3/internal/dashboard/guide.go' }
+    // A guide-page candidate routed by the very feature whose paths changed gets the same
+    // retryable environment fault: the wrapper cannot charge the item for a preview fault,
+    // because it cannot know which candidate broke the page — the environment is retried free.
+    run = await expectRun(envMap('/fault', 'p.warn'), envEnv)
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', environment: true,
+      reason: 'Environment fault: scenario guide start page did not load on the preview' })
+    assert.deepEqual(run.runs.map(r => r.flag), ['--expect'], 'the fault probe starts no session')
+    assert.deepEqual(run.files, [], 'the fault probe records no evidence')
+    assert.doesNotMatch(run.out, /Guide unavailable/, 'page content never reaches the result')
+    // The same fault for a candidate routed by title keywords, which did not touch the files
+    // that render the page: identical retryable environment fault.
+    const titleMap = start => ({ ...envMap(start, 'p.warn'),
+      titles: [{ scenario: 'guide', keywords: ['guide'] }] })
+    run = await expectRun(titleMap('/fault'), { MW_UX_PATHS: 'README.md', MW_TITLE: 'Rework the guide layout' })
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', environment: true,
+      reason: 'Environment fault: scenario guide start page did not load on the preview' })
+    assert.deepEqual(run.runs.map(r => r.flag), ['--expect'], 'the environment probe starts no session')
+    assert.deepEqual(run.files, [], 'the environment probe records no evidence')
+    assert.doesNotMatch(run.out, /Guide unavailable/, 'page content never reaches the result')
+    // A healthy preview keeps its scenario: the fault state is absent, so the session runs as before.
+    run = await expectRun(envMap('/settings', '#absent'), envEnv)
+    assert.equal(run.result.verdict, 'pass', run.result.reason)
+    assert.deepEqual(run.runs.map(r => r.flag), ['--expect', null], 'a probe that finds no fault is followed by the session')
+    // A probe that runs out of time is the environment fault for every candidate: a hung or slow
+    // preview is the operator's environment, never a defect of the candidate, so even a
+    // feature-routed candidate that changed the rendering files is retried without charging it.
+    run = await expectRun(envMap('/settings', '#hang'), envEnv, ['--preflight-seconds', '1'])
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', environment: true,
+      reason: 'Environment fault: scenario guide start page did not load on the preview' })
+    assert.deepEqual(run.runs.map(r => r.flag), ['--expect'], 'a timed-out probe starts no session')
+    // The same timeout for a candidate that did not change those files is the preview's fault too.
+    run = await expectRun(titleMap('/settings'), { MW_UX_PATHS: 'README.md', MW_TITLE: 'Rework the guide layout' }, ['--preflight-seconds', '1'])
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', environment: true,
+      reason: 'Environment fault: scenario guide start page did not load on the preview' })
+    // A probe answered with the driver's own blocked reason — a wrong served revision here — keeps
+    // that reason and its ordinary hold instead of becoming the retryable environment fault.
+    run = await wrap(['--launcher', preview, '--model', model, '--driver', expecting, '--path', '/stale'])
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason: 'Wrong version' })
+    assert.equal(run.result.environment, undefined, 'a driver block is no environment fault')
+    // A --path wrapper whose start page changes its route or hash keeps its documented behaviour:
+    // the driver's redirect verdict is kept as an ordinary block, never looped as environment faults.
+    run = await wrap(['--launcher', preview, '--model', model, '--driver', expecting, '--path', '/redirect'])
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason: 'redirected the scenario start path' })
+    assert.equal(run.result.environment, undefined, 'a start-path redirect is no environment fault')
+    await gone(readLog('preview').pids)
+    // With a healthy expectation too, the fault probe separates an unloadable page from missing fixture data.
+    const bothMap = (start, fault) => ({ version: 1, fixtures: ['synthetic'], default: 'lead',
+      scenarios: { lead: { fixture: 'synthetic', path: start, expect: { selector: '#ready' }, unavailable: { selector: fault } } } })
+    run = await expectRun(bothMap('/fault', 'p.warn'))
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', environment: true,
+      reason: 'Environment fault: scenario lead start page did not load on the preview' })
+    run = await expectRun(bothMap('/settings', '#absent'))
+    assert.deepEqual(run.result, { revision: 'abc123', verdict: 'blocked', reason: 'Setup missing: fixture for scenario lead did not show the expected element', setup: true })
 
     run = await wrap([...base, '--driver', passing], { MW_QA_RESULT: undefined })
     assert.equal(run.code, 75)

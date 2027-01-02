@@ -225,6 +225,20 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 	if scenario, reason, ok := setupVerdict(result, a.Candidate); ok {
 		return hold("stopped on a fixture setup failure for scenario "+scenario, fixtureSetupMark+reason, errors.Join(errors.New("fixture setup failure"), runErr))
 	}
+	// An unloadable preview is an environment fault, not a QA block: the wrapper
+	// probed the scenario's declared unavailable state before any model session.
+	// The attempt releases as a plain retry, so the item is retried without a
+	// human hold and without charging it, exactly like an interrupted stage.
+	if envFaultVerdict(result, a.Candidate) {
+		// The retry is free, but not endless: after two retries this candidate
+		// has already failed to load its start page repeatedly, so the state
+		// persists and the item holds for a person instead of cycling through
+		// the retry budget again.
+		if a.PriorRetries >= 2 {
+			return hold("stopped repeatedly on an environment fault", "The preview did not serve the start page on repeated attempts. Inspect the preview and the seeded repository, then run mw qa-retry.", errors.New("the environment fault persists after retries"))
+		}
+		return errors.New("interactive QA environment fault: the preview did not serve the scenario start page; the attempt is retried")
+	}
 	if runErr != nil {
 		return hold("was unavailable", "The wrapper stopped without a verdict", runErr)
 	}
@@ -511,4 +525,24 @@ func setupVerdict(file, candidate string) (string, string, bool) {
 	reason := strings.TrimSpace(answer.Reason)
 	scenario, ok := fixtureSetup(reason)
 	return scenario, reason, ok
+}
+
+// envFaultReason is the only wording the shipped wrapper reports when the
+// preview could not serve the page under test: a scenario start page or, for
+// a --path wrapper or a launcher that never announced an origin, the page in
+// general. It names only the scenario, never page content or a log.
+var envFaultReason = regexp.MustCompile(`^Environment fault: (scenario [a-z0-9][a-z0-9-]{0,63} )?start page did not load on the preview$`)
+
+// envFaultVerdict reads a blocked environment-fault verdict for this candidate
+// from the wrapper's result file. Any other result is left to the usual checks.
+func envFaultVerdict(file, candidate string) bool {
+	var answer struct {
+		Revision, Verdict, Reason string
+		Environment               bool
+	}
+	data, err := job.ReadRegular(file, 65536)
+	if err != nil || json.Unmarshal(data, &answer) != nil || !answer.Environment || answer.Verdict != "blocked" || strings.TrimSpace(answer.Revision) != candidate {
+		return false
+	}
+	return envFaultReason.MatchString(strings.TrimSpace(answer.Reason))
 }

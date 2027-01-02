@@ -15,7 +15,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { MW_QA_DIR, MW_REVISION, MW_OBSERVED_REVISION, MW_TITLE = '', MW_CRITERIA = '', MW_QA_VIDEO, MW_QA_STEP_MS, MW_QA_MAX_STEPS, MW_QA_RUN_MS, MW_QA_HOLDS,
-  MW_ID = '', MW_TEST_EVIDENCE = '', MW_REQUIRED_ASSERTS = '[]', MW_QA_COPY = '', MW_QA_NO_REQUESTS = '', MW_QA_CLIPBOARD = '' } = process.env
+  MW_ID = '', MW_TEST_EVIDENCE = '', MW_REQUIRED_ASSERTS = '[]', MW_QA_COPY = '', MW_QA_NO_REQUESTS = '', MW_QA_CLIPBOARD = '', MW_QA_SCENARIO_NOTE = '' } = process.env
 const { probe } = require('./qa-table-wraps.cjs')
 
 const MAX_SHOT_BYTES = 8 << 20, MAX_REPLY = 16384, MAX_REASON = 1000, MAX_ACTIONS = 40, MAX_TEXT = 200, MAX_MESSAGES = 5
@@ -954,6 +954,7 @@ async function run(argv) {
       const brief = { title: MW_TITLE, criteria: MW_CRITERIA, revision: MW_REVISION, phase: 'live', step: shots, maxSteps: MAX_STEPS,
         // The standard design principle rides only on UI changes; the runner sets it.
         design_principle: process.env.MW_DESIGN_PRINCIPLE || undefined,
+        scenario: MW_QA_SCENARIO_NOTE,
         secondsLeft: Math.max(0, Math.round((deadline - Date.now()) / 1000)), viewport,
         path: new URL(page.url()).pathname, choices,
         actions: actions.map(({ x, y, el, index, ...shown }, id) => ({ id, ...shown })),

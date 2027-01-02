@@ -21,6 +21,10 @@ const WEBM = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
 const GUARD = '--guard' // Internal mode for the cleanup guard. Operators never pass it.
 const SETUP = 'Setup missing: ' // Configuration a person must add. It is reported before any browser session.
 const SETUP_EXIT = 78 // A launcher exits with this code when it does not provide the requested fixture.
+// An unloadable preview is an environment fault, not a QA block: the wrapper probes the
+// scenario's declared unavailable state before any model session and reports a fixed reason.
+// The Validator retries such an attempt without charging the item and without a human hold.
+const ENVFAULT = 'Environment fault: '
 // The fixed reasons the driver reports for a missed rendered state. Any other wording is summarized, never quoted.
 const SETUP_REASONS = /^(did not show the expected (element|text)|showed fewer than [1-9]\d? expected elements|redirected the scenario start path|could not evaluate the expected selector)$/
 const DRIVER_TIMEOUT = 'The interactive QA driver timed out'
@@ -292,8 +296,11 @@ function checkScenarios(map) {
     const holds = s.holds === undefined ? {} : { holds: checkHolds(s.holds) }
     // A rendered-state expectation also travels with its scenario only.
     const expect = s.expect === undefined ? {} : { expect: checkExpect(s.expect, name) }
+    // The rendered state of an environment fault: when the preview shows this state instead of
+    // the page under test, the run stops as an environment fault and is retried, never held.
+    const unavailable = s.unavailable === undefined ? {} : { unavailable: checkExpect(s.unavailable, name) }
     scenarios[name] = { name, fixture: s.fixture, path: start, asserts: asserts.map(({ flow, suite, assertion }) => ({ flow, suite, assertion })),
-      ...(s.copy ? { copy: s.copy } : {}), ...(s.noRequests ? { noRequests: true } : {}), ...(s.clipboard ? { clipboard: s.clipboard } : {}), ...holds, ...expect }
+      ...(s.copy ? { copy: s.copy } : {}), ...(s.noRequests ? { noRequests: true } : {}), ...(s.clipboard ? { clipboard: s.clipboard } : {}), ...holds, ...expect, ...unavailable }
   }
   const known = name => typeof name === 'string' && Object.hasOwn(scenarios, name)
   if (map.work !== undefined && !plain(map.work)) fail('work must map work IDs to scenarios')
@@ -310,8 +317,20 @@ function checkScenarios(map) {
     }
     features.push({ id: f.id, scenario: f.scenario, paths: f.paths.map(p => p.replace(/\/+$/, '')) })
   }
+  // Title keywords are the last explicit fallback before the default: the operator declares
+  // words that route work by its title when no changed path matches, without a per-item list.
+  if (map.titles !== undefined && !Array.isArray(map.titles)) fail('titles must be a list')
+  const titles = []
+  for (const t of map.titles ?? []) {
+    if (!plain(t) || !known(t.scenario) || !Array.isArray(t.keywords) || !t.keywords.length || t.keywords.length > 16 ||
+      !t.keywords.every(k => typeof k === 'string' && k.trim() === k && k.length >= 2 && k.length <= 64) ||
+      new Set(t.keywords.map(k => k.toLowerCase())).size !== t.keywords.length) {
+      fail(`title match ${String(t?.scenario).slice(0, 64)} needs a defined scenario and 1 to 16 distinct keywords of 2 to 64 characters`)
+    }
+    titles.push({ scenario: t.scenario, keywords: t.keywords.map(k => k.toLowerCase()) })
+  }
   if (map.default !== undefined && !known(map.default)) fail('default must name a defined scenario')
-  return { fixtures: new Set(map.fixtures), scenarios, work, features, default: map.default }
+  return { fixtures: new Set(map.fixtures), scenarios, work, features, titles, default: map.default }
 }
 
 // Read the scenario file and the fixtures directory. Both are operator files outside the candidate checkout.
@@ -327,7 +346,8 @@ function loadScenarios(file, fixtures, trees) {
   }
 }
 
-// Choose from explicit metadata only: a work link, then the first listed feature whose paths changed, then the default.
+// Choose from explicit metadata only: a work link, then the first listed feature whose paths
+// changed, then the first title-keyword match, then the default. Never a list of work items.
 function selectScenario(map, env) {
   const id = String(env.MW_ID || '')
   if (Object.hasOwn(map.work, id)) return { ...map.scenarios[map.work[id]], source: `work ${id}` }
@@ -337,8 +357,12 @@ function selectScenario(map, env) {
       return { ...map.scenarios[feature.scenario], source: `feature ${feature.id}` }
     }
   }
+  const title = String(env.MW_TITLE || '').toLowerCase()
+  for (const t of map.titles ?? []) {
+    if (t.keywords.some(keyword => title.includes(keyword))) return { ...map.scenarios[t.scenario], source: 'title keywords' }
+  }
   if (map.default) return { ...map.scenarios[map.default], source: 'default' }
-  throw new Stop(`${SETUP}no QA scenario for work ${id.slice(0, 20) || 'without an ID'} or its changed paths. Add a work link or feature to the scenario file`)
+  throw new Stop(`${SETUP}no QA scenario for work ${id.slice(0, 20) || 'without an ID'}, its changed paths or its title. Add a feature, title keywords or a work link to the scenario file`)
 }
 
 // Only listed fixtures run, and only from a real directory under the fixtures directory.
@@ -416,8 +440,13 @@ function origin(child, ms, fixture) {
       } else if (line.length > MAX_LINE) settle('The preview printed an overlong origin')
     })
     child.on('error', () => settle('The preview launcher is unavailable'))
+    // A launcher that exits with SETUP_EXIT reports missing setup, a configuration a person must
+    // add: with a selected fixture it lacks that fixture; without one its serve step is not
+    // installed. Both hold for human attention — they can never start serving, so retrying them
+    // would loop with no signal. Only a preview that serves an origin but cannot load the page
+    // under test is the retryable environment fault.
     child.on('exit', code => settle(code !== SETUP_EXIT ? 'The preview launcher exited before reporting an origin'
-      : SETUP + (fixture ? `the preview launcher does not provide fixture ${fixture}` : 'the preview launcher reported missing setup')))
+      : SETUP + (fixture ? `the preview launcher does not provide fixture ${fixture}` : 'the preview launcher reported missing setup: its serve step is not installed')))
   })
 }
 
@@ -425,7 +454,7 @@ function origin(child, ms, fixture) {
 // The checked Test Runner evidence goes to a private file in the driver's directory, with the scenario's mapped
 // assertions and the validated work ID. See v3/docs/qa.md#test-runner-evidence.
 // flags carry --expect or --expect-session with the private expectation file. ms bounds a preflight.
-function drive(driver, target, model, env, dir, evidence, asserts, holds, flags = [], ms = driverMs(env), copy, noRequests, clipboard) {
+function drive(driver, target, model, env, dir, evidence, asserts, holds, flags = [], ms = driverMs(env), copy, noRequests, clipboard, note) {
   const evidenceFile = path.join(dir, 'test-evidence.json')
   fs.writeFileSync(evidenceFile, JSON.stringify(evidence), { mode: 0o600 })
   const childEnv = { PATH: SAFE_PATH, HOME: dir, MW_QA_DIR: env.MW_QA_DIR, MW_REVISION: env.MW_REVISION,
@@ -433,6 +462,8 @@ function drive(driver, target, model, env, dir, evidence, asserts, holds, flags 
     MW_TEST_EVIDENCE: evidenceFile, MW_REQUIRED_ASSERTS: JSON.stringify(asserts) }
   if (holds) childEnv.MW_QA_HOLDS = JSON.stringify(holds)
   if (WORK_ID.test(env.MW_ID || '')) childEnv.MW_ID = env.MW_ID
+  // The brief names the chosen scenario, why it was chosen and the start page under test.
+  if (note) childEnv.MW_QA_SCENARIO_NOTE = note
   // Only the digest crosses, never the text. noRequests asks the driver to refuse a pass that attempted
   // any request, delivered on the preview or blocked beyond it.
   if (copy) childEnv.MW_QA_COPY = copy
@@ -561,13 +592,52 @@ function setupFailure(scenario, reason) {
   return { verdict: 'blocked', setup: true, reason: `${SETUP}fixture for scenario ${scenario.name} ${why}` }
 }
 
+// A scenario's unavailable state names the environment fault: the preview serves an error page
+// instead of the page under test. The probe runs the driver with --expect only, so it starts no
+// model and records no evidence, and a fixed reason names only the scenario, never page content.
+const envFault = name => ({ verdict: 'blocked', environment: true,
+  reason: `${ENVFAULT}${name ? `scenario ${name} ` : ''}start page did not load on the preview` })
+
+// environmentProbe checks a rendered state with --expect only, so it starts no model and records no
+// evidence. For a scenario's declared unavailable state a pass means the fault is shown; for the
+// bare body selector of a --path wrapper a pass means the page loaded, and anything else is the fault.
+// A blocked verdict with the driver's own reason — a wrong served revision, for example — is a driver
+// block, never the environment fault: it is returned unchanged so it keeps its own reason and hold.
+async function environmentProbe(driver, target, model, env, dir, evidence, asserts, name, expectation, note, ms, healthy = false) {
+  const file = path.join(dir, 'unavailable.json')
+  fs.writeFileSync(file, JSON.stringify(expectation), { mode: 0o600 })
+  try {
+    const checked = verdict(await drive(driver, target, model, env, dir, evidence, asserts, undefined, ['--expect', file], ms, undefined, undefined, undefined, note))
+    if (healthy ? checked.verdict !== 'pass' : checked.verdict === 'pass') {
+      // A blocked verdict with the driver's own reason keeps that reason. A probe that timed out
+      // never saw the fault state, so it is the retryable environment fault too — a hung or slow
+      // preview is broken environment, never a defect of the candidate. For a healthy probe a
+      // redirected start path (a route or fragment change) is the driver's own verdict, not a
+      // genuine load failure, so a --path wrapper keeps its documented behaviour instead of
+      // looping as environment faults.
+      if (checked.verdict === 'blocked' && (!checked.setup || /^redirected the scenario start path$/.test(checked.reason)))
+        return { verdict: 'blocked', reason: checked.reason }
+      return envFault(name)
+    }
+  } catch (error) {
+    if (!(error instanceof Stop) || error.message !== DRIVER_TIMEOUT) throw error
+    return { ...envFault(name), probeTimeout: true }
+  }
+  return null
+}
+
+// Every detected environment fault is the preview's, never the candidate's: the wrapper
+// cannot know which candidate broke a page, so a fault state — or a probe that ran out of
+// time, a hung or slow preview that never showed the fault state at all — is the retryable
+// environment fault for every candidate, charged to no item.
+
 // Before any model session, the driver checks the scenario's expected state on the preview origin with --expect,
 // which starts no model and records no evidence. Missing data, a redirect or a timeout stop as fixture setup
 // failures. A wrong revision or an unavailable preview is no fixture fault and keeps its own reason.
-async function preflight(driver, target, model, env, dir, scenario, expectFile, evidence, asserts, ms) {
+async function preflight(driver, target, model, env, dir, scenario, expectFile, evidence, asserts, ms, note) {
   let checked
   try {
-    checked = verdict(await drive(driver, target, model, env, dir, evidence, asserts, undefined, ['--expect', expectFile], ms))
+    checked = verdict(await drive(driver, target, model, env, dir, evidence, asserts, undefined, ['--expect', expectFile], ms, undefined, undefined, undefined, note))
   } catch (error) {
     if (!(error instanceof Stop) || error.message !== DRIVER_TIMEOUT) throw error
     return { verdict: 'blocked', setup: true, reason: `${SETUP}scenario ${scenario.name} did not render its expected state in time on the preview` }
@@ -605,19 +675,43 @@ async function run(argv, env) {
   const previewEnv = { PATH: SAFE_PATH, HOME: home, MW_SCENARIO_TREE: env.MW_SCENARIO_TREE, MW_REVISION: env.MW_REVISION }
   if (scenario) Object.assign(previewEnv, { MW_QA_SCENARIO: scenario.name, MW_QA_FIXTURE: scenario.fixture, MW_QA_FIXTURE_DIR: fixtureDir })
   const preview = launch(launcher, [], home, previewEnv)
+  // Launch failures — no origin in time, an invalid or non-loopback origin, an exit before one —
+  // are configuration a person must fix: they hold as ordinary blocked verdicts with their own
+  // reason. The environment fault below is only for a preview that serves an origin but cannot
+  // load the page under test, which the probes here detect.
   const base = await origin(preview, o.startSeconds * 1000, scenario?.fixture)
   const evidence = readEvidence(env), asserts = scenario?.asserts ?? []
+  // The QA brief names the chosen scenario, why it was chosen and the start page under test.
+  const note = scenario ? `scenario ${scenario.name} chosen by ${scenario.source}; start page ${start}` : ''
   let flags = []
   if (scenario?.expect) {
     // The expectation file is private to the driver's directory. The session checks the same state again.
     const expectFile = path.join(scratch, 'expect.json')
     fs.writeFileSync(expectFile, JSON.stringify(scenario.expect), { mode: 0o600 })
-    const setup = await preflight(driver, base + start, model, env, scratch, scenario, expectFile, evidence, asserts, o.preflightSeconds * 1000)
-    if (setup) return setup
+    const setup = await preflight(driver, base + start, model, env, scratch, scenario, expectFile, evidence, asserts, o.preflightSeconds * 1000, note)
+    if (setup) {
+      // A failed healthy state is a fixture setup failure, unless the preview shows the scenario's
+      // declared environment-fault state instead: an unloadable page fails fast and is retried —
+      // or, when the candidate changed the files that render this page, fails the item.
+      if (scenario.unavailable) {
+        const fault = await environmentProbe(driver, base + start, model, env, scratch, evidence, asserts, scenario.name, scenario.unavailable, note, o.preflightSeconds * 1000)
+        if (fault) return fault
+      }
+      return setup
+    }
     flags = ['--expect-session', expectFile]
+  } else if (scenario?.unavailable) {
+    const fault = await environmentProbe(driver, base + start, model, env, scratch, evidence, asserts, scenario.name, scenario.unavailable, note, o.preflightSeconds * 1000)
+    if (fault) return fault
+  } else if (!scenario) {
+    // A --path wrapper names no scenario, so no unavailable state is declared. Probe that the start
+    // page loads at all: the page body is the least the app renders, so its absence means the
+    // preview is unloadable — an environment fault, retried without charging the item.
+    const fault = await environmentProbe(driver, base + start, model, env, scratch, evidence, asserts, '', { selector: 'body' }, note, o.preflightSeconds * 1000, true)
+    if (fault) return fault
   }
   const result = verdict(await drive(driver, base + start, model, env, scratch, evidence, asserts, scenario?.holds, flags,
-    driverMs(env), scenario?.copy ?? o.copy, scenario?.noRequests || o.noRequests, scenario?.clipboard ?? o.clipboard))
+    driverMs(env), scenario?.copy ?? o.copy, scenario?.noRequests || o.noRequests, scenario?.clipboard ?? o.clipboard, note))
   if (result.setup) return scenario?.expect ? setupFailure(scenario, result.reason) : { verdict: 'blocked', reason: result.reason }
   if (result.verdict !== 'pass') return result
   const missing = missingEvidence(env)
@@ -635,7 +729,7 @@ function report(result) {
   let reason = result.reason
   while (Buffer.byteLength(reason) > MAX_REASON) reason = reason.slice(0, -1)
   const line = JSON.stringify({ revision, verdict: result.verdict, reason, ...(result.setup ? { setup: true } : {}),
-    ...(result.evidence ? { evidence: result.evidence } : {}) })
+    ...(result.environment ? { environment: true } : {}), ...(result.evidence ? { evidence: result.evidence } : {}) })
   console.log(line)
   try {
     if (!file || !revision) throw new Error('MW_QA_RESULT or MW_REVISION is not set')
@@ -654,7 +748,12 @@ async function main() {
     result = await run(process.argv.slice(2), process.env)
   } catch (error) {
     if (!(error instanceof Stop)) console.error(error)
-    result = { verdict: 'blocked', reason: error instanceof Stop ? error.message : 'The interactive QA wrapper failed' }
+    const message = error instanceof Stop ? error.message : 'The interactive QA wrapper failed'
+    // The environment-fault wording carries the flag: the Validator retries such an attempt
+    // without charging the item, and a candidate cannot borrow it with other wording.
+    result = message.startsWith(ENVFAULT)
+      ? { verdict: 'blocked', environment: true, reason: message }
+      : { verdict: 'blocked', reason: message }
   } finally {
     await Promise.all([...children].map(stop))
     if (work) fs.rmSync(work, { recursive: true, force: true })
