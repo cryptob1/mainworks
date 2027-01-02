@@ -364,11 +364,8 @@ func splitWorker(ctx context.Context, argv, env []string, lines *splitLines) spl
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = append(splitDropEnv(env, "MW_GATE_SCRATCH_ROOT"), "MW_GATE_SCRATCH_ROOT="+scratch)
 	cmd.Stdout, cmd.Stderr = lines, lines
-	cmd.WaitDelay = splitWaitDelay
-	splitGroup(cmd)
 	begin := time.Now()
-	err = cmd.Run()
-	splitReap(cmd)
+	err = runSplitWorker(cmd, splitWaitDelay)
 	elapsed := time.Since(begin)
 	lines.flush()
 	cleanupErr := splitRemoveAll(scratch)

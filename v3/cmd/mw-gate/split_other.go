@@ -2,10 +2,13 @@
 
 package main
 
-import "os/exec"
+import (
+	"os/exec"
+	"time"
+)
 
-// splitGroup keeps the default cancellation outside Linux.
-func splitGroup(cmd *exec.Cmd) {}
-
-// splitReap is a no-op outside Linux.
-func splitReap(cmd *exec.Cmd) {}
+// runSplitWorker keeps the default cancellation outside Linux.
+func runSplitWorker(cmd *exec.Cmd, grace time.Duration) error {
+	cmd.WaitDelay = grace
+	return cmd.Run()
+}

@@ -5,12 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // coreGate declares the exact Node core named-file command beside a browser
@@ -349,4 +356,270 @@ func TestFailFastSplitLanes(t *testing.T) {
 	if strings.Contains(out.String(), "SPLIT verified") || !slices.Contains(ran, "d") || slices.Contains(ran, "b") {
 		t.Fatalf("the changed failing test must run before b in its lane: ran %q\n%s", ran, out.String())
 	}
+}
+
+// TestSplitOutOfGroupHelperProcess is a helper worker that ignores SIGTERM
+// and starts a grandchild in its own process group without Pdeathsig.
+func TestSplitOutOfGroupHelperProcess(t *testing.T) {
+	if os.Getenv("MW_SPLIT_OUT_OF_GROUP_HELPER") != "1" {
+		t.Skip("helper process for the split out-of-group test")
+	}
+	signal.Ignore(syscall.SIGTERM)
+	cmd := exec.Command("/bin/sh", "-c", `echo $$ > "$SPLIT_WRITE_DIR/grandchild.pid"
+touch "$SPLIT_READY"
+i=0
+while [ "$i" -lt 400 ]; do
+	echo "$i" > "$SPLIT_WRITE_DIR/orphan-$i"
+	sleep 0.005 2>/dev/null || true
+	i=$((i + 1))
+done`)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		os.Exit(75)
+	}
+	select {}
+}
+
+func readPID(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read pid %s: %v", path, err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		t.Fatalf("parse pid %q from %s: %v", string(data), path, err)
+	}
+	return pid
+}
+
+func assertProcessStopped(t *testing.T, pid int) {
+	t.Helper()
+	err := syscall.Kill(pid, 0)
+	if errors.Is(err, syscall.ESRCH) {
+		return
+	}
+	data, rerr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if rerr != nil {
+		if errors.Is(rerr, os.ErrNotExist) || errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return
+		}
+		t.Fatalf("process %d is still present after runSplit returned (kill=%v, stat=%v)", pid, err, rerr)
+	}
+	if i := bytes.LastIndexByte(data, ')'); i >= 0 && i+2 < len(data) {
+		fields := strings.Fields(string(data[i+1:]))
+		if len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X") {
+			return
+		}
+	}
+	t.Fatalf("process %d is still alive after runSplit returned: %s", pid, strings.TrimSpace(string(data)))
+}
+
+// TestFailFastSplitLanesDelayedFakeLane is the -count=200 stress case for
+// fail-fast split cancellation: a fake sibling lane traps SIGTERM to keep
+// writing briefly on exit while a non-leader child ignores SIGTERM and keeps
+// writing into the temp directory. runSplit must wait for both before
+// returning so testing.T's TempDir RemoveAll cleanup never races.
+func TestFailFastSplitLanesDelayedFakeLane(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("process-group cleanup is exercised on Linux")
+	}
+	base := coreFixture(t)
+	exe := splitHelper(t)[0]
+	ready := filepath.Join(t.TempDir(), "ready")
+	writeDir := filepath.Join(t.TempDir(), "lane-writes")
+	if err := os.MkdirAll(writeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"SELECTION": "full: config", "MAINWORKS_GATE_FAIL_FAST": "1",
+		"MW_BASE": base, "MW_REVISION": base, "MW_PROOFS": "", "MW_SPLIT_HELPER": "1",
+		"MW_TEST_SUMMARY": "", "MW_REQUIRED_SUITES": "", "MW_SUITE_RESULTS": "",
+		"MW_CANDIDATE_BASELINE": "", "MW_GATE_NESTED": "", "MW_GATE_SPLIT": "",
+		"SPLIT_READY": ready, "SPLIT_WRITE_DIR": writeDir,
+	} {
+		t.Setenv(name, value)
+	}
+	script := `case "$MW_GATE_SPLIT" in
+  *'"index":-1'*) exec "$0" '-test.run=^TestSplitHelperProcess$';;
+  *'"index":0'*) until [ -e "$SPLIT_READY" ]; do sleep 0.005 2>/dev/null || true; done; exit 1;;
+esac
+trap 'i=0; while [ "$i" -lt 3 ]; do echo "$i" > "$SPLIT_WRITE_DIR/delayed-$i"; sleep 0.005 2>/dev/null || true; i=$((i + 1)); done; exit 143' TERM
+/bin/sh -c 'trap "" TERM; echo $$ > "$SPLIT_WRITE_DIR/child.pid"; touch "$SPLIT_READY"; i=0; while [ "$i" -lt 200 ]; do echo "$i" > "$SPLIT_WRITE_DIR/child-$i"; sleep 0.005 2>/dev/null || true; i=$((i + 1)); done' >/dev/null 2>&1 &
+sleep 30`
+	var out bytes.Buffer
+	if code := runSplit(context.Background(), splitArgs(coreTestCommand, 2, nil, []string{"/bin/sh", "-c", script, exe}), &out); code != 1 {
+		t.Fatalf("exit %d, want 1:\n%s", code, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(writeDir, "delayed-2")); err != nil {
+		t.Fatalf("runSplit returned before the stopped fake lane finished its exit writes: %v\n%s", err, out.String())
+	}
+	childPID := readPID(t, filepath.Join(writeDir, "child.pid"))
+	assertProcessStopped(t, childPID)
+	if err := os.RemoveAll(writeDir); err != nil {
+		t.Fatalf("cleanup raced with stopped fake lane: %v", err)
+	}
+}
+
+// Root cause of the TestFailFastSplitLanes TempDir RemoveAll cleanup flake:
+// when fail-fast cancelled the sibling split lane, descendants of that
+// cancelled lane (the check runner fakeNode and its child shell processes in a
+// child process group writing argv/actual/changed into t.TempDir()) could
+// still be running after runSplit returned, because splitReap sent SIGKILL
+// without waiting or draining child process groups in the lane's session.
+//
+// These tests verify that runSplit waits for every stopped lane and all of its
+// descendants — a real gate worker's child process group, a delayed fake lane
+// with a non-leader child ignoring SIGTERM (including 200 consecutive
+// -count=200 runs), and an out-of-group descendant past the grace window —
+// before returning.
+func TestFailFastSplitLanesWaitsForStoppedLane(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("process-group cleanup is exercised on Linux")
+	}
+
+	t.Run("stopped gate worker reaps child process group", func(t *testing.T) {
+		const c, d, e = "tests/c.test.ts", "tests/d.test.ts", "tests/e.test.ts"
+		base := coreFixture(t)
+		write(t, c, `echo $$ > "$SPLIT_WRITE_DIR/writer.pid"
+touch "$SPLIT_READY"
+i=0
+while [ "$i" -lt 200 ]; do
+	echo "$i" > "$SPLIT_WRITE_DIR/late-$i"
+	sleep 0.005 2>/dev/null || true
+	i=$((i + 1))
+done`)
+		write(t, d, `until [ -e "$SPLIT_READY" ]; do sleep 0.005 2>/dev/null || true; done
+echo d >> actual
+exit 1`)
+		write(t, e, "echo e >> actual")
+		head := commit(t)
+		fakeNode(t)
+		ready := filepath.Join(t.TempDir(), "ready")
+		writeDir := filepath.Join(t.TempDir(), "lane-writes")
+		if err := os.MkdirAll(writeDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range map[string]string{
+			"SELECTION": "full: config", "MAINWORKS_GATE_FAIL_FAST": "1",
+			"MW_BASE": base, "MW_REVISION": head, "MW_PROOFS": "", "MW_SPLIT_HELPER": "1",
+			"MW_TEST_SUMMARY": "", "MW_REQUIRED_SUITES": "", "MW_SUITE_RESULTS": "",
+			"MW_CANDIDATE_BASELINE": "", "MW_GATE_NESTED": "", "MW_GATE_SPLIT": "",
+			"SPLIT_READY": ready, "SPLIT_WRITE_DIR": writeDir,
+		} {
+			t.Setenv(name, value)
+		}
+		var out bytes.Buffer
+		if code := runSplit(context.Background(), splitArgs(coreTestCommand, 2, nil, splitHelper(t)), &out); code != 1 {
+			t.Fatalf("exit %d, want 1:\n%s", code, out.String())
+		}
+		if strings.Contains(out.String(), "SPLIT verified") {
+			t.Fatalf("a failed split run must never verify:\n%s", out.String())
+		}
+		pid := readPID(t, filepath.Join(writeDir, "writer.pid"))
+		assertProcessStopped(t, pid)
+		if err := os.RemoveAll(writeDir); err != nil {
+			t.Fatalf("cleanup raced with stopped gate worker descendant: %v", err)
+		}
+		if _, err := os.Stat(writeDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("stopped gate worker descendant recreated write dir: %v", err)
+		}
+	})
+
+	t.Run("delayed fake lane after stop signal", func(t *testing.T) {
+		base := coreFixture(t)
+		write(t, "tests/e.test.ts", "echo e >> actual")
+		head := commit(t)
+		fakeNode(t)
+		exe := splitHelper(t)[0]
+		ready := filepath.Join(t.TempDir(), "ready")
+		writeDir := filepath.Join(t.TempDir(), "lane-writes")
+		if err := os.MkdirAll(writeDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range map[string]string{
+			"SELECTION": "full: config", "MAINWORKS_GATE_FAIL_FAST": "1",
+			"MW_BASE": base, "MW_REVISION": head, "MW_PROOFS": "", "MW_SPLIT_HELPER": "1",
+			"MW_TEST_SUMMARY": "", "MW_REQUIRED_SUITES": "", "MW_SUITE_RESULTS": "",
+			"MW_CANDIDATE_BASELINE": "", "MW_GATE_NESTED": "", "MW_GATE_SPLIT": "",
+			"SPLIT_READY": ready, "SPLIT_WRITE_DIR": writeDir,
+		} {
+			t.Setenv(name, value)
+		}
+		script := `case "$MW_GATE_SPLIT" in
+  *'"index":-1'*) exec "$0" '-test.run=^TestSplitHelperProcess$';;
+  *'"index":0'*) until [ -e "$SPLIT_READY" ]; do sleep 0.005 2>/dev/null || true; done; exit 1;;
+esac
+trap 'i=0; while [ "$i" -lt 5 ]; do echo "$i" > "$SPLIT_WRITE_DIR/delayed-$i"; sleep 0.005 2>/dev/null || true; i=$((i + 1)); done; exit 143' TERM
+/bin/sh -c 'trap "" TERM; echo $$ > "$SPLIT_WRITE_DIR/child.pid"; touch "$SPLIT_READY"; i=0; while [ "$i" -lt 200 ]; do echo "$i" > "$SPLIT_WRITE_DIR/child-$i"; sleep 0.005 2>/dev/null || true; i=$((i + 1)); done' >/dev/null 2>&1 &
+sleep 30`
+		var out bytes.Buffer
+		if code := runSplit(context.Background(), splitArgs(coreTestCommand, 2, nil, []string{"/bin/sh", "-c", script, exe}), &out); code != 1 {
+			t.Fatalf("exit %d, want 1:\n%s", code, out.String())
+		}
+		if _, err := os.Stat(filepath.Join(writeDir, "delayed-4")); err != nil {
+			t.Fatalf("runSplit returned before the stopped fake lane finished its exit writes: %v\n%s", err, out.String())
+		}
+		childPID := readPID(t, filepath.Join(writeDir, "child.pid"))
+		assertProcessStopped(t, childPID)
+		if err := os.RemoveAll(writeDir); err != nil {
+			t.Fatalf("cleanup raced with stopped fake lane: %v", err)
+		}
+	})
+
+	t.Run("out-of-group descendant after grace timeout", func(t *testing.T) {
+		prevWaitDelay := splitWaitDelay
+		splitWaitDelay = 50 * time.Millisecond
+		t.Cleanup(func() { splitWaitDelay = prevWaitDelay })
+		base := coreFixture(t)
+		write(t, "tests/e.test.ts", "echo e >> actual")
+		head := commit(t)
+		fakeNode(t)
+		exe := splitHelper(t)[0]
+		ready := filepath.Join(t.TempDir(), "ready")
+		writeDir := filepath.Join(t.TempDir(), "lane-writes")
+		if err := os.MkdirAll(writeDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range map[string]string{
+			"SELECTION": "full: config", "MAINWORKS_GATE_FAIL_FAST": "1",
+			"MW_BASE": base, "MW_REVISION": head, "MW_PROOFS": "", "MW_SPLIT_HELPER": "1",
+			"MW_SPLIT_OUT_OF_GROUP_HELPER": "1",
+			"MW_TEST_SUMMARY": "", "MW_REQUIRED_SUITES": "", "MW_SUITE_RESULTS": "",
+			"MW_CANDIDATE_BASELINE": "", "MW_GATE_NESTED": "", "MW_GATE_SPLIT": "",
+			"SPLIT_READY": ready, "SPLIT_WRITE_DIR": writeDir,
+		} {
+			t.Setenv(name, value)
+		}
+		script := `case "$MW_GATE_SPLIT" in
+  *'"index":-1'*) exec "$0" '-test.run=^TestSplitHelperProcess$';;
+  *'"index":0'*) until [ -e "$SPLIT_READY" ]; do sleep 0.005 2>/dev/null || true; done; exit 1;;
+esac
+exec "$0" '-test.run=^TestSplitOutOfGroupHelperProcess$'`
+		var out bytes.Buffer
+		if code := runSplit(context.Background(), splitArgs(coreTestCommand, 2, nil, []string{"/bin/sh", "-c", script, exe}), &out); code != 1 {
+			t.Fatalf("exit %d, want 1:\n%s", code, out.String())
+		}
+		pid := readPID(t, filepath.Join(writeDir, "grandchild.pid"))
+		assertProcessStopped(t, pid)
+		if err := os.RemoveAll(writeDir); err != nil {
+			t.Fatalf("cleanup raced with out-of-group descendant: %v", err)
+		}
+	})
+
+	t.Run("delayed fake lane 200 consecutive runs", func(t *testing.T) {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "-test.v", "-test.count=200", "-test.run=^TestFailFastSplitLanesDelayedFakeLane$")
+		cmd.Env = splitDropEnv(splitDropEnv(os.Environ(), "MW_SPLIT_HELPER"), "MW_SPLIT_OUT_OF_GROUP_HELPER")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("-count=200 stress run failed: %v\n%s", err, out)
+		}
+		if got := strings.Count(string(out), "--- PASS: TestFailFastSplitLanesDelayedFakeLane "); got != 200 {
+			t.Fatalf("got %d passes in -count=200 stress run, want 200:\n%s", got, out)
+		}
+	})
 }

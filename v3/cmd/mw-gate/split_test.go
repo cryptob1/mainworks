@@ -45,8 +45,8 @@ func TestSplitHelperProcess(t *testing.T) {
 		t.Skip("helper process for the split tests")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	err := runSuitesContext(ctx, os.Getenv("MW_BASE"), os.Getenv("MW_REVISION"), os.Getenv("MW_PROOFS"), "", "", os.Stdout)
+	stop()
 	code := 0
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
