@@ -118,6 +118,22 @@ trap 'exit 143' TERM
 
 say() { echo "generate-queued lanes=$lanes: $*"; }
 
+# Dump the tails of the long-running children's logs, so a deadline or
+# recording failure names the child error instead of exiting silently:
+# the EXIT trap deletes the whole work tree, so anything not printed here
+# is lost with it.
+dump_child_logs() {
+  local f
+  for f in "$work/loop.log" "$work/serve.log"; do
+    if [ -s "$f" ]; then
+      say "--- tail of ${f#$work/} ---"
+      tail -40 "$f"
+    fi
+  done
+  [ -s "$work/pg.log" ] && { say "--- tail of pg.log ---"; tail -20 "$work/pg.log"; }
+  return 0
+}
+
 # Launch a long-running child in its own session and process group when the
 # kernel grants one (setsid), verify the assignment, and record it either way
 # so the EXIT trap can always stop it. A missing group never blocks the
@@ -166,7 +182,11 @@ mkdir "$sock" || exit 2
 }
 export MW_DATABASE_URL="postgres://mw@/postgres?sslmode=disable&host=$sock"
 
-# Disposable Git repository with one seed commit on main.
+# Disposable Git repository with one seed commit on main. The seed carries
+# the four core documents with a design document that quotes the Presidential
+# UX principle, so the Coordinator's startup checks (the design-principle
+# item and the core-documents item) find everything present on main and
+# file nothing: the fixture records exactly the 63 synthetic changes.
 repo=$work/repo.git
 seed=$work/seed
 git init -q --bare -b main "$repo" || exit 2
@@ -174,7 +194,32 @@ git init -q -b main "$seed" || exit 2
 (
   cd "$seed" &&
   echo "Synthetic QA sample project. Contains no real records." > README.md &&
-  git add README.md &&
+  cat > AGENTS.md <<'DOCS' &&
+# Agent guide
+
+Read docs/product.md, docs/DESIGN.md and docs/SECURITY.md at the start of
+a session and keep them current in the change that makes them stale.
+DOCS
+  printf '# CLAUDE.md\n\nRead AGENTS.md.\n' > CLAUDE.md &&
+  mkdir -p docs &&
+  cat > docs/product.md <<'DOCS' &&
+# Product
+
+The synthetic sample page shows the change text of the latest delivered
+change. Every change must be visible on the sample page.
+DOCS
+  cat > docs/DESIGN.md <<'DOCS' &&
+# Design
+
+Presidential UX: design every screen as if the user were the President of the United States with a large staff of assistants. The product is the staff: it gathers the data, does the analysis and prepares the decision. The user only decides. The goal is the least possible cognitive load and the easiest possible decision.
+DOCS
+  cat > docs/SECURITY.md <<'DOCS' &&
+# Security
+
+The sample holds no secrets and no real records. Every change stays inside
+the disposable sample repository.
+DOCS
+  git add README.md AGENTS.md CLAUDE.md docs &&
   git -c user.email=builder@qa-sample.invalid -c user.name='QA Builder' commit -qm 'Seed the synthetic sample' &&
   git push -q "$repo" main
 ) || exit 2
@@ -297,7 +342,11 @@ want_queued=$(( 63 - lanes ))
 deadline=$(( $(date +%s) + coord_wait_secs ))
 while :; do
   kill -0 "$serve_pid" 2>/dev/null || {
-    say "the Coordinator exited early"; cat "$work/serve.log"; exit 1
+    say "the Coordinator exited early, serve.log follows"
+    cat "$work/serve.log"
+    say "loop tail, in case the loop stalled first"
+    tail -40 "$work/loop.log" 2>/dev/null
+    exit 1
   }
   body=$(node -e '
     fetch("http://127.0.0.1:'"$port"'/api/state?overview", { signal: AbortSignal.timeout(3000) })
@@ -312,7 +361,8 @@ while :; do
   ' 2>/dev/null) || body="0 0"
   [ "$body" = "$lanes $want_queued" ] && break
   if [ "$(date +%s)" -ge "$deadline" ]; then
-    say "timed out waiting for the Coordinator, overview: $body"
+    say "timed out waiting for the Coordinator, overview: $body; child logs follow"
+    dump_child_logs
     exit 1
   fi
   sleep 1
@@ -357,6 +407,10 @@ node -e '
     }
     console.log("recorded " + counts.validation + " validating, " + counts.queued + " queued, revision " + process.argv[5])
   }).catch(error => { console.error(error); process.exit(1) })
-' "$work/state.json" "$work/overview.json" "$lanes" "$out/fixture.json" "$revision" || exit 2
+' "$work/state.json" "$work/overview.json" "$lanes" "$out/fixture.json" "$revision" || {
+  say "recording failed; child logs follow"
+  dump_child_logs
+  exit 2
+}
 say "stopping the loop, the Coordinator and the cluster"
 exit 0
