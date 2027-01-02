@@ -256,7 +256,7 @@ def upgrade_cases(server):
                           ("3.1.100-dev", "3.1.101-dev"),
                           ("3.1.101-dev", "3.1.102-dev"),
                           ("3.1.102-dev", "3.1.103-dev"),
-                          ("3.1.103-dev", "3.1.104-dev"), ("3.1.104-dev", "3.1.105-dev"), ("3.1.105-dev", "3.1.106-dev"), ("3.1.106-dev", "3.1.107-dev"), ("3.1.107-dev", "3.1.108-dev"), ("3.1.108-dev", "3.1.109-dev"), ("3.1.109-dev", "3.1.110-dev"), ("3.1.110-dev", "3.1.111-dev"), ("3.1.111-dev", "3.1.112-dev"), ("3.1.112-dev", "3.1.113-dev"), ("3.1.113-dev", "3.1.114-dev")):
+                          ("3.1.103-dev", "3.1.104-dev"), ("3.1.104-dev", "3.1.105-dev"), ("3.1.105-dev", "3.1.106-dev"), ("3.1.106-dev", "3.1.107-dev"), ("3.1.107-dev", "3.1.108-dev"), ("3.1.108-dev", "3.1.109-dev"), ("3.1.109-dev", "3.1.110-dev"), ("3.1.110-dev", "3.1.111-dev"), ("3.1.111-dev", "3.1.112-dev"), ("3.1.112-dev", "3.1.113-dev"), ("3.1.113-dev", "3.1.114-dev"), ("3.1.114-dev", "3.1.115-dev")):
         r = attempt(server, local, target)
         calls = upgrades(r)
         expect(r.code == 0 and f"upgraded {local}" in r.out and len(calls) == 1, target, r)
@@ -615,6 +615,10 @@ def other_cases(server):
         ("3.1.114-dev", "3.1.113-dev", "older"),
         ("3.1.114-dev", "3.1.115", "channels"),
         ("3.1.114-dev", "4.0.0-dev", "major"),
+        ("3.1.115-dev", "3.1.115-dev", "up to date"),
+        ("3.1.115-dev", "3.1.114-dev", "older"),
+        ("3.1.115-dev", "3.1.116", "channels"),
+        ("3.1.115-dev", "4.0.0-dev", "major"),
     )
     for local, target, reason in refusals:
         r = attempt(server, local, target)
@@ -656,6 +660,9 @@ def other_cases(server):
 
     r = attempt(server, "3.1.113-dev", "3.1.114-dev", upgrade="restored")
     expect(r.code == 1 and "restored and healthy" in r.err and "mw resume" in r.log and not r.state["paused"], "rollback 3.1.114-dev", r)
+
+    r = attempt(server, "3.1.114-dev", "3.1.115-dev", upgrade="restored")
+    expect(r.code == 1 and "restored and healthy" in r.err and "mw resume" in r.log and not r.state["paused"], "rollback 3.1.115-dev", r)
 
     r = attempt(server, upgrade="broken")
     expect(r.code == 1 and "stays paused" in r.err and "mw resume" not in r.log and r.state["paused"], "broken", r)
