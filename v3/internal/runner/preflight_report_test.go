@@ -320,6 +320,12 @@ func maskGeneratedHashes(s string) string {
 	return generatedHashPattern.ReplaceAllString(s, "<hash>")
 }
 
+// Clipped output carries a generated omission marker whose byte count is
+// computed from the output length, so a short numeric sentinel such as
+// "999" can appear inside it by chance. It is masked before any forbidden
+// substring check, like generated hashes.
+var omittedMarkerPattern = regexp.MustCompile(`\[\.\.\. [0-9]+ bytes omitted \.\.\.\]`)
+
 // preflightReportProblems checks required strings on the raw report and
 // forbidden strings on the report with generated hashes masked.
 func preflightReportProblems(report string, want, forbid []string) []string {
@@ -329,7 +335,7 @@ func preflightReportProblems(report string, want, forbid []string) []string {
 			problems = append(problems, fmt.Sprintf("missing %q", w))
 		}
 	}
-	masked := maskGeneratedHashes(report)
+	masked := omittedMarkerPattern.ReplaceAllString(maskGeneratedHashes(report), "[... <n> bytes omitted ...]")
 	for _, f := range forbid {
 		if strings.Contains(masked, f) {
 			problems = append(problems, fmt.Sprintf("unexpected %q", f))

@@ -1,13 +1,13 @@
 // Concern: one merge-trial attempt's environment — runTrialAttempt's lifted steps for hosts, checkout, kept base build, image, install, build and services.
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join, matchesGlob, resolve } from 'node:path';
 import { inheritedVariables } from '../child-runner.js';
 import { allocateSessionCheckout, removeTree } from '../install/worktree-root.js';
 import { npmCiEnvironment } from '../cli/test-isolation.js';
-import { affectedPackages, affectedPackagesFrom, buildArgv, buildStepFailure, declaredBuildArgvFromText, installArgv, packageManager, packageManagerFrom } from '../package-manager.js';
+import { affectedPackages, affectedPackagesFrom, buildArgv, buildStepFailure, cachedPnpmBinIn, declaredBuildArgvFromText, hostPnpm, installArgv, packageManager, packageManagerFrom, seedPnpmCache } from '../package-manager.js';
 import { pinnedNodePath } from '../node-pin.js';
 import { tempOwnerMarker, writeTempOwner } from '../tmp-reclaim.js';
 import { clearTrialCheckout, trialCheckoutPrefix } from './trial-checkouts.js';
@@ -191,18 +191,14 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
     }
   };
   const cachedPnpmBin = (version: string): string | null => {
-    for (const cache of [a.env.npm_config_cache, ...(a.input.run ? [a.input.environment?.npm_config_cache] : [])]) {
-      if (!cache) continue;
-      const npx = join(cache, '_npx');
-      try {
-        for (const entry of readdirSync(npx)) {
-          const bin = join(npx, entry, 'node_modules', '.bin', 'pnpm');
-          const pkg = join(npx, entry, 'node_modules', 'pnpm', 'package.json');
-          if (existsSync(bin) && existsSync(pkg) && JSON.parse(readFileSync(pkg, 'utf8')).version === version) return bin;
-        }
-      } catch { /* cache missing or unreadable */ }
-    }
-    return null;
+    const caches = [a.env.npm_config_cache, ...(a.input.run ? [a.input.environment?.npm_config_cache] : [])];
+    const found = cachedPnpmBinIn(caches, version);
+    if (found) return found;
+    // Work 6066: no trial-installed pnpm yet — seed the npx cache from a host pnpm of the same
+    // version, so the contained install step runs pnpm without registry access.
+    const host = hostPnpm(version, a.env.PATH);
+    if (host) for (const cache of caches) { if (cache) try { seedPnpmCache(version, cache, host.bin, host.manifest); } catch { /* seeding is best-effort: fall back */ } }
+    return cachedPnpmBinIn(caches, version);
   };
   const resolvePnpmArgv = (argv: readonly string[], baseEnv: NodeJS.ProcessEnv = a.env, allowTurbo = false) => {
     if (a.manager.name === 'pnpm' && argv[0] === 'npm' && argv[1] === 'exec' && argv[2] === '--yes' && argv[3] === '--' && argv[4] === `pnpm@${a.manager.version}`) {

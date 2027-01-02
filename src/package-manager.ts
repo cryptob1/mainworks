@@ -1,7 +1,7 @@
 // GY-3200: which package manager a checkout uses, read from its lockfile, and the command lines
 // the merge trial, worktree setup, worker verification and the serve pass run through it.
-import { existsSync, globSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, globSync, mkdirSync, readFileSync, readdirSync, realpathSync, cpSync, symlinkSync } from 'node:fs';
+import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { npmCiArgs } from './cli/test-isolation.js';
 import { configPath } from './model/repository-policy.js';
 
@@ -28,6 +28,72 @@ export function packageManager(root: string): PackageManager {
 
 /** pnpm through npm's own registry access and cache: no corepack or host install. */
 export const pnpm = (version: string, ...args: string[]) => ['npm', 'exec', '--yes', '--', `pnpm@${version}`, ...args];
+
+/** Work 6066: a pnpm installed on this host (npm's global layout: `<dir>/pnpm` beside `lib/node_modules/pnpm`),
+ * at exactly `version`, usable as a seed. */
+export function hostPnpm(version: string, path: string | undefined): { bin: string; manifest: string } | null {
+  for (const dir of (path ?? '').split(delimiter)) {
+    if (!dir) continue;
+    const bin = join(dir, 'pnpm');
+    if (!existsSync(bin)) continue;
+    const manifest = resolve(dir, '..', 'lib', 'node_modules', 'pnpm', 'package.json');
+    try {
+      if (existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).version === version) return { bin, manifest };
+    } catch { /* an unreadable manifest is not a usable seed */ }
+  }
+  return null;
+}
+
+/** The pnpm bin one of these npm cache roots holds for `version` (the layout `npm exec --yes` installs
+ * and seedPnpmCache writes), or null. The trial's sandboxed install step shares only _cacache and
+ * _npx, so this lookup is what lets it run pnpm without registry access. */
+export function cachedPnpmBinIn(cacheRoots: readonly (string | undefined | null)[], version: string): string | null {
+  for (const cache of cacheRoots) {
+    if (!cache) continue;
+    const npx = join(cache, '_npx');
+    let entries: string[];
+    try { entries = readdirSync(npx); } catch { continue; }
+    for (const entry of entries) {
+      const bin = join(npx, entry, 'node_modules', '.bin', 'pnpm');
+      const pkg = join(npx, entry, 'node_modules', 'pnpm', 'package.json');
+      try {
+        if (existsSync(bin) && existsSync(pkg) && JSON.parse(readFileSync(pkg, 'utf8')).version === version) return bin;
+      } catch { /* an unreadable manifest is not a usable bin */ }
+    }
+  }
+  return null;
+}
+
+/** Seed `cacheRoot`'s npx cache with the pnpm package at `bin` (its package manifest at `manifest`)
+ * for `version`: the whole package directory tree (the host bin is a symlink into it, so copying
+ * only the launcher would leave its siblings behind), plus `.bin/pnpm` linked to the package's bin
+ * entry — the layout cachedPnpmBinIn reads, in a directory name npx's content hashes never use.
+ * Seeding is idempotent and best-effort: two trials sharing one cache may both seed (the second
+ * sees an existing package and link and keeps them), and any seeding error — unwritable or full
+ * cache, unreadable bin — resolves as null instead of throwing, so the trial falls through to the
+ * `npm exec --yes -- pnpm@VERSION` fallback. Returns the seeded bin, or null when the manifest is
+ * unreadable or names another version. */
+export function seedPnpmCache(version: string, cacheRoot: string, bin: string, manifest: string): string | null {
+  try {
+    if (JSON.parse(readFileSync(manifest, 'utf8')).version !== version) return null;
+    const pkg = dirname(manifest);
+    const into = join(cacheRoot, '_npx', `pnpm-seed-${version}`, 'node_modules');
+    const seeded = join(into, '.bin', 'pnpm');
+    mkdirSync(join(into, '.bin'), { recursive: true });
+    if (!existsSync(join(into, 'pnpm'))) cpSync(pkg, join(into, 'pnpm'), { recursive: true });
+    // The bin entry, inside the copied package: the host bin may be a symlink, so follow it to the
+    // real launcher and link to it relative to .bin, exactly as npm lays `.bin` out. Another trial
+    // seeding the same cache concurrently may have linked it already — keep that link.
+    if (!existsSync(seeded)) {
+      const realBin = realpathSync(bin);
+      const target = join('..', 'pnpm', relative(pkg, realBin));
+      try { symlinkSync(target, seeded); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+    }
+    return seeded;
+  } catch { return null; }
+}
 
 /** The full, frozen install: npm ci (npmCiArgs) as today, or pnpm's frozen-lockfile install. */
 export const installArgv = (manager: PackageManager): string[] =>

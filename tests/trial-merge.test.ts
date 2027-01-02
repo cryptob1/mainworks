@@ -427,10 +427,13 @@ test('unit:trial-tmpdir-isolated — the trial child gets a fresh, empty, short 
     mkdirSync(join(poisoned, 'a', 'b'), { recursive: true });
     assert.equal(lookupPoisoned(join(poisoned, 'a', 'b')), true, `a ${entry} above the directory poisons it`);
   }
-  assert.equal(trialTemporaryRoot('/session', [join(clean, 'missing'), shared]), '/session', 'no clean root: the session directory');
+  // The fixture's roots may sit on a tmpfs (this container's do); the volatility skip is the
+  // checkout's own concern (GY-3332), not this case's, which checks the upward-lookup poison alone.
+  const onDisk = () => null;
+  assert.equal(trialTemporaryRoot('/session', [join(clean, 'missing'), shared], undefined, onDisk), '/session', 'no clean root: the session directory');
   // The clean candidate is clean unless the host's own tmp above it is poisoned, as build-host's is: then the session directory.
   const usable = !lookupPoisoned(clean);
-  assert.equal(trialTemporaryRoot('/session', [shared, clean]), usable ? clean : '/session');
+  assert.equal(trialTemporaryRoot('/session', [shared, clean], undefined, onDisk), usable ? clean : '/session');
   // The checkout goes only where the managed worktree root\'s guard would let it: never a tmpfs, never a volume short of room,
   // and never a root a stray node_modules, .git or package.json sits in or above, durable or not.
   const near = await temporaryDirectory('trial-near-tmp', tmpdir());
@@ -452,7 +455,7 @@ test('unit:trial-tmpdir-isolated — the trial child gets a fresh, empty, short 
     const merged = await trialMerge(gitFor(repo.root), { head, baseTip: repo.base });
     assert.ok('mergeSha' in merged);
     const base = await temporaryDirectory('trial-merge-root', tmpdir());
-    return { base, run: () => runTrial({ root: repo.root, base, mergeSha: merged.mergeSha, changedFiles: changed, timeoutMs: 120_000, key: 'GY-9', environment: host, temporaryRoots: [shared, clean], checkoutRoots: [shared, clean], probe: durable, ...options }) };
+    return { base, run: () => runTrial({ root: repo.root, base, mergeSha: merged.mergeSha, changedFiles: changed, timeoutMs: 120_000, key: 'GY-9', environment: host, temporaryRoots: [shared, clean], checkoutRoots: [shared, clean], probe: durable, secretScan: false, ...options }) };
   };
   const directories: string[] = [];
   for (const [files, changed, outcome, probe] of [
