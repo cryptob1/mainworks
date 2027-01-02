@@ -6,16 +6,16 @@ Presidential UX: design every screen as if the user were the President of the Un
 
 This is the first principle of Mainworks's own product and design documents and of every app a Mainworks factory builds, including the apps of existing Mainworks users. The shipped engine carries the same text as the standard design principle (v3 `internal/design`); this section quotes it and a shipped test fails when the copy drifts. The eight rules:
 
-1. Lead with the decision. The first thing on a screen is what needs deciding and the recommended answer; evidence sits one level down, one click away.
-2. One screen, one decision, most important first. No hunting, no dashboards that make the user work out what matters.
-3. Bring the data to the user. Pre-fill, summarise and state the "so what". Never ask for something the system can find out itself.
-4. Few choices. A recommended default plus at most two or three alternatives, each with its consequence in one line.
-5. Plain language. No jargon, internal identifiers or raw logs; numbers come with their context (against what, since when, good or bad).
-6. Exceptions only. Routine success is not reported; interrupt the user only for a decision or a real risk.
-7. Every screen answers three questions at a glance: what needs my decision, what do you recommend, what happens if I say yes.
-8. No dead ends. State is always known, the next step is always offered, and a decision can be undone where that is possible.
+1. Lead with the decision. The first thing on a screen is what needs deciding and the recommended answer; evidence sits one level down, one click away. Example to fix: on Overview the **Needs attention · Now** panel (`decisions=panel('Needs attention · Now',…)` in [reports.html](../v3/internal/dashboard/reports.html)) renders below the Delivered panel — the only panel above it in `#report` on that page (`root.append(outcomes)` runs before `root.append(decisions)`); it should come first.
+2. One screen, one decision, most important first. No hunting, no dashboards that make the user work out what matters. Example: Factory Delivery is one strip — is delivery moving, what is blocked ([factory.html](../v3/internal/dashboard/factory.html)).
+3. Bring the data to the user. Pre-fill, summarise and state the "so what". Never ask for something the system can find out itself. Example to fix: the Add a standalone task form on the Lead page (`#operator`, shown on `/lead` and `/product/guide`) asks the owner to type a raw *Feature number (0 for none)* ([reports.html](../v3/internal/dashboard/reports.html)); that number identifies a Mainworks design decision, not a product capability (header comment in [product.js](../v3/internal/dashboard/product.js); [factory.html](../v3/internal/dashboard/factory.html) labels the field **Guide decision**), so the form should offer known options by name or omit the raw integer input.
+4. Few choices. A recommended default plus at most two or three alternatives, each with its consequence in one line. Example to fix: the browser QA limit planner ([factory.html](../v3/internal/dashboard/factory.html), `#qa-planner`) takes free-form numbers; it should present the pre-filled actual values as the recommended answer.
+5. Plain language. No jargon, internal identifiers or raw logs; numbers come with their context (against what, since when, good or bad). Example to fix: Factory Settings labels two limits with internal config names, *Machines file* and *TestRunner*, while `#limit-machines` already answers plainly (**✓ Configured**, via `policy('limit-machines',…)`), so plain labels need no new plumbing ([factory.html](../v3/internal/dashboard/factory.html), Test Runner panel, `#limit-machines`/`#limit-runner`).
+6. Exceptions only. Routine success is not reported; interrupt the user only for a decision or a real risk. Example: Live activity reads **Idle** instead of listing empty slots ([factory.html](../v3/internal/dashboard/factory.html), Live activity).
+7. Every screen answers three questions at a glance: what needs my decision, what do you recommend, what happens if I say yes. Example to fix: on Factory Delivery the hold recommendation lives only in the inspector ([factory.html](../v3/internal/dashboard/factory.html)); the strip itself should answer all three at a glance.
+8. No dead ends. State is always known, the next step is always offered, and a decision can be undone where that is possible. Example: a blocked item reads *Blocked for human attention before testing. Testing can start once a person resolves it.* ([dispatch.js](../v3/internal/dashboard/dispatch.js)).
 
-Example of the principle on Mainworks's own dashboard (its own audit item): the Factory tab leads with what needs the owner's decision — an attention row naming the held work and the recommended next step — instead of a list of raw stage events (rules 1, 2 and 7). A project upgrade that has not yet adopted the principle gets exactly one work item in its own ledger to add it to `docs/DESIGN.md` and audit its main screens; see [operations](../v3/docs/operations.md) and `mw design-principle`.
+The screen-by-screen audit of Mainworks's own dashboard against these rules is at [presidential-ux-audit.md](../reviews/presidential-ux-audit.md). A project upgrade that has not yet adopted the principle gets exactly one work item in its own ledger to add it to `docs/DESIGN.md` and audit its main screens; see [operations](../v3/docs/operations.md) and `mw design-principle`.
 
 Concrete rules that make work here look like it belongs, each with an example from this repository. Product intent is in [PRODUCT.md](PRODUCT.md), trust boundaries in [SECURITY.md](SECURITY.md), and build and test commands in [AGENTS.md](../AGENTS.md).
 
@@ -23,12 +23,9 @@ Concrete rules that make work here look like it belongs, each with an example fr
 
 The UX standard in [AGENTS.md](../AGENTS.md) is the base rule. In practice:
 
-- State in plain words. Example: an agent is Available, Busy, Exhausted, Unavailable or Unknown ([v3/docs/factory.md](../v3/docs/factory.md)).
-- One sentence naming the cause and the next step. Example: "Testing failed because the change did not compile; a Builder will rework the change." ([factory.md](../v3/docs/factory.md#why-a-check-failed))
-- Never state what is not known. Example: a missing start reads **Start time not recorded** rather than an estimate, and queued work shows no estimated start time ([factory.md](../v3/docs/factory.md)).
-- A problem says what to do. Example: a missing or unreadable architecture map shows what to do instead of an empty page ([operations.md](../v3/docs/operations.md#generate-the-component-map-from-main)).
-- Primary view first, detail behind a control. Example: Activity shows the first 10 characters of a revision and keeps full revisions under **Revision and assignment details** ([factory.md](../v3/docs/factory.md#read-the-activity)).
-- Identifying text never reaches shared views. Example: an alias that looks like an email address or host name appears as Agent 1, Agent 2 ([operations.md](../v3/docs/operations.md#name-the-project-and-review-agent-setup)).
+- State in plain words, one sentence naming the cause and the next step. Examples: an agent is Available, Busy, Exhausted, Unavailable or Unknown ([factory.md](../v3/docs/factory.md)); "Testing failed because the change did not compile; a Builder will rework the change." ([factory.md](../v3/docs/factory.md#why-a-check-failed))
+- Never state what is not known, and a problem says what to do. Examples: a missing start reads **Start time not recorded**, not an estimate ([factory.md](../v3/docs/factory.md)); a missing architecture map shows what to do instead of an empty page ([operations.md](../v3/docs/operations.md#generate-the-component-map-from-main)).
+- Primary view first, detail behind a control; identifying text never reaches shared views. Examples: Activity keeps full revisions under **Revision and assignment details** ([factory.md](../v3/docs/factory.md#read-the-activity)); an email-like alias appears as Agent 1, Agent 2 ([operations.md](../v3/docs/operations.md#name-the-project-and-review-agent-setup)).
 
 ## States
 
@@ -40,8 +37,7 @@ The UX standard in [AGENTS.md](../AGENTS.md) is the base rule. In practice:
 
 - Every page works at 390 and 1280 px with no horizontal scroll ([AGENTS.md](../AGENTS.md)). Example: the header version line wraps on narrow screens instead of truncating ([operations.md](../v3/docs/operations.md#read-the-version-and-last-update)).
 - Text keeps at least 4.5:1 contrast in the light and dark themes. Example: the Lead page instructions, checked by `v3/tests/owner.cjs` ([operations.md](../v3/docs/operations.md#talk-to-the-project-lead)).
-- Everything works from the keyboard. Example: an Agents row opens with Enter or Space on its chevron, and open rows and focus persist through refresh ([factory.md](../v3/docs/factory.md#assign-build-and-review-roles)).
-- Use native, labelled controls. Example: **Group by** is a labelled select ([quality.md](../v3/docs/quality.md#group-cases-by-feature-and-user-flow)) and the selected Factory tab carries `aria-current="page"` ([factory.md](../v3/docs/factory.md#tab-views-and-loading)).
+- Everything works from the keyboard, with native, labelled controls. Examples: an Agents row opens with Enter or Space, and focus persists through refresh ([factory.md](../v3/docs/factory.md#assign-build-and-review-roles)); the selected Factory tab carries `aria-current="page"` ([factory.md](../v3/docs/factory.md#tab-views-and-loading)).
 - No flash of the wrong view. Example: a deep link to `/factory?tab=machines` never shows the Delivery pipeline first ([factory.md](../v3/docs/factory.md#tab-views-and-loading)).
 - Each page has a browser check at narrow and wide widths. Example: `v3/tests/flows.cjs` checks grouping, keyboard access and links at 320 and 1440 px ([quality.md](../v3/docs/quality.md#operational-checks)).
 
