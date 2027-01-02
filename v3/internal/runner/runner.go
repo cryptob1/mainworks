@@ -37,6 +37,11 @@ type Project struct {
 	// Zero defaults to two lanes. One selects serial tests. Part of project policy.
 	TestLanes int `json:",omitempty"`
 
+	// Validations caps how many candidate validations run at once, one per
+	// free validation host in Machines. Zero defaults to two. Scheduling
+	// capacity only: like LeadQA it stays outside the policy key.
+	Validations int `json:",omitempty"`
+
 	// EarlyReview starts the independent Code Reviewer on the exact prepared
 	// candidate at the same time as the Test Runner instead of after it. A
 	// rejection that names a source defect ends the item's test run at once;
@@ -379,6 +384,9 @@ func decodeProject(b []byte, approved string) (Project, string, error) {
 	if p.TestLanes < 0 || p.TestLanes > 16 {
 		return p, "", errors.New("TestLanes must be between 1 and 16")
 	}
+	if p.Validations < 0 || p.Validations > 16 {
+		return p, "", errors.New("Validations must be between 1 and 16")
+	}
 	seen := map[string]string{}
 	for group, prefixes := range p.BatchGroups {
 		if group == "" || len(prefixes) == 0 {
@@ -583,6 +591,7 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	ttl := p.Lease()
 	var a ledger.Assignment
 	var slot *reservation
+	validationHost := ""
 	if p.Machines != "" || len(p.BuilderAccounts)+len(p.ReviewAccounts) > 0 {
 		w, e := s.Preview(ctx, id)
 		if e != nil {
@@ -602,11 +611,21 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 			if e != nil {
 				return ledger.Result{}, e
 			}
-			machine, e := p.machine(host, w.Stage)
-			if e != nil {
-				return ledger.Result{}, e
+			if ledger.ActiveStage(w.Stage) == validationStage {
+				// Any free validation host, never a wait. See validations.go.
+				lease, e := p.reserveValidation(ctx, host)
+				if e != nil {
+					return ledger.Result{}, e
+				}
+				defer lease.Close()
+				host, validationHost = lease.Host, lease.Host
+			} else {
+				machine, e := p.machine(host, w.Stage)
+				if e != nil {
+					return ledger.Result{}, e
+				}
+				defer machine.Close()
 			}
-			defer machine.Close()
 			w.Machine = host
 		}
 		if p.AccountProbe != "" {
@@ -635,6 +654,14 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 	}
 	if err != nil {
 		return ledger.Result{}, err
+	}
+	if validationHost != "" {
+		a.Machine = validationHost
+	} else if a.Stage == validationStage && p.Machines == "" {
+		// Without Machines only mw state counts the running validation.
+		if lease, e := p.reserveValidation(ctx, ""); e == nil {
+			defer lease.Close()
+		}
 	}
 	// The ledger serializes publication claims. Keep the local fence too,
 	// in case an expired process still owns the deployment target.
@@ -1295,6 +1322,11 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	}
 	if a.Head != "" && (a.Stage == "review" || a.Stage == "validation") {
 		cmd.Env = append(cmd.Env, "MW_SUBMISSION="+a.Head)
+	}
+	// The trusted Validate wrapper runs the unchanged checks on the
+	// validation host reserved from Machines.
+	if a.Stage == validationStage && a.Machine != "" && p.Machines != "" {
+		cmd.Env = append(cmd.Env, "MW_VALIDATION_HOST="+a.Machine)
 	}
 	if a.Group != "" && a.Stage == "verifying" {
 		cmd.Env = append(cmd.Env, "MW_GROUP="+a.Group)

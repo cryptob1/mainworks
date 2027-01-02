@@ -451,6 +451,17 @@ The trusted command receives one alias in `MW_ACCOUNT`. It must enforce the acco
 
 Aliases do not enforce a spending limit or supply a login. Do not enable unattended paid work until each adapter has demonstrated its account restrictions and budget checks.
 
+### Enable a reasoning model account for building
+
+An account like `pi-d` - a DeepSeek reasoning model served through an OpenAI-compatible endpoint with no interactive login - ships on every machine but stays out of the build pools by default, because its replies carry a separate reasoning part before the answer. The shared launcher helper `scripts/mw-launcher-context` accepts such replies, so the account can take the build role once its wrapper is wired to that helper:
+
+- Give the alias its own login and key file outside every checkout, a registry entry with the worker role on its host naming the harness and model under `agents`, and enforce its spending limit inside the trusted wrapper before any model call (exit 75 for temporary unavailability).
+- Build the session's model callable with the helper's `openai_model(send)`: `send(request)` performs the authenticated `chat/completions` POST against the account's endpoint and owns the URL, model id and key. The helper reads the final answer from the content part and ignores the reasoning part, which is never logged or stored.
+- A reply with reasoning but no content gets exactly one reminder turn asking for the answer JSON in the content part; that turn is not charged against the model-call budget. A second empty reply ends the launch without approval and the item returns to the queue like any other unfinished launch.
+- Add the alias to `BuilderAccounts` in a copied bound project file and switch the running processes to it, or enroll it through the paused, drained mechanism below. Changing the list changes the policy identity, so configure it before creating work.
+
+Keep the reasoning out of every log, event and briefing: only fixed sentences about empty replies belong in the private attempt log.
+
 ### Add Code Reviewers to a stalled project
 
 A Builder retry prefers an alias that already built the item. While one of those aliases stays in `BuilderAccounts`, a new Builder that would be the last configured reviewer who has not built the item is withheld, so a later review cannot starve. The wait reason says so. Code Reviewer retries still rotate and never use an alias that built the item. A Builder whose launch was handed to the job stays recorded even if the launch fails.
@@ -648,6 +659,18 @@ Run `mw loop` on each trusted host. Use one PostgreSQL ledger and the same absol
 The probe takes no arguments. A wrapper can call `scripts/mw-account-snapshot URL READER -` for V2 observations. After handoff, use the [local Claude probe](#local-claude-probe) on a single host. Probe output must include any configured limits on every refresh. A zero `remaining_credits` excludes an account. For a paid account, set both `daily_cents` and `max_cents`. The Coordinator reserves the full maximum per launch against the alias's UTC daily budget, including interrupted attempts. The trusted provider wrapper must enforce `MW_MAX_CENTS`. Omitting both limits leaves the account uncapped. Never put credentials in the registry.
 
 The Lead writes `retry` or `escalate` to stdout. A parked item can receive one extra attempt. A resource wait stays subject to availability. Inspect unresolved items with `mw attention`. The Lead cannot waive a check.
+
+### Validate candidates on several machines
+
+Candidate validation no longer waits for one machine. When `Machines` lists hosts whose `Stages` include `validation`, the Coordinator reserves any free one for each validation: this host first, then the others in name order. Independent candidates therefore validate at the same time, one per available validation host, up to the project setting `Validations` (1 to 16, default 2). `Validations` only limits scheduling capacity, so it stays outside the policy key; restart the `mw` processes after changing it.
+
+- A host that is `Disabled`, has no free slot, or fails its optional `Probe` is skipped for that attempt and never waited on. `Probe` is an absolute path to an operator-controlled executable that receives `MW_HOST` and exits 0 when the host is reachable and above its admission limits; any other exit or no answer within 10 seconds skips it. When no validation host is free, or the limit is reached, the item keeps its place and a later pass retries it, so with one host down validation continues one at a time on the others.
+- The Validate command receives the reserved host in `MW_VALIDATION_HOST`. The trusted Validate wrapper runs the same checks there, for example over SSH. What validation checks does not change: the same command, evidence, receipts and gates apply.
+- Candidates stacked on one another keep their order. A later candidate may validate while an earlier one still validates, but it merges only after the earlier one lands, as before.
+- Host slots are the same lock files the other stages use, so a validation occupies one slot of its host. The concurrency limit is counted per project with lock files in `<Repo>.mw-validations`.
+- `mw state` reports `running_validations`, the number of validations running right now, from those locks. Without `Machines` the count is still reported and no limit applies.
+
+To test offline, run `MW_REQUIRE_DATABASE_TESTS=1 go test -count=1 -run 'TestValidationHosts|TestValidationLease|TestStateRunningValidations' -v ./internal/runner ./cmd/mw` in `v3`. It uses a real disposable PostgreSQL database and Git repository with two fake validation hosts and a fake probe: two independent candidates validate at once on different hosts and both land, a stacked pair lands in order although the later one finishes validating first, and with one host down validation falls back to one at a time.
 
 ### Lead repair plans for parked rework
 

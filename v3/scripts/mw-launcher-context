@@ -128,6 +128,17 @@ COOPERATIVE_NOTICE = (NOTICE + " This session has reread the same sources and"
     " evicted context repeatedly without new findings. In your next answer,"
     " either summarize the findings you have so far, or narrow your reads to"
     " fewer, smaller files.")
+# Reasoning-before-answer replies: models served through an OpenAI-compatible
+# endpoint (for example a DeepSeek reasoning endpoint) may return a separate
+# reasoning part before the answer. The session reads the final answer from
+# the content part and ignores the reasoning part entirely: it is never
+# logged, stored or counted. A reply with reasoning but no content is an
+# empty answer that gets exactly one bounded reminder turn; that reminder
+# turn is not charged against the model-call budget.
+MAX_EMPTY_REPLIES = 1
+EMPTY_REPLY_NOTICE = (NOTICE + " Your previous reply carried reasoning but no"
+    " answer in the content part. Reply again and put the complete answer JSON"
+    " in the content part; reasoning alone is not an answer.")
 # The Factory Doctor protocol (#6082): the notifier pipes one bounded private
 # incident object on stdin and reads one JSON response. The response must
 # carry exactly these keys; `code` is lowercase-hyphenated and `action` is
@@ -727,6 +738,56 @@ def serialized_length(context):
     return len(json.dumps(context))
 
 
+def openai_reply(reply):
+    """Normalize one OpenAI-compatible chat completion reply.
+
+    Returns (answer, empty). The final answer is read from the content part
+    of choices[0].message: a JSON object is used verbatim, any other
+    nonempty content is wrapped as {"answer": text}. A separate reasoning
+    part (message.reasoning_content or message.reasoning) is ignored: it is
+    never returned, logged or stored, not even as a count. A reply whose
+    content part is missing or blank is an empty answer (answer None,
+    empty True) whether or not a reasoning part came with it. Any reply
+    without a choices list - for example a plain answer dict from another
+    runtime - passes through unchanged and is never empty.
+    """
+    if not isinstance(reply, dict):
+        return reply, False
+    choices = reply.get("choices")
+    if not isinstance(choices, list) or not choices \
+            or not isinstance(choices[0], dict):
+        return reply, False
+    message = choices[0].get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        return None, True
+    text = content.strip()
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        return parsed, False
+    return {"answer": text}, False
+
+
+def openai_model(send):
+    """A model callable for one OpenAI-compatible chat-completions endpoint.
+
+    send(request) performs the authenticated POST and returns the parsed
+    JSON reply; it owns the endpoint URL, the model id and the key, so no
+    credential ever reaches the session or the payload. The bounded payload
+    travels as one user message. Pair it with LaunchSession, which reads
+    the answer from the content part, ignores the reasoning part and gives
+    a reasoning-only reply one bounded reminder turn.
+    """
+    def model(payload):
+        return send({"stream": False,
+                     "messages": [{"role": "user",
+                                   "content": json.dumps(payload)}]})
+    return model
+
+
 class LauncherContext:
     """Ordered mandatory context, file reads and notices under one bound."""
 
@@ -1110,6 +1171,7 @@ class LaunchSession:
         self.max_model_calls = max_model_calls
         self.calls = 0
         self.answers = []
+        self.empty_replies = 0
         self.notices = list(context.notices)
         # Reread-loop supervision (#6012). The watch defaults to the one
         # attached to the context; both stay None in unwatched sessions.
@@ -1153,7 +1215,40 @@ class LaunchSession:
                     f"the serialized bound does not hold: {serialized} characters exceed the "
                     f"{self.context.limit} bound; the launch must stop"
                 )
-            answer = self.model(payload)
+            raw = self.model(payload)
+            answer, empty = openai_reply(raw)
+            if empty:
+                # A reasoning model answered with a separate reasoning part
+                # but nothing in the content part. The reasoning text is
+                # never stored, logged or observed; one bounded reminder
+                # turn asks for the answer in the content part and is not
+                # charged against the model-call budget. A second empty
+                # reply ends the launch without approval.
+                if self.empty_replies >= MAX_EMPTY_REPLIES:
+                    # A second empty reply ends the launch without approval;
+                    # a pending self-check is still recorded as incomplete so
+                    # the launch leaves the same record any other unfinished
+                    # launch leaves.
+                    if self.self_check_pending and self.self_check_record is None:
+                        self._finish_self_check(self.self_check.finish(
+                            "incomplete", "the launch ended on an empty reply before the self-check"))
+                    return {"role": self.role, "approved": False,
+                            "status": "empty reply: no answer in the content part",
+                            "calls": self.calls,
+                            "empty_replies": self.empty_replies,
+                            **({"self_check": self.self_check_record["status"]}
+                               if self.self_check_record is not None else {})}
+                self.empty_replies += 1
+                if EMPTY_REPLY_NOTICE not in self.context.notices:
+                    self.context.notices.append(EMPTY_REPLY_NOTICE)
+                self.notices = list(self.context.notices)
+                continue
+            # A non-empty answer ends the empty episode: the reminder has
+            # served its one turn, so it is removed from the payload notices
+            # and the allowance is restored for any later empty reply.
+            self.empty_replies = 0
+            if EMPTY_REPLY_NOTICE in self.context.notices:
+                self.context.notices.remove(EMPTY_REPLY_NOTICE)
             self.calls += 1
             self.answers.append(answer)
             self.notices = list(self.context.notices)
@@ -1169,7 +1264,7 @@ class LaunchSession:
                 # revision; a builder's answer never approves.
                 approved = self._approves(answer)
                 outcome = {"role": self.role, "approved": approved, "status": "model finished",
-                           "calls": self.calls}
+                           "calls": self.calls, "empty_replies": self.empty_replies}
                 if self.self_check_record is not None:
                     outcome["self_check"] = self.self_check_record["status"]
                 return outcome
@@ -1188,6 +1283,7 @@ class LaunchSession:
     def audit(self):
         """Count-only audit for the session: numbers only, never private contents."""
         return {"role": self.role, "calls": self.calls, "answers": len(self.answers),
+                "empty_replies": self.empty_replies,
                 "max_model_calls": self.max_model_calls, **self.context.audit()}
 
     def _self_check_turn(self, answer):

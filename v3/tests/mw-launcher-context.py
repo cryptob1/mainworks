@@ -1190,6 +1190,230 @@ try:
 finally:
     subprocess.run(["rm", "-rf", check_root], check=False)
 
+# --- Reasoning-before-answer replies through an OpenAI-compatible endpoint ---
+
+openai_reply = helper["openai_reply"]
+openai_model = helper["openai_model"]
+EMPTY_REPLY_NOTICE = helper["EMPTY_REPLY_NOTICE"]
+MAX_EMPTY_REPLIES = helper["MAX_EMPTY_REPLIES"]
+
+# Unit shape: the answer comes from the content part; the reasoning part is
+# ignored and never surfaces; a non-choices reply passes through unchanged.
+reasoning_reply = {"choices": [{"message": {
+    "role": "assistant",
+    "reasoning_content": "step one, step two, private chain of thought",
+    "content": json.dumps({"done": True, "summary": "built"})},
+    "finish_reason": "stop"}]}
+answer, empty = openai_reply(reasoning_reply)
+assert answer == {"done": True, "summary": "built"} and not empty, (answer, empty)
+assert "step one" not in json.dumps(answer), answer
+reasoning_named = {"choices": [{"message": {
+    "role": "assistant", "reasoning": "other spelling", "content": "plain text"},
+    "finish_reason": "stop"}]}
+answer, empty = openai_reply(reasoning_named)
+assert answer == {"answer": "plain text"} and not empty, (answer, empty)
+reasoning_only = {"choices": [{"message": {
+    "role": "assistant", "reasoning_content": "only reasoning, no content"},
+    "finish_reason": "stop"}]}
+answer, empty = openai_reply(reasoning_only)
+assert answer is None and empty, (answer, empty)
+blank_content = {"choices": [{"message": {"role": "assistant", "content": "  "},
+                             "finish_reason": "stop"}]}
+assert openai_reply(blank_content) == (None, True)
+assert openai_reply({"done": True}) == ({"done": True}, False), "an ordinary answer dict passes through"
+assert openai_reply("not an object") == ("not an object", False)
+assert openai_reply({"choices": ["not-an-object"]}) == ({"choices": ["not-an-object"]}, False)
+
+
+def openai_session(replies, role="builder"):
+    """One session against a scripted fake model; returns outcome and telemetry."""
+    scripted = list(replies)
+    requests = []
+
+    def send(request):
+        requests.append(request)
+        assert request["stream"] is False and request["messages"], request
+        return scripted.pop(0)
+
+    context = LauncherContext({"task": "t", "revision": "rev"})
+    session = LaunchSession(context, openai_model(send), role, GATES)
+    outcome = session.run()
+    return outcome, context, session, requests
+
+
+# A fake OpenAI-compatible server: real HTTP POST /v1/chat/completions,
+# canned replies per request index. It always answers JSON and asserts the
+# request shape the adapter promises.
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+class FakeCompletions(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    replies = []
+    bodies = []
+
+    def do_POST(self):
+        assert self.path == "/v1/chat/completions", self.path
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        FakeCompletions.bodies.append(body)
+        reply = FakeCompletions.replies[len(FakeCompletions.bodies) - 1]
+        data = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+import urllib.request
+import threading
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), FakeCompletions)
+thread = threading.Thread(target=server.serve_forever, daemon=True)
+try:
+    thread = __import__("threading").Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    endpoint = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+
+    def http_send(request):
+        req = urllib.request.Request(endpoint, data=json.dumps(request).encode(),
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": "Bearer fake-key"})
+        with urllib.request.urlopen(req, timeout=10) as response:
+            return json.load(response)
+
+    good_content = json.dumps({"done": True, "summary": "built"})
+
+    # Reasoning then a valid JSON answer succeeds in one charged call.
+    FakeCompletions.bodies = []
+    FakeCompletions.replies = [
+        {"choices": [{"message": {"role": "assistant",
+                                   "reasoning_content": "think hard first",
+                                   "content": good_content}, "finish_reason": "stop"}]}]
+    context = LauncherContext({"task": "t", "revision": "rev"})
+    session = LaunchSession(context, openai_model(http_send), "builder", GATES)
+    outcome = session.run()
+    assert outcome["status"] == "model finished" and outcome["calls"] == 1, outcome
+    assert outcome["empty_replies"] == 0, outcome
+    assert FakeCompletions.bodies[0]["messages"][0]["role"] == "user"
+    assert "file_reads" in json.loads(FakeCompletions.bodies[0]["messages"][0]["content"])
+    stored = json.dumps([session.answers, outcome, context.audit()])
+    assert "think hard" not in stored, "reasoning text is never stored"
+
+    # Reasoning only: exactly one reminder turn, then a retry that is not
+    # charged against the model-call budget. The reminder reaches the model
+    # through the payload notices; no reasoning text is stored anywhere.
+    FakeCompletions.bodies = []
+    FakeCompletions.replies = [
+        reasoning_only,
+        {"choices": [{"message": {"role": "assistant",
+                                   "reasoning_content": "more reasoning",
+                                   "content": good_content}, "finish_reason": "stop"}]}]
+    context = LauncherContext({"task": "t", "revision": "rev"})
+    session = LaunchSession(context, openai_model(http_send), "builder", GATES)
+    outcome = session.run()
+    assert outcome["status"] == "model finished" and outcome["calls"] == 1, outcome
+    assert outcome["empty_replies"] == 0 and len(FakeCompletions.bodies) == 2, outcome
+    reminder = json.loads(FakeCompletions.bodies[1]["messages"][0]["content"])
+    assert any("content part" in notice for notice in reminder["notices"]), reminder
+    stored = json.dumps([session.answers, session.notices, outcome, session.audit()])
+    assert "only reasoning" not in stored and "more reasoning" not in stored, stored
+
+    # A second empty reply ends the launch without approval after the one
+    # reminder turn; the bounded budget is never consumed by empty replies.
+    FakeCompletions.bodies = []
+    FakeCompletions.replies = [reasoning_only, reasoning_only]
+    context = LauncherContext({"task": "t", "revision": "rev"})
+    session = LaunchSession(context, openai_model(http_send), "builder", GATES)
+    outcome = session.run()
+    assert outcome["status"].startswith("empty reply") and not outcome["approved"], outcome
+    assert outcome["calls"] == 0 and outcome["empty_replies"] == MAX_EMPTY_REPLIES, outcome
+    assert len(FakeCompletions.bodies) == 2, FakeCompletions.bodies
+
+    # An ordinary model is unchanged: a plain answer dict never goes through
+    # the OpenAI path, and a choices reply without reasoning works as before.
+    context = LauncherContext({"task": "t", "revision": "rev"})
+    outcome = LaunchSession(context, lambda payload: {"done": True}, "builder", GATES).run()
+    assert outcome["status"] == "model finished" and outcome["calls"] == 1 and outcome["empty_replies"] == 0, outcome
+    FakeCompletions.bodies = []
+    FakeCompletions.replies = [
+        {"choices": [{"message": {"role": "assistant", "content": good_content},
+                      "finish_reason": "stop"}]}]
+    context = LauncherContext({"task": "t", "revision": "rev"})
+    outcome = LaunchSession(context, openai_model(http_send), "builder", GATES).run()
+    assert outcome["status"] == "model finished" and outcome["calls"] == 1, outcome
+finally:
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=5)
+
+# The reminder lasts exactly one turn and the allowance is per empty episode.
+# A scripted send replays the replies in order.
+def scripted_session(replies, **kwargs):
+    scripted = list(replies)
+
+    def send(request):
+        scripted_requests.append(request)
+        return scripted.pop(0)
+    scripted_requests = []
+    context = LauncherContext({"task": "t", "revision": "rev"})
+    session = LaunchSession(context, openai_model(send), "builder", GATES, **kwargs)
+    return session.run(), context, session, scripted_requests
+
+
+recover = {"choices": [{"message": {"role": "assistant",
+                                    "reasoning_content": "more reasoning",
+                                    "content": good_content}, "finish_reason": "stop"}]}
+partial_recover = {"choices": [{"message": {"role": "assistant",
+                                       "reasoning_content": "more reasoning",
+                                       "content": json.dumps({"done": False, "summary": "partial"})},
+                               "finish_reason": "stop"}]}
+# reasoning-only, non-done answer, reasoning-only again, final answer: the
+# second empty reply gets its own reminder instead of ending the launch, and
+# the reminder is gone from later payloads once an answer arrives.
+outcome, context, session, reqs = scripted_session(
+    [reasoning_only, partial_recover, reasoning_only, recover])
+assert outcome["status"] == "model finished" and outcome["calls"] == 2, outcome
+assert outcome["empty_replies"] == 0, outcome
+first_payload = json.loads(reqs[1]["messages"][0]["content"])
+assert any("content part" in n for n in first_payload["notices"]), first_payload
+second_payload = json.loads(reqs[3]["messages"][0]["content"])
+assert any("content part" in n for n in second_payload["notices"]), second_payload
+recovered_payload = json.loads(reqs[2]["messages"][0]["content"])
+assert not any("content part" in n for n in recovered_payload["notices"]), recovered_payload
+assert EMPTY_REPLY_NOTICE not in context.notices, context.notices
+
+# Two consecutive empty replies still end the launch even after an earlier
+# recovery: the cap is per empty episode, not once per session.
+outcome, context, session, reqs = scripted_session(
+    [partial_recover, reasoning_only, reasoning_only])
+assert outcome["status"].startswith("empty reply") and not outcome["approved"], outcome
+assert outcome["calls"] == 1 and outcome["empty_replies"] == 1, outcome
+
+# An empty-reply exit still records a pending self-check as incomplete and
+# writes MW_SELF_CHECK, like any other unfinished launch.
+empty_root = tempfile.mkdtemp()
+notes_path2 = os.path.join(empty_root, "self-check-empty.json")
+os.environ["MW_SELF_CHECK"] = notes_path2
+try:
+    check = SelfCheck(empty_root, ["alpha works", "beta works"],
+                      tests=[["fake-test"]], runner=passing)
+    outcome, context, session, reqs = scripted_session(
+        [{"done": True}, reasoning_only, reasoning_only], self_check=check)
+finally:
+    os.environ.pop("MW_SELF_CHECK", None)
+assert outcome["status"].startswith("empty reply"), outcome
+assert outcome.get("self_check") == "incomplete", outcome
+assert session.self_check_record is not None, outcome
+with open(notes_path2, encoding="utf-8") as handle:
+    notes2 = json.load(handle)
+assert notes2["status"] == "incomplete", notes2
+import shutil
+shutil.rmtree(empty_root, ignore_errors=True)
+
 print("mw-launcher-context checks passed")
 
 # TAP lines the repository runner (tests/run-suites.py) counts as executed
@@ -1197,3 +1421,4 @@ print("mw-launcher-context checks passed")
 print("ok 1 - launcher context trims, gates and revision guards")
 print("ok 2 - sessions stay bounded and never self-approve")
 print("ok 3 - patch-repair context survives trimming within the bound")
+print("ok 4 - reasoning-before-answer replies answer from the content part")

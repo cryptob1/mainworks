@@ -361,6 +361,31 @@ cover 10 to 3 to 1 failing files through a fake transport, repeated identical
 failures, oversize narrowing, unknown locations, a genuine mismatch under
 `git apply` that leaves the first file unchanged, and a valid headerless patch.
 
+## Replies that carry reasoning before the answer
+
+Some accounts, such as a DeepSeek reasoning model served through an
+OpenAI-compatible endpoint, return a separate reasoning part before the
+answer. The shared helper accepts such replies. `openai_model(send)` builds
+a model callable for one OpenAI-compatible `chat/completions` endpoint: the
+installation's `send(request)` owns the endpoint URL, the model id and the
+key, so no credential reaches the session, and the bounded payload travels
+as one user message. `openai_reply(reply)` reads the final answer from the
+content part of `choices[0].message` - a JSON object is used verbatim, any
+other nonempty content is wrapped as `{"answer": text}` - and ignores the
+reasoning part entirely: reasoning text is never returned, logged, stored
+or counted, not even in the audit. A reply whose content part is missing or
+blank is an empty answer that gets exactly one bounded reminder turn asking
+for the answer JSON in the content part; the reminder reaches the model
+through the payload notices, is not charged against the model-call budget,
+and is removed again once a nonempty answer arrives. The one-reminder
+allowance is per empty episode: it is restored after a successful answer,
+while consecutive empty replies stay capped, so a later reasoning-only
+reply in a long session gets its own reminder instead of ending the
+launch. A second consecutive empty reply ends the launch without approval
+and still records a pending self-check as incomplete. Replies
+without a `choices` list - a plain answer dict from another runtime - pass
+through unchanged, so ordinary models keep their exact previous behavior.
+
 ## Test
 
 Run `python3 tests/mw-launcher-context.py` from `v3/`. It covers the exact
@@ -387,7 +412,13 @@ cooperative notice served without interruption or a turn cap), a healthy
 large exploration with real evictions, evictions without rereads, a normal
 long test, a stale epoch, deduplication across repeated threshold crossings,
 restart and recovery through the snapshot, and the Doctor protocol end to
-end including the fallback when the Doctor is absent, failing or slow.
+end including the fallback when the Doctor is absent, failing or slow. An
+offline fake OpenAI-compatible server covers a reasoning part followed by a
+valid JSON answer, a reasoning-only reply that gets exactly one reminder
+and a retry not charged against the model-call budget, a second empty
+reply ending the launch, a choices reply without reasoning, and the
+unchanged ordinary model whose answer dict never enters the OpenAI path,
+with assertions that no reasoning text is ever stored.
 The Go supervision runs `go test ./internal/loopwatch/ ./internal/runner/`:
 the watch and the bounded progress tail, and in `internal/runner` the
 recorded loop reaching a fake Doctor once through `doctor.Call`, a healthy

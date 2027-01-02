@@ -25,6 +25,11 @@ type Machine struct {
 	Stages   []string
 	Slots    int
 	Disabled bool
+
+	// Probe optionally admits a validation host: an absolute executable
+	// that receives MW_HOST and exits 0 when the host is reachable and
+	// above its admission limits. See validations.go.
+	Probe string `json:",omitempty"`
 }
 
 func (p Project) machine(host, stage string) (*os.File, error) {

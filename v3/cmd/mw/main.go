@@ -545,7 +545,15 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(st)
+		running, err := p.RunningValidations()
+		if err != nil {
+			return err
+		}
+		out, err := stateWithValidations(st, running)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(out)
 	case "doctor":
 		return doctorCommand(ctx, s, p, args[1:])
 	case "step", "run":
