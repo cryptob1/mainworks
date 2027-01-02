@@ -24,6 +24,7 @@ const splitPolicy = `{"delivery":{"mergeGate":{"preMerge":[` +
 	`{"check":"test","command":"sh run.sh","selection":{"command":"sh select.sh","pattern":"^tests/[^/]+\\.t$"}}]}}}`
 
 const splitRunner = `for f; do
+  echo "mainworks: test file started: $f"
   case "$(cat "$f")" in
     fail) echo "not ok - $f"; exit 1;;
     sleep) sleep 30;;
@@ -314,7 +315,8 @@ func TestSplitFullSelectionAcrossWorkers(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
 	splitEveryFileOnce(t, f)
-	for _, want := range []string{"[plan] PASS lint", "[shard 3/3] PASS test", "SPLIT verified check=test files=7 shards=3 revision=" + f.revision} {
+	for _, want := range []string{"[plan] PASS lint", "[shard 3/3] PASS test", "[shard 1/3] START test · tests/a.t",
+		"split: shard 3/3 · 2 files · passed in ", "SPLIT verified check=test files=7 shards=3 revision=" + f.revision} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, out.String())
 		}
@@ -673,5 +675,130 @@ func TestSplitShardSlotRefusalFailsClosed(t *testing.T) {
 				t.Fatalf("slot refusal must never verify:\n%s", out.String())
 			}
 		})
+	}
+}
+
+// splitMany brings the inventory to total files by adding tests/nNNNN.t,
+// with fail naming one added file that fails.
+func splitMany(total int, fail string) map[string]string {
+	files := map[string]string{}
+	for i := 0; len(splitNames)+i < total; i++ {
+		files[fmt.Sprintf("tests/n%04d.t", i)] = "ok\n"
+	}
+	if fail != "" {
+		files[fail] = "fail\n"
+	}
+	return files
+}
+
+// splitRanOnce checks that want files ran exactly once and lint once.
+func splitRanOnce(t *testing.T, f splitFixture, want int) {
+	t.Helper()
+	ran := readSplitLog(t, f.files)
+	if len(ran) != want {
+		t.Fatalf("%d files ran, want %d", len(ran), want)
+	}
+	for file, n := range ran {
+		if n != 1 {
+			t.Fatalf("%s ran %d times", file, n)
+		}
+	}
+	if lint := readSplitLog(t, f.lint); len(lint) != 1 || lint["lint"] != 1 {
+		t.Fatalf("the non-split check must run exactly once: %v", lint)
+	}
+}
+
+func TestSplitShardCount(t *testing.T) {
+	for _, c := range []struct{ files, per, want int }{
+		{2062, 600, 4}, {2000, 600, 4}, {601, 600, 2}, {1200, 600, 2}, {1201, 600, 3}, {100000, 600, 64},
+	} {
+		if got := splitShardCount(c.files, c.per); got != c.want {
+			t.Errorf("%d files at %d per shard: %d shards, want %d", c.files, c.per, got, c.want)
+		}
+	}
+}
+
+// A 2,000-file full selection under -shard-files 600 runs as four shards of
+// 500, each with its own verdict and timing, merged into one verified result.
+func TestSplitLargeSelectionRunsAsShards(t *testing.T) {
+	f := newSplitFixture(t, splitMany(2000, ""))
+	var out bytes.Buffer
+	code := runSplit(context.Background(), splitArgs("sh run.sh", 2, []string{"-shard-files", "600"}, splitHelper(t)), &out)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	wants := []string{"split: test has 2000 files, at most 600 per shard; planning 4 shards",
+		"split: merged 4 shards · 2000 files · passed in ",
+		"SPLIT verified check=test files=2000 shards=4 revision=" + f.revision}
+	for i := 1; i <= 4; i++ {
+		wants = append(wants, fmt.Sprintf("split: shard %d/4 · 500 files · passed in ", i))
+	}
+	for _, want := range wants {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	splitRanOnce(t, f, 2000)
+	if summary := splitSummaryText(t, f); !strings.Contains(summary, `"status":"passed"`) {
+		t.Fatalf("summary: %s", summary)
+	}
+}
+
+// One failing file fails the whole run and the run names it.
+func TestSplitLargeSelectionFailureNamesFile(t *testing.T) {
+	const bad = "tests/n1234.t"
+	f := newSplitFixture(t, splitMany(2000, bad))
+	var out bytes.Buffer
+	if code := runSplit(context.Background(), splitArgs("sh run.sh", 2, []string{"-shard-files", "600"}, splitHelper(t)), &out); code != 1 {
+		t.Fatalf("exit %d, want the failure verdict 1:\n%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "failed: "+bad) || strings.Contains(out.String(), "SPLIT verified") {
+		t.Fatalf("a failing shard must fail the run naming %s:\n%s", bad, out.String())
+	}
+	if !strings.Contains(splitSummaryText(t, f), `"status":"failed"`) {
+		t.Fatalf("summary: %s", splitSummaryText(t, f))
+	}
+}
+
+// A selection within one shard's size runs unsplit, exactly as before.
+func TestSplitSmallSelectionIsNotSplit(t *testing.T) {
+	f := newSplitFixture(t, splitMany(12, ""))
+	var out bytes.Buffer
+	if code := runSplit(context.Background(), splitArgs("sh run.sh", 2, []string{"-shard-files", "600"}, splitHelper(t)), &out); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	text := out.String()
+	if !strings.Contains(text, "split: test has 12 files, at most 600 per shard; not split") ||
+		strings.Contains(text, "SPLIT ") || strings.Contains(text, "[shard ") {
+		t.Fatalf("a 12-file selection must run unsplit:\n%s", text)
+	}
+	splitRanOnce(t, f, 12)
+}
+
+// -parallel bounds how many shards run at once; the rest start as slots free.
+func TestSplitParallelLimit(t *testing.T) {
+	f := newSplitFixture(t, nil)
+	var out bytes.Buffer
+	if code := runSplit(context.Background(), splitArgs("sh run.sh", 3, []string{"-parallel", "1"}, splitHelper(t)), &out); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	for _, want := range []string{"split: at most 1 of 3 shards run at once", "SPLIT verified check=test files=7 shards=3 revision=" + f.revision} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	splitEveryFileOnce(t, f)
+}
+
+// A run stopped by its deadline names the last file each stopped shard started.
+func TestSplitStoppedRunReportsLastFileStarted(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("process-group cleanup is exercised on Linux")
+	}
+	_ = newSplitFixture(t, map[string]string{"tests/b.t": "sleep\n"})
+	var out bytes.Buffer
+	code := runSplit(context.Background(), splitArgs("sh run.sh", 3, []string{"-timeout", "6s"}, splitHelper(t)), &out)
+	if code != 75 || !strings.Contains(out.String(), "last file started: tests/b.t") {
+		t.Fatalf("exit %d, want 75 naming the last file started:\n%s", code, out.String())
 	}
 }

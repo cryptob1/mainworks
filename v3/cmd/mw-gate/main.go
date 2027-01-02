@@ -641,17 +641,21 @@ func runChecks(ctx context.Context, base, dir, label string, lane []laneEntry, r
 		// Keep verbose passing suites from displacing the coverage summary
 		// in the bounded report that the Code Reviewer receives.
 		output := &tail{}
+		// Forward each file the bounded runner starts at once, so a long run
+		// is never silent and a stopped run names the last file it started.
+		starts := &startedLines{log: log, label: c.Check + here}
 		var capture *baselineOutput
+		var combined io.Writer = io.MultiWriter(output, starts)
 		if c.Selection != nil && os.Getenv("MW_CANDIDATE_BASELINE") == "1" {
 			capture = &baselineOutput{}
-			combined := io.MultiWriter(output, capture)
-			cmd.Stdout, cmd.Stderr = combined, combined
-		} else {
-			cmd.Stdout, cmd.Stderr = output, output
+			combined = io.MultiWriter(output, capture, starts)
 		}
+		cmd.Stdout, cmd.Stderr = combined, combined
 		cmd.Dir = dir
 		begin := time.Now()
-		if err = runGroup(cmd); err != nil {
+		err = runGroup(cmd)
+		starts.flush()
+		if err != nil {
 			fmt.Fprintln(log, output.report())
 			if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
 				if os.Getenv("MW_CANDIDATE_BASELINE") == "1" {
@@ -659,6 +663,9 @@ func runChecks(ctx context.Context, base, dir, label string, lane []laneEntry, r
 				}
 				fmt.Fprintf(log, "FAIL %s%s\n", c.Check, here)
 				return nil, &failed{fmt.Errorf("FAIL %s%s", c.Check, here)}
+			}
+			if starts.last != "" {
+				fmt.Fprintf(log, "STOPPED %s%s · last file started: %s\n", c.Check, here, starts.last)
 			}
 			return nil, fmt.Errorf("%s%s: %w", c.Check, here, err)
 		}
@@ -677,6 +684,57 @@ func runChecks(ctx context.Context, base, dir, label string, lane []laneEntry, r
 		executed = append(executed, laneResult{le.index, suiteResult{c.Check, "passed", cases}})
 	}
 	return executed, nil
+}
+
+// startedMarker is the line the bounded Node runner prints as each test file
+// starts (tests/helpers/bounded-tests.mjs). The gate forwards each one at once
+// as "START <check> · <file>", so a long run is never silent and a stopped run
+// names the last file it started.
+const (
+	startedMarker    = "mainworks: test file started: "
+	startedSeparator = " · "
+	startedLineMax   = 4096
+)
+
+// startedLines watches one check's output for startedMarker lines.
+type startedLines struct {
+	log   io.Writer
+	label string
+	line  []byte
+	long  bool
+	last  string
+}
+
+// Write never fails; a line longer than startedLineMax is never a marker.
+func (s *startedLines) Write(p []byte) (int, error) {
+	for _, b := range p {
+		if b == '\n' {
+			s.end()
+			continue
+		}
+		if len(s.line) >= startedLineMax {
+			s.long = true
+			continue
+		}
+		s.line = append(s.line, b)
+	}
+	return len(p), nil
+}
+
+func (s *startedLines) end() {
+	file, ok := strings.CutPrefix(strings.TrimSuffix(string(s.line), "\r"), startedMarker)
+	if ok && !s.long && file != "" {
+		s.last = file
+		fmt.Fprintf(s.log, "START %s%s%s\n", s.label, startedSeparator, file)
+	}
+	s.line, s.long = s.line[:0], false
+}
+
+// flush handles a final line without a newline.
+func (s *startedLines) flush() {
+	if len(s.line) > 0 {
+		s.end()
+	}
 }
 
 // runOverlap clones the candidate revision into a second disposable

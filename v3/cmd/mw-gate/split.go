@@ -244,6 +244,8 @@ type splitLines struct {
 	long     bool
 	receipts []string
 	count    int
+	last     string // last file the gate reported starting
+	failed   string // first file the runner reported failing
 }
 
 func newSplitLines(out io.Writer, mu *sync.Mutex, prefix string) *splitLines {
@@ -273,14 +275,32 @@ func (w *splitLines) emit() {
 }
 
 func (w *splitLines) end() {
-	if text := string(w.line); !w.long && strings.HasPrefix(text, "SPLIT ") {
-		w.count++
-		if len(w.receipts) < splitReceiptMax {
-			w.receipts = append(w.receipts, text)
+	if text := string(w.line); !w.long {
+		if strings.HasPrefix(text, "SPLIT ") {
+			w.count++
+			if len(w.receipts) < splitReceiptMax {
+				w.receipts = append(w.receipts, text)
+			}
 		}
+		w.note(strings.TrimSuffix(text, "\r"))
 	}
 	w.emit()
 	w.long = false
+}
+
+// note remembers the last file the gate reported starting (its START line)
+// and the first file the bounded runner reported failing (its not ok line).
+func (w *splitLines) note(text string) {
+	if rest, ok := strings.CutPrefix(text, "START "); ok {
+		if at := strings.LastIndex(rest, startedSeparator); at >= 0 {
+			if file := strings.TrimSpace(rest[at+len(startedSeparator):]); file != "" {
+				w.last = file
+			}
+		}
+	}
+	if file, ok := strings.CutPrefix(text, "not ok - "); ok && w.failed == "" {
+		w.failed = strings.TrimSpace(file)
+	}
 }
 
 func (w *splitLines) flush() {
@@ -294,6 +314,10 @@ type splitRun struct {
 	receipts   []string
 	count      int
 	cleanupErr error
+	last       string        // last file the worker reported starting
+	failed     string        // first file the worker reported failing
+	elapsed    time.Duration // worker wall time
+	started    bool          // false when the worker never launched
 }
 
 func splitScratchDir() (string, error) {
@@ -342,7 +366,9 @@ func splitWorker(ctx context.Context, argv, env []string, lines *splitLines) spl
 	cmd.Stdout, cmd.Stderr = lines, lines
 	cmd.WaitDelay = splitWaitDelay
 	splitGroup(cmd)
+	begin := time.Now()
 	err = cmd.Run()
+	elapsed := time.Since(begin)
 	lines.flush()
 	cleanupErr := splitRemoveAll(scratch)
 	code := 0
@@ -353,7 +379,8 @@ func splitWorker(ctx context.Context, argv, env []string, lines *splitLines) spl
 			code = exit.ExitCode()
 		}
 	}
-	return splitRun{code, lines.receipts, lines.count, cleanupErr}
+	return splitRun{code: code, receipts: lines.receipts, count: lines.count, cleanupErr: cleanupErr,
+		last: lines.last, failed: lines.failed, elapsed: elapsed, started: true}
 }
 
 func splitDropEnv(env []string, names ...string) []string {
@@ -381,6 +408,43 @@ func splitPassCode(code int) int {
 		return code
 	}
 	return 75
+}
+
+// splitShardCount is how many shards keep each at or below per files,
+// between 2 and the 64-shard limit.
+func splitShardCount(files, per int) int {
+	return min(max((files+per-1)/per, 2), splitMaxShards)
+}
+
+// splitLastStarted names the last file a stopped worker reported starting.
+func splitLastStarted(run splitRun) string {
+	if run.last == "" {
+		return ""
+	}
+	return "; last file started: " + run.last
+}
+
+// splitShardReport prints each shard's own verdict and timing.
+func splitShardReport(out io.Writer, runs []splitRun, slices [][]string) {
+	for i, run := range runs {
+		status := "passed"
+		switch {
+		case !run.started:
+			status = "not started"
+		case run.code == 1:
+			status = "failed"
+		case run.code != 0:
+			status = fmt.Sprintf("no verdict (exit %d)", run.code)
+		}
+		line := fmt.Sprintf("split: shard %d/%d · %d files · %s in %s", i+1, len(runs), len(slices[i]), status, run.elapsed.Round(time.Millisecond))
+		if run.code == 1 && run.failed != "" {
+			line += " · failed: " + run.failed
+		}
+		if run.code != 0 && run.last != "" {
+			line += " · last file started: " + run.last
+		}
+		fmt.Fprintln(out, line)
+	}
 }
 
 func splitNonce() (string, error) {
@@ -424,11 +488,14 @@ func splitMain() {
 // work is never silently rerun, and only exact receipts covering the trusted
 // inventory exactly once report success.
 func runSplit(ctx context.Context, args []string, out io.Writer) int {
+	began := time.Now()
 	flags := flag.NewFlagSet("mw-gate split", flag.ContinueOnError)
 	flags.SetOutput(out)
 	name := flags.String("check", "", "preMerge check with a named-file selection to split")
 	commandSHA := flags.String("command-sha256", "", "SHA-256 of that check's exact command on MW_BASE")
 	shards := flags.Int("shards", 2, "isolated workers for the full selection, 2 to 64")
+	shardFiles := flags.Int("shard-files", 0, "run shards of at most this many files, overriding -shards; a selection that fits runs unsplit (0 keeps -shards)")
+	parallel := flags.Int("parallel", 0, "shards running at once, 0 for every shard")
 	timeout := flags.Duration("timeout", 0, "one overall deadline for the plan and every shard")
 	if flags.Parse(args) != nil {
 		return 75
@@ -441,8 +508,8 @@ func runSplit(ctx context.Context, args []string, out io.Writer) int {
 		fmt.Fprintln(out, "split: expected -- followed by the absolute worker command")
 		return 75
 	case *name == "" || strings.ContainsAny(*name, " \t\r\n") || !splitHexDigest.MatchString(*commandSHA) ||
-		*shards < 2 || *shards > splitMaxShards || *timeout < 0:
-		fmt.Fprintln(out, "split: -check, -command-sha256 and -shards from 2 to 64 are required")
+		*shards < 2 || *shards > splitMaxShards || *timeout < 0 || *shardFiles < 0 || *parallel < 0 || *parallel > splitMaxShards:
+		fmt.Fprintln(out, "split: -check, -command-sha256 and -shards from 2 to 64 are required; -shard-files and -parallel cannot be negative")
 		return 75
 	case !sha.MatchString(base) || !sha.MatchString(revision):
 		fmt.Fprintln(out, "split: MW_BASE and MW_REVISION must be full commit IDs")
@@ -454,11 +521,13 @@ func runSplit(ctx context.Context, args []string, out io.Writer) int {
 		defer cancel()
 	}
 	var mu sync.Mutex
-	if os.Getenv("MW_REQUIRED_SUITES") != "" || os.Getenv("MW_SUITE_RESULTS") != "" {
-		fmt.Fprintln(out, "split: suite receipts requested; running one unsplit worker")
+	// unsplit runs one ordinary worker with the unchanged environment: the
+	// default gate, its own admission and its own verdict.
+	unsplit := func(why string) int {
+		fmt.Fprintln(out, "split:", why)
 		run := splitWorker(ctx, worker, splitDropEnv(os.Environ(), "MW_GATE_SPLIT"), newSplitLines(out, &mu, ""))
 		if ctx.Err() != nil {
-			fmt.Fprintln(out, "split: interrupted before the unsplit worker finished; no verdict")
+			fmt.Fprintln(out, "split: interrupted before the unsplit worker finished; no verdict"+splitLastStarted(run))
 			return 75
 		}
 		if run.cleanupErr != nil {
@@ -466,6 +535,21 @@ func runSplit(ctx context.Context, args []string, out io.Writer) int {
 			return 75
 		}
 		return splitPassCode(run.code)
+	}
+	if os.Getenv("MW_REQUIRED_SUITES") != "" || os.Getenv("MW_SUITE_RESULTS") != "" {
+		return unsplit("suite receipts requested; running one unsplit worker")
+	}
+	if *shardFiles > 0 {
+		// Size the split from the trusted inventory, counted with Git only.
+		sized, err := splitTrustedInventory(base, revision, *name, *commandSHA)
+		switch {
+		case err != nil:
+			return unsplit(fmt.Sprintf("cannot size %s (%v); not split, running one unsplit worker", *name, err))
+		case len(sized) <= *shardFiles:
+			return unsplit(fmt.Sprintf("%s has %d files, at most %d per shard; not split, running one unsplit worker", *name, len(sized), *shardFiles))
+		}
+		*shards = splitShardCount(len(sized), *shardFiles)
+		fmt.Fprintf(out, "split: %s has %d files, at most %d per shard; planning %d shards\n", *name, len(sized), *shardFiles, *shards)
 	}
 	if err := clean("", revision); err != nil {
 		fmt.Fprintln(out, "split:", err)
@@ -490,7 +574,7 @@ func runSplit(ctx context.Context, args []string, out io.Writer) int {
 	spec := splitSpec{Nonce: nonce, Check: *name, Command: *commandSHA, Shards: *shards, Index: -1}
 	planRun := splitWorker(ctx, worker, splitWithSpec(env, spec), newSplitLines(out, &mu, "[plan] "))
 	if ctx.Err() != nil {
-		fmt.Fprintln(out, "split: interrupted before the plan finished; no verdict")
+		fmt.Fprintln(out, "split: interrupted before the plan finished; no verdict"+splitLastStarted(planRun))
 		return 75
 	}
 	if planRun.cleanupErr != nil {
@@ -539,10 +623,30 @@ func runSplit(ctx context.Context, args []string, out io.Writer) int {
 	shardCtx, stopShards := context.WithCancel(ctx)
 	defer stopShards()
 	var wg sync.WaitGroup
+	limit := *parallel
+	if limit == 0 || limit > len(runs) {
+		limit = len(runs)
+	}
+	if limit < len(runs) {
+		fmt.Fprintf(out, "split: at most %d of %d shards run at once\n", limit, len(runs))
+	}
+	slots := make(chan struct{}, limit)
 	for i := range runs {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+			case <-shardCtx.Done():
+				runs[i] = splitRun{code: -1}
+				return
+			}
+			defer func() { <-slots }()
+			if shardCtx.Err() != nil {
+				// A verdict or a lost worker already ended the run.
+				runs[i] = splitRun{code: -1}
+				return
+			}
 			assigned := spec
 			assigned.Index, assigned.Files, assigned.Digest = i, len(inventory), splitFilesDigest(inventory)
 			lines := newSplitLines(out, &mu, fmt.Sprintf("[shard %d/%d] ", i+1, len(runs)))
@@ -554,20 +658,28 @@ func runSplit(ctx context.Context, args []string, out io.Writer) int {
 		}(i)
 	}
 	wg.Wait()
+	splitShardReport(out, runs, slices)
 	if ctx.Err() != nil {
 		fmt.Fprintln(out, "split: interrupted before every shard finished; no verdict")
 		return 75
 	}
 	for i, run := range runs {
 		if run.code == 1 {
-			fmt.Fprintf(out, "split: shard %d/%d failed\n", i+1, len(runs))
+			if run.failed != "" {
+				fmt.Fprintf(out, "split: shard %d/%d failed: %s\n", i+1, len(runs), run.failed)
+			} else {
+				fmt.Fprintf(out, "split: shard %d/%d failed\n", i+1, len(runs))
+			}
 			report(false, "failed")
 			return 1
 		}
 	}
 	lost := false
 	for i, run := range runs {
-		if run.code != 0 {
+		if !run.started {
+			lost = true
+			fmt.Fprintf(out, "split: shard %d/%d did not start\n", i+1, len(runs))
+		} else if run.code != 0 {
 			lost = true
 			fmt.Fprintf(out, "split: shard %d/%d ended without a verdict (exit %d)\n", i+1, len(runs), run.code)
 		}
@@ -590,6 +702,7 @@ func runSplit(ctx context.Context, args []string, out io.Writer) int {
 		fmt.Fprintln(out, "split:", err)
 		return 75
 	}
+	fmt.Fprintf(out, "split: merged %d shards · %d files · passed in %s\n", len(runs), len(inventory), time.Since(began).Round(time.Millisecond))
 	fmt.Fprintf(out, "SPLIT verified check=%s files=%d shards=%d revision=%s\n", *name, len(inventory), len(runs), revision)
 	report(true, "passed")
 	return 0
