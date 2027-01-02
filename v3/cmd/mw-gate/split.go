@@ -368,6 +368,7 @@ func splitWorker(ctx context.Context, argv, env []string, lines *splitLines) spl
 	splitGroup(cmd)
 	begin := time.Now()
 	err = cmd.Run()
+	splitReap(cmd)
 	elapsed := time.Since(begin)
 	lines.flush()
 	cleanupErr := splitRemoveAll(scratch)

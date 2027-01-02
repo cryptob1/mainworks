@@ -532,11 +532,15 @@ test('integration:v3-candidate-gate — fresh jobs reuse only their project mirr
 
 test('unit:tests/v3-candidate-gate.test.ts — stay on this machine by default and pass only the approved SSH aliases', async () => {
   const { env, base } = await fixture();
+  const unusedTransport: ShardSshSession = {
+    async session(target) { throw new Error(`unexpected session for ${target}`); },
+    async close() {},
+  };
   for (const value of [undefined, '', '   ']) {
     const remote = await gateRemote(base, { ...env, MW_FLEET: 'worker-east worker-west', ...(value === undefined ? {} : { MW_CANDIDATE_HOSTS: value }) });
     assert.deepEqual(Object.keys(remote).sort(), ['hosts', 'read'], String(value));
     assert.deepEqual(remote.hosts, []);
-    assert.deepEqual(await remote.read!(['worker-east', 'worker-west', 'worker-east-compute'], {} as ShardSshSession), []);
+    assert.deepEqual(await remote.read!(['worker-east', 'worker-west', 'worker-east-compute'], unusedTransport), []);
   }
   const remote = await gateRemote(base, { ...env, MW_CANDIDATE_HOSTS: ' worker-east-compute  worker-west gpu.lan ' });
   assert.deepEqual(remote.hosts, ['worker-east-compute', 'worker-west', 'gpu.lan']);
@@ -548,7 +552,10 @@ test('unit:tests/v3-candidate-gate.test.ts — the configured reader probes only
   const { env, base } = await fixture();
   const remote = await gateRemote(base, { ...env, MW_CANDIDATE_HOSTS: 'worker-east-compute' });
   const sessions: string[] = [];
-  const transport = { session: async (target: string) => { sessions.push(target); throw Object.assign(new Error('unreachable in tests'), { status: 255 }); }, close: async () => {} } as unknown as ShardSshSession;
+  const transport: ShardSshSession = {
+    async session(target) { sessions.push(target); throw Object.assign(new Error('unreachable in tests'), { status: 255 }); },
+    async close() {},
+  };
   const readings = await remote.read!(['worker-east-compute', 'ambient-host', 'gy-compute@ambient'], transport);
   assert.deepEqual(sessions, ['worker-east-compute']);
   assert.deepEqual(readings.slice(1).map(reading => [reading.name, reading.away]), [['worker-east-compute', true], ['ambient-host', true], ['gy-compute@ambient', true]]);
