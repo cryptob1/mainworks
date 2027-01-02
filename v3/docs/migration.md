@@ -220,3 +220,9 @@ Replace the profile names with your own. Keep the exports private. The report li
 Exit code 0 means the work documents matched and no unfinished item had a lease at the time of the reads. Any other exit requires investigation. The document fingerprint catches changes outside the named groups, including routine monitoring updates. The report lists named groups when available. Fingerprints only detect drift. They cannot authenticate a backup or compare other tables, Git refs or uncommitted files.
 
 If the source changed, preserve active work, drain the source writer and repeat the backup, restore and reconciliation before switching. Keep the destination read-only until the project’s checks, ownership transfer and rollback have been demonstrated.
+
+## The Presidential UX design principle on upgrade
+
+An upgraded installation adopts the Presidential UX principle through its projects' own ledgers, not through a migration step. On the first `mw loop` start after an upgrade, each project whose committed design document (`docs/DESIGN.md` or a recognized existing name) does not yet carry the principle gets exactly one idempotent work item in its own ledger: add the principle to `docs/DESIGN.md` with one concrete example per rule from that project's own screens, then audit the main screens against the eight rules, filing each fix as its own small item. A project that already carries the principle gets nothing. A recorded opt-out (`mw design-principle -opt-out 'reason'`) is kept once and every later start respects it. The check is not a gate: a failure warns and the loop continues. Mainworks's own dashboard receives its own audit item the same way, starting with the screens an owner sees first. See [operations.md](operations.md), The Presidential UX design principle.
+
+To test, run `/pgtest -v -run 'TestDesignPrincipleItems' ./cmd/mw` from `v3/`.

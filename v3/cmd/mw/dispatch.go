@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"mainworks.local/v3/internal/ledger"
 	"mainworks.local/v3/internal/runner"
 	"os"
@@ -52,6 +53,15 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 	}
 	// Worker occupancy is process state for the Factory Doctor, not policy.
 	p.Workers = *workers
+	// The Presidential UX principle reaches every project on first start and
+	// on the first start after an upgrade: exactly one idempotent audit item
+	// in the project's own ledger, never a gate. A failure warns and the
+	// loop continues; delivery is never blocked by the check itself.
+	if args[0] == "loop" {
+		if err := ensureDesignWork(ctx, p, s, io.Discard, true); err != nil {
+			fmt.Fprintln(os.Stderr, "design principle check skipped:", err)
+		}
+	}
 	var wg sync.WaitGroup
 	errorsCh := make(chan error, *workers)
 	// One backoff is shared by every worker of this loop process, so an

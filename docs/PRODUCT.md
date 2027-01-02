@@ -23,6 +23,7 @@ Build and test rules are in [AGENTS.md](../AGENTS.md), visual and code standards
 
 ## Principles that decide trade-offs
 
+- Presidential UX first (owner decision, 2027-01-01): design every screen as if the user were the President of the United States with a large staff of assistants; the product gathers the data, does the analysis and prepares the decision, and the user only decides. The full wording and the eight rules are stated once in [DESIGN.md](DESIGN.md) and shipped in the engine; every Mainworks screen and every app a Mainworks factory builds holds to it.
 - Build the simplest thing that meets the criteria; prefer deleting code; no gates for hypothetical cases ([AGENTS.md](../AGENTS.md)).
 - Autonomy by default: agents act without asking on everything outside the owner's three decisions ([AGENTS.md](../AGENTS.md)).
 - Evidence over claims. Missing evidence proves neither success nor a defect ([AGENTS.md](../AGENTS.md)). A successful exit alone cannot satisfy named proofs ([operations.md](../v3/docs/operations.md#5-require-specific-observations)). A candidate pass never stands in for the live check ([factory.md](../v3/docs/factory.md#example-candidate-and-live-proof)). A test file that exists is not a passing test ([quality.md](../v3/docs/quality.md#test-coverage-from-flows)).

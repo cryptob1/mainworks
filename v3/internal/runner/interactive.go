@@ -193,6 +193,12 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 		"MW_SCENARIO_TREE=" + tree, "MW_QA_DIR=" + shots, "MW_OBSERVED_REVISION=" + observed, "MW_QA_RESULT=" + result,
 		"MW_UX_PATHS=" + truncate(strings.Join(scope, "\n"), 8192), "MW_TEST_EVIDENCE=" + evidence}
 	cmd.Env = append(cmd.Env, guide...)
+	// Browser QA judges the interface against the standard design principle.
+	// That this run happens at all is the UI signal: interactiveScope required
+	// the wrapper only through the [UX] title mark or a changed path under
+	// InteractivePaths, so the principle always rides this briefing even when
+	// the criteria carry no listed keyword. The wrapper forwards it to the driver.
+	cmd.Env = append(cmd.Env, designPrincipleEnv(a.Criteria, true)...)
 	// The wrapper passes these to the driver. Media checks below use the same step limit.
 	steps, budget := p.InteractiveLimits()
 	cmd.Env = append(cmd.Env, fmt.Sprintf("MW_QA_MAX_STEPS=%d", steps), fmt.Sprintf("MW_QA_RUN_MS=%d", budget.Milliseconds()))

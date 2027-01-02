@@ -1120,10 +1120,20 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	// original brief intact and supply role instructions separately.
 	switch a.Stage {
 	case "building":
-		// The Builder launcher writes its self-check here as untrusted notes.
-		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+builderDocs, selfCheckEnv+"="+filepath.Join(home, selfCheckFile))
+		// A UI change carries the standard design principle through the
+		// existing guidance path, whether or not the project has its own
+		// design document. The [UX] title mark is the stronger signal here:
+		// during building the candidate diff is not yet comparable, so the
+		// title mark decides the scope beyond the criteria words. Non-UI
+		// changes carry nothing extra. The Builder launcher also writes its
+		// self-check here as untrusted notes.
+		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+scopedInstruction(builderDocs, "Builder", a.Criteria, strings.Contains(a.Title, "[UX]")), selfCheckEnv+"="+filepath.Join(home, selfCheckFile))
 	case "review":
-		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+reviewerDocs)
+		// The review stage knows Base and Candidate, so the stronger scope
+		// signal applies in full: the [UX] title mark or a changed path
+		// under InteractivePaths carries the principle even when the
+		// criteria lack a listed keyword, matching visual and browser QA.
+		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+scopedInstruction(reviewerDocs, "Code Reviewer", a.Criteria, p.uiScopeHit(ctx, a)))
 	}
 	// Wrappers that read the whole plan find it in MW_LEAD_PLAN.
 	if a.Stage == "building" && a.LeadPlan != nil {

@@ -31,6 +31,10 @@ Fail for a visible defect. Cite its image number, symptom and impact. Block if t
 is missing or impossible to judge. Otherwise pass and name what you checked.
 Give one concise reason without sensitive data. Brief follows as JSON.
 """ + json.dumps({k: os.environ["MW_" + k] for k in ("TITLE", "CRITERIA", "ENVIRONMENT", "REVISION", "ID")})
+# The standard design principle rides only on UI changes; the runner sets it.
+principle = os.environ.get("MW_DESIGN_PRINCIPLE", "")
+if principle:
+    prompt = principle + "\n\nName the rule a finding breaks. " + prompt
 
 with tempfile.TemporaryDirectory(dir=".") as tmp:
     spec = Path(tmp, "schema.json")

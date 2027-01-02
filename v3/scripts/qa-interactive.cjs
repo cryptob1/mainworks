@@ -952,6 +952,8 @@ async function run(argv) {
       // Layout observations come from this same page, so no extra request, page or screenshot is made.
       const layout = await page.evaluate(observeLayout, viewport)
       const brief = { title: MW_TITLE, criteria: MW_CRITERIA, revision: MW_REVISION, phase: 'live', step: shots, maxSteps: MAX_STEPS,
+        // The standard design principle rides only on UI changes; the runner sets it.
+        design_principle: process.env.MW_DESIGN_PRINCIPLE || undefined,
         secondsLeft: Math.max(0, Math.round((deadline - Date.now()) / 1000)), viewport,
         path: new URL(page.url()).pathname, choices,
         actions: actions.map(({ x, y, el, index, ...shown }, id) => ({ id, ...shown })),

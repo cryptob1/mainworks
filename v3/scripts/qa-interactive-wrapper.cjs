@@ -12,7 +12,7 @@ const USAGE = 'Usage: qa-interactive-wrapper.cjs --launcher <absolute path> --mo
 const SAFE_PATH = '/usr/local/bin:/usr/bin:/bin'
 const STOP_MS = 5000, MAX_LINE = 512, MAX_OUTPUT = 65536, MAX_LOG = 262144, MAX_REASON = 4000, MAX_SHOTS = 60
 // The only settings the driver sees. MW_QA_MAX_STEPS and MW_QA_RUN_MS carry the project's limits from Mainworks.
-const FORWARD = ['PLAYWRIGHT_BROWSERS_PATH', 'MW_QA_STEP_MS', 'MW_QA_MAX_STEPS', 'MW_QA_RUN_MS']
+const FORWARD = ['PLAYWRIGHT_BROWSERS_PATH', 'MW_QA_STEP_MS', 'MW_QA_MAX_STEPS', 'MW_QA_RUN_MS', 'MW_DESIGN_PRINCIPLE']
 // The driver caps its run at 30 minutes. Allow one more minute for startup and the final revision check.
 const driverMs = env => Math.max(10000, Math.min(1800000, Number(env.MW_QA_RUN_MS) || 600000)) + 60000
 const REQUIRED = ['MW_REVISION', 'MW_SCENARIO_TREE', 'MW_QA_DIR', 'MW_OBSERVED_REVISION', 'MW_QA_RESULT']

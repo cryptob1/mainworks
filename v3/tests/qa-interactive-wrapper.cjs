@@ -505,6 +505,17 @@ module.exports = (async () => {
     run = await wrap([...base, '--driver', passing])
     assert.equal(run.result.verdict, 'pass')
     assert(!('MW_QA_MAX_STEPS' in readLog('passing').env) && !('MW_QA_RUN_MS' in readLog('passing').env))
+    // A UI change's design principle reaches the driver; a run without it sets nothing.
+    const principle = 'Browser QA brief: judge the interface against the eight Presidential UX rules'
+    run = await wrap([...base, '--driver', passing], { MW_DESIGN_PRINCIPLE: principle })
+    assert.equal(run.result.verdict, 'pass')
+    assert.equal(readLog('passing').env.MW_DESIGN_PRINCIPLE, principle)
+    assert(!('MW_DESIGN_PRINCIPLE' in readLog('preview').env), 'the preview never sees the principle')
+    await gone(readLog('preview').pids)
+    await cleaned(run.dir)
+    run = await wrap([...base, '--driver', passing])
+    assert.equal(run.result.verdict, 'pass')
+    assert(!('MW_DESIGN_PRINCIPLE' in readLog('passing').env))
     await gone(readLog('preview').pids)
 
     // The operator's expected copy digest reaches the driver as MW_QA_COPY, and --no-requests as

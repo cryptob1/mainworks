@@ -703,6 +703,7 @@ CREATE TABLE IF NOT EXISTS mw3_events (
  UNIQUE(work_id,epoch,action)
 );
 CREATE TABLE IF NOT EXISTS mw3_batch_attempt(project text NOT NULL, grp text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(project,grp));
+CREATE TABLE IF NOT EXISTS mw3_design_optout(project text PRIMARY KEY, note text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE TABLE IF NOT EXISTS mw3_batch(project text PRIMARY KEY, splits int NOT NULL DEFAULT 0, good int NOT NULL DEFAULT 0, size int NOT NULL, ceiling int NOT NULL, reason text NOT NULL DEFAULT '', at timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE TABLE IF NOT EXISTS mw3_role_settings(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, project text NOT NULL, alias text NOT NULL, role text NOT NULL CHECK (role IN ('build','review')), enabled boolean NOT NULL, note text NOT NULL DEFAULT '', actor text DEFAULT session_user, at timestamptz DEFAULT clock_timestamp());
 CREATE INDEX IF NOT EXISTS mw3_role_settings_latest ON mw3_role_settings(project,alias,role,id);

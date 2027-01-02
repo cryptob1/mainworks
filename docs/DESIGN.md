@@ -1,5 +1,22 @@
 # Design principles
 
+## First principle: Presidential UX (owner decision, 2027-01-01)
+
+Presidential UX: design every screen as if the user were the President of the United States with a large staff of assistants. The product is the staff: it gathers the data, does the analysis and prepares the decision. The user only decides. The goal is the least possible cognitive load and the easiest possible decision.
+
+This is the first principle of Mainworks's own product and design documents and of every app a Mainworks factory builds, including the apps of existing Mainworks users. The shipped engine carries the same text as the standard design principle (v3 `internal/design`); this section quotes it and a shipped test fails when the copy drifts. The eight rules:
+
+1. Lead with the decision. The first thing on a screen is what needs deciding and the recommended answer; evidence sits one level down, one click away.
+2. One screen, one decision, most important first. No hunting, no dashboards that make the user work out what matters.
+3. Bring the data to the user. Pre-fill, summarise and state the "so what". Never ask for something the system can find out itself.
+4. Few choices. A recommended default plus at most two or three alternatives, each with its consequence in one line.
+5. Plain language. No jargon, internal identifiers or raw logs; numbers come with their context (against what, since when, good or bad).
+6. Exceptions only. Routine success is not reported; interrupt the user only for a decision or a real risk.
+7. Every screen answers three questions at a glance: what needs my decision, what do you recommend, what happens if I say yes.
+8. No dead ends. State is always known, the next step is always offered, and a decision can be undone where that is possible.
+
+Example of the principle on Mainworks's own dashboard (its own audit item): the Factory tab leads with what needs the owner's decision — an attention row naming the held work and the recommended next step — instead of a list of raw stage events (rules 1, 2 and 7). A project upgrade that has not yet adopted the principle gets exactly one work item in its own ledger to add it to `docs/DESIGN.md` and audit its main screens; see [operations](../v3/docs/operations.md) and `mw design-principle`.
+
 Concrete rules that make work here look like it belongs, each with an example from this repository. Product intent is in [PRODUCT.md](PRODUCT.md), trust boundaries in [SECURITY.md](SECURITY.md), and build and test commands in [AGENTS.md](../AGENTS.md).
 
 ## Copy and tone

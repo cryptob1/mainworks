@@ -115,6 +115,12 @@ func (p Project) visualQA(ctx context.Context, a ledger.Assignment, r *ledger.Re
 	r.QA = &ledger.QARecord{Files: names}
 	agent := command(p.QAAgent, review)
 	agent.Env = append(agent.Env, fmt.Sprintf("MW_QA_COUNT=%d", count))
+	// Visual QA judges the interface against the standard design principle
+	// when the change touches one: criteria words, the [UX] title mark or a
+	// changed path under InteractivePaths. The wrapper carries it into the brief.
+	if brief := scopedBriefing("Visual QA", a.Criteria, p.uiScopeHit(ctx, a)); brief != "" {
+		agent.Env = append(agent.Env, "MW_DESIGN_PRINCIPLE="+brief)
+	}
 	// The agent reads approved guidance: the tested base before merge and the
 	// released revision, already on main, on the live check.
 	guideRev := a.Base
