@@ -153,3 +153,110 @@ func (s *Store) DoctorResumes(ctx context.Context, code string) (int, error) {
  WHERE w.project=$1 AND e.action='doctor '||$2::text AND e.detail LIKE '% checked used-%'`, s.project, code).Scan(&n)
 	return n, err
 }
+
+// DoctorCandidateFailure returns the latest recorded Test Runner failure of
+// one work item at its current or immediately preceding epoch: the recorded
+// output detail and the base and candidate revisions that failed. It reads
+// recorded results only and never runs anything.
+func (s *Store) DoctorCandidateFailure(ctx context.Context, id, epoch int64) (detail, base, candidate string, at time.Time, ok bool, err error) {
+	err = s.db.QueryRow(ctx, `SELECT coalesce(e.detail,''),coalesce(e.result->>'Base',''),coalesce(e.result->>'Candidate',''),e.at
+ FROM mw3_events e
+ WHERE e.work_id=$1 AND e.actor='Test Runner' AND e.action='failed' AND coalesce(e.result->>'Candidate','')<>''
+   AND e.epoch IN ($2::bigint,$2::bigint-1)
+ ORDER BY e.id DESC LIMIT 1`, id, epoch).Scan(&detail, &base, &candidate, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", time.Time{}, false, nil
+	}
+	if err != nil {
+		return "", "", "", time.Time{}, false, err
+	}
+	return detail, base, candidate, at, true, nil
+}
+
+// DoctorBaseResult reports the recorded Test Runner outcomes on one exact
+// revision: when that revision last passed a full Test Runner run as its own
+// candidate (a pass explicitly recorded as a full run with no test
+// selection; a selection-scoped pass proves nothing about a check it never
+// ran), and the recorded output of every Test Runner failure recorded on
+// it, so the caller can tie a base failure to the exact failing check. Both
+// facts come from recorded results only; nothing runs here.
+func (s *Store) DoctorBaseResult(ctx context.Context, revision string) (passedAt time.Time, passed bool, failedDetails []string, err error) {
+	if revision == "" {
+		return time.Time{}, false, nil, nil
+	}
+	var unix int64
+	err = s.db.QueryRow(ctx, `SELECT
+ coalesce((SELECT extract(epoch FROM e.at)::bigint FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+   WHERE w.project=$1 AND e.actor='Test Runner' AND e.action='passed' AND e.result->>'Candidate'=$2
+     AND e.result->>'full_run'='true'
+   ORDER BY e.at DESC, e.id DESC LIMIT 1), 0)`,
+		s.project, revision).Scan(&unix)
+	if err != nil {
+		return time.Time{}, false, nil, err
+	}
+	if unix != 0 {
+		passedAt, passed = time.Unix(unix, 0), true
+	}
+	rows, err := s.db.Query(ctx, `SELECT coalesce(e.detail,'') FROM mw3_events e JOIN mw3_work w ON w.id=e.work_id
+   WHERE w.project=$1 AND e.actor='Test Runner' AND e.action='failed' AND e.result->>'Candidate'=$2
+   ORDER BY e.id`, s.project, revision)
+	if err != nil {
+		return passedAt, passed, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		if err = rows.Scan(&d); err != nil {
+			return passedAt, passed, nil, err
+		}
+		failedDetails = append(failedDetails, d)
+	}
+	return passedAt, passed, failedDetails, rows.Err()
+}
+
+// DoctorRework returns a failed item in Builder rework to its own Builder
+// as a normal rework: one note lands beside the recorded failure through
+// the private reason the next rework assignment reads, and one 'rework'
+// event is recorded at the exact epoch. The stage, the epoch, every gate
+// and every held or parked state stay untouched, so the item goes back
+// through the ordinary rework path its own Builder already serves. One
+// note is recorded per epoch: a repeat keeps the first and buys nothing.
+// A moved, held or non-rework item refuses.
+func (s *Store) DoctorRework(ctx context.Context, seen Work, note string) error {
+	if strings.TrimSpace(note) == "" {
+		return errors.New("empty doctor rework note")
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var w Work
+		err := tx.QueryRow(ctx, "SELECT body FROM mw3_work WHERE project=$1 AND id=$2 FOR UPDATE", s.project, seen.ID).Scan(&w)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBusy
+		}
+		if err != nil {
+			return err
+		}
+		if w.Epoch != seen.Epoch {
+			return ErrStale
+		}
+		if w.Stage != "rework" || w.Held() {
+			return errors.New("work is not in Builder rework")
+		}
+		var n int
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM mw3_events
+   WHERE work_id=$1 AND epoch=$2 AND actor='Factory Doctor' AND action='rework'`, w.ID, w.Epoch).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		w.Reason = strings.TrimSpace(w.Reason + "\n" + note)
+		if _, err = tx.Exec(ctx, "UPDATE mw3_work SET body=$1 WHERE id=$2", w, w.ID); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO mw3_events(work_id,at,actor,action,stage,detail,epoch)
+ SELECT $1,clock_timestamp(),'Factory Doctor','rework',$2,$3,$4`, w.ID, w.Stage, note, w.Epoch); err != nil {
+			return err
+		}
+		return s.changed(ctx, tx)
+	})
+}

@@ -738,6 +738,15 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 		r.Outcome = "checked"
 	} else {
 		r.Outcome = "passed"
+		// Record the pass scope explicitly. Only a run with no test
+		// selection — the gate's own output shows no `· selected=` lane —
+		// and no skipped check is marked as a full run. A path-gated check
+		// whose paths the diff did not touch does not run at all: the gate
+		// prints `SKIP <check> (no matching path)` for it, so such a pass
+		// covers only a subset of checks. A later doctor attribution must
+		// never treat a selection-scoped or path-gated pass as evidence
+		// that a check it did not run passed on that revision.
+		r.FullRun = doctorFullRunMark(r.Detail)
 	}
 	stopWatch()
 	if stopBuilder != nil {

@@ -801,6 +801,27 @@ func doctorBrief(ctx context.Context, s *ledger.Store, w ledger.Work, v doctor.V
 // the ledger, never the model's claim alone.
 func (p Project) doctorApply(ctx context.Context, s *ledger.Store, st ledger.State, w ledger.Work, inc doctor.Incident, v doctor.Verdict, incident, code string, linked int64, linkedStage string, bound map[int64]string) (string, string, int64, error) {
 	v = routeDoctorVerdict(inc, v)
+	// Before any repair item opens, recorded facts decide which failing
+	// checks belong to the candidate itself, per check. A candidate-only
+	// check is returned to its own Builder as a normal rework and is never
+	// listed in any repair; a check whose base result is unknown or whose
+	// failure also occurs on the base keeps the repair on main with its
+	// own recorded evidence. An incident that already has a linked repair
+	// keeps its duplicate refusal.
+	if v.Action == doctor.Repair && linked == 0 {
+		var note string
+		var rework []doctorCheckFacts
+		var onlyAll bool
+		v, note, rework, onlyAll = p.doctorAttributeCandidate(ctx, s, w, v)
+		if len(rework) > 0 {
+			action, outcome, id, err, done := p.doctorReworkReturn(ctx, s, st, w, inc, code, v, note, onlyAll)
+			if done {
+				return action, outcome, id, err
+			}
+			// The candidate-only checks are back with their own Builder;
+			// the remaining failing checks keep their repair below.
+		}
+	}
 	switch v.Action {
 	case doctor.None:
 		return v.Action, doctor.OutcomeObserved, 0, nil

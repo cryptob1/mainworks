@@ -640,6 +640,12 @@ type Result struct {
 	Head        string
 	Candidate   string
 
+	// FullRun is recorded only by a Test Runner pass whose run had no test
+	// selection and no skipped check: every check ran its complete suite.
+	// A pass without this mark is selection-scoped or path-gated and is
+	// never evidence that a check it did not run passed. See DoctorBaseResult.
+	FullRun bool `json:"full_run,omitempty"`
+
 	// WantsTestEvidence is recorded only by an early review: the Code
 	// Reviewer asks for the Test Runner result of this candidate, so the
 	// ledger keeps today's order for it. See earlyreview.go.

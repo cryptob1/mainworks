@@ -103,6 +103,27 @@ Each hold linked to a shared repair is bound to its exact epoch, candidate
 and attention text; a resume rechecks only holds still matching their binding.
 `mw doctor resolve` also publishes the closed marker so competing loops stop.
 
+Before a `repair` verdict opens a repair item, recorded facts decide whether
+the failing check also fails on the base revision: the recorded Test Runner
+base and candidate results, the failing checks the recorded output names
+(Go `--- FAIL:` and Node `not ok` markers alike), the per-case BASELINE
+verdicts the gate recorded beside the failure (`verdict=new` is base-passes
+evidence for that exact case, `verdict=pre-existing` a same-check base
+failure), a pass recorded on that exact base revision only when it is
+explicitly marked as a full run with no test selection and no skipped
+check — a selection-scoped or path-gated pass proves nothing about a
+check it never ran — and the recorded base
+failures tied to the same check, plus the paths the candidate changes
+(read-only Git, never another test run). Each failing check keeps its own
+recorded verdict: one that passes on the base and fails only on the
+candidate is returned to its own Builder as a normal rework — one recorded
+note beside the failure, listing only the verified candidate-only checks,
+their base-passes evidence and the candidate paths; no item is filed —
+while a check with an unknown base result or a same-check base failure
+keeps the repair on main, and a repair that still opens states the recorded
+base evidence for the checks it covers. See the operations
+guide.
+
 An `escalate` verdict always reaches the Lead and the operator through the
 authorized ledger paths: a parked or waiting item the doctor owns goes
 through the Lead decision path, and every affected item otherwise gets one
