@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -57,7 +58,7 @@ func main() {
 	}
 }
 func run(args []string) error {
-	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | flow-audit [-apply] | coverage [-apply] | gaps [run|show] | pause | resume | drain | loop | step ID | retest ID EPOCH HEAD MAIN_FIX NOTE | run ID | agents | attention | doctor [-workers N] [inspect] | doctor [-workers N] request ID | doctor resolve INCIDENT | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | extend-testlanes NEW_PROJECT.json | extend-follow-up NEW_PROJECT.json | extend-checks NEW_PROJECT.json | extend-suites NEW_PROJECT.json | repair-check-status NEW_PROJECT.json | extend-reviewers NEW_PROJECT.json | extend-builders NEW_PROJECT.json | extend-docs NEW_PROJECT.json | extend-early-review NEW_PROJECT.json | release-launchers | release-launchers apply | release-launchers rollback | qa-setup | lead-setup [-planner PLANNER -follow-up FOLLOWUP] | lead-view [-max-age SECONDS] status|events|item ID | lead-view-setup [-dir DIR] | targets [-window HOURS] [-config FILE] [-observations FILE] [-prev-observations FILE] | guidance | guide-apply DRAFT CHECKOUT [BASE_BLOB|-] | docs [plan -out DIR | opt-out | opt-in] | design-principle [-opt-out NOTE] | release-drift [-commission] VERIFIED_VERSION VERIFIED_REVISION PUBLISHED_VERSION PUBLISHED_REVISION | version")
+	usage := errors.New("mw archive import|import-new|inspect|rollback ARG | archive export DIGEST NEW_FILE | adopt import|status|show|rollback DIGEST [KEY] | inspect DIGEST | add -title TITLE -criteria CRITERIA [-feature N -priority N] | goal DESCRIPTION | plan GOAL | flow-audit [-apply] | coverage [-apply] | gaps [run|show] | pause | resume | drain | loop | step ID | retest ID EPOCH HEAD MAIN_FIX NOTE | revalidate ID EPOCH NOTE | run ID | agents | attention | doctor [-workers N] [inspect] | doctor [-workers N] request ID | doctor resolve INCIDENT | state | serve|operator [-port N] | reconcile DIGEST | continuity DIGEST BARE_REPO | handoff check | handoff compare | handoff switch DIGEST BARE_REPO [PROJECT.json] | handoff rollback DIGEST BARE_REPO | handoff revalidate DIGEST BARE_REPO OLD_POLICY | cutover DIGEST BARE_REPO [PLAN.json] | rehearsal-mirror SOURCE NEW_DIRECTORY | rehearse-item DIGEST PLAN.json KEY | resume-item DIGEST PLAN.json KEY|--all | migrate BACKUP NEW_DIR | extend-testlanes NEW_PROJECT.json | extend-follow-up NEW_PROJECT.json | extend-checks NEW_PROJECT.json | extend-suites NEW_PROJECT.json | repair-check-status NEW_PROJECT.json | extend-reviewers NEW_PROJECT.json | extend-builders NEW_PROJECT.json | extend-docs NEW_PROJECT.json | extend-early-review NEW_PROJECT.json | release-launchers | release-launchers apply | release-launchers rollback | qa-setup | lead-setup [-planner PLANNER -follow-up FOLLOWUP] | lead-view [-max-age SECONDS] status|events|item ID | lead-view-setup [-dir DIR] | targets [-window HOURS] [-config FILE] [-observations FILE] [-prev-observations FILE] | guidance | guide-apply DRAFT CHECKOUT [BASE_BLOB|-] | docs [plan -out DIR | opt-out | opt-in] | design-principle [-opt-out NOTE] | release-drift [-commission] VERIFIED_VERSION VERIFIED_REVISION PUBLISHED_VERSION PUBLISHED_REVISION | version")
 	if len(args) == 0 {
 		return usage
 	}
@@ -328,8 +329,17 @@ func run(args []string) error {
 			if err != nil {
 				return err
 			}
-			if w.Epoch != epoch || w.Head != args[3] || w.Base == "" || w.Head == "" {
-				return ledger.ErrStale
+			if w.Epoch != epoch {
+				return fmt.Errorf("epoch mismatch: got %d, current epoch is %d: %w", epoch, w.Epoch, ledger.ErrStale)
+			}
+			if w.Head == "" {
+				return fmt.Errorf("work has no submitted head: %w", ledger.ErrStale)
+			}
+			if w.Head != args[3] {
+				return fmt.Errorf("head mismatch: got %s, current head is %s: %w", args[3], w.Head, ledger.ErrStale)
+			}
+			if w.Base == "" {
+				return fmt.Errorf("work has no recorded base: %w", ledger.ErrStale)
 			}
 			for _, rev := range []string{w.Base, w.Head} {
 				present, err := gitops.Ancestor(ctx, p.Repo, args[4], rev)
@@ -343,6 +353,68 @@ func run(args []string) error {
 			return s.Retest(ctx, w, args[4], args[5])
 		}
 		return s.Supersede(ctx, id, epoch, args[3], args[4], args[5])
+	case "revalidate":
+		if len(args) != 4 {
+			return errors.New("mw revalidate ID EPOCH NOTE")
+		}
+		id, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil {
+			return err
+		}
+		epoch, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil {
+			return err
+		}
+		w, err := s.Preview(ctx, id)
+		if err != nil {
+			return err
+		}
+		if w.Epoch != epoch {
+			return fmt.Errorf("epoch mismatch: got %d, current epoch is %d: %w", epoch, w.Epoch, ledger.ErrStale)
+		}
+		revisionMatches := func(ctx context.Context, expected, base string) (bool, error) {
+			tip, err := p.Base(ctx)
+			if err != nil {
+				return false, err
+			}
+			if expected == base {
+				return tip == base, nil
+			}
+			// Post-review check failure (merged/released): candidate is already
+			// merged on main. Require that candidate is an ancestor of main and
+			// has not been reverted (i.e. changed paths between base and
+			// candidate still match candidate vs tip).
+			ok, err := gitops.Ancestor(ctx, p.Repo, expected, tip)
+			if err != nil || !ok {
+				return false, err
+			}
+			if tip == expected {
+				return true, nil
+			}
+			// Main has advanced past expected; verify expected has not been reverted
+			// by checking that candidate's changes relative to base are still present
+			// when comparing tip to candidate's parent or base.
+			paths, err := gitops.ChangedPaths(ctx, p.Repo, base, expected)
+			if err != nil {
+				return false, err
+			}
+			if len(paths) == 0 {
+				return true, nil
+			}
+			for _, path := range paths {
+				candBlob, errCand := gitBlobHash(ctx, p.Repo, expected, path)
+				tipBlob, errTip := gitBlobHash(ctx, p.Repo, tip, path)
+				if errCand != nil && errTip != nil {
+					// Both deleted the path.
+					continue
+				}
+				if errCand != nil || errTip != nil || candBlob != tipBlob {
+					return false, nil
+				}
+			}
+			return true, nil
+		}
+		return s.Revalidate(ctx, w, revisionMatches, args[3])
 	case "retire-candidate":
 		// Paused operator retirement of one held ordinary candidate obsoleted
 		// by verified Live replacement work on current main. It archives the
@@ -754,4 +826,15 @@ func run(args []string) error {
 		return server.ListenAndServe()
 	}
 	return usage
+}
+
+// gitBlobHash returns the git object hash for path at rev, or an error if the
+// path does not exist in rev.
+func gitBlobHash(ctx context.Context, repo, rev, path string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", "--git-dir", repo, "rev-parse", "--verify", rev+":"+path)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }

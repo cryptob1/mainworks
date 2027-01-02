@@ -744,3 +744,57 @@ func TestDoctorPathSkippedPassIsNotFullBasePass(t *testing.T) {
 		t.Fatal("a path-skipped pass returned the item as rework:", after.Reason)
 	}
 }
+
+func TestIntermittentValidationFailuresAttribution(t *testing.T) {
+	ctx := t.Context()
+	_, _, p, _ := doctorSetup(t)
+	empty := doctorGit(t, p.Repo, "mktree")
+	base := doctorGit(t, p.Repo, "commit-tree", empty, "-m", "base")
+	subBlob := doctorGitIn(t, p.Repo, "package sub\n", "hash-object", "-w", "--stdin")
+	subTree := doctorGitIn(t, p.Repo, "100644 blob "+subBlob+"\tfoo_test.go\n", "mktree")
+	internalTree := doctorGitIn(t, p.Repo, "040000 tree "+subTree+"\tsub\n", "mktree")
+	v3Tree := doctorGitIn(t, p.Repo, "040000 tree "+internalTree+"\tinternal\n", "mktree")
+	rootTree := doctorGitIn(t, p.Repo, "040000 tree "+v3Tree+"\tv3\n", "mktree")
+	cand := doctorGit(t, p.Repo, "commit-tree", rootTree, "-p", base, "-m", "add nested test")
+
+	// Case 1: Candidate modified v3/internal/sub/foo_test.go, and go test output
+	// reports bare filename `foo_test.go:42:` under package v3/internal/sub.
+	// Must be attributed as touched -> no intermittent failure returned.
+	touchedDetail := "Test Runner · build-1 · 1.2s · base " + base[:12] + " · submission " + cand[:12] + " · candidate " + cand[:12] + "\n" +
+		"--- FAIL: TestFoo (0.00s)\n" +
+		"    foo_test.go:42: unexpected value\n" +
+		"FAIL\n" +
+		"FAIL\tmainworks.local/v3/internal/sub\t0.012s\n"
+	if got := p.intermittentValidationFailures(ctx, base, cand, touchedDetail); len(got) != 0 {
+		t.Fatalf("expected no intermittent failure for touched nested test, got: %+v", got)
+	}
+
+	// Case 2: Same bare filename foo_test.go, but failing in a DIFFERENT package
+	// (v3/internal/other) that the candidate did not touch.
+	// Must be attributed as untouched intermittent failure.
+	otherPkgDetail := "--- FAIL: TestOtherFoo (0.00s)\n" +
+		"    foo_test.go:42: transient network glitch\n" +
+		"FAIL\n" +
+		"FAIL\tmainworks.local/v3/internal/other\t0.015s\n"
+	if got := p.intermittentValidationFailures(ctx, base, cand, otherPkgDetail); len(got) != 1 || got[0].Check != "TestOtherFoo" {
+		t.Fatalf("expected 1 intermittent failure for TestOtherFoo in untouched package, got: %+v", got)
+	}
+
+	// Case 3: Standard go test output without package line, failing in an
+	// untouched file bar_test.go -> still triggers attribution.
+	untouchedDetail := "--- FAIL: TestBar (0.00s)\n" +
+		"    bar_test.go:10: flake\n" +
+		"FAIL\n"
+	if got := p.intermittentValidationFailures(ctx, base, cand, untouchedDetail); len(got) != 1 || got[0].Check != "TestBar" {
+		t.Fatalf("expected 1 intermittent failure for untouched TestBar, got: %+v", got)
+	}
+
+	// Case 4: Bare filename foo_test.go without package line -> matches changed
+	// file's base name -> touched, no intermittent failure returned.
+	bareDetail := "--- FAIL: TestFoo (0.00s)\n" +
+		"    foo_test.go:42: unexpected value\n" +
+		"FAIL\n"
+	if got := p.intermittentValidationFailures(ctx, base, cand, bareDetail); len(got) != 0 {
+		t.Fatalf("expected no intermittent failure for bare filename matching changed file, got: %+v", got)
+	}
+}

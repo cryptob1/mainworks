@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -329,6 +331,146 @@ func doctorRepairEvidence(v doctor.Verdict, f doctorBaseFacts, checks []doctorCh
 		v.RepairCriteria = doctor.ClampLine(strings.TrimSpace(v.RepairCriteria)+" "+line, doctor.MaxCriteria)
 	}
 	return v
+}
+
+// intermittentValidationFailures extracts failing tests from a validation or
+// post-review check output whose failure section does not mention any path
+// changed by the candidate between base and candidate.
+func stripRunnerHeader(detail string) string {
+	first, rest, ok := strings.Cut(detail, "\n")
+	if ok && strings.Contains(first, " · base ") && strings.Contains(first, " · submission ") && strings.Contains(first, " · candidate ") {
+		return rest
+	}
+	return detail
+}
+
+func isPathChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.' || b == '/'
+}
+
+func detailMentionsToken(body, token string) bool {
+	if token == "" {
+		return false
+	}
+	for offset := 0; offset < len(body); {
+		idx := strings.Index(body[offset:], token)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(token)
+		leftOK := start == 0 || !isPathChar(body[start-1])
+		rightOK := end == len(body) || !isPathChar(body[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+var goFailPackageRe = regexp.MustCompile(`^\s*FAIL\s+([^\s]+)`)
+
+// detailGoPackage extracts the Go package import path from a failing test
+// section, such as "FAIL\texample.com/mod/v3/internal/sub [build failed]" or
+// "FAIL\texample.com/mod/v3/internal/sub 0.012s".
+func detailGoPackage(body string) string {
+	for _, line := range strings.Split(body, "\n") {
+		if m := goFailPackageRe.FindStringSubmatch(line); m != nil {
+			pkg := m[1]
+			if pkg != "" && !strings.HasSuffix(pkg, ".go") {
+				return pkg
+			}
+		}
+	}
+	return ""
+}
+
+func detailMentionsChangedPath(body, changedPath string) bool {
+	changedPath = strings.TrimPrefix(strings.TrimSpace(changedPath), "./")
+	if changedPath == "" {
+		return false
+	}
+	if detailMentionsToken(body, changedPath) {
+		return true
+	}
+	base := path.Base(changedPath)
+	if base == "" || base == "." || base == "/" || !detailMentionsToken(body, base) {
+		return false
+	}
+	// When go test prints a package line in the failure section, require that
+	// the changed file's directory matches that package so an unrelated file
+	// with the same base name in another package is not misattributed.
+	if pkg := detailGoPackage(body); pkg != "" {
+		dir := path.Dir(changedPath)
+		if dir == "." {
+			return !strings.Contains(pkg, "/")
+		}
+		return pkg == dir || strings.HasSuffix(pkg, "/"+dir)
+	}
+	return true
+}
+
+func detailMentionsPath(detail, p string) bool {
+	if p == "" {
+		return false
+	}
+	return detailMentionsToken(stripRunnerHeader(detail), p)
+}
+
+func (p Project) intermittentValidationFailures(ctx context.Context, base, candidate, detail string) []doctorCheckFacts {
+	checks := doctorCheckSections(detail)
+	if len(checks) == 0 || base == "" || candidate == "" || p.Repo == "" {
+		return nil
+	}
+	paths, err := gitops.ChangedPaths(ctx, p.Repo, base, candidate)
+	if err != nil {
+		return nil
+	}
+	var untouched []doctorCheckFacts
+	for _, c := range checks {
+		name := strings.TrimSpace(c.Check)
+		if name == "" {
+			continue
+		}
+		body := stripRunnerHeader(c.Detail)
+		touched := false
+		for _, cp := range paths {
+			if detailMentionsChangedPath(body, cp) {
+				touched = true
+				break
+			}
+		}
+		if !touched {
+			untouched = append(untouched, c)
+		}
+	}
+	return untouched
+}
+
+// recordIntermittentValidationFailures files or updates one intermittent-test
+// item per failing test that the candidate did not touch. It never reruns any
+// check.
+func (p Project) recordIntermittentValidationFailures(ctx context.Context, s *ledger.Store, a ledger.Assignment, r ledger.Result) {
+	if s == nil || r.Outcome != "failed" {
+		return
+	}
+	if a.Stage != "validation" && a.Stage != "merged" && a.Stage != "released" {
+		return
+	}
+	for _, c := range p.intermittentValidationFailures(ctx, r.Base, r.Candidate, r.Detail) {
+		_, _, err := s.UpsertIntermittentTest(ctx, ledger.IntermittentFailure{
+			WorkID:    a.ID,
+			Stage:     a.Stage,
+			Base:      r.Base,
+			Candidate: r.Candidate,
+			Test:      c.Check,
+			Output:    strings.TrimSpace(c.Detail),
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "intermittent test record for work %d (%s): %v\n", a.ID, c.Check, err)
+		}
+	}
 }
 
 // doctorAttributeCandidate applies the recorded base facts to a repair

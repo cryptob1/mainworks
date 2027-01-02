@@ -975,7 +975,25 @@ The original Builder identities, requirements and failed attempt history stay
 in place. The submission waits for a tested base, runs individually and
 must pass testing, independent review, validation and normal delivery again.
 A stale decision, rejected review or outstanding repair plan cannot use this
-path. A further test failure parks the submission again.
+path; the refusal message names the condition that failed. A further test
+failure parks the submission again.
+
+### Revalidating an unchanged candidate after an unrelated intermittent failure
+
+When an item is parked or escalated after a validation or post-review check
+failure caused by an unrelated intermittent test — and there is no automatic
+rerun anywhere — an operator can run:
+
+`mw revalidate ID EPOCH NOTE`
+
+This works at any failure count and with or without a Lead plan or Doctor
+incident. It reruns every held check on the unchanged candidate, never approves
+by itself, and records the operator note and actor. It is refused when the
+candidate or base no longer matches the recorded failure or current main.
+
+When a validation or post-review failure is attributed to a test that the
+candidate does not touch, the Coordinator files or updates one intermittent-test
+item naming the test with the failing output, without rerunning any check.
 
 ### Replacing queued work after a direct repair
 

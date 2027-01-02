@@ -827,6 +827,12 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 		r.TestPolicy = p.policyKey()
 	}
 	err = s.Finish(finish, a, r)
+	// Validation or post-review failures attributed to a test the candidate
+	// does not touch file or update one intermittent-test item, with no
+	// automatic rerun.
+	if err == nil && r.Outcome == "failed" {
+		p.recordIntermittentValidationFailures(finish, s, a, r)
+	}
 	// Observations on screens this change did not touch never decided the
 	// verdict above. File each once as its own small work item, best effort.
 	if err == nil && r.Outcome != "waiting" && len(r.DesignObservations) > 0 {
