@@ -141,20 +141,20 @@ test('integration:worker-reparenting — cache publication, hardlinks and local 
         assert.equal(fs.statSync(path.join(archive, 'file')).ino, fs.statSync(path.join(archive, 'linked')).ino);
       }
     }
+    const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    // Current Git also writes \`git add\` through a temporary object directory,
+    // so each source repository and its commit are created only where Landlock
+    // REFER is allowed: the fixed invocation prepares both push fixtures and the
+    // previous invocation exercises only the receive-pack migration.
+    if (!denied) for (const name of ['fixed', 'previous']) {
+      const source = path.join(worktree, 'push-' + name), target = source + '.git';
+      git('init', '-q', '-b', 'main', source); git('init', '-q', '--bare', target);
+      fs.writeFileSync(path.join(source, 'payload'), 'new objects');
+      git('-C', source, 'add', 'payload');
+      git('-C', source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'payload');
+    }
     const source = path.join(worktree, 'push-' + mode), target = source + '.git';
-    // Git's object store and every temporary file it writes stay on the
-    // worktree's one filesystem: TMPDIR points inside it and no inherited
-    // Git variable or host configuration can move objects elsewhere.
-    const temporary = path.join(worktree, 'git-tmp-' + mode);
-    fs.mkdirSync(temporary, { recursive: true });
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
-    Object.assign(env, { TMPDIR: temporary, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
-    const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
-    git('init', '-q', '-b', 'main', source); git('init', '-q', '--bare', target);
-    fs.writeFileSync(path.join(source, 'payload'), 'new objects');
-    git('-C', source, 'add', 'payload');
-    git('-C', source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'payload');
-    const pushed = spawnSync('git', ['-C', source, 'push', target, 'HEAD:refs/heads/main'], { encoding: 'utf8', env });
+    const pushed = spawnSync('git', ['-C', source, 'push', target, 'HEAD:refs/heads/main'], { encoding: 'utf8' });
     if (denied) {
       assert.notEqual(pushed.status, 0);
       assert.match(pushed.stderr, /Invalid cross-device link/);
