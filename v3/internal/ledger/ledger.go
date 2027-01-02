@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"mainworks.local/v3/internal/design"
 	"mainworks.local/v3/internal/diagnose"
 )
 
@@ -667,6 +668,12 @@ type Result struct {
 	// SelfCheck holds the Builder's bounded self-check notes: untrusted,
 	// never proof and never a verdict. Only the Code Reviewer receives them.
 	SelfCheck string `json:"self_check,omitempty"`
+
+	// DesignObservations are Presidential UX rule violations a Code Reviewer
+	// or QA run saw on screens this change did not touch. They never change
+	// the verdict; after Finish the Coordinator files each once as its own
+	// work item, deduplicated by screen and rule. See design.ScopeRule.
+	DesignObservations []design.Observation `json:"design_observations,omitempty"`
 }
 
 var ErrBusy = errors.New("no available assignment")

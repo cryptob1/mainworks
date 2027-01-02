@@ -2,11 +2,15 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 
 	"mainworks.local/v3/internal/design"
 	"mainworks.local/v3/internal/gitops"
+	"mainworks.local/v3/internal/job"
 	"mainworks.local/v3/internal/ledger"
 )
 
@@ -135,4 +139,59 @@ func designPrincipleEnv(criteria string, inScope bool) []string {
 		return []string{"MW_DESIGN_PRINCIPLE=" + brief}
 	}
 	return nil
+}
+
+// designObservationsEnv and designObservationsFile carry the Code
+// Reviewer's observations file: violations on screens this change did not
+// touch, reported beside the verdict and never part of it.
+const (
+	designObservationsEnv  = design.ObservationsEnv
+	designObservationsFile = "design-observations.json"
+)
+
+// readDesignObservations reads the reviewer's bounded observations file.
+// A missing or unreadable file yields none and never changes the verdict.
+func readDesignObservations(path string) []design.Observation {
+	data, err := job.ReadRegular(path, 64<<10)
+	if err != nil {
+		return nil
+	}
+	return design.ParseObservations(data)
+}
+
+// observeDesign records the observations a QA verdict carried beside it.
+func observeDesign(r *ledger.Result, who string, raw json.RawMessage) {
+	addDesignObservations(r, who, design.ParseObservations(raw))
+}
+
+// addDesignObservations keeps at most twice MaxObservations per attempt in
+// the result and notes them in the private detail. The outcome is untouched.
+func addDesignObservations(r *ledger.Result, who string, obs []design.Observation) {
+	room := max(2*design.MaxObservations-len(r.DesignObservations), 0)
+	if len(obs) > room {
+		obs = obs[:room]
+	}
+	if len(obs) == 0 {
+		return
+	}
+	r.DesignObservations = append(r.DesignObservations, obs...)
+	r.Detail += fmt.Sprintf("\n%s · %d Presidential UX observations on screens this change did not touch · filed as work, never a verdict", who, len(obs))
+	for _, o := range obs {
+		r.Detail += fmt.Sprintf("\n  rule %d · %s · %q", o.Rule, o.Screen, o.Element)
+	}
+}
+
+// fileDesignObservations files the recorded observations once as small work
+// items after the verdict is committed. A filing error is reported and
+// never reaches the verdict.
+func fileDesignObservations(ctx context.Context, s *ledger.Store, a ledger.Assignment, obs []design.Observation) {
+	source := fmt.Sprintf("%s of work %d on revision %s", a.Owner, a.ID, a.Candidate)
+	ids, err := s.FileDesignObservations(ctx, source, obs)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Presidential UX observations were not filed:", err)
+		return
+	}
+	for _, id := range ids {
+		fmt.Fprintf(os.Stderr, "design observation · work item %d\n", id)
+	}
 }

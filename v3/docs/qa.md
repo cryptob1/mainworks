@@ -196,7 +196,7 @@ Mainworks starts the wrapper directly, without a shell, with a fixed `PATH` and 
 - `MW_QA_MAX_STEPS` and `MW_QA_RUN_MS` hold the step and time limits from `InteractiveSteps` and `InteractiveMinutes`.
 - `MW_OBSERVED_REVISION` receives the revision the isolated preview reported.
 - `MW_TEST_EVIDENCE` names a private file with the bounded summary of the trusted Test Runner results for this work item and exact candidate. See [Test Runner evidence](#test-runner-evidence).
-- `MW_QA_RESULT` receives `{"revision":"<MW_REVISION>","verdict":"pass|fail|blocked","reason":"..."}`. The reason is required and limited to 4 KiB.
+- `MW_QA_RESULT` receives `{"revision":"<MW_REVISION>","verdict":"pass|fail|blocked","reason":"..."}`. The reason is required and limited to 4 KiB. An optional `observations` array carries Presidential UX violations on screens the change did not touch; see [Design observations](#design-observations).
 - With `Guidance` set, `MW_GUIDANCE_DIR`, `MW_GUIDANCE_MANIFEST` and `MW_GUIDANCE_REVISION` hold the approved guidance from `MW_BASE`, never the candidate's. The visual QA agent receives the same variables from the tested base before merge and from the released revision on the live check. See [project guidance](operations.md#8-share-project-guidance). The shipped wrapper does not forward guidance to its model.
 
 The wrapper starts the isolated candidate, runs `qa-interactive.cjs` against it with the approved model and dedicated account, writes the result and always stops the preview. Mainworks ships [qa-interactive-wrapper.cjs](../scripts/qa-interactive-wrapper.cjs) for this. A custom wrapper must meet the same contract.
@@ -380,6 +380,12 @@ With holds the driver navigates for real, waits only until the response starts, 
 Every attempt records an interactive QA result with its verdict and reason, separate from the visual QA verdict of the same attempt. An attempt that stops is recorded as blocked with its cause. Media are stored in the same private archive under names starting `interactive-`, including the valid screenshots of an attempt that stopped. The verdict, reason and media follow the same `MW_SHARE_QA` rules as visual QA. The wrapper output stays in the private log.
 
 A held member of a combined release does not hold its batch. Its siblings are requeued for a fresh candidate without blame. The held item waits in the queue and runs alone, from the Test Runner onward, once a person resolves it.
+
+### Design observations
+
+The Presidential UX review judges what the change touches: the screens, elements and text the diff changes or the criteria ask for. The briefing that browser QA, visual QA and the Code Reviewer receive (`MW_DESIGN_PRINCIPLE` and `MW_DOCS_INSTRUCTION`) states this rule. A violation on a screen or element the candidate did not change is an observation, not a defect, and never turns the verdict into fail or blocked. For an item whose deliverable is an audit or document about the interface, QA checks the document against the screens (does it cover them, are its claims true) and does not fail the item for the state of the screens. A change that adds a violation still fails as before.
+
+Observations travel beside the verdict as a JSON array of `{"rule":<1-8>,"screen":"...","element":"..."}`: in the `observations` field of the interactive `MW_QA_RESULT` or of the visual QA agent's verdict, or, for the Code Reviewer, in the private file named by `MW_DESIGN_OBSERVATIONS`. Malformed entries, unknown rules and repeats are dropped, at most eight are kept per verdict, and none of them changes the outcome. After the verdict is recorded the Coordinator files each observation once as a small `[UX]` work item in the project's ledger at the lowest priority, deduplicated by screen and rule against open observation items, and skipped while the project's design audit item is open. A repeat run files no duplicate; once a filed item is live, a recurring violation files a new one. There is no new stage or gate. `TestInteractiveDesignObservations`, `TestInteractiveObservationFiled` and `TestFileDesignObservations` exercise this offline with fake models.
 
 ### Recover after human attention
 

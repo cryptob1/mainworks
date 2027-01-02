@@ -800,6 +800,11 @@ func (p Project) step(ctx context.Context, s *ledger.Store, id int64, automatic 
 		r.TestPolicy = p.policyKey()
 	}
 	err = s.Finish(finish, a, r)
+	// Observations on screens this change did not touch never decided the
+	// verdict above. File each once as its own small work item, best effort.
+	if err == nil && r.Outcome != "waiting" && len(r.DesignObservations) > 0 {
+		fileDesignObservations(finish, s, a, r.DesignObservations)
+	}
 	if err == nil && r.Outcome == "waiting" {
 		return r, ledger.ErrBusy
 	}
@@ -1118,6 +1123,7 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "MW_TITLE=" + a.Title, "MW_CRITERIA=" + a.Criteria, "MW_BASE=" + r.Base, "MW_REVISION=" + revision, "MW_REASON=" + reason, fmt.Sprintf("MW_ID=%d", a.ID)}
 	// Criteria can be machine input (including a literal filename). Keep the
 	// original brief intact and supply role instructions separately.
+	observationsFile := ""
 	switch a.Stage {
 	case "building":
 		// A UI change carries the standard design principle through the
@@ -1133,7 +1139,15 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		// signal applies in full: the [UX] title mark or a changed path
 		// under InteractivePaths carries the principle even when the
 		// criteria lack a listed keyword, matching visual and browser QA.
-		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+scopedInstruction(reviewerDocs, "Code Reviewer", a.Criteria, p.uiScopeHit(ctx, a)))
+		inScope := p.uiScopeHit(ctx, a)
+		cmd.Env = append(cmd.Env, "MW_DOCS_INSTRUCTION="+scopedInstruction(reviewerDocs, "Code Reviewer", a.Criteria, inScope))
+		// The briefing limits the review to what this change touches. A
+		// violation on an untouched screen goes to this private file as an
+		// observation; it never changes the verdict and is filed as work.
+		if scopedBriefing("Code Reviewer", a.Criteria, inScope) != "" {
+			observationsFile = filepath.Join(home, designObservationsFile)
+			cmd.Env = append(cmd.Env, designObservationsEnv+"="+observationsFile)
+		}
 	}
 	// Wrappers that read the whole plan find it in MW_LEAD_PLAN.
 	if a.Stage == "building" && a.LeadPlan != nil {
@@ -1554,6 +1568,9 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 		if a.Stage == "building" {
 			r.SelfCheck = readSelfCheck(filepath.Join(home, selfCheckFile))
 			r.Detail += selfCheckLine(r.SelfCheck)
+		}
+		if observationsFile != "" {
+			addDesignObservations(r, "Code Reviewer", readDesignObservations(observationsFile))
 		}
 		if lateFindings != nil {
 			// Only an acknowledgement of the exact receipt from a request that

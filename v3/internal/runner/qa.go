@@ -143,7 +143,10 @@ func (p Project) visualQA(ctx context.Context, a ledger.Assignment, r *ledger.Re
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	var answer struct{ Verdict, Reason string }
+	var answer struct {
+		Verdict, Reason string
+		Observations    json.RawMessage `json:"observations"`
+	}
 	if output.Len() >= 65536 || json.Unmarshal([]byte(output.String()), &answer) != nil || strings.TrimSpace(answer.Reason) == "" || len(answer.Reason) > 4096 {
 		return errors.New("QA agent returned an incomplete verdict")
 	}
@@ -151,6 +154,7 @@ func (p Project) visualQA(ctx context.Context, a ledger.Assignment, r *ledger.Re
 	case "pass", "fail", "blocked":
 		r.QA.Verdict, r.QA.Reason = answer.Verdict, answer.Reason
 		r.Detail = fmt.Sprintf("QA agent · %s · %d screenshots · %s\n%s", answer.Verdict, count, answer.Reason, r.Detail)
+		observeDesign(r, "QA agent", answer.Observations)
 	default:
 		return errors.New("QA agent returned an unknown verdict")
 	}

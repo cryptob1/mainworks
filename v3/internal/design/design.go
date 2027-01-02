@@ -5,7 +5,13 @@
 // instead of drifting copies. See docs/DESIGN.md and docs/operations.md.
 package design
 
-import "strings"
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // Path is the design document every project keeps.
 const Path = "docs/DESIGN.md"
@@ -55,7 +61,8 @@ func ruleNumber(i int) string { return string(rune('0' + i + 1)) }
 func Briefing(role string) string {
 	return role + " brief, standard design principle (Presidential UX, owner decision 2027-01-01). It applies to every screen this change touches, whether or not the project has its own docs/DESIGN.md; a project's own design document may add to it and make it concrete and is not silently dropped:\n" +
 		Statement() + "\n" +
-		"Judge the interface against these eight rules. When a finding breaks a rule, name the rule number in the finding. This adds no required check: report a rule only when the change makes it worse."
+		"Judge the interface against these eight rules. When a finding breaks a rule, name the rule number in the finding. This adds no required check: report a rule only when the change makes it worse.\n" +
+		ScopeRule + "\n" + ObservationFormat
 }
 
 // Carries reports whether committed design text already states the
@@ -65,6 +72,92 @@ func Carries(text string) bool {
 	return strings.Contains(text, "the President of the United States with a large staff of assistants") &&
 		strings.Contains(text, "gathers the data, does the analysis and prepares the decision") &&
 		strings.Contains(text, "least possible cognitive load")
+}
+
+// ScopeRule limits a Presidential UX review to what the change touches
+// (owner decision, follow-up to work 6396). Every briefing carries it, so
+// browser QA, visual QA and the Code Reviewer state the same rule. It adds
+// no stage and no gate: a violation on an untouched screen is filed as its
+// own work item and never decides the verdict.
+const ScopeRule = "Scope: judge only what this change touches, meaning the screens, elements and text the diff changes or the criteria ask for. A rule violation on a screen or element this change did not touch is an observation, not a defect: report it separately with the rule number, the screen and the quoted element, and never turn the verdict into fail or blocked because of it. When the deliverable is an audit or document about the interface, check the document against the screens (does it cover them, are its claims true) and never fail the item for the state of the screens."
+
+// ObservationsEnv names the private file a Code Reviewer writes its
+// observations to. Browser and visual QA return them beside the verdict.
+const ObservationsEnv = "MW_DESIGN_OBSERVATIONS"
+
+// ObservationFormat tells a role how to report observations.
+const ObservationFormat = `Report each observation as {"rule":<1-8>,"screen":"<screen>","element":"<quoted element or text>"} in a JSON array: the "observations" field of a JSON verdict, or the file named by MW_DESIGN_OBSERVATIONS when it is set. The Coordinator files each one once as its own small work item; an observation never changes a verdict.`
+
+// MaxObservations bounds the observations one verdict can report.
+const MaxObservations = 8
+
+const (
+	screenLimit  = 80
+	elementLimit = 240
+)
+
+// Observation is one rule violation on a screen or element the reviewed
+// change did not touch. It is untrusted model output: cleaned, bounded and
+// filed as work, never a verdict.
+type Observation struct {
+	Rule    int    `json:"rule"`
+	Screen  string `json:"screen"`
+	Element string `json:"element"`
+}
+
+// Cleaned returns the observation with bounded single-line text and
+// reports whether it names a known rule, a screen and an element.
+func (o Observation) Cleaned() (Observation, bool) {
+	o.Screen, o.Element = cleanText(o.Screen, screenLimit), cleanText(o.Element, elementLimit)
+	return o, o.Rule >= 1 && o.Rule <= len(Rules) && o.Screen != "" && o.Element != ""
+}
+
+// Key identifies an observation by screen and rule, case-insensitively, so
+// the same violation is filed once however the element is quoted.
+func (o Observation) Key() string {
+	return strings.ToLower(cleanText(o.Screen, screenLimit)) + ":rule-" + strconv.Itoa(o.Rule)
+}
+
+// ParseObservations reads a JSON array of observations. Malformed entries,
+// unknown rules and repeats of a screen and rule are dropped, at most
+// MaxObservations are kept, and unreadable input yields none: a bad
+// observation never blocks or fails a verdict.
+func ParseObservations(data []byte) []Observation {
+	var entries []json.RawMessage
+	if len(data) == 0 || json.Unmarshal(data, &entries) != nil {
+		return nil
+	}
+	var out []Observation
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		var o Observation
+		if json.Unmarshal(entry, &o) != nil {
+			continue
+		}
+		o, ok := o.Cleaned()
+		if !ok || seen[o.Key()] {
+			continue
+		}
+		seen[o.Key()] = true
+		out = append(out, o)
+		if len(out) == MaxObservations {
+			break
+		}
+	}
+	return out
+}
+
+// cleanText keeps one line of valid UTF-8 without control characters,
+// cut to limit bytes on a rune boundary.
+func cleanText(s string, limit int) string {
+	s = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(s, ""), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	for len(s) > limit {
+		_, size := utf8.DecodeLastRuneInString(s)
+		s = s[:len(s)-size]
+	}
+	return strings.TrimSpace(s)
 }
 
 // uiWords are the criteria words that mark a change as touching a user

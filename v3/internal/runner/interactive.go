@@ -233,7 +233,8 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 	}
 	var answer struct {
 		Revision, Verdict, Reason string
-		Evidence                  *qaEvidence `json:"evidence"`
+		Evidence                  *qaEvidence     `json:"evidence"`
+		Observations              json.RawMessage `json:"observations"`
 	}
 	data, readErr := job.ReadRegular(result, 65536)
 	complete := readErr == nil && json.Unmarshal(data, &answer) == nil && strings.TrimSpace(answer.Reason) != "" && len(answer.Reason) <= 4096
@@ -247,6 +248,7 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 	// automated proof, even when the driver stopped before confirming the revision.
 	if complete && strings.TrimSpace(answer.Revision) == a.Candidate && answer.Verdict == "blocked" {
 		noteEvidence(r, answer.Evidence)
+		observeDesign(r, "Interactive QA", answer.Observations)
 		return hold("was blocked", answer.Reason, errors.New("the wrapper reported blocked"))
 	}
 	sha, err := job.ReadRegular(observed, 128)
@@ -266,10 +268,12 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 		r.Outcome = "failed"
 		r.Detail = fmt.Sprintf("Interactive QA · fail · %d screenshots · %s\n%s", count, answer.Reason, r.Detail)
 		noteEvidence(r, answer.Evidence)
+		observeDesign(r, "Interactive QA", answer.Observations)
 		return errors.New("interactive QA found a defect")
 	case "blocked":
 		// The bounded evidence the driver attached to the blocked verdict is recorded beside the hold too.
 		noteEvidence(r, answer.Evidence)
+		observeDesign(r, "Interactive QA", answer.Observations)
 		return hold("was blocked", answer.Reason, errors.New("the wrapper reported blocked"))
 	default:
 		return hold("returned an unknown verdict", "The verdict was not pass, fail or blocked", errors.New("unknown verdict"))
@@ -277,6 +281,7 @@ func (p Project) interactiveQA(ctx context.Context, a ledger.Assignment, r *ledg
 	r.Interactive.Verdict, r.Interactive.Reason = "pass", answer.Reason
 	r.Detail = fmt.Sprintf("Interactive QA · pass · %d screenshots · %s\n%s", count, answer.Reason, r.Detail)
 	noteEvidence(r, answer.Evidence)
+	observeDesign(r, "Interactive QA", answer.Observations)
 	return nil
 }
 

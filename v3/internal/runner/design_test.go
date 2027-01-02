@@ -204,3 +204,45 @@ func TestUIScopeHitFromChangedPaths(t *testing.T) {
 		t.Fatal("no prefixes and no title mark produced a scope hit")
 	}
 }
+
+// The Presidential UX review judges what the change touches: the scope rule
+// and the observation format ride the Code Reviewer briefing and the browser
+// QA brief. A non-UI change still carries nothing extra.
+func TestDesignScopeRuleInBriefings(t *testing.T) {
+	criteria := "Show invoice totals in euros"
+	got := scopedInstruction(reviewerDocs, "Code Reviewer", criteria, true)
+	if !strings.Contains(got, design.ScopeRule) || !strings.Contains(got, designObservationsEnv) {
+		t.Fatal("reviewer briefing lost the scope rule or the observations file")
+	}
+	env := designPrincipleEnv(criteria, true)
+	if len(env) != 1 || !strings.Contains(env[0], design.ScopeRule) || !strings.Contains(env[0], `"observations"`) {
+		t.Fatal("browser QA brief lost the scope rule or the observation format", env)
+	}
+	if plain := designInstruction(reviewerDocs, "Code Reviewer", "Speed up the ledger claim query"); strings.Contains(plain, design.ScopeRule) {
+		t.Fatal("a non-UI reviewer briefing carries the scope rule")
+	}
+}
+
+// The Code Reviewer's observations file is read as bounded, untrusted data:
+// valid entries are recorded beside the verdict, invalid ones are dropped,
+// and the outcome never changes.
+func TestReviewerDesignObservations(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, designObservationsFile)
+	body := `[{"rule":2,"screen":"Settings","element":"Seven equal buttons"},{"rule":0,"screen":"Settings","element":"x"}]`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	obs := readDesignObservations(path)
+	if len(obs) != 1 || obs[0].Rule != 2 || obs[0].Screen != "Settings" {
+		t.Fatalf("observations file not read: %+v", obs)
+	}
+	r := ledger.Result{Outcome: "passed"}
+	addDesignObservations(&r, "Code Reviewer", obs)
+	if r.Outcome != "passed" || len(r.DesignObservations) != 1 || !strings.Contains(r.Detail, "rule 2 · Settings") {
+		t.Fatalf("observation not recorded beside the verdict: %+v", r)
+	}
+	if got := readDesignObservations(filepath.Join(dir, "missing")); got != nil {
+		t.Fatal("a missing file produced observations", got)
+	}
+}

@@ -794,3 +794,128 @@ func TestInteractiveEvidenceShape(t *testing.T) {
 		t.Errorf("missing evidence must add no record: %q", r.Detail)
 	}
 }
+
+// The Presidential UX review judges what the change touches. A change that
+// adds a rule violation still fails, an unrelated change on a page with an
+// old violation passes and carries the observation, an audit item passes
+// when its document matches the screens, and malformed observations never
+// block or fail a verdict.
+func TestInteractiveDesignObservations(t *testing.T) {
+	p, _ := fixture(t)
+	ctx := t.Context()
+	base, err := gitops.Base(ctx, p.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := interactiveWrapper(t, &p)
+	old := `"observations":[{"rule":1,"screen":"Overview","element":"Recent activity table above the decision"},` +
+		`{"rule":7,"screen":"Factory Delivery","element":"Stage: verifying"}]`
+	for _, tc := range []struct {
+		name, title, answer, verdict string
+		observations                 int
+	}{
+		{name: "added violation fails", title: "[UX] Rename the Approve label", verdict: "fail", observations: 1,
+			answer: `{"revision":"REV","verdict":"fail","reason":"Rule 5: the renamed label shows the internal ID w-17",` +
+				`"observations":[{"rule":8,"screen":"Settings","element":"No way back from the danger zone"}]}`},
+		{name: "unrelated change passes", title: "[UX] Fix the footer link", verdict: "pass", observations: 2,
+			answer: `{"revision":"REV","verdict":"pass","reason":"The footer link opens the help page",` + old + `}`},
+		{name: "audit matches the screens", title: "[UX] Audit the dashboard against the Presidential UX rules", verdict: "pass", observations: 2,
+			answer: `{"revision":"REV","verdict":"pass","reason":"The audit covers Overview and Factory Delivery and its claims hold on screen",` + old + `}`},
+		{name: "malformed observations", title: "[UX] Fix the footer link", verdict: "pass",
+			answer: `{"revision":"REV","verdict":"pass","reason":"ok","observations":[{"rule":"one","screen":"Overview","element":"x"},` +
+				`{"rule":9,"screen":"Overview","element":"x"},"text",{"rule":3,"screen":" ","element":"x"}]}`},
+		{name: "observations that are not a list", title: "[UX] Fix the footer link", verdict: "pass",
+			answer: `{"revision":"REV","verdict":"pass","reason":"ok","observations":"see Overview"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setAnswer(t, dir, tc.answer)
+			a := ledger.Assignment{Work: ledger.Work{ID: 9, Epoch: 4, Title: tc.title, Stage: "validation", Base: base, Candidate: base}}
+			r := ledger.Result{Outcome: "retry"}
+			err := p.interactiveQA(ctx, a, &r, []string{"web/app.js"})
+			if r.Interactive == nil || r.Interactive.Verdict != tc.verdict || r.Attention != "" {
+				t.Fatalf("observations changed the verdict: %v %+v\n%s", err, r.Interactive, r.Detail)
+			}
+			if (err == nil) != (tc.verdict == "pass") || tc.verdict == "fail" && r.Outcome != "failed" {
+				t.Fatalf("observations changed the outcome: %v %+v", err, r)
+			}
+			if len(r.DesignObservations) != tc.observations {
+				t.Fatalf("recorded %d observations, want %d: %+v", len(r.DesignObservations), tc.observations, r.DesignObservations)
+			}
+			if tc.observations > 0 && !strings.Contains(r.Detail, "Presidential UX observations") {
+				t.Fatalf("observations missing from the private detail: %s", r.Detail)
+			}
+		})
+	}
+}
+
+// Offline with fake models and a real ledger: a passing change whose QA and
+// Code Reviewer saw old violations on untouched screens is approved and
+// files one item per screen and rule; a repeat run files no duplicate.
+func TestInteractiveObservationFiled(t *testing.T) {
+	url := pgtest.URL(t)
+	p, key := fixture(t)
+	ctx := t.Context()
+	dir := interactiveWrapper(t, &p)
+	p.InteractivePaths = []string{"web/"}
+	p.Builder = `mkdir -p web
+printf '%s' "$MW_TITLE" > web/app.js
+git add web/app.js
+git -c user.email=builder@localhost -c user.name=Builder commit -qm "$MW_TITLE"`
+	p.TestRunner, p.Validate = "true", "true"
+	// The Code Reviewer approves and reports one observation in its private file.
+	p.Review = `test -n "$MW_SUBMISSION"
+printf '%s' '[{"rule":2,"screen":"Settings","element":"Seven equal buttons"}]' > "$MW_DESIGN_OBSERVATIONS"`
+	s, err := ledger.Open(ctx, url, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	setAnswer(t, dir, `{"revision":"REV","verdict":"pass","reason":"The download saves the invoice",`+
+		`"observations":[{"rule":8,"screen":"Overview","element":"No next step after a failed build"}]}`)
+	deliver := func(title string) {
+		t.Helper()
+		w, err := s.Create(ctx, title, "The download button saves the invoice", 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"passed", "passed", "passed", "passed"} {
+			if r, err := p.Step(ctx, s, w.ID); err != nil || r.Outcome != want {
+				t.Fatalf("%s %s: %+v %v", title, want, r, err)
+			}
+		}
+		if got, err := s.Preview(ctx, w.ID); err != nil || got.Stage != "approved" {
+			t.Fatalf("observations changed the verdict: %v %+v", err, got)
+		}
+	}
+	filed := func() []ledger.Work {
+		t.Helper()
+		st, err := s.State(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []ledger.Work
+		for _, w := range st.Work {
+			if strings.HasPrefix(w.Goal, ledger.DesignObservationPrefix) {
+				out = append(out, w)
+			}
+		}
+		return out
+	}
+	deliver("Invoice download button")
+	first := filed()
+	var titles []string
+	for _, w := range first {
+		titles = append(titles, w.Title)
+		if w.Stage != "ready" || w.Priority != 2 {
+			t.Fatalf("filed item is not small ready work: %+v", w)
+		}
+	}
+	joined := strings.Join(titles, "\n")
+	if len(first) != 2 || !strings.Contains(joined, "Overview: Presidential UX rule 8") || !strings.Contains(joined, "Settings: Presidential UX rule 2") {
+		t.Fatalf("expected one item per screen and rule: %q", titles)
+	}
+	deliver("Invoice download label")
+	if again := filed(); len(again) != 2 {
+		t.Fatalf("a repeat run filed duplicates: %d items", len(again))
+	}
+}
