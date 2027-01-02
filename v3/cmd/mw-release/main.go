@@ -61,6 +61,7 @@ func run(args []string) error {
 	f.StringVar(&t.probe, "probe", "", "absolute path to trusted health check")
 	f.DurationVar(&t.timeout, "timeout", 30*time.Second, "deadline per probe")
 	src := f.String("binary", "", "clean executable built for this checkout")
+	launchers := f.String("launchers", "", "directory with this checkout's scripts/mw-launcher-context, review-launcher and review_reply.py, installed beside the executable")
 	from := f.String("from", "", "current full revision to roll back")
 	to := f.String("to", "", "prior verified revision to restore")
 	if err := f.Parse(args[1:]); err != nil {
@@ -99,12 +100,15 @@ func run(args []string) error {
 			return errors.New("expected MW_REVISION and MW_OBSERVED_REVISION")
 		}
 		if args[0] == "deploy" {
+			if !filepath.IsAbs(*launchers) {
+				return errors.New("deploy needs an absolute -launchers directory with mw-launcher-context, review-launcher and review_reply.py")
+			}
 			// In managed runs only a committed Live verdict can qualify the
 			// previous release. The enclosing command can fail after this probe.
 			if last, managed := os.LookupEnv("MW_LEDGER_LIVE"); managed && last != "" && last == t.Active.Revision {
 				t.Verified = true
 			}
-			err = t.deploy(*src, rev)
+			err = t.deploy(*src, rev, *launchers)
 		} else {
 			if t.Pending != nil || t.Active.Revision != rev {
 				return errors.New("requested revision is not active or a switch needs recovery")
@@ -169,7 +173,7 @@ func (t *target) current() (string, error) {
 	return link, err
 }
 
-func (t *target) deploy(src, rev string) error {
+func (t *target) deploy(src, rev, launchers string) error {
 	head, err := exec.Command("git", "--no-replace-objects", "rev-parse", "--verify", "HEAD").Output()
 	if err != nil || strings.TrimSpace(string(head)) != rev {
 		return errors.New("checkout HEAD must match MW_REVISION")
@@ -196,6 +200,14 @@ func (t *target) deploy(src, rev string) error {
 	}
 	next, err := t.stage(src, rev)
 	if err != nil {
+		return err
+	}
+	// The launcher copies go into the release root, which is the directory of
+	// the resolved current link, so launcher.EngineDir finds them: mw doctor
+	// can compare against the release and mw release-launchers can switch to
+	// it. Failure here leaves the binary staged but the link unswitched, so
+	// the retry re-stages both.
+	if err = t.stageLaunchers(launchers); err != nil {
 		return err
 	}
 	t.Highest = rev

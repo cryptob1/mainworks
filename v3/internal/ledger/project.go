@@ -217,6 +217,18 @@ func (s *Store) RepairCheckStatus(ctx context.Context, path, old, next string) e
 		})
 }
 
+// ExtendLaunchers moves a bound project onto the launchers its engine
+// releases, or back to the recorded previous commands, after
+// runner.LauncherExtension proved that only the Builder and Review commands
+// changed. It keeps the same paused, fully drained transactional safeguards
+// as RepairCheckStatus, so unfinished work can never cross the swap.
+func (s *Store) ExtendLaunchers(ctx context.Context, path, old, next string) error {
+	return s.extendPolicy(ctx, path, old, next, "release-launchers", false,
+		func(ctx context.Context, tx pgx.Tx, project string) error {
+			return drainedGuard(ctx, tx, project, "releasing the launchers")
+		})
+}
+
 // ExtendLanes moves a project to a policy that only changes TestLanes.
 // Lowering the count is refused inside the same transaction while any
 // speculative test work still waits for or runs on the current capacity,

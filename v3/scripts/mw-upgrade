@@ -24,7 +24,11 @@ import time
 
 DECK = ("index.html", "manual.jpg", "poster.jpg", "story.mp4", "story.vtt", "story.txt", "Mainworks.pptx")
 FILM = ("architecture.mp4", "architecture.vtt", "architecture.txt")
-NAMES = {"mw", *(f"help-deck/{name}" for name in DECK + FILM)}
+# The released launcher copies ship beside ./mw, which is the directory the
+# engine reports as its own, so mw doctor can compare against the release
+# and mw release-launchers can switch a forked installation to it.
+LAUNCHER = ("mw-launcher-context", "review-launcher", "review_reply.py")
+NAMES = {"mw", *LAUNCHER, *(f"help-deck/{name}" for name in DECK + FILM)}
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PROJECT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,62}[A-Za-z0-9])?")
@@ -292,6 +296,9 @@ def read_bundle(args, stage):
         want[m[2]] = m[1]
     deck = [name for name in DECK if f"help-deck/{name}" in want]
     film = [name for name in FILM if f"help-deck/{name}" in want]
+    launchers = [name for name in LAUNCHER if name in want]
+    if launchers and len(launchers) != len(LAUNCHER):
+        refuse("the bundle needs all three launcher files together or none")
     if "mw" not in want or deck and len(deck) != len(DECK) or film and (len(film) != len(FILM) or not deck):
         refuse("the bundle needs mw, optionally all seven deck files and optionally all three film files")
     found = set()
@@ -313,7 +320,7 @@ def read_bundle(args, stage):
     if deck:
         os.mkdir(stage / "help-deck", 0o700)
     for name, expected in sorted(want.items()):
-        if copy(bundle / name, stage / name, 0o700 if name == "mw" else 0o600) != expected:
+        if copy(bundle / name, stage / name, 0o700 if name == "mw" or name in LAUNCHER else 0o600) != expected:
             refuse(f"{name} does not match the manifest")
     try:
         result = subprocess.run([str(stage / "mw"), "version", "--json"], cwd=stage, env={"PATH": "/usr/bin:/bin", "HOME": str(stage)}, capture_output=True, text=True, timeout=30)
@@ -323,7 +330,7 @@ def read_bundle(args, stage):
     revision = reported.get("revision") if isinstance(reported, dict) else None
     if revision != args.revision:
         refuse(f"the bundle mw reports revision {revision}, expected {args.revision}")
-    return bool(deck), bool(film)
+    return bool(deck), bool(film), bool(launchers)
 
 
 def set_deck(env, deck):
@@ -338,7 +345,7 @@ def upgrade(ix, args, apply):
         refuse(f"an interrupted upgrade is recorded in {ix.state / PENDING}. Run mw-upgrade recover first")
     stage = Path(tempfile.mkdtemp(prefix="stage-", dir=ix.state))
     try:
-        deck, film = read_bundle(args, stage)
+        deck, film, launchers = read_bundle(args, stage)
         check_units(ix)
         check_paused(ix)
         previous = served_revision(ix)
@@ -348,17 +355,19 @@ def upgrade(ix, args, apply):
         change = f"install {args.revision} over {previous or 'an unknown revision'}"
         if deck_dir:
             change += f" and set MW_HELP_DECK={deck_dir}"
+        if launchers:
+            change += " and install the released launcher files beside ./mw"
         if not apply:
             print(f"Plan: {ix.prod} and {ix.coordinator} are active and the project is paused and idle. The bundle is verified.")
             print(f"Apply would stop both units, back up ./mw and ./dashboard.env under {ix.state}, {change}, then start both units and verify them.")
             print("Nothing changed.")
             return
-        activate(ix, args.revision, stage, previous, deck_dir, film)
+        activate(ix, args.revision, stage, previous, deck_dir, film, launchers)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def activate(ix, revision, stage, previous, deck_dir, film):
+def activate(ix, revision, stage, previous, deck_dir, film, launchers):
     env = read(ix.env)
     new_env = env
     if deck_dir:
@@ -373,6 +382,18 @@ def activate(ix, revision, stage, previous, deck_dir, film):
             sync_dir(deck_dir.parent)
         new_env = set_deck(env, deck_dir)
     backup = Path(tempfile.mkdtemp(prefix=time.strftime("backup-%Y%m%dT%H%M%S-"), dir=ix.state))
+    # The previous launcher files beside ./mw, saved for restore. None means
+    # the installation had no copy of that file before this apply.
+    launcher_state = {}
+    if launchers:
+        for name in LAUNCHER:
+            path = ix.here / name
+            if os.path.lexists(path):
+                regular(path)
+                launcher_state[name] = [digest(path), stat.S_IMODE(os.lstat(path).st_mode)]
+                copy(path, backup / name, launcher_state[name][1])
+            else:
+                launcher_state[name] = None
     record = {
         "backup": backup.name,
         "previous_revision": previous,
@@ -383,6 +404,8 @@ def activate(ix, revision, stage, previous, deck_dir, film):
         "revision": revision,
         "installed_mw": digest(stage / "mw"),
         "installed_env": hashlib.sha256(new_env).hexdigest(),
+        "launchers": launcher_state,
+        "installed_launchers": {name: digest(stage / name) for name in LAUNCHER} if launchers else {},
         "help_deck": str(deck_dir) if deck_dir else None,
         "project": ix.project,
         "port": ix.port,
@@ -396,6 +419,12 @@ def activate(ix, revision, stage, previous, deck_dir, film):
         stop(ix)
         os.chmod(stage / "mw", record["mw_mode"])
         os.replace(stage / "mw", ix.mw)
+        for name in LAUNCHER:
+            if not launchers:
+                break
+            saved = launcher_state[name]
+            os.chmod(stage / name, saved[1] if saved else 0o755)
+            os.replace(stage / name, ix.here / name)
         sync_dir(ix.here)
         if new_env != env:
             write_file(ix.env, new_env, record["env_mode"])
@@ -446,6 +475,17 @@ def restore(ix, backup, record):
     stop(ix)
     place(backup / "mw", ix.mw, record["mw_mode"], record["previous_mw"])
     place(backup / "dashboard.env", ix.env, record["env_mode"], record["previous_env"])
+    removed = False
+    for name, saved in (record.get("launchers") or {}).items():
+        path = ix.here / name
+        if saved is None:
+            if os.path.lexists(path):
+                os.unlink(path)
+                removed = True
+        else:
+            place(backup / name, path, saved[1], saved[0])
+    if removed or record.get("launchers"):
+        sync_dir(ix.here)
     start(ix)
     verify(ix, record["previous_revision"])
 
@@ -456,11 +496,17 @@ def load_record(ix, path, pending=False):
     if not isinstance(record, dict):
         refuse(f"invalid upgrade record {path}")
     previous = record.get("previous_revision")
+    launchers = record.get("launchers")
     valid = (
         BACKUP.fullmatch(str(record.get("backup")))
         and all(isinstance(record.get(k), str) and DIGEST.fullmatch(record[k]) for k in ("previous_mw", "previous_env", "installed_mw", "installed_env"))
         and all(type(record.get(k)) is int and 0 <= record[k] <= 0o7777 for k in ("mw_mode", "env_mode"))
         and isinstance(record.get("revision"), str) and SHA.fullmatch(record["revision"])
+        and isinstance(record.get("installed_launchers", {}), dict)
+        and all(k in LAUNCHER and DIGEST.fullmatch(v) for k, v in (record.get("installed_launchers") or {}).items())
+        and (launchers is None or isinstance(launchers, dict)
+             and all(k in LAUNCHER and (v is None or isinstance(v, list) and len(v) == 2 and DIGEST.fullmatch(v[0]) and type(v[1]) is int and 0 <= v[1] <= 0o7777)
+                    for k, v in launchers.items()))
         and (previous is None or isinstance(previous, str) and SHA.fullmatch(previous))
     )
     if not valid:
@@ -480,6 +526,73 @@ def load_record(ix, path, pending=False):
     return backup, record
 
 
+def env_value(env_bytes, key):
+    """Read a KEY=VALUE entry from dashboard.env without executing a shell."""
+    for raw in env_bytes.decode("utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        k, sep, val = line.partition("=")
+        if not sep or k.strip() != key:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            q = val[0]
+            val = val[1:-1]
+            if q == '"':
+                val = val.replace("\\\"", '"').replace("\\\\", "\\")
+        else:
+            val = val.split("#", 1)[0].strip()
+        return val
+    return ""
+
+
+def switched_projects(ix, record):
+    """Return project paths in this directory that still reference installed launchers.
+
+    After `mw release-launchers apply`, MW_PROJECT points at `<project>-released.json`
+    and `<project>-released.json.previous-launchers.json` records the previous commands.
+    The previous engine cannot undo that switch, so mw-upgrade rollback must not remove
+    or replace installed launchers while a switched project still references them.
+    """
+    installed_launchers = record.get("installed_launchers") or {}
+    if not record.get("launchers") or not installed_launchers:
+        return []
+    launcher_paths = {str(ix.here / name) for name in LAUNCHER if name in installed_launchers}
+    if not launcher_paths:
+        return []
+    project_path = env_value(read(ix.env), "MW_PROJECT")
+    candidates = []
+    if project_path:
+        p = Path(project_path)
+        if not p.is_absolute():
+            p = ix.here / p
+        candidates.append(p)
+        base = p.name[:-5] if p.name.endswith(".json") else p.name
+        stem = base[:-len("-released")] if base.endswith("-released") else base
+        candidates.append(p.parent / f"{stem}-released.json")
+        candidates.append(p.parent / f"{base}-released.json")
+    seen = set()
+    referenced = []
+    for cand in candidates:
+        key = str(cand)
+        if key in seen or not cand.is_file():
+            continue
+        seen.add(key)
+        try:
+            data = json.loads(cand.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        cmds = [data.get("Builder", ""), data.get("Review", "")]
+        if any(isinstance(cmd, str) and any(lp in cmd for lp in launcher_paths) for cmd in cmds):
+            referenced.append(key)
+    return referenced
+
+
 def rollback(ix):
     ix.lock()
     if os.path.lexists(ix.state / PENDING):
@@ -487,8 +600,25 @@ def rollback(ix):
     if not os.path.lexists(ix.state / LAST):
         refuse("no recorded upgrade to roll back")
     backup, record = load_record(ix, ix.state / LAST)
+    refs = switched_projects(ix, record)
+    if refs:
+        refuse(
+            "a switched project still references the installed launchers ("
+            + ", ".join(refs)
+            + "); run `mw release-launchers rollback` and repoint MW_PROJECT before `mw-upgrade rollback`"
+        )
     if digest(ix.mw) != record["installed_mw"] or digest(ix.env) != record["installed_env"]:
         refuse("./mw or ./dashboard.env changed after the upgrade")
+    for name, saved in (record.get("launchers") or {}).items():
+        path = ix.here / name
+        installed = record["installed_launchers"][name]
+        here = digest(path) if os.path.lexists(path) else None
+        if saved is None:
+            # The upgrade installed this file; it must still be the installed copy.
+            if here != installed:
+                refuse(f"./{name} changed after the upgrade")
+        elif here != installed:
+            refuse(f"./{name} changed after the upgrade")
     check_units(ix)
     check_paused(ix)
     if served_revision(ix) != record["revision"]:
@@ -517,6 +647,13 @@ def recover(ix):
     mw, env = digest(ix.mw), digest(ix.env)
     if mw not in (record["previous_mw"], record["installed_mw"]) or env not in (record["previous_env"], record["installed_env"]):
         refuse("./mw or ./dashboard.env match neither the saved nor the installed files. Inspect them by hand")
+    saved_launchers = record.get("launchers") or {}
+    for name, saved in saved_launchers.items():
+        path = ix.here / name
+        installed = record["installed_launchers"][name]
+        here = digest(path) if os.path.lexists(path) else None
+        if here not in (None if saved is None else saved[0], installed):
+            refuse(f"./{name} matches neither the saved nor the installed file. Inspect it by hand")
     states = check_units(ix, active=False)
     odd = [unit for unit, value in states.items() if value not in ("active", "inactive", "failed")]
     if odd:
@@ -530,7 +667,10 @@ def recover(ix):
             refuse(f"the dashboard serves {found}, neither the saved nor the installed revision. Nothing was stopped")
     elif running[ix.coordinator] and mw != record["installed_mw"]:
         refuse(f"{ix.coordinator} runs the saved ./mw but the dashboard does not answer, so pause and drain cannot be checked. Nothing was stopped")
-    if state is not None and all(running.values()) and mw == record["previous_mw"] and env == record["previous_env"]:
+    if state is not None and all(running.values()) and mw == record["previous_mw"] and env == record["previous_env"] and all(
+        (os.path.lexists(ix.here / n) and digest(ix.here / n) == s[0]) if s else not os.path.lexists(ix.here / n)
+        for n, s in saved_launchers.items()
+    ):
         if record["previous_revision"] and found != record["previous_revision"]:
             refuse(f"the saved files are in place but the dashboard serves {found}. Nothing was stopped")
         retire(ix, backup, "recovered.json")

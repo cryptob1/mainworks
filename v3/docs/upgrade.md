@@ -359,6 +359,16 @@ From `v3/`, run the disposable check. It uses a fake `systemctl` and a local fak
 python3 tests/mw-upgrade.py
 ```
 
+## Move an installation onto the released launchers
+
+Mainworks adds `mw release-launchers`, which moves a project whose Builder and Code Reviewer commands run private launcher copies onto the launchers this engine releases, and records the previous commands for a supported rollback. `mw doctor inspect` gains one plain statement per configured command that is not the released launcher, printed before its unchanged JSON document; an installation already on the released launchers prints nothing extra. The installations themselves now hold the released copies: `mw-release deploy` takes a required `-launchers` directory and installs `mw-launcher-context`, `review-launcher` and `review_reply.py` into the release root beside `journal.json` ([rollout](rollout.md)), and an `mw-upgrade` bundle may carry the same three files, which are installed beside `./mw` and backed up, restored and recovered like `./mw` itself. No database table, schema or stored ledger field changes. Operators who need private prompt additions write them into the documented `mw-launcher-extra-instructions.md` file beside the released launcher instead of keeping a fork; both released launchers read it with the bounds described in [operations](operations.md#move-an-installation-onto-the-released-launchers). After upgrading, run `mw release-launchers` for the preview, then `mw release-launchers apply` while the project is paused and drained.
+
+The switch changes only the `Builder` and `Review` commands and follows the same paused, fully drained transactional policy swap as the other extensions. `mw-upgrade rollback` only restores `./mw`, `./dashboard.env`, and the launcher files (and removes newly installed launchers when none existed prior to the upgrade); it never restores the ledger binding or the recorded Builder and Code Reviewer commands, and the previous engine does not have `mw release-launchers rollback` and cannot undo the switch. If you switched the project with `mw release-launchers apply` and want to roll back the upgrade, you must undo the switch first while the new engine is still active:
+
+1. Run `mw release-launchers rollback` with `MW_PROJECT` pointing at the switched `<project>-released.json` file.
+2. Repoint `MW_PROJECT` in `./dashboard.env` (and for every `mw` process) to the generated `<project>-released-rollback.json` file and restart the units.
+3. Only then run `mw-upgrade rollback`. While a switched project still references the installed launchers, `mw-upgrade rollback` refuses with a non-zero exit and leaves `./mw-launcher-context`, `./review-launcher` and `./review_reply.py` in place.
+
 ## Feature discovery
 
 Mainworks adds `mw discover`, which asks the configured Lead to propose missing features, user journeys and test and case links for `MW_FEATURE_MAP`. It adds no database table or stored ledger field, so `rollback` alone is enough. Proposals stay in a private file until accepted. After upgrading, follow [feature discovery](discovery.md#upgrade).

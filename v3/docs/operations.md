@@ -647,6 +647,28 @@ Launchers that hit the 550000-character serialized context bound as permitted fi
 
 When initial activation fails without a verified fallback, the release adapter removes the current link and invokes the probe with `MW_DEACTIVATE=1`. Stop the supervised process and confirm the endpoint has stopped serving before returning success. Failure leaves recovery pending.
 
+## Move an installation onto the released launchers
+
+An installation may point its Builder and Code Reviewer commands at a private copy of a launcher. Such a fork misses every launcher improvement the factory delivers: the Builder self-check, reread-loop supervision, late-finding blocks and the reply repairs all arrived through the released `mw-launcher-context` and `review-launcher`, and a forked copy simply never receives them.
+
+`mw doctor` states this plainly. When a configured Builder or Code Reviewer command is not the launcher the running engine releases, inspect prints one plain statement per role before its usual JSON document: what the project runs (with its sha256 prefix), what this engine releases beside its own executable, and the supported way forward. An installation already on the released launchers prints nothing extra. When the engine ships no readable released copies, the doctor reports nothing, because there is nothing to compare against.
+
+Both supported install layouts do ship them. `mw-release deploy` takes an absolute `-launchers` directory and installs `mw-launcher-context`, `review-launcher` and `review_reply.py` from this checkout's `scripts/` into the release root, which is the directory of the resolved `current` link ([rollout](rollout.md)); it refuses to deploy without them. An `mw-upgrade` bundle may carry the same three files and installs them beside `./mw`, with the previous copies backed up and restored by `rollback` and `recover` like `./mw` itself. The engine resolves its own executable through the `current` link or the transfer directory, so the released copies are exactly where the doctor and the switch look.
+
+The switch is a supported command, not a hand edit:
+
+```sh
+mw release-launchers           # read-only preview, opens no database
+mw release-launchers apply     # one transactional policy change
+mw release-launchers rollback  # restore the recorded previous commands
+```
+
+The preview names each forked command and shows the exact command the switch would write. The apply rewrites only commands that name a launcher copy; everything else in the command, including a quoted `REVIEWER_ADAPTER` prefix, is preserved byte for byte. It validates through the same mechanism as the other policy extensions (only the `Builder` and `Review` commands may change), then swaps the ledger binding in one transaction while the project is paused and fully drained, writes the proposed project file beside the bound one as `<project>-released.json`, and records the exact previous commands in `<project>-released.json.previous-launchers.json` for rollback. Point `MW_PROJECT` at the new file for every `mw` process and restart; the project stays paused until you run `mw resume`. The rollback restores the recorded commands through the same validated, transactional swap. A custom wrapper that names no launcher copy is reported by the doctor and left in place by the apply, because there is no token to retarget; a forked role is still switched when its counterpart is a custom wrapper, and an apply that finds no switchable command at all is refused.
+
+Private prompt additions an operator needs are carried through a documented extra-instructions file, not through a fork. Both released launchers read `mw-launcher-extra-instructions.md` from their own directory (or the file `MW_EXTRA_INSTRUCTIONS` names). It is bounded at 16384 bytes of UTF-8; a missing file contributes nothing, and an unreadable, oversized or non-UTF-8 file is ignored with one `[launcher notice]` warning on stderr and never fails a launch. The Builder helper carries the text as the bounded `extra_instructions` payload field beside `docs_instruction`; `review-launcher` adds it to the briefing between `--- operator extra instructions begin/ends ---` markers as operator policy that can never grant approval or widen a gate.
+
+Offline checks: `python3 tests/launcher-extra-instructions.py` covers the file handling for both launchers, and `go test -count=1 -run 'TestReleaseLaunchers|TestDoctorReports' ./cmd/mw` plus `go test -count=1 ./internal/launcher` (with a test database through `/pgtest` for the `cmd/mw` package) cover the reported, previewed, switched and rolled-back forked installation and the silent one that is already released.
+
 ## Optional controls for the existing worker loop
 
 Configure these absolute paths in project JSON before binding the project. Each changes the policy hash. Leave unused fields out.

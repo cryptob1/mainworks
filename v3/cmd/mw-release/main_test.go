@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"mainworks.local/v3/internal/launcher"
 	"mainworks.local/v3/internal/ledger"
 	"mainworks.local/v3/internal/runner"
 	"os"
@@ -61,6 +62,15 @@ func exercise(t *testing.T, mode string) {
 			t.Fatal(err)
 		}
 	}
+	// A release directory with this engine's launcher copies, as the deploy
+	// of a real checkout carries in scripts/.
+	launcherDir := filepath.Join(d, "launchers")
+	if err = os.MkdirAll(launcherDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range launcher.Files {
+		write(filepath.Join(launcherDir, name), "#!/bin/sh\n# fixture launcher "+name+"\n")
+	}
 	must(goTool, "build", "-o", adapter, ".")
 	if err = os.Mkdir(install, 0700); err != nil {
 		t.Fatal(err)
@@ -99,7 +109,7 @@ func exercise(t *testing.T, mode string) {
 	command := func(check, op string, extra ...string) *exec.Cmd {
 		args := []string{op, "-root", install, "-probe", check}
 		if op == "deploy" {
-			args = append(args, "-binary", mw)
+			args = append(args, "-binary", mw, "-launchers", launcherDir)
 		}
 		return exec.CommandContext(ctx, adapter, append(args, extra...)...)
 	}
@@ -144,6 +154,17 @@ exit 1
 		// The same deployment can retry after automatic recovery.
 	}
 	call(true, probe, "deploy")
+	// The launchers sit beside journal.json, which is the directory of the
+	// resolved current link, so launcher.EngineDir finds them in production.
+	for _, name := range launcher.Files {
+		info, err := os.Lstat(filepath.Join(install, name))
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			t.Fatalf("deploy did not install %s beside the release root: %v", name, err)
+		}
+	}
+	// deploy without -launchers is refused, so no release can ship without
+	// the copies mw doctor compares against.
+	call(false, probe, "deploy", "-launchers", "")
 	for _, status := range []int{75, 1} {
 		check := filepath.Join(d, "status")
 		write(check, fmt.Sprintf("#!/bin/sh\nexit %d\n", status))

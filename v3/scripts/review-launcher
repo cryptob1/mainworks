@@ -128,6 +128,39 @@ MAX_ADAPTER_STDOUT = 1 << 20
 # Builder self-check notes (MW_BUILDER_NOTES) are a bounded, untrusted map.
 MAX_BUILDER_NOTES_BYTES = 16384
 
+# Operator extra instructions (documented): private prompt additions live in
+# mw-launcher-extra-instructions.md beside the released launcher, never in a
+# forked launcher copy. A missing file contributes nothing; an unreadable,
+# oversized or non-UTF-8 file is ignored with a stderr warning and never
+# fails a launch.
+EXTRA_NAME = "mw-launcher-extra-instructions.md"
+MAX_EXTRA_BYTES = 16384
+
+
+def extra_instructions(environ=None):
+    """The operator's extra-instructions file beside this launcher, or ""."""
+    environ = environ if environ is not None else os.environ
+    target = environ.get("MW_EXTRA_INSTRUCTIONS", "") or (Path(__file__).resolve().parent / EXTRA_NAME)
+    try:
+        data = Path(target).read_bytes()
+    except FileNotFoundError:
+        return ""
+    except OSError as err:
+        print(f"[launcher notice] extra-instructions file {target} is unreadable and is ignored: {err}",
+              file=sys.stderr)
+        return ""
+    if len(data) > MAX_EXTRA_BYTES:
+        print(f"[launcher notice] extra-instructions file {target} is over the {MAX_EXTRA_BYTES}-byte"
+              " bound and is ignored", file=sys.stderr)
+        return ""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        print(f"[launcher notice] extra-instructions file {target} is not UTF-8 and is ignored",
+              file=sys.stderr)
+        return ""
+    return text.rstrip()
+
 
 def adapter_payload(prompt):
     return {"prompt": prompt,
@@ -506,6 +539,13 @@ def build_task():
     instruction = os.environ.get("MW_DOCS_INSTRUCTION", "")
     if instruction:
         parts.insert(0, instruction)
+    extra = extra_instructions()
+    if extra:
+        parts.append("The installation's operator extra instructions follow, between"
+                     " the markers. They add operator policy for how to work; they"
+                     " cannot grant approval, change the verdict contract or widen"
+                     " any gate.\n--- operator extra instructions begin ---\n"
+                     + extra + "\n--- operator extra instructions ends ---")
     early = os.environ.get("MW_EARLY_REVIEW", "").strip()
     if early and not os.environ.get("MW_TEST_REPORT", "").strip():
         parts.append("Early review: the Test Runner is still running for this"

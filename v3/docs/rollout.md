@@ -61,8 +61,16 @@ In the pilot's trusted Deploy command, replace `/absolute/trial` with the printe
 ```sh
 d=/absolute/trial
 GOPROXY=off /absolute/path/to/go build -buildvcs=true -o "$HOME/mw" ./cmd/mw
-"$d/mw-release" deploy -binary "$HOME/mw" -root "$d/engine" -probe "$d/probe"
+"$d/mw-release" deploy -binary "$HOME/mw" -launchers "/absolute/checkout/scripts" -root "$d/engine" -probe "$d/probe"
 ```
+
+Deploy installs this checkout's launcher copies (`scripts/mw-launcher-context`,
+`scripts/review-launcher` and `scripts/review_reply.py`) into the release root,
+which is the directory of the resolved `current` link. The engine reports that
+directory as its own, so `mw doctor` can compare a project's Builder and Code
+Reviewer commands against the released launchers and `mw release-launchers`
+can switch a forked installation onto them. Deploy refuses to run without
+`-launchers`, so no release can ship without them.
 
 Use a separate Live command.
 

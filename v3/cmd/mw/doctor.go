@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mainworks.local/v3/internal/doctor"
+	"mainworks.local/v3/internal/launcher"
 	"mainworks.local/v3/internal/ledger"
 	"mainworks.local/v3/internal/runner"
 )
@@ -102,6 +103,19 @@ func doctorReport(p runner.Project, id, epoch int64) error {
 // doctorInspect prints the triggers the Coordinator would raise now and the
 // safe incident view. No private reason or verdict text appears.
 func doctorInspect(ctx context.Context, s *ledger.Store, p runner.Project) error {
+	// Plain statement when a configured Builder or Code Reviewer command is
+	// not the launcher this engine releases. An installation already on the
+	// released launchers prints nothing extra, so existing output is
+	// unchanged there. The statement precedes the JSON document, which
+	// stays byte-identical to before.
+	if dir := launcherDir(); dir != "" {
+		if findings := launcher.Findings(p.Builder, p.Review, dir); len(findings) > 0 {
+			for _, f := range findings {
+				fmt.Println(f.Summary())
+			}
+			fmt.Println()
+		}
+	}
 	st, err := s.State(ctx)
 	if err != nil {
 		return err

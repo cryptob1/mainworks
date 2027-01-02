@@ -21,6 +21,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "mw-upgrade"
 OLD, NEW = "a" * 40, "b" * 40
 DECK = ["index.html", "manual.jpg", "poster.jpg", "story.mp4", "story.vtt", "story.txt", "Mainworks.pptx"]
 FILM = ["architecture.mp4", "architecture.vtt", "architecture.txt"]
+LAUNCHER = ["mw-launcher-context", "review-launcher", "review_reply.py"]
 ENV = "MW_DATABASE_URL=postgres://mw:secret@127.0.0.1/mw\nMW_PROJECT=/srv/project.json\nMW_HELP_DECK=/old/deck\n"
 UNITS = ["mw3-prod-demo.service", "mw3-coordinator-demo.service"]
 CURRENT = []
@@ -121,10 +122,14 @@ def reset():
     state()
 
 
-def bundle(revision=NEW, deck=DECK + FILM, note=""):
+def bundle(revision=NEW, deck=DECK + FILM, note="", launchers=False):
     source = Path(tempfile.mkdtemp(dir=ROOT))
     (source / "mw").write_text(binary(revision, note))
     names = ["mw"]
+    if launchers:
+        for name in LAUNCHER:
+            (source / name).write_text(f"#!/bin/sh\n# released {name} for {revision}\n")
+            names.append(name)
     if deck:
         (source / "help-deck").mkdir()
     for name in deck:
@@ -286,6 +291,115 @@ def checks():
     assert (HERE / "mw").read_text() == binary(NEW)
     assert (HERE / "dashboard.env").read_text() == ENV
     assert not (HERE / "help-decks").exists()
+
+    # A bundle with the released launcher files installs them beside ./mw,
+    # so the engine directory holds the released launchers, and rollback
+    # restores the previous copies, removing files that did not exist.
+    reset()
+    source, digest = bundle(launchers=True)
+    result = run("plan", source, digest)
+    expect(result, 0)
+    assert "launcher files" in result.stdout, result.stdout
+    expect(run("apply", source, digest), 0)
+    for name in LAUNCHER:
+        path = HERE / name
+        assert path.read_text() == f"#!/bin/sh\n# released {name} for {NEW}\n", name
+        assert path.stat().st_mode & 0o777 == 0o755, name
+    backup, = (HERE / ".mw-upgrade").glob("backup-*")
+    assert LAST.exists()
+    state(paused=False)
+    expect(run("rollback"), 1)
+    for name in LAUNCHER:
+        assert (HERE / name).exists(), name
+    state()
+    expect(run("rollback"), 0)
+    assert (HERE / "mw").read_text() == binary(OLD)
+    for name in LAUNCHER:
+        assert not (HERE / name).exists(), name
+    assert not (HERE / ".mw-upgrade" / "last.json").exists()
+
+    # A forked installation: launcher copies already exist, and rollback
+    # restores exactly those files.
+    reset()
+    for name in LAUNCHER:
+        fork = HERE / name
+        fork.write_text(f"#!/bin/sh\n# installation fork of {name} (work 6402)\n")
+        fork.chmod(0o755)
+    source, digest = bundle(launchers=True)
+    expect(run("apply", source, digest), 0)
+    assert (HERE / LAUNCHER[0]).read_text() == f"#!/bin/sh\n# released {LAUNCHER[0]} for {NEW}\n"
+    state()
+    expect(run("rollback"), 0)
+    for name in LAUNCHER:
+        assert (HERE / name).read_text() == f"#!/bin/sh\n# installation fork of {name} (work 6402)\n", name
+
+    # Upgrade -> mw release-launchers apply -> mw-upgrade rollback:
+    # while a switched project (<project>-released.json) still references the
+    # installed launchers, mw-upgrade rollback refuses with a non-zero exit
+    # and preserves ./mw-launcher-context and ./review-launcher. Once
+    # mw release-launchers rollback runs and MW_PROJECT is repointed,
+    # mw-upgrade rollback succeeds.
+    reset()
+    source, digest = bundle(launchers=True)
+    expect(run("apply", source, digest), 0)
+    orig_env = (HERE / "dashboard.env").read_bytes()
+    switched = HERE / "project-released.json"
+    switched.write_text(json.dumps({
+        "Builder": f"python3 -IB {HERE / 'mw-launcher-context'}",
+        "Review": f"python3 -IB {HERE / 'review-launcher'}",
+    }))
+    (HERE / "dashboard.env").write_text(
+        f"MW_DATABASE_URL=postgres://mw:secret@127.0.0.1/mw\nMW_PROJECT={switched}\nMW_HELP_DECK=/old/deck\n"
+    )
+    (HERE / "dashboard.env").chmod(0o600)
+    state()
+    result = run("rollback")
+    expect(result, 1)
+    assert "mw release-launchers rollback" in result.stderr, result.stderr
+    assert (HERE / "mw-launcher-context").exists()
+    assert (HERE / "review-launcher").exists()
+    assert (HERE / "review_reply.py").exists()
+    assert LAST.exists()
+    # After rolling back the launcher switch and repointing MW_PROJECT,
+    # mw-upgrade rollback succeeds.
+    rollback_proj = HERE / "project-released-rollback.json"
+    rollback_proj.write_text(json.dumps({
+        "Builder": "python3 -IB /opt/fork/mw-launcher-context",
+        "Review": "python3 -IB /opt/fork/review-launcher",
+    }))
+    (HERE / "dashboard.env").write_bytes(orig_env)
+    (HERE / "dashboard.env").chmod(0o600)
+    state()
+    expect(run("rollback"), 0)
+    assert (HERE / "mw").read_text() == binary(OLD)
+    for name in LAUNCHER:
+        assert not (HERE / name).exists(), name
+
+    # Regression check on v3/docs/upgrade.md ('Move an installation onto the released launchers'):
+    # must require running 'mw release-launchers rollback' before 'mw-upgrade rollback'
+    # and must not claim that 'mw-upgrade rollback' alone restores recorded commands.
+    upgrade_doc = (SCRIPT.parent.parent / "docs" / "upgrade.md").read_text(encoding="utf-8")
+    section_start = upgrade_doc.index("## Move an installation onto the released launchers")
+    section_end = upgrade_doc.index("\n## ", section_start + 1)
+    section = upgrade_doc[section_start:section_end]
+    assert "mw release-launchers rollback" in section, section
+    assert "mw-upgrade rollback" in section, section
+    assert section.index("mw release-launchers rollback") < section.rindex("mw-upgrade rollback"), section
+    assert "`rollback` alone is enough to restore the previous engine version together with the recorded commands" not in section, section
+
+    # A partial launcher bundle is refused.
+    reset()
+    source, digest = bundle(launchers=True)
+    (source / "review_reply.py").unlink()
+    manifest = "".join(
+        f"{hashlib.sha256((source / n).read_bytes()).hexdigest()}  {n}\n"
+        for n in (["mw"] + [n for n in LAUNCHER if n != "review_reply.py"] + [f"help-deck/{d}" for d in DECK + FILM])
+    )
+    (source / "SHA256SUMS").write_text(manifest)
+    digest = hashlib.sha256(manifest.encode()).hexdigest()
+    result = run("apply", source, digest)
+    expect(result, 1)
+    untouched()
 
     reset()
     source, digest = bundle(note=" # broken")

@@ -73,11 +73,22 @@ import json
 import os
 import re
 import subprocess
+import sys
+from pathlib import Path
 
 LIMIT = 550000
 MAX_TRIM_CYCLES = 16
 MAX_MODEL_CALLS = 24
 NOTICE = "[launcher notice]"
+# Operator extra instructions (documented). An installation that needs
+# private prompt additions writes them beside the released launcher instead
+# of keeping a forked launcher copy, so the launcher still receives every
+# improvement the factory delivers. A missing file contributes nothing; an
+# unreadable, oversized or non-UTF-8 file is ignored with a stderr warning
+# and never fails the launch.
+HELPER_PATH = Path(__file__).resolve() if "__file__" in globals() else None
+EXTRA_NAME = "mw-launcher-extra-instructions.md"
+MAX_EXTRA_BYTES = 16384
 ROLES = ("builder", "reviewer")
 # Keys reserved for the helper's own payload fields; a caller-supplied
 # mandatory key with one of these names would be silently clobbered.
@@ -788,6 +799,39 @@ def openai_model(send):
     return model
 
 
+def extra_instructions(environ=None):
+    """The operator's extra-instructions file beside this helper, or "".
+
+    Private prompt additions an installation needs are carried through the
+    documented file mw-launcher-extra-instructions.md in the launcher's own
+    directory, never through a forked launcher copy. MW_EXTRA_INSTRUCTIONS
+    may name a different file for installations that keep it elsewhere.
+    """
+    environ = environ if environ is not None else os.environ
+    if HELPER_PATH is None:
+        return ""
+    target = environ.get("MW_EXTRA_INSTRUCTIONS", "") or (HELPER_PATH.parent / EXTRA_NAME)
+    try:
+        data = Path(target).read_bytes()
+    except FileNotFoundError:
+        return ""
+    except OSError as err:
+        print(f"{NOTICE} extra-instructions file {target} is unreadable and is ignored: {err}",
+              file=sys.stderr)
+        return ""
+    if len(data) > MAX_EXTRA_BYTES:
+        print(f"{NOTICE} extra-instructions file {target} is over the {MAX_EXTRA_BYTES}-byte"
+              " bound and is ignored", file=sys.stderr)
+        return ""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        print(f"{NOTICE} extra-instructions file {target} is not UTF-8 and is ignored",
+              file=sys.stderr)
+        return ""
+    return text.rstrip()
+
+
 class LauncherContext:
     """Ordered mandatory context, file reads and notices under one bound."""
 
@@ -810,6 +854,12 @@ class LauncherContext:
             if "docs_instruction" in self.mandatory:
                 raise ValueError("docs_instruction is reserved for the Coordinator")
             self.mandatory["docs_instruction"] = instruction
+        extra = extra_instructions()
+        if extra:
+            if "extra_instructions" in self.mandatory:
+                raise ValueError("extra_instructions is reserved for the operator's"
+                                 " extra-instructions file beside the launcher")
+            self.mandatory["extra_instructions"] = extra
         self.limit = limit
         self.max_trim_cycles = max_trim_cycles
         self.reads = []  # Oldest first: {"path", "content", "characters"}.
