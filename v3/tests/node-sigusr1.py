@@ -179,15 +179,19 @@ def static_cases():
     worker = WORKER.read_text(encoding="utf-8")
     check(f'[node, "{FLAG}", "--import", "tsx", "scripts/v3-candidate-gate.ts"]' in worker,
           "the candidate worker self-check starts the gate with node --disable-sigusr1")
+    flagged = 0
     unflagged = []
     for doc in DOCS:
         for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
             for match in (*GATE_RUN.finditer(line), *QA_RUN.finditer(line)):
                 if FLAG not in match.group(1).split():
                     unflagged.append(f"{doc.name}:{number}: {match.group(0)}")
+                else:
+                    flagged += 1
             unflagged.extend(f"{doc.name}:{number}: {match.group(0)}" for match in BARE_QA.finditer(line))
-    check(not unflagged, "the documented gate, gate suite and QA producer commands start node with --disable-sigusr1",
-          "\n".join(unflagged))
+    check(flagged > 0 and not unflagged,
+          "the documented gate, gate suite and QA producer commands start node with --disable-sigusr1",
+          "\n".join(unflagged) or "no documented gate or QA producer commands matched")
 
 
 def signal_cases(work, node):
