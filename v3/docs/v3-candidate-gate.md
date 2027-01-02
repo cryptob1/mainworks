@@ -41,6 +41,31 @@ Exit 0 means all selected cases ran and passed. Exit 1 means a failed
 build, failed test or incomplete case results. Exit 75 means the adapter
 could not start or finish the trial. Only exit 0 continues to the observer.
 
+### Concurrent candidate validation phases
+
+For candidate validation with required proofs (`MW_ENVIRONMENT=candidate`),
+the V3 coordinator starts the `Validator` command and the candidate gate
+producer (`ScenarioProducer`, including its private checkout and pinned
+`e2e:` proof checks) at the same time for the same candidate and joins
+their verdicts after both finish, preserving the sequential classification
+where the Validator verdict takes precedence:
+
+- Both phases must exit 0 and the producer must write a valid evidence
+  receipt for the candidate.
+- Any `Validator` error decides the outcome first: exit 1 fails the
+  validation (`Outcome=failed`), and exit 75 or any other refusal keeps the
+  ordinary infrastructure retry (`Outcome=retry`).
+- When the `Validator` passes, exit 1 in the producer or a pinned `e2e:`
+  proof or checkout that differs from the approved definition during
+  producer preparation fails the validation (`Outcome=failed`), and any
+  other producer refusal keeps `Outcome=retry`.
+- A producer out-of-memory exit (`82`) never mints a verified Validator OOM
+  diagnosis; only a contained `Validator` command exiting `82` records the
+  verified OOM line (regardless of the producer's outcome).
+- The validation record keeps `Validator command ... · candidate ...`,
+  records `Candidate gate producer ... · candidate ...`, and adds one
+  `Validation joined ... · candidate ...` line for the combined wall time.
+
 On exit 1 the adapter prints the failed names on stderr, then one line
 per case that did not pass. It says `missing evidence` when the trial
 returned no result or the case file is absent, `deferred evidence` when

@@ -1549,6 +1549,56 @@ func (p Project) executeAssigned(ctx context.Context, assignment *ledger.Assignm
 			}
 			cmd.Env = append(cmd.Env, fmt.Sprintf("MW_MAX_CENTS=%d", slot.snapshot.MaxCents))
 		}
+	}
+	if err == nil && a.Stage == "validation" && needsEvidence && p.ScenarioProducer != "" {
+		var valElapsed time.Duration
+		var oomMinted, ranVal bool
+		var ev *ledger.Evidence
+		var prodOut string
+		valElapsed, err, oomMinted, ranVal, ev, prodOut = p.runParallelCandidateValidation(ctx, a, r, cmd, func() error {
+			launched = true
+			loop := p.superviseLoop(ctx, a, revision, progress)
+			runErr := job.Run(cmd)
+			r.Detail += loop.Stop()
+			if cmd.Process != nil && a.Account != "" {
+				r.Detail = "Account " + a.Account + "\n" + r.Detail
+			}
+			return runErr
+		})
+		elapsed = valElapsed
+		if ranVal && r.Suites != nil {
+			r.Suites.Seconds = float64(elapsed.Milliseconds()) / 1000
+		}
+		r.Detail += out.String()
+		if prodOut != "" {
+			r.Detail += "\n" + prodOut
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			var ex *exec.ExitError
+			if oomMinted && errors.As(err, &ex) && ex.ExitCode() == job.CgroupOOMExit && containedAdapter(p.Validate, p.Repo) {
+				r.Outcome = "retry"
+				minted = true
+			}
+			return err
+		}
+		if reuse != nil {
+			reuse.record(r)
+		}
+		r.Evidence = ev
+		if p.QAAgent != "" {
+			if err = p.visualQA(ctx, a, r); err != nil {
+				return err
+			}
+		}
+		if err = p.candidateQA(ctx, a, r); err != nil {
+			return err
+		}
+		return nil
+	}
+	if err == nil {
 		// Work may begin once the job is handed over, even if it fails to start
 		// cleanly. Charge the attempt and keep the alias recorded as a Builder.
 		launched = true
