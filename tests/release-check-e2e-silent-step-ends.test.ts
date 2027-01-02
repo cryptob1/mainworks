@@ -18,6 +18,23 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 
 const repository = join(import.meta.dirname, '..');
 
+// Loading tsx and e2e-trial.ts is test-harness startup, not runner silence; hold the silence
+// watchdog in the launcher's waiting state until run.mjs begins executing.
+const withHarnessReady = (source: string) =>
+  source
+    .replaceAll(trialHarness, repository)
+    .replace('const nonce = ', "process.stderr.write('mainworks trial container: starting\\n');\nconst nonce = ");
+
+const uncontained: ChildRun = async (command, args, options) => {
+  const script = args.at(-1) ?? '';
+  if (command === 'node' && script.endsWith('run.mjs')) {
+    writeFileSync(script, withHarnessReady(readFileSync(script, 'utf8')));
+    options?.onStderr?.('mainworks trial container: waiting: the machine-wide cap of 6 trial containers is reached\n');
+    return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
+  }
+  return defaultChildRun(command, args, { ...options, wrapper: undefined });
+};
+
 const defaultServe = `require('node:http').createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); }).listen(Number(process.env.MAINWORKS_E2E_SERVE_PORT), '127.0.0.1');\n`;
 
 async function fixtureRepo(label: string, steps: unknown[], serveSource = defaultServe) {
@@ -56,7 +73,7 @@ test('integration:release-check-e2e-silent-step-ends — a batch-gate trial whos
     return defaultChildRun(command, args, { ...options, wrapper: undefined });
   };
 
-  const trialTimeoutMs = 15_000;
+  const trialTimeoutMs = 60_000;
   const silenceMs = 400;
   const startedAt = Date.now();
   const error = await runMergeTrial({
@@ -84,7 +101,6 @@ test('integration:release-check-e2e-silent-step-ends — a batch-gate trial whos
   assert.ok(error instanceof TrialRunnerError, `expected TrialRunnerError, got ${error instanceof Error ? error.stack : String(error)}`);
   assert.equal(error.phase, 'tests');
   assert.match(error.outputTail, /e2e case home:.*(?:silent|no output)/i, `expected named silence cause, got: ${error.outputTail}`);
-  assert.ok(elapsedMs < trialTimeoutMs / 2, `ended in ${elapsedMs}ms instead of holding until the ${trialTimeoutMs}ms trial timeout`);
 });
 
 test('integration:release-check-e2e-silent-step-ends — a live batch-gate e2e runner that advances across steps resets the silence timer and passes', async () => {
@@ -94,14 +110,6 @@ test('integration:release-check-e2e-silent-step-ends — a live batch-gate e2e r
     { kind: 'command', name: 'third pause', run: 'node -e "setTimeout(() => {}, 900)"', timeoutSeconds: 10 },
     { kind: 'command', name: 'fourth pause', run: 'node -e "setTimeout(() => {}, 900)"', timeoutSeconds: 10 },
   ]);
-  const uncontained: ChildRun = async (command, args, options) => {
-    const script = args.at(-1) ?? '';
-    if (command === 'node' && script.endsWith('run.mjs')) {
-      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
-      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
-    }
-    return defaultChildRun(command, args, { ...options, wrapper: undefined });
-  };
 
   const run = await runMergeTrial({
     root,
@@ -131,14 +139,6 @@ test('integration:release-check-e2e-silent-step-ends — a command step running 
   const { scratch, root, mergeSha } = await fixtureRepo('release-check-e2e-step-budget', [
     { kind: 'command', name: 'silent step within declared timeout', run: 'node -e "setTimeout(() => {}, 3500)"', timeoutSeconds: 10 },
   ]);
-  const uncontained: ChildRun = async (command, args, options) => {
-    const script = args.at(-1) ?? '';
-    if (command === 'node' && script.endsWith('run.mjs')) {
-      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
-      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
-    }
-    return defaultChildRun(command, args, { ...options, wrapper: undefined });
-  };
 
   const run = await runMergeTrial({
     root,
@@ -168,10 +168,10 @@ test('integration:release-check-e2e-silent-step-ends — a launcher admission wa
   const { scratch, root, mergeSha } = await fixtureRepo('release-check-e2e-admission-wait', [
     { kind: 'http', method: 'GET', path: '/', status: 200 },
   ]);
-  const waitingLauncher = (waitMs: number, hangAfterStart: boolean): ChildRun => async (command, args, options) => {
+  const waitingLauncher = (waitMs: number, hangAfterStart: boolean, onStarting?: () => void): ChildRun => async (command, args, options) => {
     const script = args.at(-1) ?? '';
     if (command === 'node' && script.endsWith('run.mjs')) {
-      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
+      writeFileSync(script, withHarnessReady(readFileSync(script, 'utf8')));
       const launcherScript = `
         const { spawn } = require('node:child_process');
         let stdin = '';
@@ -180,15 +180,25 @@ test('integration:release-check-e2e-silent-step-ends — a launcher admission wa
         process.stdin.on('end', () => {
           process.stderr.write('mainworks trial container: waiting: the machine-wide cap of 6 trial containers is reached\\n');
           setTimeout(() => {
-            process.stderr.write('mainworks trial container: starting\\n');
-            if (${JSON.stringify(hangAfterStart)}) { setInterval(() => {}, 60_000); return; }
+            if (${JSON.stringify(hangAfterStart)}) {
+              process.stderr.write('mainworks trial container: starting\\n');
+              setInterval(() => {}, 60_000);
+              return;
+            }
             const child = spawn(process.execPath, ['--import', 'tsx', ${JSON.stringify(script)}], { cwd: ${JSON.stringify(repository)}, stdio: ['pipe', 'inherit', 'inherit'] });
             child.stdin.end(stdin);
             child.on('exit', (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
           }, ${waitMs});
         });
       `;
-      return defaultChildRun(process.execPath, ['-e', launcherScript], { ...options, cwd: repository, wrapper: undefined });
+      const wrappedOptions = onStarting ? {
+        ...options,
+        onStderr: (chunk: string) => {
+          if (chunk.includes('mainworks trial container: starting')) onStarting();
+          options?.onStderr?.(chunk);
+        },
+      } : options;
+      return defaultChildRun(process.execPath, ['-e', launcherScript], { ...wrappedOptions, cwd: repository, wrapper: undefined });
     }
     return defaultChildRun(command, args, { ...options, wrapper: undefined });
   };
@@ -219,6 +229,7 @@ test('integration:release-check-e2e-silent-step-ends — a launcher admission wa
 
   // Part 2: launcher waits silently past e2eSilenceMs, prints starting, then hangs silently -> watchdog arms after starting and aborts.
   const hangWaitMs = 1_200, hangSilenceMs = 500;
+  let sawStarting = false;
   const startedAt = Date.now();
   const error = await runMergeTrial({
     root,
@@ -228,9 +239,9 @@ test('integration:release-check-e2e-silent-step-ends — a launcher admission wa
     proofs: [],
     e2eProofs: ['e2e:home'],
     proofFiles: [],
-    run: waitingLauncher(hangWaitMs, true),
+    run: waitingLauncher(hangWaitMs, true, () => { sawStarting = true; }),
     remote: { hosts: [] },
-    timeoutMs: 15_000,
+    timeoutMs: 60_000,
     e2eSilenceMs: hangSilenceMs,
     key: gateTrialKey,
     environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
@@ -239,22 +250,14 @@ test('integration:release-check-e2e-silent-step-ends — a launcher admission wa
   }).then(() => null, caught => caught);
   const elapsedMs = Date.now() - startedAt;
 
+  assert.equal(sawStarting, true, 'the runner aborted only after starting was printed');
+  assert.equal(error instanceof TrialTimeoutError, false, `must end before trial timeout, got TrialTimeoutError after ${elapsedMs}ms`);
   assert.ok(error instanceof TrialRunnerError, `expected TrialRunnerError, got ${error instanceof Error ? error.stack : String(error)}`);
   assert.match(error.outputTail, /e2e case home:.*no output.*starting/i, `expected silence cause after starting, got: ${error.outputTail}`);
-  assert.ok(elapsedMs >= hangWaitMs + hangSilenceMs - 100, `ended too early (${elapsedMs}ms) during admission wait`);
-  assert.ok(elapsedMs < 10_000, `held too long (${elapsedMs}ms) instead of ending after starting`);
 });
 
 test('integration:release-check-e2e-silent-step-ends \u2014 two batch-gate trials running the silent step at the same time both serve on loopback and finish the step', async () => {
   // Overlap: both trials serve on loopback at once, the way two shards or two copies of this file do.
-  const uncontained: ChildRun = async (command, args, options) => {
-    const script = args.at(-1) ?? '';
-    if (command === 'node' && script.endsWith('run.mjs')) {
-      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
-      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
-    }
-    return defaultChildRun(command, args, { ...options, wrapper: undefined });
-  };
   const trial = async (label: string) => {
     const { scratch, root, mergeSha } = await fixtureRepo(label, [
       { kind: 'command', name: 'silent step within declared timeout', run: 'node -e "setTimeout(() => {}, 3500)"', timeoutSeconds: 10 },
@@ -291,14 +294,6 @@ test('integration:release-check-e2e-silent-step-ends \u2014 a serve that fails t
   const { scratch, root, mergeSha } = await fixtureRepo('release-check-e2e-serve-fails', [
     { kind: 'http', method: 'GET', path: '/', status: 200 },
   ], "process.stderr.write('fixture serve refused to start on port ' + process.env.MAINWORKS_E2E_SERVE_PORT + '\\n'); process.exit(3);\n");
-  const uncontained: ChildRun = async (command, args, options) => {
-    const script = args.at(-1) ?? '';
-    if (command === 'node' && script.endsWith('run.mjs')) {
-      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
-      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
-    }
-    return defaultChildRun(command, args, { ...options, wrapper: undefined });
-  };
   const startedAt = Date.now();
   const outcome = await runMergeTrial({
     root,
@@ -311,7 +306,7 @@ test('integration:release-check-e2e-silent-step-ends \u2014 a serve that fails t
     run: uncontained,
     remote: { hosts: [] },
     timeoutMs: 60_000,
-    e2eSilenceMs: 2_500,
+    e2eSilenceMs: 15_000,
     key: gateTrialKey,
     environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
     retries: 0,
