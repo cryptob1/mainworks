@@ -15,7 +15,7 @@ mw docs plan -out /private/docs-plan-01
 
 The command reads committed files on approved main of the repository bound by `MW_PROJECT` through Git, never a working tree. It writes `plan.md`, `plan.json` and `drafts/` to a new or empty private directory and refuses anything else, including a path inside the repository or a Git checkout. It never edits the checkout, the ledger, the project file or the shared guidance. Symlinks and submodules are listed but never read, and no command from the project runs.
 
-It recognizes `AGENTS.md` as a short index and the guides `docs/product.md`, `docs/architecture.md`, `docs/workflows.md`, `docs/invariants.md` and `docs/decisions/*.md`. Existing alternates count too. `docs/founder-trust-brief.md` is the authoritative product input. A `docs/product-spec.md` marked competitor research is background, never product direction. `ARCHITECTURE.md`, `CONTRIBUTING.md` and `docs/adr/*.md` are among the other recognized names.
+It recognizes `AGENTS.md` as a short index and the guides `docs/product.md`, `docs/architecture.md`, `docs/workflows.md`, `docs/invariants.md`, `docs/DESIGN.md`, `docs/SECURITY.md` and `docs/decisions/*.md`. The four core documents the Coordinator checks are `AGENTS.md` (up to 80 lines), the Product document (`docs/product.md`, `docs/PRODUCT.md`, a root `PRODUCT.md`, or any file the project already lists in Guidance), `docs/DESIGN.md` and `docs/SECURITY.md` (up to 120 lines each). Existing alternates count too. `docs/founder-trust-brief.md` is the authoritative product input. A `docs/product-spec.md` marked competitor research is background, never product direction. `ARCHITECTURE.md`, `CONTRIBUTING.md` and `docs/adr/*.md` are among the other recognized names.
 
 Existing documents are kept and linked, never copied or replaced. Only missing guides get a draft, built from paths, build manifests, test files, CI files and CODEOWNERS on main. Each draft names its owner, when to update it and its sources. Every claim without support in committed sources is marked UNKNOWN.
 
@@ -25,6 +25,14 @@ Existing documents are kept and linked, never copied or replaced. Only missing g
 4. Opt in by listing the guides under `Guidance` in the project file, then run `mw guidance` to confirm what main shares with model-backed roles.
 
 The same revision always gives the same plan, so a migration can be rehearsed and compared. The project guide view, document maintenance and Daily 10 are separate work items and stay unchanged.
+
+### The automatic core documents check
+
+The check for the four core documents ships inside the released engine and runs for every installation, not only for this project's own factories. `AGENTS.md` also needs the one-line `CLAUDE.md` that imports it. On a fresh installation it runs at the first Coordinator start (`mw loop`; the `mw serve` and `mw operator` listeners never file ledger work from it); after an upgrade or a V2 migration it runs on the first start of the new release; afterwards at most once a day. It reads approved main through Git only, so no provider runs and nothing is spent, and a missing document never blocks claiming, testing, review, merge or release.
+
+When a core document is missing, over its line limit, or `AGENTS.md` does not tell agents to read and maintain the other three, the Coordinator files exactly one docs-only work item in this installation's own ledger, built by this installation's own Builder and Code Reviewer accounts from this repository's own code and documents. The first Coordinator start says so in its output. The item is idempotent: no second item while one is unfinished, and none after an operator closes one as not wanted.
+
+Operators see the state without reading the docs: `mw docs` prints which of the four documents are missing, the filed work item number and how to opt out. The Product guide page shows the same, next to the document freshness view, with the four documents' line counts against the limits and their last change. `mw docs opt-out` records that this installation does not want the work; `mw docs opt-in` reverses it. Once the documents are on main, the page and `mw docs` show the proposed Guidance change, and `mw extend-docs NEW_PROJECT.json` shares them with agents transactionally, like the other extend commands, including an approved legacy isolated project. Nothing is changed silently: Guidance is project policy and the operator accepts the reviewed change explicitly.
 
 ## Finding work after import
 

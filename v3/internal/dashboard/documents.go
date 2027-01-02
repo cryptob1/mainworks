@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mainworks.local/v3/internal/docsync"
 	"mainworks.local/v3/internal/gitops"
 	"mainworks.local/v3/internal/job"
 )
@@ -41,18 +42,93 @@ type documentLink struct {
 type guideSnapshot struct {
 	Revision  string         `json:"revision"`
 	Documents []documentLink `json:"documents"`
-	Path      string         `json:"path,omitempty"`
-	Status    string         `json:"status,omitempty"`
-	Change    string         `json:"change,omitempty"`
-	ChangedAt string         `json:"changedAt,omitempty"`
-	Blob      string         `json:"blob,omitempty"`
-	Share     string         `json:"share,omitempty"`
-	Text      string         `json:"text,omitempty"`
-	Missing   bool           `json:"missing,omitempty"`
-	Withheld  bool           `json:"withheld,omitempty"`
-	Secret    bool           `json:"secret,omitempty"`
-	Editable  bool           `json:"editable,omitempty"`
-	Error     string         `json:"error,omitempty"`
+	// Core lists the four core project documents with their line counts
+	// against their limits and last change, next to the freshness view.
+	Core      []guideCore  `json:"core,omitempty"`
+	Sync      *docSyncView `json:"sync,omitempty"`
+	Path      string       `json:"path,omitempty"`
+	Status    string       `json:"status,omitempty"`
+	Change    string       `json:"change,omitempty"`
+	ChangedAt string       `json:"changedAt,omitempty"`
+	Blob      string       `json:"blob,omitempty"`
+	Share     string       `json:"share,omitempty"`
+	Text      string       `json:"text,omitempty"`
+	Missing   bool         `json:"missing,omitempty"`
+	Withheld  bool         `json:"withheld,omitempty"`
+	Secret    bool         `json:"secret,omitempty"`
+	Editable  bool         `json:"editable,omitempty"`
+	Error     string       `json:"error,omitempty"`
+}
+
+type guideCore struct {
+	Key       string `json:"key"`
+	Path      string `json:"path"`
+	Title     string `json:"title"`
+	Present   bool   `json:"present"`
+	Lines     int    `json:"lines,omitempty"`
+	Limit     int    `json:"limit"`
+	Problem   string `json:"problem,omitempty"`
+	Change    string `json:"change,omitempty"`
+	ChangedAt string `json:"changedAt,omitempty"`
+}
+
+// docSyncView is the projection of the Coordinator's private core documents
+// state: which documents are missing, the one filed work item, whether an
+// operator opted out, and the proposed Guidance change for the operator to
+// accept or ignore. A missing document never gates anything.
+type docSyncView struct {
+	Missing   []string `json:"missing,omitempty"`
+	Item      int64    `json:"item,omitempty"`
+	NotWanted bool     `json:"notWanted,omitempty"`
+	Proposed  []string `json:"proposed,omitempty"`
+	Shared    bool     `json:"shared"`
+}
+
+// readDocSync reads the private state file the Coordinator startup check
+// writes. It is optional; a missing file means the check has not run here.
+func (g GuideService) readDocSync() docSyncView {
+	var out docSyncView
+	file := g.SyncFile
+	if !filepath.IsAbs(file) || filepath.Clean(file) != file {
+		return out
+	}
+	resolved, err := filepath.EvalSymlinks(file)
+	if err != nil || resolved != file {
+		return out
+	}
+	data, err := job.ReadRegular(file, 1<<20)
+	if err != nil || json.Unmarshal(data, &out) != nil {
+		return docSyncView{}
+	}
+	return out
+}
+
+// coreDocs reads the four core project documents at rev with their line
+// counts against the limits, their last change and the Coordinator's
+// filing state. It reads Git and the private state file only.
+func (g GuideService) coreDocs(ctx context.Context, rev string) []guideCore {
+	report, err := docsync.Check(ctx, g.Repo, rev, g.Guidance)
+	if err != nil {
+		return nil
+	}
+	var out []guideCore
+	for _, d := range docsync.Documents() {
+		var st docsync.Status
+		for _, s := range report.Docs {
+			if s.Key == d.Key {
+				st = s
+			}
+		}
+		core := guideCore{Key: d.Key, Path: d.Path, Title: d.Title, Limit: d.Limit, Present: st.Present, Lines: st.Lines, Problem: st.Reason}
+		if st.Found != "" {
+			core.Path = st.Found
+		}
+		if st.Present {
+			core.Change, core.ChangedAt = gitops.GuideChange(ctx, g.Repo, rev, core.Path)
+		}
+		out = append(out, core)
+	}
+	return out
 }
 
 func documentStatuses(file, repo, revision string) map[string]string {
@@ -138,6 +214,33 @@ func (g GuideService) documents(ctx context.Context, selected string, cited map[
 	var statuses map[string]string
 	if cited == nil {
 		statuses = documentStatuses(g.StatusFile, g.Repo, rev)
+	}
+	// The core documents view and the Coordinator's filing state are
+	// status metadata only: paths, presence, line counts, limits, dates,
+	// the missing list, the work number, the opt-out and the proposed
+	// Guidance change. They are shown on the shared listener too, so the
+	// owner and every user of the Product guide page sees the four-document
+	// status. Unshared document text stays withheld below, and accepting
+	// the Guidance change remains an operator command.
+	if cited == nil {
+		out.Core = g.coreDocs(ctx, rev)
+		sync := g.readDocSync()
+		if report, err := docsync.Check(ctx, g.Repo, rev, g.Guidance); err == nil {
+			// The page always reports the live state of main, never the
+			// Coordinator's private state file, which is written at most
+			// once a day: the missing list comes from this live check, and
+			// the recorded work item is shown only while the live check
+			// still finds something missing. Otherwise a page would keep
+			// telling the operator that documents are missing after the
+			// filed item already delivered them.
+			sync.Missing = report.Missing
+			if len(report.Missing) == 0 {
+				sync.Item = 0
+			}
+			sync.Proposed = report.ProposedGuidance(g.Guidance)
+			sync.Shared = len(g.Guidance) > 0 && len(sync.Proposed) == 0 && len(report.Missing) == 0
+		}
+		out.Sync = &sync
 	}
 	read := gitops.ReadMirror(ctx, g.Repo)
 	for _, name := range paths {

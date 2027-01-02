@@ -99,6 +99,12 @@ The environment file sets `MW_PROJECT`, `MW_DATABASE_URL`, `MW_PLANNER` and `MW_
 
 To test the audit, run `MW_REQUIRE_DATABASE_TESTS=1 go test ./cmd/mw -run 'TestFlowResultChecks|TestFlowAuditCommissionsTests' -v` in `v3`. It uses real Git repositories and a disposable PostgreSQL database and covers an incomplete existing test file, a complete flow, a flow without files, repeated scans, malformed and missing Lead output, pause and the opt-in.
 
+### Core project documents on a fresh installation
+
+A fresh installation needs no setup for this: at the first Coordinator start (`mw loop`; the `mw serve` and `mw operator` listeners never file work from it), and then at most once a day and after every upgrade or migration, the engine checks approved main of the bound repository for the four core documents its agents read — `AGENTS.md` (up to 80 lines), the Product document, `docs/DESIGN.md` and `docs/SECURITY.md` (up to 120 lines each). The check reads Git only and spends nothing. The first-run output names what is missing and the work item it filed, if any. Nothing is gated.
+
+Operators see the same without reading the docs: `mw docs` lists the four documents with their line counts and limits, the filed item number and the opt-out state. `mw docs opt-out` records that this project does not want the documents work; `mw docs opt-in` reverses it. When the documents exist but are not yet shared with agents, `mw docs` and the Product guide page state it and name the proposed Guidance change; review it, then accept it with `mw extend-docs NEW_PROJECT.json` while the project is paused with nothing assigned. See [the automatic core documents check](migration.md#the-automatic-core-documents-check).
+
 ## 2. Dispatch and recover
 
 ```sh

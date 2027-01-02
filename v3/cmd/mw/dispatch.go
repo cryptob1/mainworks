@@ -76,6 +76,36 @@ func dispatch(ctx context.Context, s *ledger.Store, p runner.Project, args []str
 			refreshAccounts(stop, p, time.Minute)
 		}()
 	}
+	// The core documents check runs on the first loop iteration and then on
+	// every later iteration of this same long-running Coordinator, so a
+	// process that runs for days still re-checks main. How often it acts is
+	// decided by the check's own once-per-day gate, so the tick is only a
+	// reminder: at most one docs-only work item, never a gate, never a
+	// provider. The interval defaults to one hour and can be shortened for
+	// tests. Serve and operator never run it.
+	if args[0] == "loop" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			interval := time.Hour
+			if v := os.Getenv("MW_DOCS_SYNC_INTERVAL"); v != "" {
+				if d, err := time.ParseDuration(v); err == nil && d > 0 {
+					interval = d
+				}
+			}
+			docSyncStart(stop, s, p, os.Stderr)
+			tick := time.NewTicker(interval)
+			defer tick.Stop()
+			for {
+				select {
+				case <-stop.Done():
+					return
+				case <-tick.C:
+					docSyncStart(stop, s, p, os.Stderr)
+				}
+			}
+		}()
+	}
 	if args[0] == "loop" && p.BuilderSnapshots && len(p.LocalBuilderAccounts) > 0 {
 		wg.Add(1)
 		go func() {

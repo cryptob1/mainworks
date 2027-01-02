@@ -303,6 +303,8 @@ curl -s http://127.0.0.1:18754/api/state | jq '.paused'
 
 Open `/help` and follow the presentation link when a deck was supplied. Review the Activity list. Resuming work is a separate operator decision with `./mw resume`.
 
+The first start of the upgraded engine runs the core documents check: it reads approved main through Git for `AGENTS.md`, the Product document, `docs/DESIGN.md` and `docs/SECURITY.md` and, when one is missing or over its limit, files one docs-only work item in this installation's own ledger. The startup output says what was found and filed. A missing document never blocks claiming, testing, review, merge or release, and no provider runs for the check. See [the automatic core documents check](migration.md#the-automatic-core-documents-check) for the operator view (`mw docs`), the opt-out and the `mw extend-docs` Guidance acceptance.
+
 With the project's environment loaded, run `./mw qa-setup` to check browser QA readiness for the upgraded binary. It is read-only and changes no policy. See [Check readiness](qa.md#check-readiness).
 
 Interactive QA scenarios can now declare `expect`, a trusted visible element with optional text and a minimum count that the fixture must render before any model session. A miss, a redirect or a slow preflight stops as a fixture setup failure that names the scenario and invokes no model. It changes no stored data, schema or project policy, and scenarios without `expect` run as before, so `rollback` alone is enough. Replace `qa-interactive.cjs` and `qa-interactive-wrapper.cjs` together and follow [Preflight the rendered state](qa.md#preflight-the-rendered-state).

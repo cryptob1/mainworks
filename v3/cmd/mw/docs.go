@@ -43,9 +43,10 @@ type docsGuide struct {
 var docsGuides = []docsGuide{
 	{Key: "index", Path: "AGENTS.md", Title: "Agent index", About: "the short index of project guides", Update: "a guide is added, renamed or removed"},
 	{Key: "product", Path: "docs/product.md", Title: "Product", About: "what the project builds, for whom and why", Update: "goals, users or priorities change",
-		Alternates: []string{"docs/founder-trust-brief.md", "PRODUCT.md", "docs/vision.md", "docs/prd.md", "docs/product-spec.md", "docs/spec.md"}},
+		Alternates: []string{"docs/founder-trust-brief.md", "docs/PRODUCT.md", "PRODUCT.md", "docs/vision.md", "docs/prd.md", "docs/product-spec.md", "docs/spec.md"}},
 	{Key: "design", Path: design.Path, Title: "Design", About: "the Presidential UX design principle with one concrete example per rule from this project's own screens", Update: "a screen changes or a design rule is added",
 		Alternates: design.Alternates},
+	{Key: "security", Path: "docs/SECURITY.md", Title: "Security", About: "the threat model, boundaries and secrets handling", Update: "a boundary, threat or secret-handling rule changes"},
 	{Key: "architecture", Path: "docs/architecture.md", Title: "Architecture", About: "components, boundaries and data flow", Update: "components, data stores or their boundaries change",
 		Alternates: []string{"ARCHITECTURE.md", "docs/design.md", "docs/overview.md"}},
 	{Key: "workflows", Path: "docs/workflows.md", Title: "Workflows", About: "how to build, test and submit changes", Update: "build, test, review or release steps change",
@@ -794,6 +795,9 @@ func docsDraft(e docsEntry, plan docsPlan) string {
 			fmt.Fprintf(&b, "UNKNOWN: one concrete example of rule %d on this project's own screens.\n\n", i+1)
 		}
 		b.WriteString("Keep every example tied to a screen this project actually ships, ordered by how often the screen is used.\n\n")
+	case "security":
+		b.WriteString("## Threat model and boundaries\n\nUNKNOWN: the trust boundaries, what is untrusted on each side and the secrets handling rules. Never record a secret or a private hostname here.\n\n")
+		list("Where the code draws boundaries", docsCodes(f.Entrypoints, ""), "no committed entry point was recognized.")
 	case "architecture":
 		list("Components", docsCodes(f.Directories, "/"), "this revision has no committed directories.")
 		b.WriteString("UNKNOWN: what each component owns and how the components communicate.\n\n")

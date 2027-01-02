@@ -1130,6 +1130,46 @@ function showGuide(box,g,note){
  revision.title=g.revision||''
  head.append(el('h2',path),revision)
  parts.push(head)
+ if(g.core?.length){
+  // One entry per document, not a run-on line: each core document shows
+  // its own line count against its limit and its last change.
+  const head=el('p','Core documents · AGENTS.md up to 80 lines, the other three up to 120. A missing document never gates work.','meta')
+  const list=el('ul',null,'core-docs')
+  for(const c of g.core){
+   const item=el('li',null,'core-doc')
+   const name=el('strong',c.title+' · '+c.path)
+   item.append(name)
+   if(c.present){
+    item.append(el('span',' · '+c.lines+'/'+c.limit+' lines','meta'))
+   }else{
+    item.append(el('span',' · missing','warn'))
+   }
+   if(c.problem)item.append(el('span',' · '+c.problem,'warn'))
+   if(c.changedAt)item.append(el('span',' · changed '+time(c.changedAt),'meta'))
+   list.append(item)
+  }
+  parts.push(head,list)
+ }
+ if(g.sync){
+  // The live check of main decides what the page says. The server fills
+  // proposed with the present, within-limit documents the policy does not
+  // share yet, even while another document is still missing or over its
+  // limit, so the operator command appears next to the missing warning.
+  // The recorded opt-out is evaluated before the missing warning: an
+  // opted-out project shows the opt-out and `mw docs opt-in`, not the ask.
+  if(g.sync.shared){
+   parts.push(el('p','All four core documents are present and shared with agents through Guidance.','meta'))
+  }else{
+   if(g.sync.notWanted){
+    parts.push(el('p','An operator closed the core documents work as not wanted for this project. `mw docs opt-in` asks again.','meta'))
+   }else if(g.sync.missing?.length){
+    parts.push(el('p','Missing core documents: '+g.sync.missing.join('; ')+'. '+(g.sync.item?'Work #'+g.sync.item+' was filed to write them. ':'')+'Nothing is blocked; to stop this installation from asking, run `mw docs opt-out`.','warn'))
+   }
+   if(g.sync.proposed?.length){
+    parts.push(el('p','These core documents exist on main but are not yet shared with agents: '+g.sync.proposed.join(', ')+'. Proposed Guidance change: add '+g.sync.proposed.join(', ')+'. Review it, then accept with the transactional operator command `mw extend-docs NEW_PROJECT.json` while the project is paused.','meta'))
+   }
+  }
+ }
  if(g.status){
   const detail=el('p',status(g.status)+' · Last change · '+(g.change?g.change.slice(0,9)+(g.changedAt?' · '+time(g.changedAt):''):'Unknown'),g.status==='needs-review'?'warn':'meta')
   detail.title=g.change||''

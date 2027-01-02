@@ -133,7 +133,7 @@ func TestDocsPlanEmptyProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := docsOutput(t, out)
-	for _, name := range []string{"plan.md", "plan.json", "drafts/AGENTS.md", "drafts/docs/product.md", "drafts/docs/DESIGN.md", "drafts/docs/architecture.md", "drafts/docs/workflows.md", "drafts/docs/invariants.md", "drafts/docs/decisions/README.md"} {
+	for _, name := range []string{"plan.md", "plan.json", "drafts/AGENTS.md", "drafts/docs/product.md", "drafts/docs/DESIGN.md", "drafts/docs/SECURITY.md", "drafts/docs/architecture.md", "drafts/docs/workflows.md", "drafts/docs/invariants.md", "drafts/docs/decisions/README.md"} {
 		if _, ok := all[name]; !ok {
 			t.Errorf("missing %s", name)
 		}
@@ -148,7 +148,7 @@ func TestDocsPlanEmptyProject(t *testing.T) {
 	docsContains(t, all["drafts/AGENTS.md"], "index draft", "[Product](docs/product.md)", "[Decisions](docs/decisions/)")
 	docsContains(t, all["plan.md"], "plan", rev, "## Unknowns", "mw add", "mw guidance", "Daily 10")
 	var saved docsPlan
-	if err = json.Unmarshal([]byte(all["plan.json"]), &saved); err != nil || saved.Revision != rev || len(saved.Documents) != 7 {
+	if err = json.Unmarshal([]byte(all["plan.json"]), &saved); err != nil || saved.Revision != rev || len(saved.Documents) != 8 {
 		t.Fatal("plan.json", saved.Revision, len(saved.Documents), err)
 	}
 }

@@ -38,8 +38,13 @@ const instProduct = "# Product rules\n\nTrusted agent rules stay short and revie
 const instGuideTitle = "Update the project guide (AGENTS.md)"
 
 func instAgents(name, state string) string {
-	return "# Agents\n\n" + state + "-" + name + "-marker\nRead docs/product.md before every revision.\n"
+	return "# Agents\n\n" + state + "-" + name + "-marker\nRead docs/product.md before every revision. Follow docs/DESIGN.md and docs/SECURITY.md and keep them current.\n"
 }
+
+// instDesign and instSecurity complete the four core project documents so
+// the Coordinator startup check files no extra work item in this fixture.
+const instDesign = "# Design standards\n\nKeep boundaries small and cite paths.\n"
+const instSecurity = "# Security\n\nNo secrets in Git. Boundaries stay explicit.\n"
 
 // instMark logs the AGENTS.md marker a role received in MW_GUIDANCE_DIR
 // together with the approved revision it was read from.
@@ -244,7 +249,10 @@ func newInstFixture(t *testing.T, root, name, bin string) instFixture {
 	lmGit(t, seed, "init", "-q", "-b", "main")
 	lmWrite(t, filepath.Join(seed, "GUIDE.md"), "# Guide\n\nNothing published yet\n", 0600)
 	lmWrite(t, filepath.Join(seed, "AGENTS.md"), instAgents(name, "OLD"), 0600)
+	lmWrite(t, filepath.Join(seed, "CLAUDE.md"), "Read AGENTS.md first.\n", 0600)
 	lmWrite(t, filepath.Join(seed, "docs", "product.md"), instProduct, 0600)
+	lmWrite(t, filepath.Join(seed, "docs", "DESIGN.md"), instDesign, 0600)
+	lmWrite(t, filepath.Join(seed, "docs", "SECURITY.md"), instSecurity, 0600)
 	lmGit(t, seed, "add", ".")
 	lmGit(t, seed, "-c", "user.name=Seed", "-c", "user.email=seed@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "Seed guide")
 	lmGit(t, root, "clone", "-q", "--bare", seed, f.repo)
@@ -301,6 +309,16 @@ func newInstFixture(t *testing.T, root, name, bin string) instFixture {
 func (f instFixture) head(t *testing.T) string {
 	t.Helper()
 	return lmGit(t, f.repo, "rev-parse", "refs/heads/main")
+}
+
+// instDocsCheck asserts the shared serve listener did not run the core
+// documents check at its start: only the Coordinator (`mw loop`) files
+// ledger work from it, so no private state is written at serve start.
+func instDocsCheck(t *testing.T, project string) {
+	t.Helper()
+	if _, err := os.Stat(project + ".doctor/docsync.json"); err == nil {
+		t.Fatal("the serve listener ran the core documents check at start")
+	}
 }
 
 // instDeliver plans a goal through the configured Lead and delivers it.
@@ -499,6 +517,14 @@ func TestFreshAndUpgradedInstallations(t *testing.T) {
 	u2 := lmIDs(t, cli.must(t, up.project, up.planner, "goal", upNext))[0]
 	preMap := instMap(t, dir, "org/upgraded", instFeature("Guide", "Read the upgraded guide", "guide-read", u1))
 	url, stop := instServe(t, cli, up.project, "MW_FEATURE_MAP="+preMap)
+	// The serve listener never runs the core documents check; only the
+	// Coordinator does. It files nothing here.
+	instDocsCheck(t, up.project)
+	if status := cli.must(t, up.project, "", "docs"); !strings.Contains(status, "AGENTS.md") ||
+		!strings.Contains(status, "docs/DESIGN.md") || !strings.Contains(status, "docs/SECURITY.md") ||
+		!strings.Contains(status, "present,") {
+		t.Fatalf("mw docs does not show the four core documents: %s", status)
+	}
 	if st, work := instServed(t, url); st.Paused || len(work) != 2 || work[u1] != upFirst+" · live" || work[u2] != upNext+" · ready" {
 		t.Fatalf("before the upgrade %v", work)
 	}
@@ -557,6 +583,9 @@ func TestFreshAndUpgradedInstallations(t *testing.T) {
 	// The fresh installation is served without MW_CASE_ARCHIVE: no imported
 	// cases or work, and Quality groups its current flows without history.
 	plainURL, _ := instServe(t, cli, fresh.project, "MW_FEATURE_MAP="+freshMap)
+	// The fresh installation's serve start likewise ran no core documents
+	// check; the served fixture stays complete.
+	instDocsCheck(t, fresh.project)
 	for path, absent := range map[string]string{"/api/case-archive": `"ID"`, "/api/work-archive": "GY-8"} {
 		if code, body := instGet(plainURL + path); code != 200 || strings.Contains(body, absent) || strings.Contains(body, "checkout case") {
 			t.Fatalf("fresh %s without history: %d %s", path, code, body)

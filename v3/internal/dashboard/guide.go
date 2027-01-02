@@ -25,8 +25,11 @@ type GuideService struct {
 	Shared     []string
 	Guidance   []string
 	StatusFile string
-	Drafts     string
-	Create     func(ctx context.Context, title, criteria string) (int64, error)
+	// SyncFile is the private core documents state the Coordinator startup
+	// check writes. Optional; the page works without it.
+	SyncFile string
+	Drafts   string
+	Create   func(ctx context.Context, title, criteria string) (int64, error)
 }
 
 // Obvious credentials are never shared and never proposed.

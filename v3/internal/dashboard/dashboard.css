@@ -214,6 +214,9 @@ header nav{margin:auto}
 #project-guide .guide-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:70vh;overflow:auto;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:8px;background:#0b1720;color:var(--ink);font:14px/1.55 var(--mono)}
 #project-guide textarea{display:block;width:100%;margin:12px 0 0;font:16px/1.5 var(--mono);resize:vertical}
 #project-guide .buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#project-guide .core-docs{margin:8px 0;padding:0 0 0 20px;display:flex;flex-direction:column;gap:4px}
+#project-guide .core-docs li{overflow-wrap:anywhere;min-width:0}
+#project-guide .core-docs span.warn{color:var(--b)}
 #project-guide button{min-height:44px;padding:10px 14px;border-radius:7px;border:1px solid #415862;background:#0b1720;color:inherit;font:inherit;font-weight:600;cursor:pointer}
 #project-guide button:first-child{background:var(--a);color:#102922}
 #project-guide button:disabled{opacity:.45;cursor:default}
